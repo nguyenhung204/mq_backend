@@ -25,6 +25,26 @@ const samples: MailJob[] = [
     to: 'you@example.com',
     payload: { slipId: 'slip-demo', summary: 'SKU-001×10' },
   },
+  {
+    type: 'SHOP_APPLICATION_NEW',
+    to: 'admin@example.com',
+    payload: { shopId: 'shop-demo', shopName: 'Sunrise Mart' },
+  },
+  {
+    type: 'SHOP_APPROVED',
+    to: 'you@example.com',
+    payload: { shopId: 'shop-demo' },
+  },
+  {
+    type: 'SHOP_REJECTED',
+    to: 'you@example.com',
+    payload: { shopId: 'shop-demo', reason: 'Incomplete documents' },
+  },
+  {
+    type: 'SHOP_VIOLATION',
+    to: 'you@example.com',
+    payload: { shopId: 'shop-demo', reason: 'Policy violation' },
+  },
 ];
 
 const outDir = join(process.cwd(), 'previews', 'mail');

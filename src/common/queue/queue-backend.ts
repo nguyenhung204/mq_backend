@@ -11,3 +11,4 @@ export const COMMISSION_MONTH_END_QUEUE = 'commission-month-end';
 export const MAIL_SEND_QUEUE = 'mail-send';
 export const FINANCE_REPORT_EXPORT_QUEUE = 'finance-report-export';
 export const ORDER_JOBS_QUEUE = 'order-jobs';
+export const NOTIFICATION_DISPATCH_QUEUE = 'notification-dispatch';

@@ -83,12 +83,45 @@ export type MailJobType =
   | 'ACCOUNT_UNLOCKED'
   | 'ACCOUNT_DELETED'
   | 'INVENTORY_SLIP_APPROVED'
-  | 'INVENTORY_SLIP_REJECTED';
+  | 'INVENTORY_SLIP_REJECTED'
+  | 'SHOP_APPLICATION_NEW'
+  | 'SHOP_APPROVED'
+  | 'SHOP_REJECTED'
+  | 'SHOP_VIOLATION';
 
 export interface MailJob {
   type: MailJobType;
   to: string;
   payload: Record<string, unknown>;
+}
+
+/** Domain notification outbox row (hub → mail / in-app / SSE). */
+export type NotificationOutboxStatus = 'PENDING' | 'PROCESSING' | 'DONE' | 'FAILED';
+
+export interface NotificationOutboxRecord {
+  id: string;
+  event: string;
+  payload: Record<string, unknown>;
+  audience: 'admin' | 'user';
+  userId: string | null;
+  channels: { mail: boolean; inApp: boolean; realtime: boolean };
+  status: NotificationOutboxStatus;
+  error: string | null;
+  attempts: number;
+  createdAt: Date;
+  processedAt: Date | null;
+}
+
+export interface InAppNotificationRecord {
+  id: string;
+  userId: string;
+  outboxId?: string | null;
+  event: string;
+  title: string;
+  body: string;
+  payload: Record<string, unknown>;
+  readAt: Date | null;
+  createdAt: Date;
 }
 
 export type ShopStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -855,6 +888,8 @@ export class MemoryStore {
   audits: AuditLogRecord[] = [];
   otp = new Map<string, { expiresAt: Date } & Record<string, unknown>>();
   mailJobs: MailJob[] = [];
+  notificationOutbox: NotificationOutboxRecord[] = [];
+  inAppNotifications: InAppNotificationRecord[] = [];
   events: Array<{ name: string; payload: unknown }> = [];
   rateLimits = new Map<string, { count: number; resetAt: number }>();
   shops = new Map<string, ShopRecord>();
@@ -1004,6 +1039,8 @@ export class MemoryStore {
     this.audits = [];
     this.otp.clear();
     this.mailJobs = [];
+    this.notificationOutbox = [];
+    this.inAppNotifications = [];
     this.events = [];
     this.rateLimits.clear();
     this.shops.clear();

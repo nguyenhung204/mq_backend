@@ -88,6 +88,47 @@ export function renderMailJob(job: MailJob): RenderedEmail {
         tone: 'warm',
       });
     }
+    case 'SHOP_APPLICATION_NEW': {
+      const shopName = String(job.payload.shopName ?? 'a shop');
+      const shopId = String(job.payload.shopId ?? '');
+      return noticeEmail({
+        subject: `New shop application — ${BRAND}`,
+        eyebrow: 'Admin review',
+        headline: 'Shop application pending',
+        body: `A new shop application for “${shopName}”${shopId ? ` (${shopId.slice(0, 8)}…)` : ''} is waiting for review.`,
+        tone: 'neutral',
+      });
+    }
+    case 'SHOP_APPROVED': {
+      const shopId = String(job.payload.shopId ?? '');
+      return noticeEmail({
+        subject: `Your shop was approved — ${BRAND}`,
+        eyebrow: 'Shop onboarding',
+        headline: 'Shop approved',
+        body: `Congratulations — your shop application${shopId ? ` (${shopId.slice(0, 8)}…)` : ''} was approved. You can start listing products as a seller.`,
+        tone: 'calm',
+      });
+    }
+    case 'SHOP_REJECTED': {
+      const reason = String(job.payload.reason ?? 'Please review and resubmit.');
+      return noticeEmail({
+        subject: `Your shop application was rejected — ${BRAND}`,
+        eyebrow: 'Shop onboarding',
+        headline: 'Shop rejected',
+        body: `Your shop application was rejected. Reason: ${reason}. You may update documents and resubmit.`,
+        tone: 'warm',
+      });
+    }
+    case 'SHOP_VIOLATION': {
+      const reason = String(job.payload.reason ?? 'Policy violation');
+      return noticeEmail({
+        subject: `Your shop was locked for violation — ${BRAND}`,
+        eyebrow: 'Policy',
+        headline: 'Shop locked',
+        body: `Your shop was locked due to a policy violation. Reason: ${reason}. Please contact an administrator.`,
+        tone: 'warm',
+      });
+    }
     default:
       return noticeEmail({
         subject: `${BRAND} notification`,
