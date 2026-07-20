@@ -1,0 +1,304 @@
+import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { UserRole } from '../../common/constants/user-role';
+import { UserStatus } from '../../common/constants/user-status';
+import {
+  AccountLockedException,
+  EmailAlreadyInUseException,
+  InvalidCredentialsException,
+  InvalidOtpException,
+} from '../../common/errors/domain.exceptions';
+import { AuditLogger } from '../../infra/logging/audit-logger';
+import { MailService } from '../../infra/mail/mail.service';
+import { User } from '../users/entities/user.entity';
+import { UsersService } from '../users/users.service';
+import { OtpService } from './otp.service';
+import { PasswordService } from './password.service';
+import { AuthTokens, TokenService } from './token.service';
+
+export interface AuthSessionResult {
+  message: string;
+  data: {
+    user: ReturnType<UsersService['toProfile']>;
+  };
+  tokens: AuthTokens;
+}
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly passwordService: PasswordService,
+    private readonly otpService: OtpService,
+    private readonly tokenService: TokenService,
+    private readonly mailService: MailService,
+    private readonly events: EventEmitter2,
+    private readonly audit: AuditLogger,
+  ) {}
+
+  async startRegistration(
+    email: string,
+    password: string,
+    fullName?: string,
+  ) {
+    const normalizedEmail = email.toLowerCase();
+    const exists = await this.usersService.existsByEmail(normalizedEmail);
+    if (exists) {
+      this.audit.warn({
+        action: 'auth.register.start',
+        outcome: 'failure',
+        actorEmail: normalizedEmail,
+        resourceType: 'user',
+        reason: 'Email already in use',
+      });
+      throw new EmailAlreadyInUseException();
+    }
+
+    const passwordHash = await this.passwordService.hash(password);
+    const otp = this.otpService.generateCode();
+    await this.otpService.saveRegistrationOtp(
+      normalizedEmail,
+      passwordHash,
+      otp,
+      fullName,
+    );
+
+    await this.mailService.send({
+      template: 'OTP_REGISTER',
+      to: normalizedEmail,
+      variables: {
+        code: otp,
+        ttlMinutes: String(this.otpService.getTtlMinutes()),
+      },
+    });
+
+    this.audit.info({
+      action: 'auth.register.start',
+      outcome: 'success',
+      actorEmail: normalizedEmail,
+      resourceType: 'registration',
+      meta: { otpTtlMinutes: this.otpService.getTtlMinutes() },
+    });
+
+    return {
+      message: 'OTP has been sent to your email',
+      data: null,
+    };
+  }
+
+  async verifyRegistrationOtp(
+    email: string,
+    otp: string,
+  ): Promise<AuthSessionResult> {
+    const normalizedEmail = email.toLowerCase();
+    const pending = await this.otpService.verifyRegistrationOtp(
+      normalizedEmail,
+      otp,
+    );
+
+    const user = await this.usersService.createBuyer({
+      email: normalizedEmail,
+      passwordHash: pending.passwordHash,
+      roles: [UserRole.BUYER],
+      fullName: pending.fullName,
+    });
+
+    await this.otpService.clearRegistrationOtp(normalizedEmail);
+    return this.buildSessionResult(
+      user,
+      'Registration successful',
+      'auth.register.complete',
+    );
+  }
+
+  async resendRegistrationOtp(email: string) {
+    const normalizedEmail = email.toLowerCase();
+    const pending =
+      await this.otpService.getPendingRegistration(normalizedEmail);
+    const otp = this.otpService.generateCode();
+    await this.otpService.saveRegistrationOtp(
+      normalizedEmail,
+      pending.passwordHash,
+      otp,
+      pending.fullName,
+    );
+
+    await this.mailService.send({
+      template: 'OTP_REGISTER',
+      to: normalizedEmail,
+      variables: {
+        code: otp,
+        ttlMinutes: String(this.otpService.getTtlMinutes()),
+      },
+    });
+
+    this.audit.info({
+      action: 'auth.register.resend_otp',
+      outcome: 'success',
+      actorEmail: normalizedEmail,
+      resourceType: 'registration',
+    });
+
+    return {
+      message: 'OTP has been resent',
+      data: null,
+    };
+  }
+
+  async signIn(email: string, password: string): Promise<AuthSessionResult> {
+    const normalizedEmail = email.toLowerCase();
+    const user = await this.usersService.findByEmail(normalizedEmail);
+
+    if (!user || user.status === UserStatus.DELETED) {
+      throw new InvalidCredentialsException();
+    }
+    if (user.status === UserStatus.LOCKED) {
+      this.audit.warn({
+        action: 'auth.sign_in',
+        outcome: 'denied',
+        actorEmail: normalizedEmail,
+        resourceId: user.id,
+        reason: 'Account locked',
+      });
+      throw new AccountLockedException();
+    }
+
+    const ok = await this.passwordService.verify(user.passwordHash, password);
+    if (!ok) {
+      throw new InvalidCredentialsException();
+    }
+
+    return this.buildSessionResult(user, 'Sign-in successful', 'auth.sign_in');
+  }
+
+  async refresh(refreshToken: string): Promise<AuthSessionResult> {
+    const result = await this.tokenService.rotateRefreshToken(refreshToken);
+
+    if (result.user.status === UserStatus.LOCKED) {
+      await this.tokenService.revokeAllUserRefreshTokens(result.user.id);
+      throw new AccountLockedException();
+    }
+
+    this.audit.info({
+      action: 'auth.refresh',
+      outcome: 'success',
+      actorId: result.user.id,
+      actorEmail: result.user.email,
+      resourceType: 'session',
+    });
+
+    return {
+      message: 'Session refreshed successfully',
+      data: { user: this.usersService.toProfile(result.user) },
+      tokens: {
+        accessToken: result.accessToken,
+        refreshToken: result.refreshToken,
+        expiresIn: result.expiresIn,
+      },
+    };
+  }
+
+  async signOut(userId: string): Promise<{ message: string; data: null }> {
+    await this.tokenService.revokeAllUserRefreshTokens(userId);
+    this.audit.info({
+      action: 'auth.sign_out',
+      outcome: 'success',
+      actorId: userId,
+      resourceType: 'session',
+    });
+    return {
+      message: 'Sign-out successful',
+      data: null,
+    };
+  }
+
+  async requestPasswordResetOtp(email: string) {
+    const normalizedEmail = email.toLowerCase();
+    const user = await this.usersService.findActiveByEmail(normalizedEmail);
+
+    if (user) {
+      const otp = this.otpService.generateCode();
+      await this.otpService.savePasswordResetOtp(normalizedEmail, otp);
+      await this.mailService.send({
+        template: 'OTP_PASSWORD_RESET',
+        to: normalizedEmail,
+        variables: {
+          code: otp,
+          ttlMinutes: String(this.otpService.getTtlMinutes()),
+        },
+      });
+    }
+
+    this.audit.info({
+      action: 'auth.forgot_password.request',
+      outcome: 'success',
+      actorEmail: normalizedEmail,
+      meta: { otpSent: Boolean(user) },
+    });
+
+    return {
+      message: 'If the email exists, an OTP has been sent',
+      data: null,
+    };
+  }
+
+  async resetPassword(email: string, code: string, newPassword: string) {
+    const normalizedEmail = email.toLowerCase();
+    const user = await this.usersService.findActiveByEmail(normalizedEmail);
+    if (!user) {
+      throw new InvalidOtpException();
+    }
+
+    await this.otpService.verifyPasswordResetOtp(normalizedEmail, code);
+    const passwordHash = await this.passwordService.hash(newPassword);
+    await this.usersService.updatePasswordHash(user.id, passwordHash);
+    await this.otpService.clearPasswordResetOtp(normalizedEmail);
+    await this.tokenService.revokeAllUserRefreshTokens(user.id);
+
+    this.audit.info({
+      action: 'auth.forgot_password.reset',
+      outcome: 'success',
+      actorId: user.id,
+      actorEmail: user.email,
+      resourceType: 'user',
+      resourceId: user.id,
+    });
+
+    return {
+      message: 'Password has been updated',
+      data: null,
+    };
+  }
+
+  private async buildSessionResult(
+    user: User,
+    message: string,
+    action: string,
+  ): Promise<AuthSessionResult> {
+    const tokens = await this.tokenService.issueTokens(user);
+
+    if (action === 'auth.register.complete') {
+      this.events.emit('user.registered', {
+        userId: user.id,
+        email: user.email,
+        registeredAt: new Date().toISOString(),
+      });
+    }
+
+    this.audit.info({
+      action,
+      outcome: 'success',
+      actorId: user.id,
+      actorEmail: user.email,
+      resourceType: 'user',
+      resourceId: user.id,
+      meta: { roles: user.roles },
+    });
+
+    return {
+      message,
+      data: { user: this.usersService.toProfile(user) },
+      tokens,
+    };
+  }
+}

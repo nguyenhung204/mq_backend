@@ -1,0 +1,113 @@
+import { Injectable } from '@nestjs/common';
+import { UserRole } from '../../common/constants/user-role';
+import { UserStatus } from '../../common/constants/user-status';
+import { UserNotFoundException } from '../../common/errors/domain.exceptions';
+import { PaginatedResult } from '../../common/pagination';
+import { User } from './entities/user.entity';
+import { ListUsersFilter, UsersRepository } from './users.repository';
+
+export interface CreateUserInput {
+  email: string;
+  passwordHash: string;
+  roles: UserRole[];
+  fullName?: string | null;
+}
+
+export interface UpdateProfileInput {
+  fullName?: string;
+  avatarUrl?: string;
+}
+
+@Injectable()
+export class UsersService {
+  constructor(private readonly usersRepository: UsersRepository) {}
+
+  async findById(id: string): Promise<User | null> {
+    return this.usersRepository.findById(id);
+  }
+
+  async findByIdOrFail(id: string): Promise<User> {
+    const user = await this.usersRepository.findById(id);
+    if (!user || user.status === UserStatus.DELETED) {
+      throw new UserNotFoundException();
+    }
+    return user;
+  }
+
+  async findByEmail(email: string): Promise<User | null> {
+    return this.usersRepository.findByEmail(email);
+  }
+
+  async findActiveByEmail(email: string): Promise<User | null> {
+    return this.usersRepository.findByEmailAndStatus(
+      email,
+      UserStatus.ACTIVE,
+    );
+  }
+
+  async existsByEmail(email: string): Promise<boolean> {
+    const count = await this.usersRepository.countByEmailExcludingStatus(
+      email,
+      UserStatus.DELETED,
+    );
+    return count > 0;
+  }
+
+  async createBuyer(input: CreateUserInput): Promise<User> {
+    return this.usersRepository.insert({
+      email: input.email,
+      passwordHash: input.passwordHash,
+      roles: input.roles,
+      fullName: input.fullName ?? null,
+      avatarUrl: null,
+      status: UserStatus.ACTIVE,
+    });
+  }
+
+  async updateProfile(userId: string, input: UpdateProfileInput): Promise<User> {
+    const data: UpdateProfileInput = {};
+    if (input.fullName !== undefined) {
+      data.fullName = input.fullName;
+    }
+    if (input.avatarUrl !== undefined) {
+      data.avatarUrl = input.avatarUrl;
+    }
+    await this.usersRepository.updateProfile(userId, data);
+    return this.findByIdOrFail(userId);
+  }
+
+  async updatePasswordHash(userId: string, passwordHash: string): Promise<void> {
+    await this.usersRepository.updatePasswordHash(userId, passwordHash);
+  }
+
+  async updateEmail(userId: string, email: string): Promise<User> {
+    await this.usersRepository.updateEmail(userId, email);
+    return this.findByIdOrFail(userId);
+  }
+
+  async setStatus(userId: string, status: UserStatus): Promise<User> {
+    await this.usersRepository.updateStatus(userId, status);
+    return this.findByIdOrFail(userId);
+  }
+
+  async softDelete(userId: string): Promise<User> {
+    const user = await this.findByIdOrFail(userId);
+    await this.usersRepository.updateStatus(userId, UserStatus.DELETED);
+    return { ...user, status: UserStatus.DELETED };
+  }
+
+  async listCustomers(filter: ListUsersFilter): Promise<PaginatedResult<User>> {
+    return this.usersRepository.listCustomers(filter);
+  }
+
+  toProfile(user: User) {
+    return {
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      avatarUrl: user.avatarUrl,
+      status: user.status,
+      roles: user.roles,
+    };
+  }
+}

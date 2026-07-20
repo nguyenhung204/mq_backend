@@ -1,0 +1,118 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Patch,
+  Post,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBody,
+  ApiConsumes,
+  ApiCookieAuth,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { memoryStorage } from 'multer';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { VerifyOtpDto } from '../auth/dto/verify-otp.dto';
+import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { AVATAR_FIELD, AVATAR_MAX_BYTES } from './avatar.constants';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { RequestEmailChangeDto } from './dto/request-email-change.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
+import { UsersProfileService } from './users-profile.service';
+
+@ApiTags('Users')
+@ApiCookieAuth()
+@UseGuards(JwtAuthGuard)
+@Controller('users/me')
+export class UsersController {
+  constructor(private readonly usersProfileService: UsersProfileService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Get current user profile' })
+  getMe(@CurrentUser() user: AuthUser) {
+    return this.usersProfileService.getProfile(user.id);
+  }
+
+  @Patch()
+  @ApiOperation({ summary: 'Update profile fields (non-email, non-avatar)' })
+  updateMe(@CurrentUser() user: AuthUser, @Body() dto: UpdateProfileDto) {
+    return this.usersProfileService.updateProfile(user.id, dto);
+  }
+
+  @Post('avatar')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Upload avatar to MinIO (converted to WebP, max 5MB)',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: [AVATAR_FIELD],
+      properties: {
+        [AVATAR_FIELD]: {
+          type: 'string',
+          format: 'binary',
+        },
+      },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor(AVATAR_FIELD, {
+      storage: memoryStorage(),
+      limits: { fileSize: AVATAR_MAX_BYTES, files: 1 },
+    }),
+  )
+  uploadAvatar(
+    @CurrentUser() user: AuthUser,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    return this.usersProfileService.updateAvatar(user.id, file);
+  }
+
+  @Post('email/request-otp')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Request OTP to new email' })
+  requestEmailChange(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: RequestEmailChangeDto,
+  ) {
+    return this.usersProfileService.requestEmailChange(user.id, dto.newEmail);
+  }
+
+  @Post('email/verify-otp')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify OTP and persist new email' })
+  verifyEmailChange(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: VerifyOtpDto,
+  ) {
+    return this.usersProfileService.verifyEmailChange(
+      user.id,
+      dto.email,
+      dto.otp,
+    );
+  }
+
+  @Patch('password')
+  @ApiOperation({ summary: 'Change password' })
+  changePassword(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: ChangePasswordDto,
+  ) {
+    return this.usersProfileService.changePassword(
+      user.id,
+      dto.currentPassword,
+      dto.newPassword,
+    );
+  }
+}
