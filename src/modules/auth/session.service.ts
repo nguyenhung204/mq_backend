@@ -2,6 +2,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { MemoryStore, CredentialRecord, RefreshTokenRecord, UserRecord } from '../../infra/memory/memory.store';
 import { unauthorized } from '../../common/errors/http.exceptions';
+import { RedisClientService } from '../../common/redis/redis.module';
 import { OtpService } from './otp.service';
 import { AuthPrismaStore } from './persistence/auth-prisma.store';
 
@@ -221,6 +222,7 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
 export class SessionService {
   constructor(
     private readonly store: MemoryStore,
+    private readonly redis: RedisClientService,
     @Optional() private readonly prismaStore?: AuthPrismaStore,
   ) {}
 
@@ -228,21 +230,58 @@ export class SessionService {
     return this.prismaStore?.active() === true;
   }
 
-  private dualWriteRefresh(token: RefreshTokenRecord): void {
-    if (this.usePrisma()) {
-      void this.prismaStore!.upsertRefreshToken(token).catch(() => undefined);
+  private refreshHashKey(tokenHash: string): string {
+    return `auth:refresh:h:${tokenHash}`;
+  }
+
+  private refreshUserKey(userId: string): string {
+    return `auth:refresh:u:${userId}`;
+  }
+
+  private async persistRefresh(row: RefreshTokenRecord): Promise<void> {
+    const ttlSec = Math.max(1, Math.ceil((row.expiresAt.getTime() - Date.now()) / 1000));
+    await this.redis.kvSet(
+      this.refreshHashKey(row.tokenHash),
+      JSON.stringify({
+        id: row.id,
+        userId: row.userId,
+        tokenHash: row.tokenHash,
+        expiresAt: row.expiresAt.toISOString(),
+        createdAt: row.createdAt.toISOString(),
+      }),
+      ttlSec,
+    );
+    await this.redis.setAdd(this.refreshUserKey(row.userId), row.tokenHash);
+  }
+
+  private async loadRefreshByHash(tokenHash: string): Promise<RefreshTokenRecord | null> {
+    const raw = await this.redis.kvGet(this.refreshHashKey(tokenHash));
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as {
+        id: string;
+        userId: string;
+        tokenHash: string;
+        expiresAt: string;
+        createdAt: string;
+      };
+      return {
+        id: parsed.id,
+        userId: parsed.userId,
+        tokenHash: parsed.tokenHash,
+        expiresAt: new Date(parsed.expiresAt),
+        revokedAt: null,
+        createdAt: new Date(parsed.createdAt),
+      };
+    } catch {
+      return null;
     }
   }
 
-  private dualWriteRevokeByHash(tokenHash: string): void {
-    if (this.usePrisma()) {
-      void this.prismaStore!.revokeRefreshToken(tokenHash).catch(() => undefined);
-    }
-  }
-
-  private dualWriteRevokeAllForUser(userId: string): void {
-    if (this.usePrisma()) {
-      void this.prismaStore!.revokeRefreshTokensForUser(userId).catch(() => undefined);
+  private async dropRefresh(tokenHash: string, userId?: string): Promise<void> {
+    await this.redis.del(this.refreshHashKey(tokenHash));
+    if (userId) {
+      await this.redis.setRemove(this.refreshUserKey(userId), tokenHash);
     }
   }
 
@@ -297,8 +336,7 @@ export class SessionService {
       revokedAt: null,
       createdAt: new Date(),
     };
-    this.store.refreshTokens.set(row.id, row);
-    this.dualWriteRefresh(row);
+    await this.persistRefresh(row);
     return {
       accessToken,
       refreshToken,
@@ -339,21 +377,11 @@ export class SessionService {
       throw unauthorized('TOKEN_INVALID', 'Invalid token');
     }
     const hash = OtpService.hashToken(refreshToken);
-    let existing = [...this.store.refreshTokens.values()].find(
-      (t) => t.tokenHash === hash && !t.revokedAt,
-    );
-    if (!existing && this.usePrisma()) {
-      const fromDb = await this.prismaStore!.findActiveRefreshByHash(hash);
-      if (fromDb) {
-        this.store.refreshTokens.set(fromDb.id, fromDb);
-        existing = fromDb;
-      }
-    }
+    const existing = await this.loadRefreshByHash(hash);
     if (!existing || existing.expiresAt.getTime() < Date.now()) {
       throw unauthorized('TOKEN_INVALID', 'Invalid token');
     }
-    existing.revokedAt = new Date();
-    this.dualWriteRefresh(existing);
+    await this.dropRefresh(hash, existing.userId);
     let user = this.store.users.get(payload.sub);
     if (!user && this.usePrisma()) {
       const bundle = await this.prismaStore!.loadAuthBundleById(payload.sub);
@@ -374,23 +402,17 @@ export class SessionService {
 
   async revokeRefresh(refreshToken: string): Promise<void> {
     const hash = OtpService.hashToken(refreshToken);
-    for (const t of this.store.refreshTokens.values()) {
-      if (t.tokenHash === hash) {
-        t.revokedAt = new Date();
-        this.dualWriteRefresh(t);
-      }
-    }
-    this.dualWriteRevokeByHash(hash);
+    const existing = await this.loadRefreshByHash(hash);
+    await this.dropRefresh(hash, existing?.userId);
   }
 
   async revokeAllForUser(userId: string): Promise<void> {
-    for (const t of this.store.refreshTokens.values()) {
-      if (t.userId === userId && !t.revokedAt) {
-        t.revokedAt = new Date();
-        this.dualWriteRefresh(t);
-      }
+    const key = this.refreshUserKey(userId);
+    const hashes = await this.redis.setMembers(key);
+    for (const hash of hashes) {
+      await this.redis.del(this.refreshHashKey(hash));
     }
-    this.dualWriteRevokeAllForUser(userId);
+    await this.redis.setDelete(key);
   }
 
   rolesOf(userId: string): string[] {

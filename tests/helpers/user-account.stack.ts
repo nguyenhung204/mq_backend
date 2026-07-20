@@ -18,7 +18,7 @@ export function createUserAccountStack() {
   const audit = new AuditService(store);
   const authRepo = new AuthRepository(store);
   const otp = new OtpService(redis, store);
-  const sessions = new SessionService(store);
+  const sessions = new SessionService(store, redis);
   const auth = new AuthService(authRepo, otp, sessions, mail, audit, redis);
   const usersRepo = new UsersRepository(authRepo, store);
   const storage = new StorageService(store);

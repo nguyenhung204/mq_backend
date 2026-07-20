@@ -138,6 +138,74 @@ export class RedisClientService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     this.store.otp.delete(key);
+    this.store.kv.delete(key);
+  }
+
+  /** Opaque string KV (refresh tokens, etc.) — does not parse JSON into OTP map. */
+  async kvSet(key: string, value: string, ttlSeconds: number): Promise<void> {
+    this.assertReadable();
+    if (this.useRedis()) {
+      await this.redis!.set(key, value, 'EX', Math.max(1, Math.floor(ttlSeconds)));
+      return;
+    }
+    this.store.kv.set(key, {
+      value,
+      expiresAt: Date.now() + ttlSeconds * 1000,
+    });
+  }
+
+  async kvGet(key: string): Promise<string | null> {
+    this.assertReadable();
+    if (this.useRedis()) {
+      return this.redis!.get(key);
+    }
+    const row = this.store.kv.get(key);
+    if (!row) return null;
+    if (row.expiresAt < Date.now()) {
+      this.store.kv.delete(key);
+      return null;
+    }
+    return row.value;
+  }
+
+  async setAdd(key: string, member: string): Promise<void> {
+    this.assertReadable();
+    if (this.useRedis()) {
+      await this.redis!.sadd(key, member);
+      return;
+    }
+    let set = this.store.sets.get(key);
+    if (!set) {
+      set = new Set();
+      this.store.sets.set(key, set);
+    }
+    set.add(member);
+  }
+
+  async setMembers(key: string): Promise<string[]> {
+    this.assertReadable();
+    if (this.useRedis()) {
+      return this.redis!.smembers(key);
+    }
+    return [...(this.store.sets.get(key) ?? [])];
+  }
+
+  async setRemove(key: string, member: string): Promise<void> {
+    this.assertReadable();
+    if (this.useRedis()) {
+      await this.redis!.srem(key, member);
+      return;
+    }
+    this.store.sets.get(key)?.delete(member);
+  }
+
+  async setDelete(key: string): Promise<void> {
+    this.assertReadable();
+    if (this.useRedis()) {
+      await this.redis!.del(key);
+      return;
+    }
+    this.store.sets.delete(key);
   }
 
   async incrWithTtl(key: string, ttlSeconds: number): Promise<number> {

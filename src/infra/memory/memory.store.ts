@@ -887,6 +887,10 @@ export class MemoryStore {
   refreshTokens = new Map<string, RefreshTokenRecord>();
   audits: AuditLogRecord[] = [];
   otp = new Map<string, { expiresAt: Date } & Record<string, unknown>>();
+  /** Generic Redis KV stand-in (refresh tokens, etc.) when REDIS_BACKEND=memory */
+  kv = new Map<string, { value: string; expiresAt: number }>();
+  /** Redis SET stand-in */
+  sets = new Map<string, Set<string>>();
   mailJobs: MailJob[] = [];
   notificationOutbox: NotificationOutboxRecord[] = [];
   inAppNotifications: InAppNotificationRecord[] = [];
@@ -1038,6 +1042,8 @@ export class MemoryStore {
     this.refreshTokens.clear();
     this.audits = [];
     this.otp.clear();
+    this.kv.clear();
+    this.sets.clear();
     this.mailJobs = [];
     this.notificationOutbox = [];
     this.inAppNotifications = [];

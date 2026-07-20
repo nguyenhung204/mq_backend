@@ -161,14 +161,8 @@ export class AuthRepository {
     user.sessionVersion += 1;
     user.updatedAt = new Date();
     this.store.usersByEmail.set(tombstoneEmail, user.id);
-    for (const [id, t] of [...this.store.refreshTokens]) {
-      if (t.userId === userId && !t.revokedAt) {
-        t.revokedAt = new Date();
-      }
-    }
     if (this.usePrisma()) {
       void this.prismaStore!.upsertUser(user).catch(() => undefined);
-      void this.prismaStore!.revokeRefreshTokensForUser(userId).catch(() => undefined);
     }
     return { user, originalEmail };
   }

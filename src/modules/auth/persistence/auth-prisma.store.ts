@@ -3,7 +3,6 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import {
   AuditLogRecord,
   CredentialRecord,
-  RefreshTokenRecord,
   UserRecord,
   UserStatus,
 } from '../../../infra/memory/memory.store';
@@ -117,44 +116,6 @@ export class AuthPrismaStore {
     });
   }
 
-  async upsertRefreshToken(token: RefreshTokenRecord): Promise<void> {
-    const db = this.client();
-    await db.refreshToken.upsert({
-      where: { id: token.id },
-      create: {
-        id: token.id,
-        userId: token.userId,
-        tokenHash: token.tokenHash,
-        expiresAt: token.expiresAt,
-        revokedAt: token.revokedAt,
-        createdAt: token.createdAt,
-      },
-      update: {
-        tokenHash: token.tokenHash,
-        expiresAt: token.expiresAt,
-        revokedAt: token.revokedAt,
-      },
-    });
-  }
-
-  async revokeRefreshToken(tokenHash: string): Promise<void> {
-    const db = this.client();
-    const now = new Date();
-    await db.refreshToken.updateMany({
-      where: { tokenHash, revokedAt: null },
-      data: { revokedAt: now },
-    });
-  }
-
-  async revokeRefreshTokensForUser(userId: string): Promise<void> {
-    const db = this.client();
-    const now = new Date();
-    await db.refreshToken.updateMany({
-      where: { userId, revokedAt: null },
-      data: { revokedAt: now },
-    });
-  }
-
   async appendAuditLog(row: AuditLogRecord): Promise<void> {
     const db = this.client();
     await db.auditLog.create({
@@ -253,21 +214,6 @@ export class AuthPrismaStore {
           }
         : null,
       roleCodes: row.roles.map((r) => r.role.code),
-    };
-  }
-
-  async findActiveRefreshByHash(tokenHash: string): Promise<RefreshTokenRecord | null> {
-    const row = await this.client().refreshToken.findFirst({
-      where: { tokenHash, revokedAt: null },
-    });
-    if (!row) return null;
-    return {
-      id: row.id,
-      userId: row.userId,
-      tokenHash: row.tokenHash,
-      expiresAt: row.expiresAt,
-      revokedAt: row.revokedAt,
-      createdAt: row.createdAt,
     };
   }
 }
