@@ -14,6 +14,7 @@ import { Throttle } from '@nestjs/throttler';
 import { Request, Response } from 'express';
 import { AUTH_COOKIE } from '../../common/constants/auth-cookie';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { ErrorCode } from '../../common/errors/error-codes';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { AuthCookieService } from './auth-cookie.service';
 import { AuthService } from './auth.service';
@@ -121,7 +122,7 @@ export class AuthController {
     if (typeof refreshToken !== 'string' || !refreshToken) {
       throw new UnauthorizedException({
         error: {
-          code: 'UNAUTHORIZED',
+          code: ErrorCode.UNAUTHORIZED,
           message: 'Invalid refresh token',
         },
       });

@@ -9,6 +9,7 @@ import { Request, Response } from 'express';
 import { MulterError } from 'multer';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { AVATAR_MAX_BYTES } from '../../modules/users/avatar.constants';
+import { ErrorCode } from '../errors/error-codes';
 
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
@@ -25,7 +26,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (exception instanceof MulterError) {
       const isTooLarge = exception.code === 'LIMIT_FILE_SIZE';
       const statusCode = HttpStatus.BAD_REQUEST;
-      const code = isTooLarge ? 'AVATAR_TOO_LARGE' : 'INVALID_AVATAR';
+      const code = isTooLarge
+        ? ErrorCode.AVATAR_TOO_LARGE
+        : ErrorCode.INVALID_AVATAR;
       const message = isTooLarge
         ? `Avatar must be smaller than ${Math.round(AVATAR_MAX_BYTES / (1024 * 1024))}MB`
         : exception.message;
@@ -58,21 +61,23 @@ export class AllExceptionsFilter implements ExceptionFilter {
           ? (body as { error: { code?: string; message?: string } }).error
           : null;
 
-      const message =
+      const rawMessage =
         errorPayload?.message ??
         (typeof body === 'string'
           ? body
           : ((body as { message?: string | string[] }).message ??
             'Request failed'));
 
+      const isValidationArray = Array.isArray(rawMessage);
+      const normalizedMessage = isValidationArray
+        ? rawMessage.join(', ')
+        : rawMessage;
+
       const code =
         errorPayload?.code ??
-        (HttpStatus[statusCode] as string | undefined) ??
-        'HTTP_ERROR';
-
-      const normalizedMessage = Array.isArray(message)
-        ? message.join(', ')
-        : message;
+        (isValidationArray
+          ? ErrorCode.VALIDATION_ERROR
+          : this.fallbackCode(statusCode));
 
       this.logger.warn(
         {
@@ -106,7 +111,24 @@ export class AllExceptionsFilter implements ExceptionFilter {
     response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
       message: 'Internal server error',
-      data: { code: 'INTERNAL_SERVER_ERROR' },
+      data: { code: ErrorCode.INTERNAL_SERVER_ERROR },
     });
+  }
+
+  private fallbackCode(statusCode: number): ErrorCode {
+    switch (statusCode) {
+      case HttpStatus.BAD_REQUEST:
+        return ErrorCode.BAD_REQUEST;
+      case HttpStatus.UNAUTHORIZED:
+        return ErrorCode.UNAUTHORIZED;
+      case HttpStatus.FORBIDDEN:
+        return ErrorCode.FORBIDDEN;
+      case HttpStatus.NOT_FOUND:
+        return ErrorCode.NOT_FOUND;
+      case HttpStatus.TOO_MANY_REQUESTS:
+        return ErrorCode.TOO_MANY_REQUESTS;
+      default:
+        return ErrorCode.INTERNAL_SERVER_ERROR;
+    }
   }
 }

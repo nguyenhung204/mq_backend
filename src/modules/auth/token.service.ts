@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'crypto';
 import { RedisKeys } from '../../common/constants/redis-keys';
+import { ErrorCode } from '../../common/errors/error-codes';
 import { RedisService } from '../../infra/redis/redis.service';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
@@ -101,7 +102,7 @@ export class TokenService {
     } catch {
       throw new UnauthorizedException({
         error: {
-          code: 'UNAUTHORIZED',
+          code: ErrorCode.UNAUTHORIZED,
           message: 'Invalid refresh token',
         },
       });
@@ -110,7 +111,7 @@ export class TokenService {
     if (payload.typ !== 'refresh' || !payload.jti) {
       throw new UnauthorizedException({
         error: {
-          code: 'UNAUTHORIZED',
+          code: ErrorCode.UNAUTHORIZED,
           message: 'Invalid refresh token',
         },
       });
@@ -122,7 +123,7 @@ export class TokenService {
     if (!storedUserId || storedUserId !== payload.sub) {
       throw new UnauthorizedException({
         error: {
-          code: 'UNAUTHORIZED',
+          code: ErrorCode.UNAUTHORIZED,
           message: 'Refresh token has been revoked',
         },
       });
@@ -151,7 +152,7 @@ export class TokenService {
     if (!user) {
       throw new UnauthorizedException({
         error: {
-          code: 'UNAUTHORIZED',
+          code: ErrorCode.UNAUTHORIZED,
           message: 'User does not exist',
         },
       });
