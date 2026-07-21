@@ -1,0 +1,40 @@
+export default () => ({
+  nodeEnv: process.env.NODE_ENV ?? 'development',
+  port: parseInt(process.env.PORT ?? '3000', 10),
+  databaseUrl: process.env.DATABASE_URL,
+  redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
+  typeormSync: process.env.TYPEORM_SYNC === 'true',
+  jwt: {
+    accessSecret: process.env.JWT_ACCESS_SECRET,
+    refreshSecret: process.env.JWT_REFRESH_SECRET,
+    accessTtlSeconds: parseInt(process.env.JWT_ACCESS_TTL_SECONDS ?? '900', 10),
+    refreshTtlSeconds: parseInt(
+      process.env.JWT_REFRESH_TTL_SECONDS ?? '604800',
+      10,
+    ),
+  },
+  otp: {
+    ttlMinutes: parseInt(process.env.OTP_TTL_MINUTES ?? '10', 10),
+    logPlaintext: process.env.OTP_LOG_PLAINTEXT === '1',
+  },
+  mail: {
+    provider: process.env.MAIL_PROVIDER ?? 'resend',
+    apiKey: process.env.RESEND_API_KEY,
+    from: process.env.MAIL_FROM ?? 'MQ Shopping <noreply@localhost>',
+  },
+  storage: {
+    provider: process.env.STORAGE_PROVIDER ?? 'minio',
+    endpoint: process.env.S3_ENDPOINT,
+    accessKey: process.env.S3_ACCESS_KEY,
+    secretKey: process.env.S3_SECRET_KEY,
+    region: process.env.S3_REGION ?? 'us-east-1',
+    forcePathStyle: process.env.S3_FORCE_PATH_STYLE === 'true',
+    bucket: process.env.STORAGE_BUCKET ?? 'mq-shopping',
+    publicUrl: process.env.STORAGE_PUBLIC_URL,
+  },
+  corsOrigins: (process.env.CORS_ORIGINS ?? 'http://localhost:3001')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+  logLevel: process.env.LOG_LEVEL ?? 'info',
+});

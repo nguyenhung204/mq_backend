@@ -45,6 +45,10 @@ lerna-debug.log*
 # temp directory
 .temp
 .tmp
+.pnpm-store
+
+# Local data
+/data/
 
 # Runtime data
 pids
@@ -54,3 +58,7 @@ pids
 
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+# Local product docs (do not commit)
+/specs/
+/rules/

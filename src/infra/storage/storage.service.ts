@@ -1,0 +1,143 @@
+import { Injectable, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import {
+  CreateBucketCommand,
+  DeleteObjectCommand,
+  HeadBucketCommand,
+  PutBucketPolicyCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+@Injectable()
+export class StorageService implements OnModuleInit {
+  private readonly client: S3Client;
+  private readonly bucket: string;
+  private readonly publicUrl: string;
+
+  constructor(
+    private readonly config: ConfigService,
+    @InjectPinoLogger(StorageService.name)
+    private readonly logger: PinoLogger,
+  ) {
+    const endpoint = this.config.get<string>('storage.endpoint');
+    this.bucket = this.config.getOrThrow<string>('storage.bucket');
+    this.publicUrl = (
+      this.config.get<string>('storage.publicUrl') ??
+      `${endpoint}/${this.bucket}`
+    ).replace(/\/$/, '');
+
+    this.client = new S3Client({
+      region: this.config.get<string>('storage.region') ?? 'us-east-1',
+      endpoint,
+      forcePathStyle: this.config.get<boolean>('storage.forcePathStyle') ?? true,
+      credentials: {
+        accessKeyId: this.config.getOrThrow<string>('storage.accessKey'),
+        secretAccessKey: this.config.getOrThrow<string>('storage.secretKey'),
+      },
+    });
+  }
+
+  async onModuleInit(): Promise<void> {
+    try {
+      await this.ensureBucket();
+    } catch (err) {
+      this.logger.warn(
+        { err },
+        'Failed to ensure storage bucket at startup — uploads may fail until MinIO is up',
+      );
+    }
+  }
+
+  async ensureBucket(): Promise<void> {
+    try {
+      await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
+    } catch {
+      await this.client.send(new CreateBucketCommand({ Bucket: this.bucket }));
+      this.logger.info({ bucket: this.bucket }, 'Created storage bucket');
+    }
+
+    try {
+      const policy = {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { AWS: ['*'] },
+            Action: ['s3:GetObject'],
+            Resource: [`arn:aws:s3:::${this.bucket}/*`],
+          },
+        ],
+      };
+      await this.client.send(
+        new PutBucketPolicyCommand({
+          Bucket: this.bucket,
+          Policy: JSON.stringify(policy),
+        }),
+      );
+    } catch (err) {
+      this.logger.warn(
+        { err, bucket: this.bucket },
+        'Could not set public-read bucket policy',
+      );
+    }
+  }
+
+  getPublicUrl(key: string): string {
+    return `${this.publicUrl}/${key.replace(/^\//, '')}`;
+  }
+
+  extractKeyFromPublicUrl(url: string): string | null {
+    const prefix = `${this.publicUrl}/`;
+    if (!url.startsWith(prefix)) {
+      return null;
+    }
+    const key = url.slice(prefix.length);
+    return key.length > 0 ? key : null;
+  }
+
+  async uploadObject(
+    key: string,
+    body: Buffer,
+    contentType: string,
+  ): Promise<string> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+        CacheControl: 'public, max-age=31536000, immutable',
+      }),
+    );
+    return this.getPublicUrl(key);
+  }
+
+  async deleteObject(key: string): Promise<void> {
+    await this.client.send(
+      new DeleteObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+      }),
+    );
+  }
+
+  async deleteByPublicUrl(url: string | null | undefined): Promise<void> {
+    if (!url) {
+      return;
+    }
+    const key = this.extractKeyFromPublicUrl(url);
+    if (!key) {
+      return;
+    }
+    try {
+      await this.deleteObject(key);
+    } catch (err) {
+      this.logger.warn(
+        { err, key, url },
+        'Failed to delete storage object',
+      );
+    }
+  }
+}

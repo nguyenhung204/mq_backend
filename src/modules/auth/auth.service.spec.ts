@@ -1,0 +1,240 @@
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { AuthService } from './auth.service';
+import { OtpService } from './otp.service';
+import { PasswordService } from './password.service';
+import { TokenService } from './token.service';
+import { UsersService } from '../users/users.service';
+import { MailService } from '../../infra/mail/mail.service';
+import { AuditLogger } from '../../infra/logging/audit-logger';
+import { UserRole } from '../../common/constants/user-role';
+import { UserStatus } from '../../common/constants/user-status';
+import {
+  AccountLockedException,
+  EmailAlreadyInUseException,
+  InvalidCredentialsException,
+} from '../../common/errors/domain.exceptions';
+
+describe('AuthService', () => {
+  const usersService = {
+    existsByEmail: jest.fn(),
+    createBuyer: jest.fn(),
+    findByEmail: jest.fn(),
+    findActiveByEmail: jest.fn(),
+    updatePasswordHash: jest.fn(),
+    toProfile: jest.fn((user) => ({
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      avatarUrl: user.avatarUrl,
+      status: user.status,
+      roles: user.roles,
+    })),
+  };
+
+  const passwordService = {
+    hash: jest.fn(),
+    verify: jest.fn(),
+  };
+
+  const otpService = {
+    generateCode: jest.fn(),
+    saveRegistrationOtp: jest.fn(),
+    verifyRegistrationOtp: jest.fn(),
+    clearRegistrationOtp: jest.fn(),
+    getPendingRegistration: jest.fn(),
+    getTtlMinutes: jest.fn(() => 10),
+    savePasswordResetOtp: jest.fn(),
+    verifyPasswordResetOtp: jest.fn(),
+    clearPasswordResetOtp: jest.fn(),
+  };
+
+  const tokenService = {
+    issueTokens: jest.fn(),
+    rotateRefreshToken: jest.fn(),
+    revokeAllUserRefreshTokens: jest.fn(),
+  };
+
+  const mailService = {
+    send: jest.fn(),
+  };
+
+  const events = {
+    emit: jest.fn(),
+  };
+
+  const audit = {
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+  };
+
+  let service: AuthService;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    service = new AuthService(
+      usersService as unknown as UsersService,
+      passwordService as unknown as PasswordService,
+      otpService as unknown as OtpService,
+      tokenService as unknown as TokenService,
+      mailService as unknown as MailService,
+      events as unknown as EventEmitter2,
+      audit as unknown as AuditLogger,
+    );
+  });
+
+  describe('Flow 01 registration', () => {
+    it('startRegistration sends OTP when email is free', async () => {
+      usersService.existsByEmail.mockResolvedValue(false);
+      passwordService.hash.mockResolvedValue('hashed-password');
+      otpService.generateCode.mockReturnValue('123456');
+
+      const result = await service.startRegistration(
+        'Buyer@Example.com',
+        'Password1',
+      );
+
+      expect(result.message).toContain('OTP');
+      expect(result.data).toBeNull();
+      expect(mailService.send).toHaveBeenCalled();
+    });
+
+    it('startRegistration rejects duplicate email', async () => {
+      usersService.existsByEmail.mockResolvedValue(true);
+      await expect(
+        service.startRegistration('buyer@example.com', 'Password1'),
+      ).rejects.toBeInstanceOf(EmailAlreadyInUseException);
+    });
+
+    it('verifyRegistrationOtp creates BUYER and returns tokens separately', async () => {
+      const user = {
+        id: 'user-1',
+        email: 'buyer@example.com',
+        fullName: null,
+        avatarUrl: null,
+        status: UserStatus.ACTIVE,
+        roles: [UserRole.BUYER],
+      };
+      otpService.verifyRegistrationOtp.mockResolvedValue({
+        passwordHash: 'hashed-password',
+        fullName: 'Alice Buyer',
+      });
+      usersService.createBuyer.mockResolvedValue({
+        ...user,
+        fullName: 'Alice Buyer',
+      });
+      tokenService.issueTokens.mockResolvedValue({
+        accessToken: 'access',
+        refreshToken: 'refresh',
+        expiresIn: 900,
+      });
+
+      const result = await service.verifyRegistrationOtp(
+        'buyer@example.com',
+        '123456',
+      );
+
+      expect(usersService.createBuyer).toHaveBeenCalledWith({
+        email: 'buyer@example.com',
+        passwordHash: 'hashed-password',
+        roles: [UserRole.BUYER],
+        fullName: 'Alice Buyer',
+      });
+      expect(result.tokens.accessToken).toBe('access');
+      expect(result.data.user.id).toBe('user-1');
+      expect(result.message).toContain('Registration');
+      expect(events.emit).toHaveBeenCalledWith(
+        'user.registered',
+        expect.any(Object),
+      );
+    });
+  });
+
+  describe('sign-in', () => {
+    it('returns tokens for valid credentials', async () => {
+      const user = {
+        id: 'user-1',
+        email: 'buyer@example.com',
+        passwordHash: 'hash',
+        status: UserStatus.ACTIVE,
+        roles: [UserRole.BUYER],
+        fullName: null,
+        avatarUrl: null,
+      };
+      usersService.findByEmail.mockResolvedValue(user);
+      passwordService.verify.mockResolvedValue(true);
+      tokenService.issueTokens.mockResolvedValue({
+        accessToken: 'a',
+        refreshToken: 'r',
+        expiresIn: 900,
+      });
+
+      const result = await service.signIn('buyer@example.com', 'Password1');
+      expect(result.tokens.accessToken).toBe('a');
+      expect(result.data.user.email).toBe('buyer@example.com');
+    });
+
+    it('rejects locked account with 403', async () => {
+      usersService.findByEmail.mockResolvedValue({
+        id: 'user-1',
+        email: 'buyer@example.com',
+        passwordHash: 'hash',
+        status: UserStatus.LOCKED,
+        roles: [UserRole.BUYER],
+      });
+
+      await expect(
+        service.signIn('buyer@example.com', 'Password1'),
+      ).rejects.toBeInstanceOf(AccountLockedException);
+    });
+
+    it('rejects bad password with 401', async () => {
+      usersService.findByEmail.mockResolvedValue({
+        id: 'user-1',
+        email: 'buyer@example.com',
+        passwordHash: 'hash',
+        status: UserStatus.ACTIVE,
+        roles: [UserRole.BUYER],
+      });
+      passwordService.verify.mockResolvedValue(false);
+
+      await expect(
+        service.signIn('buyer@example.com', 'wrong'),
+      ).rejects.toBeInstanceOf(InvalidCredentialsException);
+    });
+  });
+
+  describe('forgot password', () => {
+    it('returns generic success even when email missing', async () => {
+      usersService.findActiveByEmail.mockResolvedValue(null);
+      const result = await service.requestPasswordResetOtp('nope@example.com');
+      expect(result.message).toBeTruthy();
+      expect(mailService.send).not.toHaveBeenCalled();
+    });
+
+    it('resets password and revokes sessions', async () => {
+      usersService.findActiveByEmail.mockResolvedValue({
+        id: 'user-1',
+        email: 'buyer@example.com',
+        status: UserStatus.ACTIVE,
+      });
+      otpService.verifyPasswordResetOtp.mockResolvedValue(undefined);
+      passwordService.hash.mockResolvedValue('new-hash');
+
+      const result = await service.resetPassword(
+        'buyer@example.com',
+        '123456',
+        'NewPass12',
+      );
+
+      expect(usersService.updatePasswordHash).toHaveBeenCalledWith(
+        'user-1',
+        'new-hash',
+      );
+      expect(tokenService.revokeAllUserRefreshTokens).toHaveBeenCalledWith(
+        'user-1',
+      );
+      expect(result.message).toBeTruthy();
+    });
+  });
+});

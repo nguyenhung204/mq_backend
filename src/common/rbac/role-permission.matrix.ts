@@ -1,0 +1,141 @@
+import { Permission, PermissionScope } from '../constants/permissions';
+import { UserRole } from '../constants/user-role';
+
+type RoleScopeMap = Record<UserRole, PermissionScope>;
+
+const N = PermissionScope.NONE;
+const A = PermissionScope.ALL;
+const S = PermissionScope.SELF;
+const H = PermissionScope.SHOP;
+const P = PermissionScope.APPROVE;
+
+function row(
+  guest: PermissionScope,
+  buyer: PermissionScope,
+  seller: PermissionScope,
+  warehouse: PermissionScope,
+  cs: PermissionScope,
+  accountant: PermissionScope,
+  admin: PermissionScope,
+  superAdmin: PermissionScope,
+): RoleScopeMap {
+  return {
+    [UserRole.GUEST]: guest,
+    [UserRole.BUYER]: buyer,
+    [UserRole.SELLER]: seller,
+    [UserRole.WAREHOUSE]: warehouse,
+    [UserRole.CS]: cs,
+    [UserRole.ACCOUNTANT]: accountant,
+    [UserRole.ADMIN]: admin,
+    [UserRole.SUPER_ADMIN]: superAdmin,
+  };
+}
+
+/**
+ * Default role → permission scope matrix (product source of truth).
+ * Columns: GUEST | BUYER | SELLER | WAREHOUSE | CS | ACCOUNTANT | ADMIN | SUPER_ADMIN
+ */
+export const ROLE_PERMISSION_MATRIX: Record<Permission, RoleScopeMap> = {
+  [Permission.VIEW_PROFILE]: row(N, S, S, S, S, S, A, A),
+  [Permission.EDIT_PROFILE]: row(N, S, S, S, S, S, A, A),
+  [Permission.REGISTER_BUYER]: row(A, N, N, N, N, N, A, A),
+  [Permission.DELETE_ACCOUNT]: row(N, N, N, N, N, N, A, A),
+  [Permission.SET_WALLET_PIN]: row(N, S, S, N, N, N, N, A),
+  [Permission.UPGRADE_SELLER]: row(N, S, N, N, N, N, N, A),
+  [Permission.APPROVE_SELLER]: row(N, N, N, N, N, N, P, A),
+  [Permission.VIEW_SHOP]: row(A, A, A, A, A, A, A, A),
+  [Permission.EDIT_SHOP]: row(N, N, H, N, N, N, A, A),
+  [Permission.SUSPEND_SHOP]: row(N, N, N, N, N, N, P, A),
+  [Permission.VIEW_PROD_PUB]: row(A, A, A, A, A, A, A, A),
+  [Permission.VIEW_PROD_BKG]: row(N, N, H, A, A, N, A, A),
+  [Permission.CREATE_PRODUCT]: row(N, N, H, N, N, N, A, A),
+  [Permission.EDIT_PRODUCT]: row(N, N, H, N, N, N, A, A),
+  [Permission.DELETE_PRODUCT]: row(N, N, H, N, N, N, P, A),
+  [Permission.APPROVE_PRODUCT]: row(N, N, N, N, N, N, P, A),
+  [Permission.MANAGE_BANNED]: row(N, N, N, N, N, N, P, A),
+  [Permission.VIEW_INVENTORY]: row(N, N, H, A, N, N, A, A),
+  [Permission.ADD_INVENTORY]: row(N, N, H, A, N, N, P, A),
+  [Permission.EDIT_INVENTORY]: row(N, N, H, A, N, N, P, A),
+  [Permission.SYNC_INVENTORY]: row(N, N, H, A, N, N, A, A),
+  [Permission.WARN_INVENTORY]: row(N, N, H, A, N, N, A, A),
+  [Permission.VIEW_ORDER]: row(N, S, H, A, A, A, A, A),
+  [Permission.CREATE_ORDER]: row(N, S, S, N, N, N, A, A),
+  [Permission.UPDATE_ORDER]: row(N, N, H, A, A, N, A, A),
+  [Permission.CANCEL_ORDER]: row(N, S, H, N, P, N, A, A),
+  [Permission.DELETE_ORDER]: row(N, N, N, N, N, N, P, A),
+  [Permission.PROCESS_RMA]: row(N, S, H, A, A, P, A, A),
+  [Permission.VIEW_TRANSACT]: row(N, S, H, N, N, A, A, A),
+  [Permission.PAYOUT_SELLER]: row(N, N, H, N, N, A, P, A),
+  [Permission.CONFIG_FEE]: row(N, N, N, N, N, P, N, A),
+  [Permission.CONFIG_PAYMENT]: row(N, N, N, N, N, P, N, A),
+  [Permission.EXPORT_REPORT]: row(N, N, H, N, N, A, A, A),
+  [Permission.CALC_LAND_COST]: row(N, S, H, N, A, A, A, A),
+  [Permission.GET_REF_LINK]: row(N, S, S, N, N, N, N, A),
+  [Permission.VIEW_MLM_TREE]: row(N, S, S, N, N, A, A, A),
+  [Permission.VIEW_MLM_COMSN]: row(N, S, S, N, N, A, A, A),
+  [Permission.CONFIG_MLM]: row(N, N, N, N, N, P, N, A),
+  [Permission.APPROVE_MLM]: row(N, N, N, N, N, A, P, A),
+  [Permission.VIEW_LEADERBD]: row(A, A, A, N, N, A, A, A),
+  [Permission.VIEW_WALLET]: row(N, S, S, N, N, A, A, A),
+  [Permission.TRANSFER_P2P]: row(N, S, S, N, N, N, N, A),
+  [Permission.CREATE_PAYOUT]: row(N, S, S, N, N, N, N, A),
+  [Permission.APPROVE_PAYOUT]: row(N, N, N, N, N, P, P, A),
+  [Permission.PROCESS_PAYOUT]: row(N, N, N, N, N, A, N, A),
+  [Permission.ADJUST_POINTS]: row(N, N, N, N, N, N, P, A),
+  [Permission.VIEW_MKT_MAT]: row(N, N, A, N, A, N, A, A),
+  [Permission.MANAGE_CONTENT]: row(N, N, N, N, N, N, A, A),
+  [Permission.MANAGE_PROMO]: row(N, N, H, N, N, N, A, A),
+  [Permission.APPROVE_PROMO]: row(N, N, N, N, N, N, P, A),
+  [Permission.VIEW_USERS]: row(N, N, N, N, N, A, A, A),
+  [Permission.MANAGE_STAFF]: row(N, N, N, N, N, N, A, A),
+  [Permission.ASSIGN_ROLES]: row(N, N, N, N, N, N, P, A),
+  [Permission.VIEW_AUDIT_LOG]: row(N, N, N, N, N, A, A, A),
+  [Permission.CONFIG_SYS]: row(N, N, N, N, N, N, P, A),
+  [Permission.BACKUP_RESTORE]: row(N, N, N, N, N, N, P, A),
+  [Permission.CONFIG_SECURE]: row(N, N, N, N, N, N, N, A),
+  [Permission.VIEW_CUST_DATA]: row(N, N, H, N, A, A, A, A),
+  [Permission.PROCESS_DSAR]: row(N, N, N, N, N, N, P, A),
+};
+
+const SCOPE_RANK: Record<PermissionScope, number> = {
+  [PermissionScope.NONE]: 0,
+  [PermissionScope.APPROVE]: 1,
+  [PermissionScope.SELF]: 2,
+  [PermissionScope.SHOP]: 3,
+  [PermissionScope.ALL]: 4,
+};
+
+export function getRolePermissionScope(
+  role: UserRole,
+  permission: Permission,
+): PermissionScope {
+  return ROLE_PERMISSION_MATRIX[permission][role] ?? PermissionScope.NONE;
+}
+
+export function resolvePermissionScope(
+  roles: UserRole[],
+  permission: Permission,
+): PermissionScope {
+  let best = PermissionScope.NONE;
+  for (const role of roles) {
+    const scope = getRolePermissionScope(role, permission);
+    if (SCOPE_RANK[scope] > SCOPE_RANK[best]) {
+      best = scope;
+    }
+  }
+  return best;
+}
+
+export function hasPermission(
+  roles: UserRole[],
+  permission: Permission,
+): boolean {
+  return resolvePermissionScope(roles, permission) !== PermissionScope.NONE;
+}
+
+export function canApproveOnly(
+  roles: UserRole[],
+  permission: Permission,
+): boolean {
+  return resolvePermissionScope(roles, permission) === PermissionScope.APPROVE;
+}
