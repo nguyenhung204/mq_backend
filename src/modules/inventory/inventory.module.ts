@@ -7,6 +7,7 @@ import { StockLedger } from './entities/stock-ledger.entity';
 import { Variant } from './entities/variant.entity';
 import { Warehouse } from './entities/warehouse.entity';
 import { InventorySlipRepository } from './inventory-slip.repository';
+import { InventoryService } from './inventory.service';
 import { StockLedgerRepository } from './stock-ledger.repository';
 import { VariantRepository } from './variant.repository';
 import { WarehouseRepository } from './warehouse.repository';
@@ -23,12 +24,14 @@ import { WarehouseRepository } from './warehouse.repository';
     VariantRepository,
     InventorySlipRepository,
     StockLedgerRepository,
+    InventoryService,
   ],
   exports: [
     WarehouseRepository,
     VariantRepository,
     InventorySlipRepository,
     StockLedgerRepository,
+    InventoryService,
   ],
 })
 export class InventoryModule {}
