@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { Resend } from 'resend';
+import { CreateEmailResponse, Resend } from 'resend';
 import { MailTemplateRenderer } from './mail-template.renderer';
 import { SendMailInput } from './mail.types';
 
@@ -43,12 +43,29 @@ export class MailService {
       return;
     }
 
-    const result = await this.resend.emails.send({
-      from: this.from,
-      to: input.to,
-      subject,
-      html,
-    });
+    let result: CreateEmailResponse;
+    try {
+      result = await this.resend.emails.send({
+        from: this.from,
+        to: input.to,
+        subject,
+        html,
+      });
+    } catch (err) {
+      this.logger.error(
+        {
+          err,
+          to: input.to,
+          template: input.template,
+          subject,
+          provider: 'resend',
+        },
+        `[MailService] Network/SDK failure → ${input.to} [${input.template}]`,
+      );
+      throw new Error(
+        `Mail send failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+      );
+    }
 
     if (result.error) {
       this.logger.error(
@@ -57,6 +74,9 @@ export class MailService {
           to: input.to,
           template: input.template,
           subject,
+          provider: 'resend',
+          statusCode: result.error.statusCode,
+          errorName: result.error.name,
         },
         `[MailService] Failed → ${input.to} [${input.template}]`,
       );
@@ -68,7 +88,8 @@ export class MailService {
         to: input.to,
         template: input.template,
         subject,
-        messageId: result.data?.id ?? null,
+        provider: 'resend',
+        messageId: result.data.id,
       },
       `[MailService] Sent → ${input.to} [${input.template}]`,
     );

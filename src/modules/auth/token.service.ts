@@ -114,10 +114,11 @@ export class TokenService {
       throw new UnauthorizedAccessException('Refresh token has been revoked');
     }
 
-    await this.revokeRefreshJti(payload.sub, payload.jti);
-
+    // Issue new tokens first so a failure here keeps the old session usable.
     const found = await this.findUserById(payload.sub);
     const tokens = await this.issueTokens(found);
+    await this.revokeRefreshJti(payload.sub, payload.jti);
+
     return { ...tokens, user: found };
   }
 

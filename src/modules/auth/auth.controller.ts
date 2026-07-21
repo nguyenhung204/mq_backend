@@ -21,7 +21,7 @@ import { ForgotPasswordRequestDto } from './dto/forgot-password-request.dto';
 import { ForgotPasswordResetDto } from './dto/forgot-password-reset.dto';
 import { RegisterDto } from './dto/register.dto';
 import { ResendOtpDto } from './dto/resend-otp.dto';
-import { SignInDto } from './dto/sign-in.dto';
+import { LoginDto } from './dto/login.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { AuthUser } from './strategies/jwt.strategy';
 
@@ -95,14 +95,14 @@ export class AuthController {
     return result;
   }
 
-  @Post('sign-in')
+  @Post('login')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Sign in — set auth cookies' })
-  async signIn(
-    @Body() dto: SignInDto,
+  @ApiOperation({ summary: 'Login — set auth cookies' })
+  async login(
+    @Body() dto: LoginDto,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const result = await this.authService.signIn(dto.email, dto.password);
+    const result = await this.authService.login(dto.email, dto.password);
     this.authCookieService.setAuthCookies(response, result.tokens);
     return {
       message: result.message,
@@ -130,16 +130,16 @@ export class AuthController {
     };
   }
 
-  @Post('sign-out')
+  @Post('logout')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)
   @ApiCookieAuth()
-  @ApiOperation({ summary: 'Sign out and clear auth cookies' })
-  async signOut(
+  @ApiOperation({ summary: 'Logout and clear auth cookies' })
+  async logout(
     @CurrentUser() user: AuthUser,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const result = await this.authService.signOut(user.id);
+    const result = await this.authService.logout(user.id);
     this.authCookieService.clearAuthCookies(response);
     return result;
   }

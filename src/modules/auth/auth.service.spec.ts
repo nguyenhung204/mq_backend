@@ -150,7 +150,7 @@ describe('AuthService', () => {
     });
   });
 
-  describe('sign-in', () => {
+  describe('login', () => {
     it('returns tokens for valid credentials', async () => {
       const user = {
         id: 'user-1',
@@ -169,7 +169,7 @@ describe('AuthService', () => {
         expiresIn: 900,
       });
 
-      const result = await service.signIn('buyer@example.com', 'Password1');
+      const result = await service.login('buyer@example.com', 'Password1');
       expect(result.tokens.accessToken).toBe('a');
       expect(result.data.user.email).toBe('buyer@example.com');
     });
@@ -184,7 +184,7 @@ describe('AuthService', () => {
       });
 
       await expect(
-        service.signIn('buyer@example.com', 'Password1'),
+        service.login('buyer@example.com', 'Password1'),
       ).rejects.toBeInstanceOf(AccountLockedException);
     });
 
@@ -199,7 +199,7 @@ describe('AuthService', () => {
       passwordService.verify.mockResolvedValue(false);
 
       await expect(
-        service.signIn('buyer@example.com', 'wrong'),
+        service.login('buyer@example.com', 'wrong'),
       ).rejects.toBeInstanceOf(InvalidCredentialsException);
     });
   });

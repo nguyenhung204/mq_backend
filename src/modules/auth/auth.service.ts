@@ -145,7 +145,7 @@ export class AuthService {
     };
   }
 
-  async signIn(email: string, password: string): Promise<AuthSessionResult> {
+  async login(email: string, password: string): Promise<AuthSessionResult> {
     const normalizedEmail = email.toLowerCase();
     const user = await this.usersService.findByEmail(normalizedEmail);
 
@@ -154,7 +154,7 @@ export class AuthService {
     }
     if (user.status === UserStatus.LOCKED) {
       this.audit.warn({
-        action: 'auth.sign_in',
+        action: 'auth.login',
         outcome: 'denied',
         actorEmail: normalizedEmail,
         resourceId: user.id,
@@ -168,7 +168,7 @@ export class AuthService {
       throw new InvalidCredentialsException();
     }
 
-    return this.buildSessionResult(user, 'Sign-in successful', 'auth.sign_in');
+    return this.buildSessionResult(user, 'Login successful', 'auth.login');
   }
 
   async refresh(refreshToken: string): Promise<AuthSessionResult> {
@@ -198,16 +198,16 @@ export class AuthService {
     };
   }
 
-  async signOut(userId: string): Promise<{ message: string; data: null }> {
+  async logout(userId: string): Promise<{ message: string; data: null }> {
     await this.tokenService.revokeAllUserRefreshTokens(userId);
     this.audit.info({
-      action: 'auth.sign_out',
+      action: 'auth.logout',
       outcome: 'success',
       actorId: userId,
       resourceType: 'session',
     });
     return {
-      message: 'Sign-out successful',
+      message: 'Logout successful',
       data: null,
     };
   }
