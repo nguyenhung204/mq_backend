@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ProductStatus } from '../../common/constants/product-status';
 import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import {
@@ -17,6 +18,16 @@ import {
   ProductsRepository,
 } from './products.repository';
 
+const SENSITIVE_FIELDS = [
+  'title',
+  'description',
+  'categoryId',
+  'price',
+  'images',
+  'attributes',
+  'sku',
+] as const;
+
 export interface CreateProductInput {
   title: string;
   description: string;
@@ -26,6 +37,17 @@ export interface CreateProductInput {
   images: string[];
   attributes?: Record<string, unknown>;
   sku?: string;
+}
+
+export interface UpdateProductInput {
+  title?: string;
+  description?: string;
+  categoryId?: string;
+  price?: number;
+  stock?: number;
+  images?: string[];
+  attributes?: Record<string, unknown> | null;
+  sku?: string | null;
 }
 
 @Injectable()
@@ -112,6 +134,75 @@ export class ProductsService {
     };
   }
 
+  async update(
+    ownerId: string,
+    ownerRoles: UserRole[],
+    productId: string,
+    input: UpdateProductInput,
+  ) {
+    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
+    const product = await this.findOwnedOrFail(shop.id, productId);
+
+    if (input.categoryId !== undefined) {
+      await this.categoriesService.assertCategoryExists(input.categoryId);
+    }
+
+    const nextSku =
+      input.sku !== undefined ? this.normalizeSku(input.sku) : undefined;
+    if (nextSku) {
+      await this.assertSkuAvailable(shop.id, nextSku, product.id);
+    }
+
+    const sensitiveChanged = this.applyUpdate(product, input, nextSku);
+
+    if (product.status === ProductStatus.REJECTED && sensitiveChanged) {
+      product.status = ProductStatus.PENDING;
+      product.rejectionReason = null;
+    }
+
+    const saved = await this.productsRepository.save(product);
+
+    this.audit.info({
+      action: 'product.update',
+      outcome: 'success',
+      actorId: ownerId,
+      resourceType: 'product',
+      resourceId: saved.id,
+      meta: {
+        shopId: shop.id,
+        status: saved.status,
+        sensitiveChanged,
+      },
+    });
+
+    return {
+      message: 'Product updated successfully',
+      data: this.toProductView(saved),
+    };
+  }
+
+  async hide(ownerId: string, ownerRoles: UserRole[], productId: string) {
+    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
+    const product = await this.findOwnedOrFail(shop.id, productId);
+
+    product.status = ProductStatus.HIDDEN;
+    const saved = await this.productsRepository.save(product);
+
+    this.audit.info({
+      action: 'product.hide',
+      outcome: 'success',
+      actorId: ownerId,
+      resourceType: 'product',
+      resourceId: saved.id,
+      meta: { shopId: shop.id },
+    });
+
+    return {
+      message: 'Product hidden successfully',
+      data: this.toProductView(saved),
+    };
+  }
+
   async assertEligibleShop(
     ownerId: string,
     ownerRoles: UserRole[],
@@ -185,5 +276,78 @@ export class ProductsService {
 
   toPriceString(price: number): string {
     return price.toFixed(2);
+  }
+
+  private applyUpdate(
+    product: Product,
+    input: UpdateProductInput,
+    nextSku: string | null | undefined,
+  ): boolean {
+    let sensitiveChanged = false;
+
+    for (const field of SENSITIVE_FIELDS) {
+      if (field === 'sku') {
+        if (nextSku === undefined) {
+          continue;
+        }
+        if (product.sku !== nextSku) {
+          product.sku = nextSku;
+          sensitiveChanged = true;
+        }
+        continue;
+      }
+
+      if (field === 'price') {
+        if (input.price === undefined) {
+          continue;
+        }
+        const nextPrice = this.toPriceString(input.price);
+        if (product.price !== nextPrice) {
+          product.price = nextPrice;
+          sensitiveChanged = true;
+        }
+        continue;
+      }
+
+      if (field === 'images') {
+        if (input.images === undefined) {
+          continue;
+        }
+        if (!this.sameJson(product.images, input.images)) {
+          product.images = input.images;
+          sensitiveChanged = true;
+        }
+        continue;
+      }
+
+      if (field === 'attributes') {
+        if (input.attributes === undefined) {
+          continue;
+        }
+        if (!this.sameJson(product.attributes, input.attributes)) {
+          product.attributes = input.attributes;
+          sensitiveChanged = true;
+        }
+        continue;
+      }
+
+      if (input[field] === undefined) {
+        continue;
+      }
+      if (product[field] !== input[field]) {
+        product[field] = input[field] as never;
+        sensitiveChanged = true;
+      }
+    }
+
+    if (input.stock !== undefined) {
+      product.stock = input.stock;
+    }
+
+    return sensitiveChanged;
+  }
+
+  private sameJson(a: unknown, b: unknown): boolean {
+    return JSON.stringify(a) === JSON.stringify(b);
   }
 }

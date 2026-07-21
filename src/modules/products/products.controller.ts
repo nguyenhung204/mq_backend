@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -20,6 +21,7 @@ import { normalizePagination } from '../../common/pagination';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { CreateProductDto } from './dto/create-product.dto';
 import { ListProductsQueryDto } from './dto/list-products-query.dto';
+import { UpdateProductDto } from './dto/update-product.dto';
 import { ProductsService } from './products.service';
 
 @ApiTags('Product')
@@ -56,5 +58,29 @@ export class ProductsController {
     @Param('productId', ParseUUIDPipe) productId: string,
   ) {
     return this.productsService.getOwn(user.id, user.roles, productId);
+  }
+
+  @Patch(':productId')
+  @RequirePermissions(Permission.EDIT_PRODUCT)
+  @ApiOperation({
+    summary:
+      'Update product (SELLER) — may trigger PENDING if REJECTED+sensitive',
+  })
+  update(
+    @CurrentUser() user: AuthUser,
+    @Param('productId', ParseUUIDPipe) productId: string,
+    @Body() dto: UpdateProductDto,
+  ) {
+    return this.productsService.update(user.id, user.roles, productId, dto);
+  }
+
+  @Post(':productId/hide')
+  @RequirePermissions(Permission.EDIT_PRODUCT)
+  @ApiOperation({ summary: 'Seller hide product → HIDDEN' })
+  hide(
+    @CurrentUser() user: AuthUser,
+    @Param('productId', ParseUUIDPipe) productId: string,
+  ) {
+    return this.productsService.hide(user.id, user.roles, productId);
   }
 }
