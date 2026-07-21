@@ -70,6 +70,16 @@ const ACTION_COPY: Record<string, AuditActionCopy> = {
     summary: 'Buyer submitted or resubmitted a shop application',
     category: 'Shops',
   },
+  'shop.logo.update': {
+    title: 'Shop logo updated',
+    summary: 'Seller uploaded a new shop logo',
+    category: 'Shops',
+  },
+  'shop.banner.update': {
+    title: 'Shop banner updated',
+    summary: 'Seller uploaded a new shop banner',
+    category: 'Shops',
+  },
   'admin.shop.approve': {
     title: 'Shop approved',
     summary: 'Admin approved a shop and granted Seller role',

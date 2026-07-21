@@ -5,6 +5,7 @@ import {
   ForbiddenActionException,
   ShopAlreadyExistsException,
   ShopNameTakenException,
+  ShopNotEligibleException,
   ShopNotFoundException,
   TaxIdTakenException,
 } from '../../common/errors/domain.exceptions';
@@ -12,6 +13,10 @@ import { AuditLogger } from '../../infra/logging/audit-logger';
 import { NotificationsService } from '../notifications/notifications.service';
 import { UsersService } from '../users/users.service';
 import { Shop } from './entities/shop.entity';
+import {
+  ShopBrandingImageService,
+  ShopBrandingKind,
+} from './shop-branding-image.service';
 import { ShopDocumentService } from './shop-document.service';
 import { ShopsRepository } from './shops.repository';
 
@@ -26,6 +31,7 @@ export class ShopsService {
   constructor(
     private readonly shopsRepository: ShopsRepository,
     private readonly shopDocumentService: ShopDocumentService,
+    private readonly shopBrandingImageService: ShopBrandingImageService,
     private readonly usersService: UsersService,
     private readonly notificationsService: NotificationsService,
     private readonly audit: AuditLogger,
@@ -101,6 +107,22 @@ export class ShopsService {
     };
   }
 
+  async updateLogo(
+    ownerId: string,
+    ownerRoles: UserRole[],
+    file: Express.Multer.File | undefined,
+  ) {
+    return this.updateBranding(ownerId, ownerRoles, 'logo', file);
+  }
+
+  async updateBanner(
+    ownerId: string,
+    ownerRoles: UserRole[],
+    file: Express.Multer.File | undefined,
+  ) {
+    return this.updateBranding(ownerId, ownerRoles, 'banner', file);
+  }
+
   toShopView(shop: Shop) {
     return {
       id: shop.id,
@@ -119,6 +141,65 @@ export class ShopsService {
       createdAt: shop.createdAt,
       updatedAt: shop.updatedAt,
     };
+  }
+
+  private async updateBranding(
+    ownerId: string,
+    ownerRoles: UserRole[],
+    kind: ShopBrandingKind,
+    file: Express.Multer.File | undefined,
+  ) {
+    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
+    const previousUrl = kind === 'logo' ? shop.logoUrl : shop.bannerUrl;
+    const url = await this.shopBrandingImageService.upload(
+      shop.id,
+      kind,
+      file,
+    );
+
+    if (kind === 'logo') {
+      shop.logoUrl = url;
+    } else {
+      shop.bannerUrl = url;
+    }
+
+    const saved = await this.shopsRepository.save(shop);
+    await this.shopBrandingImageService.deleteByUrl(previousUrl);
+
+    this.audit.info({
+      action: kind === 'logo' ? 'shop.logo.update' : 'shop.banner.update',
+      outcome: 'success',
+      actorId: ownerId,
+      resourceType: 'shop',
+      resourceId: saved.id,
+      meta: { url },
+    });
+
+    return {
+      message:
+        kind === 'logo'
+          ? 'Shop logo updated successfully'
+          : 'Shop banner updated successfully',
+      data: this.toShopView(saved),
+    };
+  }
+
+  private async assertEligibleShop(
+    ownerId: string,
+    ownerRoles: UserRole[],
+  ): Promise<Shop> {
+    if (!ownerRoles.includes(UserRole.SELLER)) {
+      throw new ShopNotEligibleException(
+        'Only sellers with an approved shop can update branding',
+      );
+    }
+
+    const shop = await this.shopsRepository.findByOwnerId(ownerId);
+    if (!shop || shop.status !== ShopStatus.APPROVED || shop.isSuspended) {
+      throw new ShopNotEligibleException();
+    }
+
+    return shop;
   }
 
   private async resubmit(
@@ -165,9 +246,17 @@ export class ShopsService {
   }
 
   private async notifyAdmins(shop: Shop): Promise<void> {
-    const admins = await this.usersService.findActiveByRole(UserRole.ADMIN);
+    const [admins, superAdmins] = await Promise.all([
+      this.usersService.findActiveByRole(UserRole.ADMIN),
+      this.usersService.findActiveByRole(UserRole.SUPER_ADMIN),
+    ]);
+
+    const recipients = new Map(
+      [...admins, ...superAdmins].map((user) => [user.id, user]),
+    );
+
     await Promise.all(
-      admins.map((admin) =>
+      [...recipients.values()].map((admin) =>
         this.notificationsService.create({
           userId: admin.id,
           title: 'New shop application',

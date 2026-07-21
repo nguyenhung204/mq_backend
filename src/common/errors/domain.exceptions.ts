@@ -291,3 +291,32 @@ export class ProductImageTooLargeException extends DomainException {
     );
   }
 }
+
+export class NotificationNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.NOTIFICATION_NOT_FOUND,
+      'Notification not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class InvalidShopImageException extends DomainException {
+  constructor(
+    message = 'Shop image must be a valid JPEG, PNG, WebP, or GIF',
+  ) {
+    super(ErrorCode.INVALID_SHOP_IMAGE, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class ShopImageTooLargeException extends DomainException {
+  constructor(maxBytes = 5 * 1024 * 1024) {
+    const mb = Math.round(maxBytes / (1024 * 1024));
+    super(
+      ErrorCode.SHOP_IMAGE_TOO_LARGE,
+      `Shop image must be smaller than ${mb}MB`,
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}

@@ -5,6 +5,7 @@ import { UsersModule } from '../users/users.module';
 import { AdminShopsController } from './admin-shops.controller';
 import { AdminShopsService } from './admin-shops.service';
 import { Shop } from './entities/shop.entity';
+import { ShopBrandingImageService } from './shop-branding-image.service';
 import { ShopDocumentService } from './shop-document.service';
 import { ShopsController } from './shops.controller';
 import { ShopsRepository } from './shops.repository';
@@ -21,6 +22,7 @@ import { ShopsService } from './shops.service';
     ShopsRepository,
     ShopsService,
     ShopDocumentService,
+    ShopBrandingImageService,
     AdminShopsService,
   ],
   exports: [ShopsService, ShopsRepository],

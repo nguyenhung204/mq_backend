@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import { Notification } from './entities/notification.entity';
 
 export interface InsertNotificationData {
@@ -35,6 +35,29 @@ export class NotificationsRepository {
       order: { createdAt: 'DESC' },
       take: limit,
     });
+  }
+
+  async countUnreadByUserId(userId: string): Promise<number> {
+    return this.orm.count({
+      where: { userId, readAt: IsNull() },
+    });
+  }
+
+  async findOwnedById(
+    userId: string,
+    notificationId: string,
+  ): Promise<Notification | null> {
+    return this.orm.findOne({
+      where: { id: notificationId, userId },
+    });
+  }
+
+  async markAllReadByUserId(userId: string): Promise<number> {
+    const result = await this.orm.update(
+      { userId, readAt: IsNull() },
+      { readAt: new Date() },
+    );
+    return result.affected ?? 0;
   }
 
   async save(notification: Notification): Promise<Notification> {

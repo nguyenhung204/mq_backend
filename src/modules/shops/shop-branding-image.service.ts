@@ -1,0 +1,90 @@
+import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import sharp from 'sharp';
+import {
+  InvalidShopImageException,
+  ShopImageTooLargeException,
+} from '../../common/errors/domain.exceptions';
+import { StorageService } from '../../infra/storage/storage.service';
+import {
+  SHOP_BANNER_HEIGHT,
+  SHOP_BANNER_WIDTH,
+  SHOP_BRANDING_MAX_BYTES,
+  SHOP_LOGO_SIZE,
+} from './shop.constants';
+
+const ALLOWED_INPUT_MIME = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+
+export type ShopBrandingKind = 'logo' | 'banner';
+
+@Injectable()
+export class ShopBrandingImageService {
+  constructor(private readonly storageService: StorageService) {}
+
+  async upload(
+    shopId: string,
+    kind: ShopBrandingKind,
+    file: Express.Multer.File | undefined,
+  ): Promise<string> {
+    if (!file?.buffer?.length) {
+      throw new InvalidShopImageException(`${kind} file is required`);
+    }
+    if (file.size > SHOP_BRANDING_MAX_BYTES) {
+      throw new ShopImageTooLargeException(SHOP_BRANDING_MAX_BYTES);
+    }
+    if (file.mimetype && !ALLOWED_INPUT_MIME.has(file.mimetype)) {
+      throw new InvalidShopImageException();
+    }
+
+    const webpBuffer =
+      kind === 'logo'
+        ? await this.toLogoWebp(file.buffer)
+        : await this.toBannerWebp(file.buffer);
+
+    const key = `shops/${shopId}/${kind}/${randomUUID()}.webp`;
+    return this.storageService.uploadObject(key, webpBuffer, 'image/webp');
+  }
+
+  async deleteByUrl(url: string | null | undefined): Promise<void> {
+    await this.storageService.deleteByPublicUrl(url);
+  }
+
+  private async toLogoWebp(buffer: Buffer): Promise<Buffer> {
+    try {
+      return await sharp(buffer, { animated: false })
+        .rotate()
+        .resize({
+          width: SHOP_LOGO_SIZE,
+          height: SHOP_LOGO_SIZE,
+          fit: 'cover',
+          withoutEnlargement: true,
+        })
+        .webp({ quality: 85 })
+        .toBuffer();
+    } catch {
+      throw new InvalidShopImageException();
+    }
+  }
+
+  private async toBannerWebp(buffer: Buffer): Promise<Buffer> {
+    try {
+      return await sharp(buffer, { animated: false })
+        .rotate()
+        .resize({
+          width: SHOP_BANNER_WIDTH,
+          height: SHOP_BANNER_HEIGHT,
+          fit: 'cover',
+          withoutEnlargement: true,
+        })
+        .webp({ quality: 85 })
+        .toBuffer();
+    } catch {
+      throw new InvalidShopImageException();
+    }
+  }
+}

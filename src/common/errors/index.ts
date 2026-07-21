@@ -23,4 +23,7 @@ export {
   ProductSkuTakenException,
   InvalidProductImageException,
   ProductImageTooLargeException,
+  NotificationNotFoundException,
+  InvalidShopImageException,
+  ShopImageTooLargeException,
 } from './domain.exceptions';
