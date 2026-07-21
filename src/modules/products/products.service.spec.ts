@@ -138,4 +138,91 @@ describe('ProductsService', () => {
     ).rejects.toBeInstanceOf(ProductSkuTakenException);
     expect(productsRepository.insert).not.toHaveBeenCalled();
   });
+
+  it('moves REJECTED product to PENDING when sensitive field changes', async () => {
+    shopsRepository.findByOwnerId.mockResolvedValue(eligibleShop);
+    productsRepository.findById.mockResolvedValue({
+      id: 'prod-1',
+      shopId: 'shop-1',
+      title: 'Old title',
+      description: 'desc',
+      categoryId: 'cat-electronics',
+      price: '19.99',
+      stock: 5,
+      sku: 'SKU-001',
+      images: ['https://cdn.example.com/a.jpg'],
+      attributes: null,
+      status: ProductStatus.REJECTED,
+      rejectionReason: 'Bad images',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    productsRepository.save.mockImplementation(async (product) => product);
+
+    const result = await service.update(
+      'user-1',
+      [UserRole.SELLER],
+      'prod-1',
+      { title: 'New title' },
+    );
+
+    expect(result.data.status).toBe(ProductStatus.PENDING);
+    expect(result.data.rejectionReason).toBeNull();
+  });
+
+  it('does not change status when only stock updates on REJECTED', async () => {
+    shopsRepository.findByOwnerId.mockResolvedValue(eligibleShop);
+    productsRepository.findById.mockResolvedValue({
+      id: 'prod-1',
+      shopId: 'shop-1',
+      title: 'Old title',
+      description: 'desc',
+      categoryId: 'cat-electronics',
+      price: '19.99',
+      stock: 5,
+      sku: 'SKU-001',
+      images: ['https://cdn.example.com/a.jpg'],
+      attributes: null,
+      status: ProductStatus.REJECTED,
+      rejectionReason: 'Bad images',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    productsRepository.save.mockImplementation(async (product) => product);
+
+    const result = await service.update(
+      'user-1',
+      [UserRole.SELLER],
+      'prod-1',
+      { stock: 20 },
+    );
+
+    expect(result.data.status).toBe(ProductStatus.REJECTED);
+    expect(result.data.stock).toBe(20);
+    expect(result.data.rejectionReason).toBe('Bad images');
+  });
+
+  it('hides owned product', async () => {
+    shopsRepository.findByOwnerId.mockResolvedValue(eligibleShop);
+    productsRepository.findById.mockResolvedValue({
+      id: 'prod-1',
+      shopId: 'shop-1',
+      title: 'Title',
+      description: 'desc',
+      categoryId: 'cat-electronics',
+      price: '19.99',
+      stock: 5,
+      sku: null,
+      images: ['https://cdn.example.com/a.jpg'],
+      attributes: null,
+      status: ProductStatus.ACTIVE,
+      rejectionReason: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    productsRepository.save.mockImplementation(async (product) => product);
+
+    const result = await service.hide('user-1', [UserRole.SELLER], 'prod-1');
+    expect(result.data.status).toBe(ProductStatus.HIDDEN);
+  });
 });
