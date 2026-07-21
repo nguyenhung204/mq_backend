@@ -20,6 +20,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { ShopsModule } from './modules/shops/shops.module';
 import { ProductsModule } from './modules/products/products.module';
 import { UsersModule } from './modules/users/users.module';
+import { AuditModule } from './modules/audit/audit.module';
 import { User } from './modules/users/entities/user.entity';
 import { Notification } from './modules/notifications/entities/notification.entity';
 import { Shop } from './modules/shops/entities/shop.entity';
@@ -66,6 +67,7 @@ import { Category } from './modules/products/entities/category.entity';
     NotificationsModule,
     ShopsModule,
     ProductsModule,
+    AuditModule,
   ],
   providers: [
     {
