@@ -7,7 +7,10 @@ export type MailTemplate =
   | 'ACCOUNT_DELETED'
   | 'SHOP_APPROVED'
   | 'SHOP_REJECTED'
-  | 'SHOP_SUSPENDED';
+  | 'SHOP_SUSPENDED'
+  | 'PRODUCT_APPROVED'
+  | 'PRODUCT_REJECTED'
+  | 'PRODUCT_HIDDEN';
 
 export interface SendMailInput {
   template: MailTemplate;

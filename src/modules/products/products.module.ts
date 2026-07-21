@@ -1,7 +1,11 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { ShopsModule } from '../shops/shops.module';
+import { UsersModule } from '../users/users.module';
 import { AdminCategoriesController } from './admin-categories.controller';
+import { AdminProductsController } from './admin-products.controller';
+import { AdminProductsService } from './admin-products.service';
 import { CategoriesController } from './categories.controller';
 import { CategoriesRepository } from './categories.repository';
 import { CategoriesService } from './categories.service';
@@ -12,17 +16,24 @@ import { ProductsRepository } from './products.repository';
 import { ProductsService } from './products.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Product, Category]), ShopsModule],
+  imports: [
+    TypeOrmModule.forFeature([Product, Category]),
+    ShopsModule,
+    UsersModule,
+    NotificationsModule,
+  ],
   controllers: [
     CategoriesController,
     AdminCategoriesController,
     ProductsController,
+    AdminProductsController,
   ],
   providers: [
     CategoriesRepository,
     CategoriesService,
     ProductsRepository,
     ProductsService,
+    AdminProductsService,
   ],
   exports: [
     TypeOrmModule,
