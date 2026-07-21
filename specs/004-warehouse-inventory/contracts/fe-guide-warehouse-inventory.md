@@ -19,6 +19,7 @@
 9. [Admin Endpoints](#9-admin-endpoints)
 10. [TypeScript Types](#10-typescript-types)
 11. [Workflow Walkthrough](#11-workflow-walkthrough)
+12. [Seed Data (local FE testing)](#12-seed-data-local-fe-testing)
 
 ---
 
@@ -779,3 +780,61 @@ POST /inventory/slips/:slipId/approve
 - **`processedAt` null guard:** Always check `processedAt !== null` before displaying approval time.
 - **`quantityAfter` on ledger** is the authoritative post-approve stock — use it for ledger display, not `variant.availableStock` snapshots in history.
 - **Ledger is append-only** — never attempt to delete or edit ledger entries from FE.
+
+---
+
+## 12. Seed Data (local FE testing)
+
+Run once (with `DATABASE_URL` set, usually via `.env`):
+
+```bash
+pnpm seed:demo
+```
+
+Default password for most accounts: `Seed123456!`  
+Admin: `admin@example.com` / `Admin123!` (or `SEED_ADMIN_*` env overrides)
+
+### Accounts to use
+
+| Email | Role | Inventory scope |
+|-------|------|-----------------|
+| `seller@example.com` | SELLER | Own approved shop — warehouses / variants / slips / ledger |
+| `admin@example.com` | ADMIN | Cross-shop inbox `GET /admin/inventory/slips` |
+| `warehouse@example.com` | WAREHOUSE | Staff account (no owned shop — seller endpoints need shop owner) |
+
+### Seed inventory on seller shop (`Seed Electronics Store`)
+
+**Warehouses**
+
+| code | address |
+|------|---------|
+| `KHO-HN` | 12 Nguyễn Trãi, Thanh Xuân, Hà Nội |
+| `KHO-HCM` | 45 Lê Lợi, Q.1, TP.HCM |
+
+**Variants**
+
+| sku | availableStock | notes |
+|-----|----------------|-------|
+| `SEED-MOUSE-001` | 100 | After approved IN |
+| `SEED-KB-001` | 0 | Out of stock |
+| `SEED-TEE-001` | 20 | After approved IN |
+| `PKG-GOLD` | 5 | `isEnrollmentPackage: true` |
+
+**Slips** (re-seeded each run; `locationNote` starts with `[SEED]`)
+
+| status | type | sku | qty | FE use |
+|--------|------|-----|-----|--------|
+| `PENDING` | `IN` | `SEED-MOUSE-001` | 30 | Happy-path approve → stock 100→130 |
+| `PENDING` | `ADJUST_IN` | `SEED-KB-001` | 10 | Approve → stock 0→10 |
+| `PENDING` | `ADJUST_OUT` | `SEED-KB-001` | 50 | Approve → **422 `INSUFFICIENT_STOCK`** |
+| `APPROVED` | `IN` | `SEED-MOUSE-001` | 100 | History + ledger |
+| `APPROVED` | `IN` | `SEED-TEE-001` | 20 | History + ledger |
+| `REJECTED` | `ADJUST_OUT` | `SEED-MOUSE-001` | 15 | History only |
+
+**Suggested FE smoke checklist**
+
+1. Login `seller@example.com` → list warehouses / variants / pending slips / ledger  
+2. Approve mouse `IN` 30 → variants stock becomes `130`, new ledger row  
+3. Try approve keyboard `ADJUST_OUT` 50 → show `INSUFFICIENT_STOCK` toast  
+4. Login `admin@example.com` → `GET /admin/inventory/slips?status=PENDING` → approve remaining  
+5. Re-run `pnpm seed:demo` anytime to reset seed slips + stock snapshots  
