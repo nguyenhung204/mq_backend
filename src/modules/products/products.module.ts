@@ -11,6 +11,8 @@ import { CategoriesRepository } from './categories.repository';
 import { CategoriesService } from './categories.service';
 import { Category } from './entities/category.entity';
 import { Product } from './entities/product.entity';
+import { ListingController } from './listing.controller';
+import { ListingService } from './listing.service';
 import { ProductsController } from './products.controller';
 import { ProductsRepository } from './products.repository';
 import { ProductsService } from './products.service';
@@ -25,6 +27,7 @@ import { ProductsService } from './products.service';
   controllers: [
     CategoriesController,
     AdminCategoriesController,
+    ListingController,
     ProductsController,
     AdminProductsController,
   ],
@@ -34,6 +37,7 @@ import { ProductsService } from './products.service';
     ProductsRepository,
     ProductsService,
     AdminProductsService,
+    ListingService,
   ],
   exports: [
     TypeOrmModule,
