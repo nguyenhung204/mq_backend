@@ -11,5 +11,6 @@ export {
   InvalidOtpException,
   RegistrationNotFoundException,
   TooManyRequestsException,
+  UnauthorizedAccessException,
   UserNotFoundException,
 } from './domain.exceptions';

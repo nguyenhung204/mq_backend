@@ -39,6 +39,21 @@ const TEMPLATE_MAP: Record<MailTemplate, TemplateDefinition> = {
     title: 'Your account has been deleted',
     subject: 'Your MQ Shopping account has been deleted',
   },
+  SHOP_APPROVED: {
+    file: 'shop-approved.html',
+    title: 'Your shop has been approved',
+    subject: 'Your MQ Shopping shop has been approved',
+  },
+  SHOP_REJECTED: {
+    file: 'shop-rejected.html',
+    title: 'Your shop application was rejected',
+    subject: 'Your MQ Shopping shop application was rejected',
+  },
+  SHOP_SUSPENDED: {
+    file: 'shop-suspended.html',
+    title: 'Your shop has been suspended',
+    subject: 'Your MQ Shopping shop has been suspended',
+  },
 };
 
 export class MailTemplateRenderer {
@@ -57,6 +72,7 @@ export class MailTemplateRenderer {
       message: variables.message ?? 'Notification from MQ Shopping.',
       ttlMinutes: variables.ttlMinutes ?? '10',
       code: variables.code ?? '',
+      shopName: variables.shopName ?? 'your shop',
     });
 
     const filledBody = this.interpolate(body, safeVars);

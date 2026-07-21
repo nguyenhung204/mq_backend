@@ -100,6 +100,10 @@ export class UsersService {
     return this.usersRepository.listCustomers(filter);
   }
 
+  async findActiveByRole(role: UserRole): Promise<User[]> {
+    return this.usersRepository.findActiveByRole(role);
+  }
+
   toProfile(user: User) {
     return {
       id: user.id,

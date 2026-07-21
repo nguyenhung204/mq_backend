@@ -8,8 +8,9 @@ import {
 import { Request, Response } from 'express';
 import { MulterError } from 'multer';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { AVATAR_MAX_BYTES } from '../../modules/users/avatar.constants';
 import { ErrorCode } from '../errors/error-codes';
+
+const UPLOAD_MAX_MB = 5;
 
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
@@ -27,10 +28,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
       const isTooLarge = exception.code === 'LIMIT_FILE_SIZE';
       const statusCode = HttpStatus.BAD_REQUEST;
       const code = isTooLarge
-        ? ErrorCode.AVATAR_TOO_LARGE
-        : ErrorCode.INVALID_AVATAR;
+        ? ErrorCode.FILE_TOO_LARGE
+        : ErrorCode.INVALID_FILE;
       const message = isTooLarge
-        ? `Avatar must be smaller than ${Math.round(AVATAR_MAX_BYTES / (1024 * 1024))}MB`
+        ? `File must be smaller than ${UPLOAD_MAX_MB}MB`
         : exception.message;
 
       this.logger.warn(

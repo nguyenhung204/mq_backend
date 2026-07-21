@@ -4,7 +4,10 @@ export type MailTemplate =
   | 'OTP_PASSWORD_RESET'
   | 'ACCOUNT_LOCKED'
   | 'ACCOUNT_UNLOCKED'
-  | 'ACCOUNT_DELETED';
+  | 'ACCOUNT_DELETED'
+  | 'SHOP_APPROVED'
+  | 'SHOP_REJECTED'
+  | 'SHOP_SUSPENDED';
 
 export interface SendMailInput {
   template: MailTemplate;
