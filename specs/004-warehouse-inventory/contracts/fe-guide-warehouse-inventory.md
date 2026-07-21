@@ -1,0 +1,661 @@
+# 004 — Inventory Module · Frontend Integration Guide
+
+> **Base URL:** `http://localhost:3000/api/v1`  
+> **Auth:** Cookie-based JWT — include `credentials: 'include'` on every request.  
+> **Content-Type:** `application/json` (all endpoints unless noted).
+
+---
+
+## Table of Contents
+
+1. [Roles & Permissions](#1-roles--permissions)
+2. [Error Response Format](#2-error-response-format)
+3. [Error Codes Reference](#3-error-codes-reference)
+4. [Inventory Slip State Machine](#4-inventory-slip-state-machine)
+5. [Warehouses](#5-warehouses)
+6. [Variants (SKUs)](#6-variants-skus)
+7. [Inventory Slips](#7-inventory-slips)
+8. [Stock Ledger](#8-stock-ledger)
+9. [Admin Endpoints](#9-admin-endpoints)
+10. [TypeScript Types](#10-typescript-types)
+11. [Workflow Walkthrough](#11-workflow-walkthrough)
+
+---
+
+## 1. Roles & Permissions
+
+| Role | Can do |
+|------|--------|
+| `SELLER` | Create warehouses, variants, slips for **own shop** — approve/reject own slips |
+| `WAREHOUSE` | Same as SELLER but shop-agnostic (platform warehouse staff) |
+| `ADMIN` | Approve/reject **any** slip via `/admin/inventory/…` |
+| `SUPER_ADMIN` | Full access |
+
+> Seller-facing endpoints (`/inventory/…`) are **shop-scoped**: the API resolves the shop from the authenticated user. No `shopId` is needed in the request body — it is inferred server-side.
+
+---
+
+## 2. Error Response Format
+
+All errors follow a consistent envelope:
+
+```json
+{
+  "error": {
+    "code": "WAREHOUSE_CODE_TAKEN",
+    "message": "Warehouse code already exists in this shop"
+  }
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `error.code` | `string` | Stable machine-readable code — use this for conditional UI logic |
+| `error.message` | `string` | Human-readable — for dev debugging, **do not display to end users raw** |
+
+---
+
+## 3. Error Codes Reference
+
+| Code | HTTP | When |
+|------|------|------|
+| `WAREHOUSE_NOT_FOUND` | 404 | `warehouseCode` in slip body does not exist in shop |
+| `WAREHOUSE_CODE_TAKEN` | 409 | Duplicate warehouse code within same shop |
+| `VARIANT_NOT_FOUND` | 404 | `sku` in slip body does not exist in shop |
+| `VARIANT_SKU_TAKEN` | 409 | Duplicate SKU within same shop |
+| `INVENTORY_SLIP_NOT_FOUND` | 404 | Slip ID not found (or belongs to a different shop) |
+| `INVENTORY_SLIP_ALREADY_PROCESSED` | 409 | Slip is already `APPROVED` or `REJECTED` — cannot re-process |
+| `INSUFFICIENT_STOCK` | 422 | `ADJUST_OUT` slip: `quantity > availableStock` at approve time |
+| `SHOP_NOT_ELIGIBLE` | 403 | Shop not found, not approved, or suspended |
+| `FORBIDDEN` | 403 | Missing required permission for this endpoint |
+
+---
+
+## 4. Inventory Slip State Machine
+
+```
+[Created]
+    │
+    ▼
+ PENDING ──── approve ──►  APPROVED  (stock updated, ledger written)
+    │
+    └────────  reject  ──►  REJECTED  (stock unchanged)
+
+APPROVED / REJECTED → terminal, cannot transition again (→ 409 ALREADY_PROCESSED)
+```
+
+**Stock only changes on `APPROVED`** — creating a slip has zero effect on `availableStock`.
+
+---
+
+## 5. Warehouses
+
+### 5.1 Create Warehouse
+
+```
+POST /inventory/warehouses
+```
+
+**Permission:** `ADD_INVENTORY` (SELLER, WAREHOUSE)
+
+**Request body:**
+
+```json
+{
+  "code": "KHO-HN",
+  "address": "123 Lê Lợi, Q.1, TP.HCM"
+}
+```
+
+| Field | Type | Required | Constraint |
+|-------|------|----------|-----------|
+| `code` | string | ✅ | max 32 chars, pattern `^[A-Za-z0-9_-]+$` |
+| `address` | string | ❌ | max 200 chars |
+
+**Response `201`:**
+
+```json
+{
+  "message": "Warehouse created successfully",
+  "data": {
+    "id": "wh-uuid",
+    "shopId": "shop-uuid",
+    "code": "KHO-HN",
+    "address": "123 Lê Lợi, Q.1, TP.HCM",
+    "createdAt": "2026-07-21T13:00:00.000Z"
+  }
+}
+```
+
+**Errors:**
+
+| Status | Code | Note |
+|--------|------|------|
+| 409 | `WAREHOUSE_CODE_TAKEN` | Code already used in this shop |
+| 403 | `SHOP_NOT_ELIGIBLE` | Shop not approved or suspended |
+
+---
+
+### 5.2 List Warehouses
+
+```
+GET /inventory/warehouses
+```
+
+**Permission:** `VIEW_INVENTORY`
+
+**Response `200`:**
+
+```json
+{
+  "message": "Warehouses retrieved successfully",
+  "data": [
+    {
+      "id": "wh-uuid",
+      "shopId": "shop-uuid",
+      "code": "KHO-HN",
+      "address": "123 Lê Lợi, Q.1, TP.HCM",
+      "createdAt": "2026-07-21T13:00:00.000Z"
+    }
+  ]
+}
+```
+
+---
+
+## 6. Variants (SKUs)
+
+A **Variant** is an inventory SKU (`MOUSE-001`, `PKG-GOLD`). `availableStock` on the variant is the **source of truth** for current stock — it only changes when a slip is **approved**.
+
+### 6.1 Create Variant
+
+```
+POST /inventory/variants
+```
+
+**Permission:** `ADD_INVENTORY`
+
+**Request body:**
+
+```json
+{
+  "sku": "MOUSE-001",
+  "availableStock": 0,
+  "unitPrice": 150000,
+  "isEnrollmentPackage": false
+}
+```
+
+| Field | Type | Required | Constraint |
+|-------|------|----------|-----------|
+| `sku` | string | ✅ | max 64 chars, unique per shop |
+| `availableStock` | integer | ❌ | ≥ 0, default `0` |
+| `unitPrice` | number | ❌ | ≥ 0, max 2 decimal places (purchase price, not selling price) |
+| `isEnrollmentPackage` | boolean | ❌ | default `false` — mark for MLM module |
+
+**Response `201`:**
+
+```json
+{
+  "message": "Variant created successfully",
+  "data": {
+    "id": "var-uuid",
+    "shopId": "shop-uuid",
+    "sku": "MOUSE-001",
+    "availableStock": 0,
+    "unitPrice": 150000,
+    "isEnrollmentPackage": false,
+    "createdAt": "2026-07-21T13:00:00.000Z",
+    "updatedAt": "2026-07-21T13:00:00.000Z"
+  }
+}
+```
+
+**Errors:**
+
+| Status | Code | Note |
+|--------|------|------|
+| 409 | `VARIANT_SKU_TAKEN` | SKU already exists in this shop |
+
+---
+
+## 7. Inventory Slips
+
+A slip represents a **request** to change stock. It is `PENDING` until explicitly approved or rejected.
+
+### 7.1 Create Slip
+
+```
+POST /inventory/slips
+```
+
+**Permission:** `ADD_INVENTORY`
+
+**Request body:**
+
+```json
+{
+  "sku": "MOUSE-001",
+  "quantity": 50,
+  "type": "IN",
+  "warehouseCode": "KHO-HN",
+  "locationNote": "Kệ A3, tầng 2"
+}
+```
+
+| Field | Type | Required | Values / Constraint |
+|-------|------|----------|---------------------|
+| `sku` | string | ✅ | Must exist as a variant in this shop |
+| `quantity` | integer | ✅ | ≥ 1 (always positive — direction controlled by `type`) |
+| `type` | enum | ✅ | `IN` · `ADJUST_IN` · `ADJUST_OUT` |
+| `warehouseCode` | string | ❌ | Must exist in this shop if provided |
+| `locationNote` | string | ❌ | max 300 chars |
+
+**Slip types:**
+
+| Type | Stock effect on approve | Use case |
+|------|------------------------|----------|
+| `IN` | `availableStock += quantity` | New goods received |
+| `ADJUST_IN` | `availableStock += quantity` | Manual stock increase / correction |
+| `ADJUST_OUT` | `availableStock -= quantity` | Stock write-off / damage / transfer out |
+
+**Response `201`:**
+
+```json
+{
+  "message": "Inventory slip created successfully",
+  "data": {
+    "id": "slip-uuid",
+    "shopId": "shop-uuid",
+    "sku": "MOUSE-001",
+    "type": "IN",
+    "quantity": 50,
+    "status": "PENDING",
+    "warehouseCode": "KHO-HN",
+    "locationNote": "Kệ A3, tầng 2",
+    "processedAt": null,
+    "createdAt": "2026-07-21T13:00:00.000Z"
+  }
+}
+```
+
+**Errors:**
+
+| Status | Code | Note |
+|--------|------|------|
+| 404 | `VARIANT_NOT_FOUND` | SKU not found in this shop |
+| 404 | `WAREHOUSE_NOT_FOUND` | warehouseCode not found in this shop |
+
+---
+
+### 7.2 List Slips
+
+```
+GET /inventory/slips
+```
+
+**Permission:** `VIEW_INVENTORY`
+
+**Query params:**
+
+| Param | Type | Default | Description |
+|-------|------|---------|-------------|
+| `status` | `PENDING` \| `APPROVED` \| `REJECTED` | — | Filter by status (omit for all) |
+| `page` | integer | `1` | Page number |
+| `pageSize` | integer | `20` | Items per page (max 100) |
+
+**Example:**
+
+```
+GET /inventory/slips?status=PENDING&page=1&pageSize=20
+```
+
+**Response `200`:**
+
+```json
+{
+  "message": "Inventory slips retrieved successfully",
+  "data": {
+    "items": [ /* InventorySlip[] */ ],
+    "total": 42,
+    "page": 1,
+    "pageSize": 20,
+    "totalPages": 3
+  }
+}
+```
+
+---
+
+### 7.3 Get Slip Detail
+
+```
+GET /inventory/slips/:slipId
+```
+
+**Permission:** `VIEW_INVENTORY`
+
+**Response `200`:** Single `InventorySlip` object (same shape as create response).
+
+**Errors:**
+
+| Status | Code | Note |
+|--------|------|------|
+| 404 | `INVENTORY_SLIP_NOT_FOUND` | Slip not found or belongs to another shop |
+
+---
+
+### 7.4 Approve Slip
+
+```
+POST /inventory/slips/:slipId/approve
+```
+
+**Permission:** `EDIT_INVENTORY` (SELLER, WAREHOUSE)
+
+No request body.
+
+**What happens server-side (atomic transaction):**
+1. Lock variant row (`SELECT FOR UPDATE`)
+2. Verify `availableStock >= quantity` for `ADJUST_OUT` (else 422)
+3. Update `availableStock` on variant
+4. Flip slip `status → APPROVED`, set `processedAt`
+5. Insert immutable ledger entry (`quantityBefore`, `quantityAfter`)
+6. Commit
+
+**Response `200`:**
+
+```json
+{
+  "message": "Inventory slip approved and stock updated",
+  "data": {
+    "id": "slip-uuid",
+    "status": "APPROVED",
+    "processedAt": "2026-07-21T14:00:00.000Z",
+    ...
+  }
+}
+```
+
+**Errors:**
+
+| Status | Code | Note |
+|--------|------|------|
+| 404 | `INVENTORY_SLIP_NOT_FOUND` | Slip not found |
+| 409 | `INVENTORY_SLIP_ALREADY_PROCESSED` | Already approved or rejected |
+| 422 | `INSUFFICIENT_STOCK` | `ADJUST_OUT` — not enough stock |
+
+---
+
+### 7.5 Reject Slip
+
+```
+POST /inventory/slips/:slipId/reject
+```
+
+**Permission:** `EDIT_INVENTORY`
+
+No request body. Stock is **not** changed.
+
+**Response `200`:**
+
+```json
+{
+  "message": "Inventory slip rejected",
+  "data": {
+    "id": "slip-uuid",
+    "status": "REJECTED",
+    "processedAt": "2026-07-21T14:00:00.000Z",
+    ...
+  }
+}
+```
+
+**Errors:** same as approve (404 / 409).
+
+---
+
+## 8. Stock Ledger
+
+The ledger is **immutable** — entries are never edited or deleted. Each approved slip produces exactly one ledger entry. Use it for stock history and audit.
+
+### 8.1 List Ledger Entries
+
+```
+GET /inventory/ledger
+```
+
+**Permission:** `VIEW_INVENTORY`
+
+**Query params:**
+
+| Param | Type | Description |
+|-------|------|-------------|
+| `sku` | string | Filter by SKU (exact match) |
+| `from` | ISO-8601 datetime | `recordedAt >= from` |
+| `to` | ISO-8601 datetime | `recordedAt <= to` |
+| `page` | integer | default `1` |
+| `pageSize` | integer | default `20`, max `100` |
+
+**Example:**
+
+```
+GET /inventory/ledger?sku=MOUSE-001&from=2026-07-01T00:00:00Z&page=1&pageSize=50
+```
+
+**Response `200`:**
+
+```json
+{
+  "message": "Stock ledger retrieved successfully",
+  "data": {
+    "items": [
+      {
+        "id": "ledger-uuid",
+        "slipId": "slip-uuid",
+        "sku": "MOUSE-001",
+        "type": "IN",
+        "quantity": 50,
+        "quantityBefore": 0,
+        "quantityAfter": 50,
+        "recordedAt": "2026-07-21T14:00:00.000Z"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 20,
+    "totalPages": 1
+  }
+}
+```
+
+> **Tip:** `quantityBefore + quantity = quantityAfter` for `IN`/`ADJUST_IN`. For `ADJUST_OUT`: `quantityBefore - quantity = quantityAfter`. Use this to reconstruct full stock history.
+
+---
+
+## 9. Admin Endpoints
+
+Admins can approve or reject **any** slip regardless of shop. No shop ownership needed.
+
+### 9.1 Admin Approve Slip
+
+```
+POST /admin/inventory/slips/:slipId/approve
+```
+
+**Permission:** `EDIT_INVENTORY` (ADMIN / SUPER_ADMIN — `APPROVE` scope)
+
+No request body. Same atomic logic as seller approve.
+
+**Response `200`:** same shape as seller approve.
+
+---
+
+### 9.2 Admin Reject Slip
+
+```
+POST /admin/inventory/slips/:slipId/reject
+```
+
+**Permission:** `EDIT_INVENTORY` (APPROVE scope)
+
+No request body.
+
+**Response `200`:** same shape as seller reject.
+
+---
+
+## 10. TypeScript Types
+
+Copy-paste ready types for the frontend:
+
+```typescript
+// Enums
+export type InventorySlipType = 'IN' | 'ADJUST_IN' | 'ADJUST_OUT';
+export type InventorySlipStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+// Entities
+export interface Warehouse {
+  id: string;
+  shopId: string;
+  code: string;
+  address: string | null;
+  createdAt: string; // ISO-8601
+}
+
+export interface Variant {
+  id: string;
+  shopId: string;
+  sku: string;
+  availableStock: number;
+  unitPrice: number | null;
+  isEnrollmentPackage: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InventorySlip {
+  id: string;
+  shopId: string;
+  sku: string;
+  type: InventorySlipType;
+  quantity: number;
+  status: InventorySlipStatus;
+  warehouseCode: string | null;
+  locationNote: string | null;
+  processedAt: string | null; // ISO-8601, null when PENDING
+  createdAt: string;
+}
+
+export interface StockLedgerEntry {
+  id: string;
+  slipId: string;
+  sku: string;
+  type: InventorySlipType;
+  quantity: number;
+  quantityBefore: number;
+  quantityAfter: number;
+  recordedAt: string;
+}
+
+// Paginated wrapper
+export interface Paginated<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+// API response wrappers
+export interface ApiResponse<T> {
+  message: string;
+  data: T;
+}
+
+// Request DTOs
+export interface CreateWarehouseRequest {
+  code: string;        // max 32, pattern: ^[A-Za-z0-9_-]+$
+  address?: string;    // max 200
+}
+
+export interface CreateVariantRequest {
+  sku: string;                    // max 64
+  availableStock?: number;        // >= 0, default 0
+  unitPrice?: number | null;      // >= 0, 2 decimal places
+  isEnrollmentPackage?: boolean;  // default false
+}
+
+export interface CreateSlipRequest {
+  sku: string;               // must exist in shop
+  quantity: number;          // >= 1
+  type: InventorySlipType;
+  warehouseCode?: string;    // optional, max 32
+  locationNote?: string;     // optional, max 300
+}
+
+export interface ListSlipsParams {
+  status?: InventorySlipStatus;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface ListLedgerParams {
+  sku?: string;
+  from?: string;     // ISO-8601
+  to?: string;       // ISO-8601
+  page?: number;
+  pageSize?: number;
+}
+```
+
+---
+
+## 11. Workflow Walkthrough
+
+### Seller adds new stock (typical flow)
+
+```
+1. Create variant (once per SKU)
+   POST /inventory/variants  { sku: "MOUSE-001" }
+
+2. (Optional) Create warehouse (once per location)
+   POST /inventory/warehouses  { code: "KHO-HN", address: "..." }
+
+3. Create inventory slip (every time stock arrives)
+   POST /inventory/slips  { sku: "MOUSE-001", quantity: 100, type: "IN", warehouseCode: "KHO-HN" }
+   → status: "PENDING"
+
+4. Approve the slip (seller self-approves or waits for admin)
+   POST /inventory/slips/:slipId/approve
+   → status: "APPROVED", availableStock += 100
+
+5. Verify ledger
+   GET /inventory/ledger?sku=MOUSE-001
+   → quantityBefore: 0, quantityAfter: 100
+```
+
+### Admin approves on behalf of seller
+
+```
+POST /admin/inventory/slips/:slipId/approve
+```
+
+### Seller adjusts stock downward (write-off)
+
+```
+POST /inventory/slips  { sku: "MOUSE-001", quantity: 5, type: "ADJUST_OUT" }
+POST /inventory/slips/:slipId/approve
+→ availableStock -= 5
+→ 422 INSUFFICIENT_STOCK if availableStock < 5
+```
+
+---
+
+## Notes for FE Implementation
+
+- **Poll vs real-time:** No WebSocket for slip status changes. Poll `GET /inventory/slips/:slipId` or list page to update UI after approve/reject actions.
+- **Optimistic UI:** Avoid — stock changes are transactional server-side. Always reload slip detail after action.
+- **`processedAt` null guard:** Always check `processedAt !== null` before displaying approval time.
+- **`quantityAfter` on ledger** is the authoritative post-approve stock — use it for ledger display, not `variant.availableStock` snapshots in history.
+- **Ledger is append-only** — never attempt to delete or edit ledger entries from FE.
