@@ -20,4 +20,6 @@ export {
   CategoryNotFoundException,
   CategorySlugTakenException,
   ProductSkuTakenException,
+  InvalidProductImageException,
+  ProductImageTooLargeException,
 } from './domain.exceptions';

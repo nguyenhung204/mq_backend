@@ -13,6 +13,7 @@ import { Shop } from '../shops/entities/shop.entity';
 import { ShopsRepository } from '../shops/shops.repository';
 import { CategoriesService } from './categories.service';
 import { Product } from './entities/product.entity';
+import { ProductImageService } from './product-image.service';
 import {
   ListProductsFilter,
   ProductsRepository,
@@ -56,6 +57,7 @@ export class ProductsService {
     private readonly productsRepository: ProductsRepository,
     private readonly shopsRepository: ShopsRepository,
     private readonly categoriesService: CategoriesService,
+    private readonly productImageService: ProductImageService,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -96,6 +98,29 @@ export class ProductsService {
     return {
       message: 'Product created successfully',
       data: this.toProductView(product),
+    };
+  }
+
+  async uploadImages(
+    ownerId: string,
+    ownerRoles: UserRole[],
+    files: Express.Multer.File[] | undefined,
+  ) {
+    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
+    const urls = await this.productImageService.uploadMany(shop.id, files);
+
+    this.audit.info({
+      action: 'product.images.upload',
+      outcome: 'success',
+      actorId: ownerId,
+      resourceType: 'shop',
+      resourceId: shop.id,
+      meta: { count: urls.length },
+    });
+
+    return {
+      message: 'Product images uploaded successfully',
+      data: { urls },
     };
   }
 
@@ -153,6 +178,7 @@ export class ProductsService {
       await this.assertSkuAvailable(shop.id, nextSku, product.id);
     }
 
+    const previousImages = [...product.images];
     const sensitiveChanged = this.applyUpdate(product, input, nextSku);
 
     if (product.status === ProductStatus.REJECTED && sensitiveChanged) {
@@ -161,6 +187,13 @@ export class ProductsService {
     }
 
     const saved = await this.productsRepository.save(product);
+
+    if (input.images !== undefined) {
+      await this.productImageService.deleteRemoved(
+        previousImages,
+        saved.images,
+      );
+    }
 
     this.audit.info({
       action: 'product.update',

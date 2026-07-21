@@ -29,6 +29,11 @@ describe('ProductsService', () => {
     assertCategoryExists: jest.fn(),
   };
 
+  const productImageService = {
+    uploadMany: jest.fn(),
+    deleteRemoved: jest.fn(),
+  };
+
   const audit = {
     info: jest.fn(),
     warn: jest.fn(),
@@ -60,6 +65,7 @@ describe('ProductsService', () => {
       productsRepository as unknown as ProductsRepository,
       shopsRepository as unknown as ShopsRepository,
       categoriesService as unknown as CategoriesService,
+      productImageService as unknown as import('./product-image.service').ProductImageService,
       audit as unknown as AuditLogger,
     );
   });
@@ -224,5 +230,53 @@ describe('ProductsService', () => {
 
     const result = await service.hide('user-1', [UserRole.SELLER], 'prod-1');
     expect(result.data.status).toBe(ProductStatus.HIDDEN);
+  });
+
+  it('uploads images for eligible shop', async () => {
+    shopsRepository.findByOwnerId.mockResolvedValue(eligibleShop);
+    productImageService.uploadMany.mockResolvedValue([
+      'https://cdn.example.com/new.webp',
+    ]);
+
+    const result = await service.uploadImages('user-1', [UserRole.SELLER], [
+      { buffer: Buffer.from('x'), size: 10, mimetype: 'image/png' },
+    ] as Express.Multer.File[]);
+
+    expect(productImageService.uploadMany).toHaveBeenCalledWith(
+      'shop-1',
+      expect.any(Array),
+    );
+    expect(result.data.urls).toEqual(['https://cdn.example.com/new.webp']);
+  });
+
+  it('deletes removed MinIO images on update', async () => {
+    shopsRepository.findByOwnerId.mockResolvedValue(eligibleShop);
+    productsRepository.findById.mockResolvedValue({
+      id: 'prod-1',
+      shopId: 'shop-1',
+      title: 'Title',
+      description: 'desc',
+      categoryId: 'cat-electronics',
+      price: '19.99',
+      stock: 5,
+      sku: null,
+      images: ['https://cdn.example.com/old.webp'],
+      attributes: null,
+      status: ProductStatus.ACTIVE,
+      rejectionReason: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    productsRepository.save.mockImplementation(async (product) => product);
+    productImageService.deleteRemoved.mockResolvedValue(undefined);
+
+    await service.update('user-1', [UserRole.SELLER], 'prod-1', {
+      images: ['https://cdn.example.com/new.webp'],
+    });
+
+    expect(productImageService.deleteRemoved).toHaveBeenCalledWith(
+      ['https://cdn.example.com/old.webp'],
+      ['https://cdn.example.com/new.webp'],
+    );
   });
 });

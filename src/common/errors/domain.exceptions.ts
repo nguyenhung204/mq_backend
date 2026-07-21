@@ -262,3 +262,22 @@ export class ProductSkuTakenException extends DomainException {
     );
   }
 }
+
+export class InvalidProductImageException extends DomainException {
+  constructor(
+    message = 'Product image must be a valid image (JPEG, PNG, WebP, or GIF)',
+  ) {
+    super(ErrorCode.INVALID_PRODUCT_IMAGE, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class ProductImageTooLargeException extends DomainException {
+  constructor(maxBytes = 5 * 1024 * 1024) {
+    const mb = Math.round(maxBytes / (1024 * 1024));
+    super(
+      ErrorCode.PRODUCT_IMAGE_TOO_LARGE,
+      `Product image must be smaller than ${mb}MB`,
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}

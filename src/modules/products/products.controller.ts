@@ -9,9 +9,19 @@ import {
   Patch,
   Post,
   Query,
+  UploadedFiles,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { FilesInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBody,
+  ApiConsumes,
+  ApiCookieAuth,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { memoryStorage } from 'multer';
 import { Permission } from '../../common/constants/permissions';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
@@ -22,6 +32,11 @@ import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { CreateProductDto } from './dto/create-product.dto';
 import { ListProductsQueryDto } from './dto/list-products-query.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import {
+  PRODUCT_IMAGE_FIELD,
+  PRODUCT_IMAGE_MAX_BYTES,
+  PRODUCT_IMAGE_MAX_COUNT,
+} from './product-image.constants';
 import { ProductsService } from './products.service';
 
 @ApiTags('Product')
@@ -37,6 +52,43 @@ export class ProductsController {
   @ApiOperation({ summary: 'Create product (SELLER) — status PENDING' })
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateProductDto) {
     return this.productsService.create(user.id, user.roles, dto);
+  }
+
+  @Post('images')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermissions(Permission.CREATE_PRODUCT)
+  @ApiOperation({
+    summary:
+      'Upload product images to MinIO (WebP, max 5MB each, up to 10 files)',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: [PRODUCT_IMAGE_FIELD],
+      properties: {
+        [PRODUCT_IMAGE_FIELD]: {
+          type: 'array',
+          items: { type: 'string', format: 'binary' },
+          maxItems: PRODUCT_IMAGE_MAX_COUNT,
+        },
+      },
+    },
+  })
+  @UseInterceptors(
+    FilesInterceptor(PRODUCT_IMAGE_FIELD, PRODUCT_IMAGE_MAX_COUNT, {
+      storage: memoryStorage(),
+      limits: {
+        fileSize: PRODUCT_IMAGE_MAX_BYTES,
+        files: PRODUCT_IMAGE_MAX_COUNT,
+      },
+    }),
+  )
+  uploadImages(
+    @CurrentUser() user: AuthUser,
+    @UploadedFiles() files: Express.Multer.File[],
+  ) {
+    return this.productsService.uploadImages(user.id, user.roles, files);
   }
 
   @Get()
