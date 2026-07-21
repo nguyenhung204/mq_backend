@@ -13,4 +13,11 @@ export {
   TooManyRequestsException,
   UnauthorizedAccessException,
   UserNotFoundException,
+  ShopNotEligibleException,
+  ProductNotFoundException,
+  ProductNotPendingException,
+  ProductNotActiveException,
+  CategoryNotFoundException,
+  CategorySlugTakenException,
+  ProductSkuTakenException,
 } from './domain.exceptions';
