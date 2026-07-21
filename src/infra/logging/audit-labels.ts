@@ -145,6 +145,41 @@ const ACTION_COPY: Record<string, AuditActionCopy> = {
     summary: 'Admin updated a platform category',
     category: 'Catalog',
   },
+  'inventory.warehouse.create': {
+    title: 'Warehouse created',
+    summary: 'Seller created a new warehouse location',
+    category: 'Inventory',
+  },
+  'inventory.variant.create': {
+    title: 'SKU variant created',
+    summary: 'Seller registered a new inventory SKU variant',
+    category: 'Inventory',
+  },
+  'inventory.slip.create': {
+    title: 'Inventory slip created',
+    summary: 'Seller created a PENDING inventory slip',
+    category: 'Inventory',
+  },
+  'inventory.slip.approve': {
+    title: 'Inventory slip approved',
+    summary: 'Seller/warehouse approved a slip — stock updated atomically',
+    category: 'Inventory',
+  },
+  'inventory.slip.reject': {
+    title: 'Inventory slip rejected',
+    summary: 'Seller/warehouse rejected a slip — stock unchanged',
+    category: 'Inventory',
+  },
+  'admin.inventory.slip.approve': {
+    title: 'Inventory slip approved by admin',
+    summary: 'Admin approved a slip — stock updated atomically',
+    category: 'Inventory',
+  },
+  'admin.inventory.slip.reject': {
+    title: 'Inventory slip rejected by admin',
+    summary: 'Admin rejected a slip — stock unchanged',
+    category: 'Inventory',
+  },
 };
 
 function humanizeActionCode(action: string): string {

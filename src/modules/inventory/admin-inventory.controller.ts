@@ -1,0 +1,52 @@
+import {
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Permission } from '../../common/constants/permissions';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { AdminInventoryService } from './admin-inventory.service';
+
+@ApiTags('InventoryAdmin')
+@ApiCookieAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller('admin/inventory')
+export class AdminInventoryController {
+  constructor(private readonly adminInventoryService: AdminInventoryService) {}
+
+  @Post('slips/:slipId/approve')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.EDIT_INVENTORY)
+  @ApiOperation({
+    summary:
+      'Admin/SuperAdmin approve any PENDING slip — atomic stock + ledger (APPROVE scope)',
+  })
+  approveSlip(
+    @CurrentUser() actor: AuthUser,
+    @Param('slipId', ParseUUIDPipe) slipId: string,
+  ) {
+    return this.adminInventoryService.approveSlip(actor.id, slipId);
+  }
+
+  @Post('slips/:slipId/reject')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.EDIT_INVENTORY)
+  @ApiOperation({
+    summary: 'Admin/SuperAdmin reject any PENDING slip (APPROVE scope)',
+  })
+  rejectSlip(
+    @CurrentUser() actor: AuthUser,
+    @Param('slipId', ParseUUIDPipe) slipId: string,
+  ) {
+    return this.adminInventoryService.rejectSlip(actor.id, slipId);
+  }
+}
