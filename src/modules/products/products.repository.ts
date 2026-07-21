@@ -8,7 +8,6 @@ import {
   PaginatedResult,
   PaginationInput,
 } from '../../common/pagination';
-import { Shop } from '../shops/entities/shop.entity';
 import { Product } from './entities/product.entity';
 
 export interface InsertProductData {
@@ -99,17 +98,26 @@ export class ProductsRepository {
   ): Promise<PaginatedResult<Product>> {
     const qb = this.orm
       .createQueryBuilder('product')
-      .innerJoin(Shop, 'shop', 'shop.id = product.shop_id')
       .where('product.status = :productStatus', {
         productStatus: ProductStatus.ACTIVE,
       })
-      .andWhere('shop.status = :shopStatus', {
-        shopStatus: ShopStatus.APPROVED,
-      })
-      .andWhere('shop.is_suspended = :isSuspended', { isSuspended: false });
+      // EXISTS avoids TypeORM join + orderBy bug:
+      // "Cannot read properties of undefined (reading 'databaseName')"
+      .andWhere(
+        `EXISTS (
+          SELECT 1 FROM shops shop
+          WHERE shop.id = product.shop_id
+            AND shop.status = :shopStatus
+            AND shop.is_suspended = :isSuspended
+        )`,
+        {
+          shopStatus: ShopStatus.APPROVED,
+          isSuspended: false,
+        },
+      );
 
     if (filter.categoryId) {
-      qb.andWhere('product.category_id = :categoryId', {
+      qb.andWhere('product.categoryId = :categoryId', {
         categoryId: filter.categoryId,
       });
     }
@@ -121,7 +129,7 @@ export class ProductsRepository {
     }
 
     const { skip, take } = getSkipTake(filter);
-    qb.orderBy('product.created_at', 'DESC').skip(skip).take(take);
+    qb.orderBy('product.createdAt', 'DESC').skip(skip).take(take);
 
     const [items, total] = await qb.getManyAndCount();
     return {
