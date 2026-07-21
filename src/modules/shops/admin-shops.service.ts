@@ -1,0 +1,222 @@
+import { Injectable } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { ShopStatus } from '../../common/constants/shop-status';
+import { UserRole } from '../../common/constants/user-role';
+import {
+  ShopNotApprovedException,
+  ShopNotFoundException,
+  ShopNotPendingException,
+  UserNotFoundException,
+} from '../../common/errors/domain.exceptions';
+import { toPaginatedData } from '../../common/pagination';
+import { AuditLogger } from '../../infra/logging/audit-logger';
+import { MailService } from '../../infra/mail/mail.service';
+import { MailTemplate } from '../../infra/mail/mail.types';
+import { NotificationsService } from '../notifications/notifications.service';
+import { User } from '../users/entities/user.entity';
+import { UsersService } from '../users/users.service';
+import { Shop } from './entities/shop.entity';
+import { ListShopsFilter, ShopsRepository } from './shops.repository';
+import { ShopsService } from './shops.service';
+
+@Injectable()
+export class AdminShopsService {
+  constructor(
+    private readonly shopsRepository: ShopsRepository,
+    private readonly shopsService: ShopsService,
+    private readonly usersService: UsersService,
+    private readonly notificationsService: NotificationsService,
+    private readonly mailService: MailService,
+    private readonly audit: AuditLogger,
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
+  ) {}
+
+  async list(filter: ListShopsFilter) {
+    const result = await this.shopsRepository.list(filter);
+    return {
+      message: 'Shops retrieved successfully',
+      data: toPaginatedData(
+        result.items.map((shop) => this.shopsService.toShopView(shop)),
+        result.total,
+        { page: result.page, pageSize: result.pageSize },
+      ),
+    };
+  }
+
+  async getById(shopId: string) {
+    const shop = await this.findShopOrFail(shopId);
+    return {
+      message: 'Shop retrieved successfully',
+      data: this.shopsService.toShopView(shop),
+    };
+  }
+
+  async approve(actorId: string, shopId: string) {
+    const shop = await this.findShopOrFail(shopId);
+    if (shop.status !== ShopStatus.PENDING) {
+      throw new ShopNotPendingException();
+    }
+
+    const approved = await this.dataSource.transaction(async (manager) => {
+      const owner = await manager.findOne(User, {
+        where: { id: shop.ownerId },
+      });
+      if (!owner) {
+        throw new UserNotFoundException();
+      }
+
+      shop.status = ShopStatus.APPROVED;
+      shop.rejectionReason = null;
+      const savedShop = await manager.save(Shop, shop);
+
+      if (!owner.roles.includes(UserRole.SELLER)) {
+        owner.roles = [...owner.roles, UserRole.SELLER];
+        await manager.save(User, owner);
+      }
+
+      return savedShop;
+    });
+
+    const message =
+      'Your shop has been approved. You are now a seller on MQ Shopping.';
+    await this.notifyOwner(approved, {
+      title: 'Shop approved',
+      body: `Your shop "${approved.name}" has been approved. You are now a seller`,
+      template: 'SHOP_APPROVED',
+      message,
+    });
+
+    this.audit.info({
+      action: 'admin.shop.approve',
+      outcome: 'success',
+      actorId,
+      resourceType: 'shop',
+      resourceId: approved.id,
+      meta: { ownerId: approved.ownerId },
+    });
+
+    return {
+      message: 'Shop approved successfully',
+      data: this.shopsService.toShopView(approved),
+    };
+  }
+
+  async reject(actorId: string, shopId: string, reason: string) {
+    const shop = await this.findShopOrFail(shopId);
+    if (shop.status !== ShopStatus.PENDING) {
+      throw new ShopNotPendingException();
+    }
+
+    shop.status = ShopStatus.REJECTED;
+    shop.rejectionReason = reason;
+    const saved = await this.shopsRepository.save(shop);
+
+    await this.notifyOwner(saved, {
+      title: 'Shop application rejected',
+      body: `Your shop application was rejected: ${reason}`,
+      template: 'SHOP_REJECTED',
+      message: reason,
+    });
+
+    this.audit.info({
+      action: 'admin.shop.reject',
+      outcome: 'success',
+      actorId,
+      resourceType: 'shop',
+      resourceId: saved.id,
+      reason,
+    });
+
+    return {
+      message: 'Shop application rejected',
+      data: this.shopsService.toShopView(saved),
+    };
+  }
+
+  async violationLock(actorId: string, shopId: string, reason?: string) {
+    const shop = await this.findShopOrFail(shopId);
+    if (shop.status !== ShopStatus.APPROVED) {
+      throw new ShopNotApprovedException();
+    }
+
+    shop.status = ShopStatus.REJECTED;
+    shop.violationFlag = true;
+    shop.isSuspended = true;
+    shop.rejectionReason = reason ?? 'Policy violation';
+    const saved = await this.shopsRepository.save(shop);
+
+    await this.notifyOwner(saved, {
+      title: 'Shop suspended',
+      body: 'Your shop has been suspended due to a policy violation. Please contact the administrator',
+      template: 'SHOP_SUSPENDED',
+      message: saved.rejectionReason ?? 'Policy violation',
+    });
+
+    this.audit.warn({
+      action: 'admin.shop.violation_lock',
+      outcome: 'success',
+      actorId,
+      resourceType: 'shop',
+      resourceId: saved.id,
+      reason: saved.rejectionReason ?? undefined,
+    });
+
+    return {
+      message: 'Shop locked for policy violation',
+      data: this.shopsService.toShopView(saved),
+    };
+  }
+
+  private async findShopOrFail(shopId: string): Promise<Shop> {
+    const shop = await this.shopsRepository.findById(shopId);
+    if (!shop) {
+      throw new ShopNotFoundException();
+    }
+    return shop;
+  }
+
+  private async notifyOwner(
+    shop: Shop,
+    input: {
+      title: string;
+      body: string;
+      template: MailTemplate;
+      message: string;
+    },
+  ): Promise<void> {
+    const owner = await this.usersService.findByIdOrFail(shop.ownerId);
+
+    await this.notificationsService.create({
+      userId: shop.ownerId,
+      title: input.title,
+      body: input.body,
+    });
+
+    try {
+      await this.mailService.send({
+        template: input.template,
+        to: owner.email,
+        variables: {
+          shopName: shop.name,
+          message: input.message,
+        },
+      });
+    } catch (err) {
+      this.audit.error({
+        action: 'admin.shop.notify_mail',
+        outcome: 'failure',
+        resourceType: 'shop',
+        resourceId: shop.id,
+        reason: 'Failed to send shop notification email',
+        meta: {
+          template: input.template,
+          to: owner.email,
+          shopName: shop.name,
+        },
+        err,
+      });
+    }
+  }
+}

@@ -1,9 +1,9 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'crypto';
 import { RedisKeys } from '../../common/constants/redis-keys';
-import { ErrorCode } from '../../common/errors/error-codes';
+import { UnauthorizedAccessException } from '../../common/errors/domain.exceptions';
 import { RedisService } from '../../infra/redis/redis.service';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
@@ -100,33 +100,18 @@ export class TokenService {
         secret: this.refreshSecret,
       });
     } catch {
-      throw new UnauthorizedException({
-        error: {
-          code: ErrorCode.UNAUTHORIZED,
-          message: 'Invalid refresh token',
-        },
-      });
+      throw new UnauthorizedAccessException('Invalid refresh token');
     }
 
     if (payload.typ !== 'refresh' || !payload.jti) {
-      throw new UnauthorizedException({
-        error: {
-          code: ErrorCode.UNAUTHORIZED,
-          message: 'Invalid refresh token',
-        },
-      });
+      throw new UnauthorizedAccessException('Invalid refresh token');
     }
 
     const storedUserId = await this.redis.get(
       RedisKeys.refreshToken(payload.jti),
     );
     if (!storedUserId || storedUserId !== payload.sub) {
-      throw new UnauthorizedException({
-        error: {
-          code: ErrorCode.UNAUTHORIZED,
-          message: 'Refresh token has been revoked',
-        },
-      });
+      throw new UnauthorizedAccessException('Refresh token has been revoked');
     }
 
     await this.revokeRefreshJti(payload.sub, payload.jti);
@@ -150,12 +135,7 @@ export class TokenService {
   private async findUserById(userId: string): Promise<User> {
     const user = await this.usersService.findById(userId);
     if (!user) {
-      throw new UnauthorizedException({
-        error: {
-          code: ErrorCode.UNAUTHORIZED,
-          message: 'User does not exist',
-        },
-      });
+      throw new UnauthorizedAccessException('User does not exist');
     }
     return user;
   }

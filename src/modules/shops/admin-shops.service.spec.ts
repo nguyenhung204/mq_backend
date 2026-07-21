@@ -1,0 +1,192 @@
+import { DataSource } from 'typeorm';
+import { ShopStatus } from '../../common/constants/shop-status';
+import { UserRole } from '../../common/constants/user-role';
+import {
+  ShopNotApprovedException,
+  ShopNotPendingException,
+} from '../../common/errors/domain.exceptions';
+import { AuditLogger } from '../../infra/logging/audit-logger';
+import { MailService } from '../../infra/mail/mail.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { UsersService } from '../users/users.service';
+import { AdminShopsService } from './admin-shops.service';
+import { Shop } from './entities/shop.entity';
+import { ShopsRepository } from './shops.repository';
+import { ShopsService } from './shops.service';
+
+describe('AdminShopsService', () => {
+  const shopsRepository = {
+    findById: jest.fn(),
+    save: jest.fn(),
+    list: jest.fn(),
+  };
+  const shopsService = {
+    toShopView: jest.fn((shop: Shop) => shop),
+  };
+  const usersService = {
+    findByIdOrFail: jest.fn(),
+  };
+  const notificationsService = { create: jest.fn() };
+  const mailService = { send: jest.fn() };
+  const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+
+  const manager = {
+    findOne: jest.fn(),
+    save: jest.fn(),
+  };
+  const dataSource = {
+    transaction: jest.fn((fn: (m: typeof manager) => Promise<unknown>) =>
+      fn(manager),
+    ),
+  };
+
+  const service = new AdminShopsService(
+    shopsRepository as unknown as ShopsRepository,
+    shopsService as unknown as ShopsService,
+    usersService as unknown as UsersService,
+    notificationsService as unknown as NotificationsService,
+    mailService as unknown as MailService,
+    audit as unknown as AuditLogger,
+    dataSource as unknown as DataSource,
+  );
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    usersService.findByIdOrFail.mockResolvedValue({
+      id: 'u1',
+      email: 'owner@example.com',
+    });
+  });
+
+  describe('approve', () => {
+    it('rejects when shop is not PENDING', async () => {
+      shopsRepository.findById.mockResolvedValue({
+        id: 's1',
+        status: ShopStatus.APPROVED,
+      });
+      await expect(service.approve('admin', 's1')).rejects.toBeInstanceOf(
+        ShopNotPendingException,
+      );
+    });
+
+    it('approves in a transaction, grants SELLER, and emails owner', async () => {
+      const shop = {
+        id: 's1',
+        ownerId: 'u1',
+        name: 'My Shop',
+        status: ShopStatus.PENDING,
+      };
+      shopsRepository.findById.mockResolvedValue(shop);
+      manager.findOne.mockResolvedValue({
+        id: 'u1',
+        roles: [UserRole.BUYER],
+      });
+      manager.save.mockImplementation((_entity: unknown, value: unknown) =>
+        Promise.resolve(value),
+      );
+
+      const result = await service.approve('admin', 's1');
+
+      expect(dataSource.transaction).toHaveBeenCalled();
+      expect(manager.save).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ roles: [UserRole.BUYER, UserRole.SELLER] }),
+      );
+      expect(notificationsService.create).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'u1', title: 'Shop approved' }),
+      );
+      expect(mailService.send).toHaveBeenCalledWith({
+        template: 'SHOP_APPROVED',
+        to: 'owner@example.com',
+        variables: expect.objectContaining({ shopName: 'My Shop' }),
+      });
+      expect(result.data.status).toBe(ShopStatus.APPROVED);
+    });
+  });
+
+  describe('reject', () => {
+    it('rejects PENDING shop with reason and emails owner', async () => {
+      const shop = {
+        id: 's1',
+        ownerId: 'u1',
+        name: 'My Shop',
+        status: ShopStatus.PENDING,
+      } as Shop;
+      shopsRepository.findById.mockResolvedValue(shop);
+      shopsRepository.save.mockImplementation((s: Shop) => Promise.resolve(s));
+
+      const result = await service.reject('admin', 's1', 'Invalid documents');
+
+      expect(result.data.status).toBe(ShopStatus.REJECTED);
+      expect(result.data.rejectionReason).toBe('Invalid documents');
+      expect(mailService.send).toHaveBeenCalledWith({
+        template: 'SHOP_REJECTED',
+        to: 'owner@example.com',
+        variables: {
+          shopName: 'My Shop',
+          message: 'Invalid documents',
+        },
+      });
+    });
+  });
+
+  describe('violationLock', () => {
+    it('rejects when shop is not APPROVED', async () => {
+      shopsRepository.findById.mockResolvedValue({
+        id: 's1',
+        status: ShopStatus.PENDING,
+      });
+      await expect(service.violationLock('admin', 's1')).rejects.toBeInstanceOf(
+        ShopNotApprovedException,
+      );
+    });
+
+    it('locks APPROVED shop and emails owner', async () => {
+      const shop = {
+        id: 's1',
+        ownerId: 'u1',
+        name: 'My Shop',
+        status: ShopStatus.APPROVED,
+      } as Shop;
+      shopsRepository.findById.mockResolvedValue(shop);
+      shopsRepository.save.mockImplementation((s: Shop) => Promise.resolve(s));
+
+      const result = await service.violationLock('admin', 's1', 'Fake goods');
+
+      expect(result.data.status).toBe(ShopStatus.REJECTED);
+      expect(result.data.violationFlag).toBe(true);
+      expect(result.data.isSuspended).toBe(true);
+      expect(mailService.send).toHaveBeenCalledWith({
+        template: 'SHOP_SUSPENDED',
+        to: 'owner@example.com',
+        variables: {
+          shopName: 'My Shop',
+          message: 'Fake goods',
+        },
+      });
+    });
+
+    it('keeps in-app notify when mail fails and logs audit error', async () => {
+      const shop = {
+        id: 's1',
+        ownerId: 'u1',
+        name: 'My Shop',
+        status: ShopStatus.APPROVED,
+      } as Shop;
+      shopsRepository.findById.mockResolvedValue(shop);
+      shopsRepository.save.mockImplementation((s: Shop) => Promise.resolve(s));
+      mailService.send.mockRejectedValue(new Error('smtp down'));
+
+      const result = await service.violationLock('admin', 's1', 'Fake goods');
+
+      expect(result.data.status).toBe(ShopStatus.REJECTED);
+      expect(notificationsService.create).toHaveBeenCalled();
+      expect(audit.error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'admin.shop.notify_mail',
+          outcome: 'failure',
+        }),
+      );
+    });
+  });
+});

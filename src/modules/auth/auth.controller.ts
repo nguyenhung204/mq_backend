@@ -6,7 +6,6 @@ import {
   Post,
   Req,
   Res,
-  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -14,7 +13,7 @@ import { Throttle } from '@nestjs/throttler';
 import { Request, Response } from 'express';
 import { AUTH_COOKIE } from '../../common/constants/auth-cookie';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { ErrorCode } from '../../common/errors/error-codes';
+import { UnauthorizedAccessException } from '../../common/errors/domain.exceptions';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { AuthCookieService } from './auth-cookie.service';
 import { AuthService } from './auth.service';
@@ -120,12 +119,7 @@ export class AuthController {
   ) {
     const refreshToken = request.cookies?.[AUTH_COOKIE.refreshToken];
     if (typeof refreshToken !== 'string' || !refreshToken) {
-      throw new UnauthorizedException({
-        error: {
-          code: ErrorCode.UNAUTHORIZED,
-          message: 'Invalid refresh token',
-        },
-      });
+      throw new UnauthorizedAccessException('Invalid refresh token');
     }
 
     const result = await this.authService.refresh(refreshToken);

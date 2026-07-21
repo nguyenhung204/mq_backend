@@ -1,0 +1,85 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Permission } from '../../common/constants/permissions';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { normalizePagination } from '../../common/pagination';
+import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { AdminShopsService } from './admin-shops.service';
+import { AdminListShopsQueryDto } from './dto/admin-list-shops-query.dto';
+import { RejectShopDto } from './dto/reject-shop.dto';
+import { ViolationLockDto } from './dto/violation-lock.dto';
+
+@ApiTags('ShopAdmin')
+@ApiCookieAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller('admin/shops')
+export class AdminShopsController {
+  constructor(private readonly adminShopsService: AdminShopsService) {}
+
+  @Get()
+  @RequirePermissions(Permission.APPROVE_SELLER)
+  @ApiOperation({ summary: 'List shops for admin review (paginated)' })
+  list(@Query() query: AdminListShopsQueryDto) {
+    const pagination = normalizePagination(query.page, query.pageSize);
+    return this.adminShopsService.list({
+      status: query.status,
+      ...pagination,
+    });
+  }
+
+  @Get(':shopId')
+  @RequirePermissions(Permission.APPROVE_SELLER)
+  @ApiOperation({ summary: 'Shop application detail' })
+  getById(@Param('shopId', ParseUUIDPipe) shopId: string) {
+    return this.adminShopsService.getById(shopId);
+  }
+
+  @Post(':shopId/approve')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.APPROVE_SELLER)
+  @ApiOperation({ summary: 'Approve PENDING shop — APPROVED + grant SELLER' })
+  approve(
+    @CurrentUser() actor: AuthUser,
+    @Param('shopId', ParseUUIDPipe) shopId: string,
+  ) {
+    return this.adminShopsService.approve(actor.id, shopId);
+  }
+
+  @Post(':shopId/reject')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.APPROVE_SELLER)
+  @ApiOperation({ summary: 'Reject PENDING shop with mandatory reason' })
+  reject(
+    @CurrentUser() actor: AuthUser,
+    @Param('shopId', ParseUUIDPipe) shopId: string,
+    @Body() dto: RejectShopDto,
+  ) {
+    return this.adminShopsService.reject(actor.id, shopId, dto.reason);
+  }
+
+  @Post(':shopId/violation-lock')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.SUSPEND_SHOP)
+  @ApiOperation({ summary: 'Violation lock on APPROVED shop' })
+  violationLock(
+    @CurrentUser() actor: AuthUser,
+    @Param('shopId', ParseUUIDPipe) shopId: string,
+    @Body() dto: ViolationLockDto,
+  ) {
+    return this.adminShopsService.violationLock(actor.id, shopId, dto.reason);
+  }
+}

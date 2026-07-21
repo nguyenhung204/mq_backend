@@ -57,6 +57,12 @@ export class InvalidCredentialsException extends DomainException {
   }
 }
 
+export class UnauthorizedAccessException extends DomainException {
+  constructor(message = 'Unauthorized') {
+    super(ErrorCode.UNAUTHORIZED, message, HttpStatus.UNAUTHORIZED);
+  }
+}
+
 export class AccountLockedException extends DomainException {
   constructor() {
     super(ErrorCode.ACCOUNT_LOCKED, 'Account is locked', HttpStatus.FORBIDDEN);
@@ -99,6 +105,91 @@ export class AvatarTooLargeException extends DomainException {
     super(
       ErrorCode.AVATAR_TOO_LARGE,
       `Avatar must be smaller than ${mb}MB`,
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class ShopAlreadyExistsException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SHOP_ALREADY_EXISTS,
+      'You already have a shop application or an active shop',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class ShopNameTakenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SHOP_NAME_TAKEN,
+      'Shop name is already taken',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class TaxIdTakenException extends DomainException {
+  constructor(countryCode: string) {
+    super(
+      ErrorCode.TAX_ID_TAKEN,
+      `Tax ID is already registered in country ${countryCode}`,
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class ShopNotFoundException extends DomainException {
+  constructor() {
+    super(ErrorCode.SHOP_NOT_FOUND, 'Shop not found', HttpStatus.NOT_FOUND);
+  }
+}
+
+export class ShopNotPendingException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SHOP_NOT_PENDING,
+      'Shop application is not pending review',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class ShopNotApprovedException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SHOP_NOT_APPROVED,
+      'Shop is not approved',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class ShopSuspendedException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SHOP_SUSPENDED,
+      'Shop is suspended due to a policy violation. Please contact the administrator',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class InvalidShopDocumentException extends DomainException {
+  constructor(
+    message = 'Document must be a valid image (JPEG, PNG, WebP) or PDF file',
+  ) {
+    super(ErrorCode.INVALID_SHOP_DOCUMENT, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class ShopDocumentTooLargeException extends DomainException {
+  constructor(maxBytes = 5 * 1024 * 1024) {
+    const mb = Math.round(maxBytes / (1024 * 1024));
+    super(
+      ErrorCode.SHOP_DOCUMENT_TOO_LARGE,
+      `Document must be smaller than ${mb}MB`,
       HttpStatus.BAD_REQUEST,
     );
   }

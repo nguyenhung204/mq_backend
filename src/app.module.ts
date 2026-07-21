@@ -17,9 +17,11 @@ import { buildPinoParams } from './infra/logging/pino-logger.config';
 import { RbacModule } from './common/rbac/rbac.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { ShopsModule } from './modules/shops/shops.module';
 import { UsersModule } from './modules/users/users.module';
 import { User } from './modules/users/entities/user.entity';
 import { Notification } from './modules/notifications/entities/notification.entity';
+import { Shop } from './modules/shops/entities/shop.entity';
 
 @Module({
   imports: [
@@ -38,7 +40,7 @@ import { Notification } from './modules/notifications/entities/notification.enti
       useFactory: (config: ConfigService) => ({
         type: 'postgres',
         url: config.getOrThrow<string>('databaseUrl'),
-        entities: [User, Notification],
+        entities: [User, Notification, Shop],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
       }),
@@ -59,6 +61,7 @@ import { Notification } from './modules/notifications/entities/notification.enti
     UsersModule,
     AuthModule,
     NotificationsModule,
+    ShopsModule,
   ],
   providers: [
     {
