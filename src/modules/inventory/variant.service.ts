@@ -6,6 +6,7 @@ import {
   ShopNotEligibleException,
   VariantSkuTakenException,
 } from '../../common/errors/domain.exceptions';
+import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { RbacService } from '../../common/rbac/rbac.service';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { ShopsRepository } from '../shops/shops.repository';
@@ -17,6 +18,10 @@ export interface CreateVariantInput {
   availableStock?: number;
   unitPrice?: number | null;
   isEnrollmentPackage?: boolean;
+}
+
+export interface ListVariantsInput extends PaginationInput {
+  q?: string;
 }
 
 @Injectable()
@@ -58,6 +63,29 @@ export class VariantService {
     return {
       message: 'Variant created successfully',
       data: this.toView(variant),
+    };
+  }
+
+  async list(
+    actorId: string,
+    actorRoles: UserRole[],
+    input: ListVariantsInput,
+  ) {
+    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const result = await this.variantRepo.list({
+      shopId: shop.id,
+      q: input.q,
+      page: input.page,
+      pageSize: input.pageSize,
+    });
+
+    return {
+      message: 'Variants retrieved successfully',
+      data: toPaginatedData(
+        result.items.map((v) => this.toView(v)),
+        result.total,
+        { page: result.page, pageSize: result.pageSize },
+      ),
     };
   }
 

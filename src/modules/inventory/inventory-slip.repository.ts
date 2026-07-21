@@ -24,6 +24,12 @@ export interface ListSlipsFilter extends PaginationInput {
   status?: InventorySlipStatus;
 }
 
+/** Admin cross-shop list — shopId is optional. */
+export interface AdminListSlipsFilter extends PaginationInput {
+  shopId?: string;
+  status?: InventorySlipStatus;
+}
+
 @Injectable()
 export class InventorySlipRepository {
   constructor(
@@ -70,6 +76,25 @@ export class InventorySlipRepository {
       .createQueryBuilder('slip')
       .where('slip.shopId = :shopId', { shopId: filter.shopId });
 
+    if (filter.status) {
+      qb.andWhere('slip.status = :status', { status: filter.status });
+    }
+
+    const { skip, take } = getSkipTake(filter);
+    qb.orderBy('slip.createdAt', 'DESC').skip(skip).take(take);
+
+    const [items, total] = await qb.getManyAndCount();
+    return { items, total, page: filter.page, pageSize: filter.pageSize };
+  }
+
+  async listAdmin(
+    filter: AdminListSlipsFilter,
+  ): Promise<PaginatedResult<InventorySlip>> {
+    const qb = this.orm.createQueryBuilder('slip');
+
+    if (filter.shopId) {
+      qb.andWhere('slip.shopId = :shopId', { shopId: filter.shopId });
+    }
     if (filter.status) {
       qb.andWhere('slip.status = :status', { status: filter.status });
     }

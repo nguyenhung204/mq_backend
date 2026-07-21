@@ -23,6 +23,7 @@ import { CreateVariantDto } from './dto/create-variant.dto';
 import { CreateWarehouseDto } from './dto/create-warehouse.dto';
 import { ListLedgerQueryDto } from './dto/list-ledger-query.dto';
 import { ListSlipsQueryDto } from './dto/list-slips-query.dto';
+import { ListVariantsQueryDto } from './dto/list-variants-query.dto';
 import { InventorySlipService } from './inventory-slip.service';
 import { StockLedgerService } from './stock-ledger.service';
 import { VariantService } from './variant.service';
@@ -71,6 +72,22 @@ export class InventoryController {
     @Body() dto: CreateVariantDto,
   ) {
     return this.variantService.create(user.id, user.roles, dto);
+  }
+
+  @Get('variants')
+  @RequirePermissions(Permission.VIEW_INVENTORY)
+  @ApiOperation({
+    summary: 'List SKU variants for current seller shop (VIEW_INVENTORY)',
+  })
+  listVariants(
+    @CurrentUser() user: AuthUser,
+    @Query() query: ListVariantsQueryDto,
+  ) {
+    const pagination = normalizePagination(query.page, query.pageSize);
+    return this.variantService.list(user.id, user.roles, {
+      q: query.q,
+      ...pagination,
+    });
   }
 
   // ─── Slips ───────────────────────────────────────────────────────────────

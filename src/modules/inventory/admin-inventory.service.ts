@@ -8,12 +8,18 @@ import {
   InsufficientStockException,
   VariantNotFoundException,
 } from '../../common/errors/domain.exceptions';
+import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { InventorySlip } from './entities/inventory-slip.entity';
 import { InventorySlipRepository } from './inventory-slip.repository';
 import { InventorySlipService } from './inventory-slip.service';
 import { StockLedgerRepository } from './stock-ledger.repository';
 import { VariantRepository } from './variant.repository';
+
+export interface AdminListSlipsInput extends PaginationInput {
+  status?: InventorySlipStatus;
+  shopId?: string;
+}
 
 @Injectable()
 export class AdminInventoryService {
@@ -25,6 +31,34 @@ export class AdminInventoryService {
     private readonly audit: AuditLogger,
     private readonly dataSource: DataSource,
   ) {}
+
+  async listSlips(input: AdminListSlipsInput) {
+    const result = await this.slipRepo.listAdmin({
+      shopId: input.shopId,
+      status: input.status,
+      page: input.page,
+      pageSize: input.pageSize,
+    });
+
+    return {
+      message: 'Inventory slips retrieved successfully',
+      data: toPaginatedData(
+        result.items.map((s) => this.slipService.toView(s)),
+        result.total,
+        { page: result.page, pageSize: result.pageSize },
+      ),
+    };
+  }
+
+  async getSlip(slipId: string) {
+    const slip = await this.slipRepo.findById(slipId);
+    if (!slip) throw new InventorySlipNotFoundException();
+
+    return {
+      message: 'Inventory slip retrieved successfully',
+      data: this.slipService.toView(slip),
+    };
+  }
 
   async approveSlip(actorId: string, slipId: string) {
     return this.process(actorId, slipId, 'approve');

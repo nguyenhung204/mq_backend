@@ -41,6 +41,38 @@ paths:
         "409":
           description: Duplicate warehouse code
   /inventory/variants:
+    get:
+      tags: [InventorySlip]
+      summary: List shop SKU variants (paginated)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: q
+          schema:
+            type: string
+            maxLength: 64
+          description: Filter SKU (case-insensitive contains)
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - in: query
+          name: pageSize
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Paginated variants
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
     post:
       tags: [InventorySlip]
       summary: Create shop SKU variant (initial availableStock)
@@ -183,6 +215,63 @@ paths:
           description: Rejected; stock unchanged
         "409":
           description: Already processed
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /admin/inventory/slips:
+    get:
+      tags: [InventoryAdmin]
+      summary: List inventory slips across shops (admin inbox)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: status
+          schema:
+            $ref: "#/components/schemas/InventorySlipStatus"
+        - in: query
+          name: shopId
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - in: query
+          name: pageSize
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Paginated slips
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InventorySlipPage"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /admin/inventory/slips/{slipId}:
+    get:
+      tags: [InventoryAdmin]
+      summary: Get any slip by ID (admin)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/SlipId"
+      responses:
+        "200":
+          description: Slip detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InventorySlipResponse"
+        "404":
+          description: Not found
         "403":
           $ref: "#/components/responses/Forbidden"
   /admin/inventory/slips/{slipId}/approve:

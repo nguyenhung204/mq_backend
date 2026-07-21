@@ -28,7 +28,7 @@
 |------|--------|
 | `SELLER` | Create warehouses, variants, slips for **own shop** — approve/reject own slips |
 | `WAREHOUSE` | Same as SELLER but shop-agnostic (platform warehouse staff) |
-| `ADMIN` | Approve/reject **any** slip via `/admin/inventory/…` |
+| `ADMIN` | List/get any slip + approve/reject via `/admin/inventory/…` |
 | `SUPER_ADMIN` | Full access |
 
 > Seller-facing endpoints (`/inventory/…`) are **shop-scoped**: the API resolves the shop from the authenticated user. No `shopId` is needed in the request body — it is inferred server-side.
@@ -216,6 +216,58 @@ POST /inventory/variants
 | Status | Code | Note |
 |--------|------|------|
 | 409 | `VARIANT_SKU_TAKEN` | SKU already exists in this shop |
+
+---
+
+### 6.2 List Variants
+
+```
+GET /inventory/variants
+```
+
+**Permission:** `VIEW_INVENTORY`
+
+**Query params:**
+
+| Param | Type | Default | Description |
+|-------|------|---------|-------------|
+| `q` | string | — | Filter SKU (case-insensitive contains), e.g. `MOUSE` |
+| `page` | integer | `1` | Page number |
+| `pageSize` | integer | `20` | Items per page (max 100) |
+
+**Example:**
+
+```
+GET /inventory/variants?q=MOUSE&page=1&pageSize=20
+```
+
+**Response `200`:**
+
+```json
+{
+  "message": "Variants retrieved successfully",
+  "data": {
+    "items": [
+      {
+        "id": "var-uuid",
+        "shopId": "shop-uuid",
+        "sku": "MOUSE-001",
+        "availableStock": 50,
+        "unitPrice": 150000,
+        "isEnrollmentPackage": false,
+        "createdAt": "2026-07-21T13:00:00.000Z",
+        "updatedAt": "2026-07-21T14:00:00.000Z"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 20,
+    "totalPages": 1
+  }
+}
+```
+
+> **FE tip:** Use this for SKU pickers when creating a slip, and for the stock overview table (`availableStock` is live after approvals).
 
 ---
 
@@ -475,9 +527,56 @@ GET /inventory/ledger?sku=MOUSE-001&from=2026-07-01T00:00:00Z&page=1&pageSize=50
 
 ## 9. Admin Endpoints
 
-Admins can approve or reject **any** slip regardless of shop. No shop ownership needed.
+Admins can **list / get / approve / reject** any slip regardless of shop. No shop ownership needed.
 
-### 9.1 Admin Approve Slip
+### 9.1 List Slips (Admin Inbox)
+
+```
+GET /admin/inventory/slips
+```
+
+**Permission:** `VIEW_INVENTORY` (ADMIN / SUPER_ADMIN)
+
+**Query params:**
+
+| Param | Type | Default | Description |
+|-------|------|---------|-------------|
+| `status` | `PENDING` \| `APPROVED` \| `REJECTED` | — | Filter by status (omit for all) |
+| `shopId` | UUID | — | Filter by shop |
+| `page` | integer | `1` | Page number |
+| `pageSize` | integer | `20` | Items per page (max 100) |
+
+**Example — pending inbox:**
+
+```
+GET /admin/inventory/slips?status=PENDING&page=1&pageSize=20
+```
+
+**Response `200`:** same paginated shape as seller `GET /inventory/slips`.
+
+> **FE tip:** Admin review screen should call this with `status=PENDING`. After approve/reject, refresh the list (or remove the row optimistically then reconcile).
+
+---
+
+### 9.2 Get Slip Detail (Admin)
+
+```
+GET /admin/inventory/slips/:slipId
+```
+
+**Permission:** `VIEW_INVENTORY`
+
+**Response `200`:** single `InventorySlip` (cross-shop — no ownership check).
+
+**Errors:**
+
+| Status | Code | Note |
+|--------|------|------|
+| 404 | `INVENTORY_SLIP_NOT_FOUND` | Slip ID does not exist |
+
+---
+
+### 9.3 Admin Approve Slip
 
 ```
 POST /admin/inventory/slips/:slipId/approve
@@ -491,7 +590,7 @@ No request body. Same atomic logic as seller approve.
 
 ---
 
-### 9.2 Admin Reject Slip
+### 9.4 Admin Reject Slip
 
 ```
 POST /admin/inventory/slips/:slipId/reject
@@ -594,8 +693,21 @@ export interface CreateSlipRequest {
   locationNote?: string;     // optional, max 300
 }
 
+export interface ListVariantsParams {
+  q?: string;        // SKU contains (case-insensitive)
+  page?: number;
+  pageSize?: number;
+}
+
 export interface ListSlipsParams {
   status?: InventorySlipStatus;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface AdminListSlipsParams {
+  status?: InventorySlipStatus;
+  shopId?: string;   // UUID
   page?: number;
   pageSize?: number;
 }
@@ -635,10 +747,18 @@ export interface ListLedgerParams {
    → quantityBefore: 0, quantityAfter: 100
 ```
 
-### Admin approves on behalf of seller
+### Admin review inbox → approve
 
 ```
-POST /admin/inventory/slips/:slipId/approve
+1. List pending slips across shops
+   GET /admin/inventory/slips?status=PENDING
+
+2. Open detail (optional)
+   GET /admin/inventory/slips/:slipId
+
+3. Approve or reject
+   POST /admin/inventory/slips/:slipId/approve
+   POST /admin/inventory/slips/:slipId/reject
 ```
 
 ### Seller adjusts stock downward (write-off)

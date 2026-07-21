@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
+import {
+  getSkipTake,
+  PaginatedResult,
+  PaginationInput,
+} from '../../common/pagination';
 import { Variant } from './entities/variant.entity';
 
 export interface InsertVariantData {
@@ -9,6 +14,11 @@ export interface InsertVariantData {
   availableStock?: number;
   unitPrice?: string | null;
   isEnrollmentPackage?: boolean;
+}
+
+export interface ListVariantsFilter extends PaginationInput {
+  shopId: string;
+  q?: string;
 }
 
 @Injectable()
@@ -23,6 +33,24 @@ export class VariantRepository {
     sku: string,
   ): Promise<Variant | null> {
     return this.orm.findOne({ where: { shopId, sku } });
+  }
+
+  async list(filter: ListVariantsFilter): Promise<PaginatedResult<Variant>> {
+    const qb = this.orm
+      .createQueryBuilder('variant')
+      .where('variant.shopId = :shopId', { shopId: filter.shopId });
+
+    if (filter.q?.trim()) {
+      qb.andWhere('variant.sku ILIKE :q', {
+        q: `%${filter.q.trim()}%`,
+      });
+    }
+
+    const { skip, take } = getSkipTake(filter);
+    qb.orderBy('variant.createdAt', 'DESC').skip(skip).take(take);
+
+    const [items, total] = await qb.getManyAndCount();
+    return { items, total, page: filter.page, pageSize: filter.pageSize };
   }
 
   /**

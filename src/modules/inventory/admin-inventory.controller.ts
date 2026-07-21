@@ -1,10 +1,12 @@
 import {
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -13,8 +15,10 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { normalizePagination } from '../../common/pagination';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { AdminInventoryService } from './admin-inventory.service';
+import { AdminListSlipsQueryDto } from './dto/admin-list-slips-query.dto';
 
 @ApiTags('InventoryAdmin')
 @ApiCookieAuth()
@@ -22,6 +26,28 @@ import { AdminInventoryService } from './admin-inventory.service';
 @Controller('admin/inventory')
 export class AdminInventoryController {
   constructor(private readonly adminInventoryService: AdminInventoryService) {}
+
+  @Get('slips')
+  @RequirePermissions(Permission.VIEW_INVENTORY)
+  @ApiOperation({
+    summary:
+      'List inventory slips across shops (ADMIN) — filter by status / shopId',
+  })
+  listSlips(@Query() query: AdminListSlipsQueryDto) {
+    const pagination = normalizePagination(query.page, query.pageSize);
+    return this.adminInventoryService.listSlips({
+      status: query.status,
+      shopId: query.shopId,
+      ...pagination,
+    });
+  }
+
+  @Get('slips/:slipId')
+  @RequirePermissions(Permission.VIEW_INVENTORY)
+  @ApiOperation({ summary: 'Get any inventory slip by ID (ADMIN)' })
+  getSlip(@Param('slipId', ParseUUIDPipe) slipId: string) {
+    return this.adminInventoryService.getSlip(slipId);
+  }
 
   @Post('slips/:slipId/approve')
   @HttpCode(HttpStatus.OK)
