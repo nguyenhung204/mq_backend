@@ -1,0 +1,117 @@
+import { Injectable } from '@nestjs/common';
+import { ProductStatus } from '../../common/constants/product-status';
+import { UserRole } from '../../common/constants/user-role';
+import { VariantSkuTakenException } from '../../common/errors/domain.exceptions';
+import { AuditLogger } from '../../infra/logging/audit-logger';
+import { VariantRepository } from '../inventory/variant.repository';
+import { ProductAccessService } from './product-access.service';
+import { toPriceString, toVariantView } from './product.mapper';
+import { ProductsRepository } from './products.repository';
+
+export interface AddProductVariantInput {
+  sku: string;
+  price: number;
+  options?: Record<string, string>;
+}
+
+export interface UpdateProductVariantInput {
+  price?: number;
+  options?: Record<string, string> | null;
+}
+
+@Injectable()
+export class ProductVariantService {
+  constructor(
+    private readonly access: ProductAccessService,
+    private readonly productsRepository: ProductsRepository,
+    private readonly variantRepository: VariantRepository,
+    private readonly audit: AuditLogger,
+  ) {}
+
+  async add(
+    ownerId: string,
+    ownerRoles: UserRole[],
+    productId: string,
+    input: AddProductVariantInput,
+  ) {
+    const shop = await this.access.assertEligibleShop(ownerId, ownerRoles);
+    const product = await this.access.findOwnedProductOrFail(shop.id, productId);
+    const sku = this.normalizeSku(input.sku);
+    await this.assertSkuAvailable(shop.id, sku);
+
+    const variant = await this.variantRepository.insert({
+      shopId: shop.id,
+      productId: product.id,
+      sku,
+      price: toPriceString(input.price),
+      availableStock: 0,
+      options: input.options ?? null,
+      images: [],
+    });
+
+    this.audit.info({
+      action: 'product.variant.create',
+      outcome: 'success',
+      actorId: ownerId,
+      resourceType: 'variant',
+      resourceId: variant.id,
+      meta: { productId: product.id, sku },
+    });
+
+    return {
+      message: 'Variant added successfully',
+      data: toVariantView(variant),
+    };
+  }
+
+  async update(
+    ownerId: string,
+    ownerRoles: UserRole[],
+    productId: string,
+    variantId: string,
+    input: UpdateProductVariantInput,
+  ) {
+    const shop = await this.access.assertEligibleShop(ownerId, ownerRoles);
+    const product = await this.access.findOwnedProductOrFail(shop.id, productId);
+    const variant = await this.access.findOwnedVariantOrFail(
+      shop.id,
+      productId,
+      variantId,
+    );
+
+    let priceChanged = false;
+    if (input.price !== undefined) {
+      const nextPrice = toPriceString(input.price);
+      if (variant.price !== nextPrice) {
+        variant.price = nextPrice;
+        priceChanged = true;
+      }
+    }
+    if (input.options !== undefined) {
+      variant.options = input.options;
+    }
+    const saved = await this.variantRepository.save(variant);
+
+    if (priceChanged && product.status === ProductStatus.REJECTED) {
+      product.status = ProductStatus.PENDING;
+      product.rejectionReason = null;
+      await this.productsRepository.save(product);
+    }
+
+    return {
+      message: 'Variant updated successfully',
+      data: toVariantView(saved),
+    };
+  }
+
+  private async assertSkuAvailable(shopId: string, sku: string): Promise<void> {
+    const existing = await this.variantRepository.findByShopAndSku(shopId, sku);
+    if (existing) throw new VariantSkuTakenException();
+  }
+
+  private normalizeSku(sku: string): string {
+    const trimmed = sku.trim();
+    if (!trimmed) throw new VariantSkuTakenException();
+    return trimmed;
+  }
+}

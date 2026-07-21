@@ -1,33 +1,42 @@
 import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { Permission } from '../../common/constants/permissions';
 import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import {
+  ProductNotFoundException,
   ShopNotEligibleException,
   VariantSkuTakenException,
 } from '../../common/errors/domain.exceptions';
 import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { RbacService } from '../../common/rbac/rbac.service';
 import { AuditLogger } from '../../infra/logging/audit-logger';
+import { Product } from '../products/entities/product.entity';
 import { ShopsRepository } from '../shops/shops.repository';
 import { Variant } from './entities/variant.entity';
 import { VariantRepository } from './variant.repository';
 
 export interface CreateVariantInput {
+  productId: string;
   sku: string;
-  availableStock?: number;
+  price: number;
+  options?: Record<string, string>;
   unitPrice?: number | null;
   isEnrollmentPackage?: boolean;
 }
 
 export interface ListVariantsInput extends PaginationInput {
   q?: string;
+  productId?: string;
 }
 
 @Injectable()
 export class VariantService {
   constructor(
     private readonly variantRepo: VariantRepository,
+    @InjectRepository(Product)
+    private readonly productsOrm: Repository<Product>,
     private readonly shopsRepository: ShopsRepository,
     private readonly rbac: RbacService,
     private readonly audit: AuditLogger,
@@ -39,14 +48,25 @@ export class VariantService {
     input: CreateVariantInput,
   ) {
     const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const product = await this.productsOrm.findOne({
+      where: { id: input.productId },
+    });
+    if (!product || product.shopId !== shop.id) {
+      throw new ProductNotFoundException();
+    }
 
-    const existing = await this.variantRepo.findByShopAndSku(shop.id, input.sku);
+    const sku = input.sku.trim();
+    const existing = await this.variantRepo.findByShopAndSku(shop.id, sku);
     if (existing) throw new VariantSkuTakenException();
 
     const variant = await this.variantRepo.insert({
       shopId: shop.id,
-      sku: input.sku,
-      availableStock: input.availableStock ?? 0,
+      productId: product.id,
+      sku,
+      price: Number(input.price).toFixed(2),
+      availableStock: 0,
+      options: input.options ?? null,
+      images: [],
       unitPrice: input.unitPrice != null ? String(input.unitPrice) : null,
       isEnrollmentPackage: input.isEnrollmentPackage ?? false,
     });
@@ -57,7 +77,7 @@ export class VariantService {
       actorId,
       resourceType: 'variant',
       resourceId: variant.id,
-      meta: { shopId: shop.id, sku: variant.sku },
+      meta: { shopId: shop.id, productId: product.id, sku: variant.sku },
     });
 
     return {
@@ -74,6 +94,7 @@ export class VariantService {
     const shop = await this.assertEligibleShop(actorId, actorRoles);
     const result = await this.variantRepo.list({
       shopId: shop.id,
+      productId: input.productId,
       q: input.q,
       page: input.page,
       pageSize: input.pageSize,
@@ -93,8 +114,12 @@ export class VariantService {
     return {
       id: v.id,
       shopId: v.shopId,
+      productId: v.productId,
       sku: v.sku,
+      price: Number(v.price),
       availableStock: v.availableStock,
+      options: v.options,
+      images: v.images ?? [],
       unitPrice: v.unitPrice != null ? Number(v.unitPrice) : null,
       isEnrollmentPackage: v.isEnrollmentPackage,
       createdAt: v.createdAt,

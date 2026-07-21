@@ -117,7 +117,17 @@ const ACTION_COPY: Record<string, AuditActionCopy> = {
   },
   'product.images.upload': {
     title: 'Product images uploaded',
-    summary: 'Seller uploaded product images to storage',
+    summary: 'Seller uploaded product gallery images (multipart)',
+    category: 'Products',
+  },
+  'product.variant.create': {
+    title: 'Product variant added',
+    summary: 'Seller added a SKU variant to a product',
+    category: 'Products',
+  },
+  'product.variant.images.upload': {
+    title: 'Variant images uploaded',
+    summary: 'Seller uploaded images for a product variant',
     category: 'Products',
   },
   'admin.product.approve': {

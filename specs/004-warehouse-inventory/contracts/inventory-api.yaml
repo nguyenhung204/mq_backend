@@ -54,6 +54,12 @@ paths:
             maxLength: 64
           description: Filter SKU (case-insensitive contains)
         - in: query
+          name: productId
+          schema:
+            type: string
+            format: uuid
+          description: Filter variants of one product
+        - in: query
           name: page
           schema:
             type: integer
@@ -75,7 +81,7 @@ paths:
           $ref: "#/components/responses/Forbidden"
     post:
       tags: [InventorySlip]
-      summary: Create shop SKU variant (initial availableStock)
+      summary: Create shop SKU variant under a product
       security:
         - bearerAuth: []
       requestBody:
@@ -84,18 +90,26 @@ paths:
           application/json:
             schema:
               type: object
-              required: [sku]
+              required: [productId, sku, price]
               properties:
+                productId:
+                  type: string
+                  format: uuid
                 sku:
                   type: string
                   maxLength: 64
-                availableStock:
-                  type: integer
+                price:
+                  type: number
                   minimum: 0
-                  default: 0
+                  description: Sell price
+                options:
+                  type: object
+                  additionalProperties:
+                    type: string
                 unitPrice:
                   type: number
                   minimum: 0
+                  description: Purchase/cost (optional)
                 isEnrollmentPackage:
                   type: boolean
       responses:
@@ -103,6 +117,8 @@ paths:
           description: Variant created
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Product not found in shop
         "409":
           description: Duplicate SKU
   /inventory/slips:

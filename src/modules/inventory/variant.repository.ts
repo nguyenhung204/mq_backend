@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import {
   getSkipTake,
   PaginatedResult,
@@ -10,14 +10,19 @@ import { Variant } from './entities/variant.entity';
 
 export interface InsertVariantData {
   shopId: string;
+  productId: string;
   sku: string;
+  price: string;
   availableStock?: number;
+  options?: Record<string, string> | null;
+  images?: string[];
   unitPrice?: string | null;
   isEnrollmentPackage?: boolean;
 }
 
 export interface ListVariantsFilter extends PaginationInput {
   shopId: string;
+  productId?: string;
   q?: string;
 }
 
@@ -28,6 +33,10 @@ export class VariantRepository {
     private readonly orm: Repository<Variant>,
   ) {}
 
+  async findById(id: string): Promise<Variant | null> {
+    return this.orm.findOne({ where: { id } });
+  }
+
   async findByShopAndSku(
     shopId: string,
     sku: string,
@@ -35,10 +44,31 @@ export class VariantRepository {
     return this.orm.findOne({ where: { shopId, sku } });
   }
 
+  async findByProductId(productId: string): Promise<Variant[]> {
+    return this.orm.find({
+      where: { productId },
+      order: { createdAt: 'ASC' },
+    });
+  }
+
+  async findByProductIds(productIds: string[]): Promise<Variant[]> {
+    if (productIds.length === 0) return [];
+    return this.orm.find({
+      where: { productId: In(productIds) },
+      order: { createdAt: 'ASC' },
+    });
+  }
+
   async list(filter: ListVariantsFilter): Promise<PaginatedResult<Variant>> {
     const qb = this.orm
       .createQueryBuilder('variant')
       .where('variant.shopId = :shopId', { shopId: filter.shopId });
+
+    if (filter.productId) {
+      qb.andWhere('variant.productId = :productId', {
+        productId: filter.productId,
+      });
+    }
 
     if (filter.q?.trim()) {
       qb.andWhere('variant.sku ILIKE :q', {
@@ -68,15 +98,23 @@ export class VariantRepository {
     });
   }
 
-  async insert(data: InsertVariantData): Promise<Variant> {
-    const variant = this.orm.create({
+  async insert(
+    data: InsertVariantData,
+    manager?: EntityManager,
+  ): Promise<Variant> {
+    const repo = manager ? manager.getRepository(Variant) : this.orm;
+    const variant = repo.create({
       shopId: data.shopId,
+      productId: data.productId,
       sku: data.sku,
+      price: data.price,
       availableStock: data.availableStock ?? 0,
+      options: data.options ?? null,
+      images: data.images ?? [],
       unitPrice: data.unitPrice ?? null,
       isEnrollmentPackage: data.isEnrollmentPackage ?? false,
     });
-    return this.orm.save(variant);
+    return repo.save(variant);
   }
 
   async save(variant: Variant, manager?: EntityManager): Promise<Variant> {

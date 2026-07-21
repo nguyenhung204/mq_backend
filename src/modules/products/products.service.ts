@@ -1,20 +1,24 @@
 import { Injectable } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import { ProductStatus } from '../../common/constants/product-status';
-import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import {
-  ProductNotFoundException,
   ProductNotHiddenException,
-  ProductSkuTakenException,
-  ShopNotEligibleException,
+  VariantSkuTakenException,
 } from '../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../common/pagination';
 import { AuditLogger } from '../../infra/logging/audit-logger';
-import { Shop } from '../shops/entities/shop.entity';
-import { ShopsRepository } from '../shops/shops.repository';
+import { Variant } from '../inventory/entities/variant.entity';
+import { VariantRepository } from '../inventory/variant.repository';
 import { CategoriesService } from './categories.service';
 import { Product } from './entities/product.entity';
-import { ProductImageService } from './product-image.service';
+import { ProductAccessService } from './product-access.service';
+import {
+  groupVariantsByProductId,
+  sameJson,
+  toPriceString,
+  toProductView,
+} from './product.mapper';
 import {
   ListProductsFilter,
   ProductsRepository,
@@ -24,42 +28,40 @@ const SENSITIVE_FIELDS = [
   'title',
   'description',
   'categoryId',
-  'price',
-  'images',
   'attributes',
-  'sku',
 ] as const;
+
+export interface CreateProductVariantInput {
+  sku: string;
+  price: number;
+  options?: Record<string, string>;
+}
 
 export interface CreateProductInput {
   title: string;
   description: string;
   categoryId: string;
-  price: number;
-  stock?: number;
-  images: string[];
   attributes?: Record<string, unknown>;
-  sku?: string;
+  variants: CreateProductVariantInput[];
 }
 
 export interface UpdateProductInput {
   title?: string;
   description?: string;
   categoryId?: string;
-  price?: number;
-  stock?: number;
-  images?: string[];
   attributes?: Record<string, unknown> | null;
-  sku?: string | null;
 }
 
+/** Product lifecycle: create / read / update / hide — not variants or images. */
 @Injectable()
 export class ProductsService {
   constructor(
+    private readonly access: ProductAccessService,
     private readonly productsRepository: ProductsRepository,
-    private readonly shopsRepository: ShopsRepository,
+    private readonly variantRepository: VariantRepository,
     private readonly categoriesService: CategoriesService,
-    private readonly productImageService: ProductImageService,
     private readonly audit: AuditLogger,
+    private readonly dataSource: DataSource,
   ) {}
 
   async create(
@@ -67,25 +69,55 @@ export class ProductsService {
     ownerRoles: UserRole[],
     input: CreateProductInput,
   ) {
-    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
+    const shop = await this.access.assertEligibleShop(ownerId, ownerRoles);
     await this.categoriesService.assertCategoryExists(input.categoryId);
 
-    const sku = this.normalizeSku(input.sku);
-    if (sku) {
-      await this.assertSkuAvailable(shop.id, sku);
+    const normalizedVariants = input.variants.map((v) => ({
+      sku: this.normalizeSku(v.sku),
+      price: toPriceString(v.price),
+      options: v.options ?? null,
+    }));
+    this.assertUniqueSkus(normalizedVariants.map((v) => v.sku));
+
+    for (const v of normalizedVariants) {
+      await this.assertSkuAvailable(shop.id, v.sku);
     }
 
-    const product = await this.productsRepository.insert({
-      shopId: shop.id,
-      title: input.title,
-      description: input.description,
-      categoryId: input.categoryId,
-      price: this.toPriceString(input.price),
-      stock: input.stock ?? 0,
-      sku,
-      images: input.images,
-      attributes: input.attributes ?? null,
-    });
+    const { product, variants } = await this.dataSource.transaction(
+      async (manager) => {
+        const created = await this.productsRepository.insert(
+          {
+            shopId: shop.id,
+            title: input.title,
+            description: input.description,
+            categoryId: input.categoryId,
+            images: [],
+            attributes: input.attributes ?? null,
+          },
+          manager,
+        );
+
+        const createdVariants: Variant[] = [];
+        for (const v of normalizedVariants) {
+          createdVariants.push(
+            await this.variantRepository.insert(
+              {
+                shopId: shop.id,
+                productId: created.id,
+                sku: v.sku,
+                price: v.price,
+                availableStock: 0,
+                options: v.options,
+                images: [],
+              },
+              manager,
+            ),
+          );
+        }
+
+        return { product: created, variants: createdVariants };
+      },
+    );
 
     this.audit.info({
       action: 'product.create',
@@ -93,35 +125,16 @@ export class ProductsService {
       actorId: ownerId,
       resourceType: 'product',
       resourceId: product.id,
-      meta: { shopId: shop.id, status: product.status },
+      meta: {
+        shopId: shop.id,
+        status: product.status,
+        variantCount: variants.length,
+      },
     });
 
     return {
       message: 'Product created successfully',
-      data: this.toProductView(product),
-    };
-  }
-
-  async uploadImages(
-    ownerId: string,
-    ownerRoles: UserRole[],
-    files: Express.Multer.File[] | undefined,
-  ) {
-    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
-    const urls = await this.productImageService.uploadMany(shop.id, files);
-
-    this.audit.info({
-      action: 'product.images.upload',
-      outcome: 'success',
-      actorId: ownerId,
-      resourceType: 'shop',
-      resourceId: shop.id,
-      meta: { count: urls.length },
-    });
-
-    return {
-      message: 'Product images uploaded successfully',
-      data: { urls },
+      data: toProductView(product, variants),
     };
   }
 
@@ -130,33 +143,44 @@ export class ProductsService {
     ownerRoles: UserRole[],
     filter: Omit<ListProductsFilter, 'shopId'>,
   ) {
-    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
+    const shop = await this.access.assertEligibleShop(ownerId, ownerRoles);
     const result = await this.productsRepository.list({
       ...filter,
       shopId: shop.id,
     });
 
+    const productIds = result.items.map((p) => p.id);
+    const [variants, stockMap] = await Promise.all([
+      this.variantRepository.findByProductIds(productIds),
+      this.productsRepository.sumStockByProductIds(productIds),
+    ]);
+    const byProduct = groupVariantsByProductId(variants);
+
     return {
       message: 'Products retrieved successfully',
       data: toPaginatedData(
-        result.items.map((item) => this.toProductView(item)),
+        result.items.map((item) =>
+          toProductView(
+            item,
+            byProduct.get(item.id) ?? [],
+            stockMap.get(item.id) ?? 0,
+          ),
+        ),
         result.total,
         { page: result.page, pageSize: result.pageSize },
       ),
     };
   }
 
-  async getOwn(
-    ownerId: string,
-    ownerRoles: UserRole[],
-    productId: string,
-  ) {
-    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
-    const product = await this.findOwnedOrFail(shop.id, productId);
-
+  async getOwn(ownerId: string, ownerRoles: UserRole[], productId: string) {
+    const shop = await this.access.assertEligibleShop(ownerId, ownerRoles);
+    const product = await this.access.findOwnedProductOrFail(
+      shop.id,
+      productId,
+    );
     return {
       message: 'Product retrieved successfully',
-      data: this.toProductView(product),
+      data: await this.toProductViewAsync(product),
     };
   }
 
@@ -166,21 +190,17 @@ export class ProductsService {
     productId: string,
     input: UpdateProductInput,
   ) {
-    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
-    const product = await this.findOwnedOrFail(shop.id, productId);
+    const shop = await this.access.assertEligibleShop(ownerId, ownerRoles);
+    const product = await this.access.findOwnedProductOrFail(
+      shop.id,
+      productId,
+    );
 
     if (input.categoryId !== undefined) {
       await this.categoriesService.assertCategoryExists(input.categoryId);
     }
 
-    const nextSku =
-      input.sku !== undefined ? this.normalizeSku(input.sku) : undefined;
-    if (nextSku) {
-      await this.assertSkuAvailable(shop.id, nextSku, product.id);
-    }
-
-    const previousImages = [...product.images];
-    const sensitiveChanged = this.applyUpdate(product, input, nextSku);
+    const sensitiveChanged = this.applySensitiveUpdate(product, input);
 
     if (product.status === ProductStatus.REJECTED && sensitiveChanged) {
       product.status = ProductStatus.PENDING;
@@ -188,13 +208,7 @@ export class ProductsService {
     }
 
     const saved = await this.productsRepository.save(product);
-
-    if (input.images !== undefined) {
-      await this.productImageService.deleteRemoved(
-        previousImages,
-        saved.images,
-      );
-    }
+    const variants = await this.variantRepository.findByProductId(saved.id);
 
     this.audit.info({
       action: 'product.update',
@@ -211,16 +225,20 @@ export class ProductsService {
 
     return {
       message: 'Product updated successfully',
-      data: this.toProductView(saved),
+      data: toProductView(saved, variants),
     };
   }
 
   async hide(ownerId: string, ownerRoles: UserRole[], productId: string) {
-    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
-    const product = await this.findOwnedOrFail(shop.id, productId);
+    const shop = await this.access.assertEligibleShop(ownerId, ownerRoles);
+    const product = await this.access.findOwnedProductOrFail(
+      shop.id,
+      productId,
+    );
 
     product.status = ProductStatus.HIDDEN;
     const saved = await this.productsRepository.save(product);
+    const variants = await this.variantRepository.findByProductId(saved.id);
 
     this.audit.info({
       action: 'product.hide',
@@ -233,17 +251,16 @@ export class ProductsService {
 
     return {
       message: 'Product hidden successfully',
-      data: this.toProductView(saved),
+      data: toProductView(saved, variants),
     };
   }
 
-  /**
-   * Unhide a HIDDEN product back to PENDING for admin review
-   * (e.g. seller hid while waiting for approval, then wants it visible in the queue again).
-   */
   async unhide(ownerId: string, ownerRoles: UserRole[], productId: string) {
-    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
-    const product = await this.findOwnedOrFail(shop.id, productId);
+    const shop = await this.access.assertEligibleShop(ownerId, ownerRoles);
+    const product = await this.access.findOwnedProductOrFail(
+      shop.id,
+      productId,
+    );
 
     if (product.status !== ProductStatus.HIDDEN) {
       throw new ProductNotHiddenException();
@@ -252,6 +269,7 @@ export class ProductsService {
     product.status = ProductStatus.PENDING;
     product.rejectionReason = null;
     const saved = await this.productsRepository.save(product);
+    const variants = await this.variantRepository.findByProductId(saved.id);
 
     this.audit.info({
       action: 'product.unhide',
@@ -264,155 +282,62 @@ export class ProductsService {
 
     return {
       message: 'Product unhidden and submitted for review',
-      data: this.toProductView(saved),
+      data: toProductView(saved, variants),
     };
   }
 
-  async assertEligibleShop(
-    ownerId: string,
-    ownerRoles: UserRole[],
-  ): Promise<Shop> {
-    if (!ownerRoles.includes(UserRole.SELLER)) {
-      throw new ShopNotEligibleException(
-        'Only sellers with an approved shop can manage products',
-      );
-    }
-
-    const shop = await this.shopsRepository.findByOwnerId(ownerId);
-    if (
-      !shop ||
-      shop.status !== ShopStatus.APPROVED ||
-      shop.isSuspended
-    ) {
-      throw new ShopNotEligibleException();
-    }
-
-    return shop;
+  async toProductViewAsync(product: Product) {
+    const variants = await this.variantRepository.findByProductId(product.id);
+    const stock =
+      (await this.productsRepository.sumStockByProductIds([product.id])).get(
+        product.id,
+      ) ?? 0;
+    return toProductView(product, variants, stock);
   }
 
-  async findOwnedOrFail(shopId: string, productId: string): Promise<Product> {
-    const product = await this.productsRepository.findById(productId);
-    if (!product || product.shopId !== shopId) {
-      throw new ProductNotFoundException();
-    }
-    return product;
-  }
-
-  async assertSkuAvailable(
-    shopId: string,
-    sku: string,
-    excludeProductId?: string,
-  ): Promise<void> {
-    const existing = await this.productsRepository.findByShopAndSku(
-      shopId,
-      sku,
-    );
-    if (existing && existing.id !== excludeProductId) {
-      throw new ProductSkuTakenException();
-    }
-  }
-
-  toProductView(product: Product) {
-    return {
-      id: product.id,
-      shopId: product.shopId,
-      title: product.title,
-      description: product.description,
-      categoryId: product.categoryId,
-      price: Number(product.price),
-      stock: product.stock,
-      sku: product.sku,
-      images: product.images,
-      attributes: product.attributes,
-      status: product.status,
-      rejectionReason: product.rejectionReason,
-      createdAt: product.createdAt,
-      updatedAt: product.updatedAt,
-    };
-  }
-
-  normalizeSku(sku?: string | null): string | null {
-    if (sku === undefined || sku === null) {
-      return null;
-    }
-    const trimmed = sku.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }
-
-  toPriceString(price: number): string {
-    return price.toFixed(2);
-  }
-
-  private applyUpdate(
+  private applySensitiveUpdate(
     product: Product,
     input: UpdateProductInput,
-    nextSku: string | null | undefined,
   ): boolean {
     let sensitiveChanged = false;
 
     for (const field of SENSITIVE_FIELDS) {
-      if (field === 'sku') {
-        if (nextSku === undefined) {
-          continue;
-        }
-        if (product.sku !== nextSku) {
-          product.sku = nextSku;
-          sensitiveChanged = true;
-        }
-        continue;
-      }
-
-      if (field === 'price') {
-        if (input.price === undefined) {
-          continue;
-        }
-        const nextPrice = this.toPriceString(input.price);
-        if (product.price !== nextPrice) {
-          product.price = nextPrice;
-          sensitiveChanged = true;
-        }
-        continue;
-      }
-
-      if (field === 'images') {
-        if (input.images === undefined) {
-          continue;
-        }
-        if (!this.sameJson(product.images, input.images)) {
-          product.images = input.images;
-          sensitiveChanged = true;
-        }
-        continue;
-      }
-
       if (field === 'attributes') {
-        if (input.attributes === undefined) {
-          continue;
-        }
-        if (!this.sameJson(product.attributes, input.attributes)) {
+        if (input.attributes === undefined) continue;
+        if (!sameJson(product.attributes, input.attributes)) {
           product.attributes = input.attributes;
           sensitiveChanged = true;
         }
         continue;
       }
 
-      if (input[field] === undefined) {
-        continue;
-      }
+      if (input[field] === undefined) continue;
       if (product[field] !== input[field]) {
         product[field] = input[field] as never;
         sensitiveChanged = true;
       }
     }
 
-    if (input.stock !== undefined) {
-      product.stock = input.stock;
-    }
-
     return sensitiveChanged;
   }
 
-  private sameJson(a: unknown, b: unknown): boolean {
-    return JSON.stringify(a) === JSON.stringify(b);
+  private async assertSkuAvailable(shopId: string, sku: string): Promise<void> {
+    const existing = await this.variantRepository.findByShopAndSku(shopId, sku);
+    if (existing) throw new VariantSkuTakenException();
+  }
+
+  private assertUniqueSkus(skus: string[]): void {
+    const seen = new Set<string>();
+    for (const sku of skus) {
+      const key = sku.toLowerCase();
+      if (seen.has(key)) throw new VariantSkuTakenException();
+      seen.add(key);
+    }
+  }
+
+  private normalizeSku(sku: string): string {
+    const trimmed = sku.trim();
+    if (!trimmed) throw new VariantSkuTakenException();
+    return trimmed;
   }
 }

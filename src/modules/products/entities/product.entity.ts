@@ -9,10 +9,6 @@ import {
 import { ProductStatus } from '../../../common/constants/product-status';
 
 @Entity({ name: 'products' })
-@Index('uq_products_shop_sku', ['shopId', 'sku'], {
-  unique: true,
-  where: '"sku" IS NOT NULL',
-})
 export class Product {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -31,16 +27,8 @@ export class Product {
   @Column({ name: 'category_id', type: 'varchar', length: 80 })
   categoryId: string;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2 })
-  price: string;
-
-  @Column({ type: 'int', default: 0 })
-  stock: number;
-
-  @Column({ type: 'varchar', length: 64, nullable: true })
-  sku: string | null;
-
-  @Column({ type: 'simple-json' })
+  /** Gallery filled via multipart upload endpoints (avatar-style). */
+  @Column({ type: 'simple-json', default: '[]' })
   images: string[];
 
   @Column({ type: 'simple-json', nullable: true })

@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { normalizePagination } from '../../common/pagination';
 import { ListingQueryDto } from './dto/listing-query.dto';
@@ -20,5 +20,14 @@ export class ListingController {
       categoryId: query.categoryId,
       ...pagination,
     });
+  }
+
+  @Get(':productId')
+  @ApiOperation({
+    summary:
+      'Customer product detail (PDP) — ACTIVE + APPROVED shop only; includes variants',
+  })
+  getById(@Param('productId', ParseUUIDPipe) productId: string) {
+    return this.listingService.getById(productId);
   }
 }

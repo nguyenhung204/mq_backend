@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { Product } from '../products/entities/product.entity';
 import { ShopsModule } from '../shops/shops.module';
 import { AdminInventoryController } from './admin-inventory.controller';
 import { AdminInventoryService } from './admin-inventory.service';
@@ -19,7 +20,13 @@ import { WarehouseService } from './warehouse.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Warehouse, Variant, InventorySlip, StockLedger]),
+    TypeOrmModule.forFeature([
+      Warehouse,
+      Variant,
+      InventorySlip,
+      StockLedger,
+      Product,
+    ]),
     ShopsModule,
   ],
   controllers: [InventoryController, AdminInventoryController],

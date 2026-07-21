@@ -2,28 +2,46 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsBoolean,
-  IsInt,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   Min,
+  MinLength,
 } from 'class-validator';
 
 export class CreateVariantDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  productId: string;
+
   @ApiProperty({ maxLength: 64, example: 'MOUSE-001' })
   @IsString()
+  @MinLength(1)
   @MaxLength(64)
   sku: string;
 
-  @ApiPropertyOptional({ minimum: 0, default: 0 })
-  @IsOptional()
+  @ApiProperty({ minimum: 0, example: 29.99, description: 'Sell price' })
   @Type(() => Number)
-  @IsInt()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  availableStock?: number;
+  price: number;
 
-  @ApiPropertyOptional({ minimum: 0, nullable: true, example: 150000 })
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: { type: 'string' },
+  })
+  @IsOptional()
+  @IsObject()
+  options?: Record<string, string>;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    nullable: true,
+    description: 'Optional purchase/cost price',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })

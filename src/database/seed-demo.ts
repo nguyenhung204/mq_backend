@@ -237,16 +237,13 @@ async function upsertCategory(
   );
 }
 
-async function upsertProductBySku(
+async function upsertProductByTitle(
   repo: Repository<Product>,
   data: {
     shopId: string;
     title: string;
     description: string;
     categoryId: string;
-    price: string;
-    stock: number;
-    sku: string;
     images: string[];
     attributes: Record<string, unknown> | null;
     status: ProductStatus;
@@ -254,15 +251,12 @@ async function upsertProductBySku(
   },
 ): Promise<Product> {
   const existing = await repo.findOne({
-    where: { shopId: data.shopId, sku: data.sku },
+    where: { shopId: data.shopId, title: data.title },
   });
   if (existing) {
     Object.assign(existing, {
-      title: data.title,
       description: data.description,
       categoryId: data.categoryId,
-      price: data.price,
-      stock: data.stock,
       images: data.images,
       attributes: data.attributes,
       status: data.status,
@@ -277,9 +271,6 @@ async function upsertProductBySku(
       title: data.title,
       description: data.description,
       categoryId: data.categoryId,
-      price: data.price,
-      stock: data.stock,
-      sku: data.sku,
       images: data.images,
       attributes: data.attributes,
       status: data.status,
@@ -312,8 +303,12 @@ async function upsertVariant(
   repo: Repository<Variant>,
   data: {
     shopId: string;
+    productId: string;
     sku: string;
+    price: string;
     availableStock: number;
+    options?: Record<string, string> | null;
+    images?: string[];
     unitPrice: string | null;
     isEnrollmentPackage: boolean;
   },
@@ -322,7 +317,11 @@ async function upsertVariant(
     where: { shopId: data.shopId, sku: data.sku },
   });
   if (existing) {
+    existing.productId = data.productId;
+    existing.price = data.price;
     existing.availableStock = data.availableStock;
+    existing.options = data.options ?? null;
+    existing.images = data.images ?? [];
     existing.unitPrice = data.unitPrice;
     existing.isEnrollmentPackage = data.isEnrollmentPackage;
     return repo.save(existing);
@@ -330,8 +329,12 @@ async function upsertVariant(
   return repo.save(
     repo.create({
       shopId: data.shopId,
+      productId: data.productId,
       sku: data.sku,
+      price: data.price,
       availableStock: data.availableStock,
+      options: data.options ?? null,
+      images: data.images ?? [],
       unitPrice: data.unitPrice,
       isEnrollmentPackage: data.isEnrollmentPackage,
     }),
@@ -365,6 +368,23 @@ async function seed(): Promise<void> {
   if (!databaseUrl) {
     throw new Error('DATABASE_URL is required');
   }
+
+  // Pre-sync: clear inventory rows so NOT NULL product_id can be added safely
+  const bootstrap = new DataSource({
+    type: 'postgres',
+    url: databaseUrl,
+    entities: [],
+    synchronize: false,
+  });
+  await bootstrap.initialize();
+  await bootstrap.query(`
+    TRUNCATE TABLE stock_ledger, inventory_slips, inventory_variants RESTART IDENTITY CASCADE;
+    ALTER TABLE products DROP COLUMN IF EXISTS stock;
+    ALTER TABLE products DROP COLUMN IF EXISTS sku;
+    ALTER TABLE products DROP COLUMN IF EXISTS price;
+    DROP INDEX IF EXISTS uq_products_shop_sku;
+  `);
+  await bootstrap.destroy();
 
   const dataSource = new DataSource({
     type: 'postgres',
@@ -459,106 +479,207 @@ async function seed(): Promise<void> {
   });
   console.log(`  SUSPENDED  ${suspendedShop.name}`);
 
-  console.log('\n=== 4) Products (approved shop) ===');
-  const products: Array<{
+  console.log('\n=== 4) Products + variants (approved shop) ===');
+
+  type SeedProduct = {
     title: string;
     description: string;
     categoryId: string;
-    price: string;
-    stock: number;
-    sku: string;
     images: string[];
     attributes: Record<string, unknown> | null;
     status: ProductStatus;
     rejectionReason?: string | null;
-  }> = [
+    variants: Array<{
+      sku: string;
+      price: string;
+      availableStock: number;
+      options?: Record<string, string>;
+      images?: string[];
+      unitPrice: string | null;
+      isEnrollmentPackage?: boolean;
+    }>;
+  };
+
+  const seedProducts: SeedProduct[] = [
     {
       title: 'Wireless Mouse Pro',
-      description: 'Ergonomic wireless mouse — seed ACTIVE in stock',
+      description: 'Ergonomic wireless mouse — ACTIVE',
       categoryId: 'cat-electronics',
-      price: '29.99',
-      stock: 50,
-      sku: 'SEED-MOUSE-001',
       images: [PLACEHOLDER_IMG('mouse')],
-      attributes: { color: 'black', wireless: true },
+      attributes: { brand: 'MQ' },
       status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-MOUSE-001',
+          price: '29.99',
+          availableStock: 100,
+          options: { color: 'black' },
+          unitPrice: '18.50',
+        },
+      ],
     },
     {
       title: 'Mechanical Keyboard',
-      description: 'RGB keyboard — seed ACTIVE out of stock (watermark)',
+      description: 'RGB keyboard — ACTIVE out of stock',
       categoryId: 'cat-electronics',
-      price: '89.00',
-      stock: 0,
-      sku: 'SEED-KB-001',
       images: [PLACEHOLDER_IMG('keyboard')],
       attributes: { switches: 'blue' },
       status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-KB-001',
+          price: '89.00',
+          availableStock: 0,
+          options: { layout: 'ANSI' },
+          unitPrice: '55.00',
+        },
+      ],
     },
     {
       title: 'Cotton T-Shirt',
-      description: 'Awaiting admin review — seed PENDING',
+      description: 'Multi-variant tee — PENDING review',
       categoryId: 'cat-fashion',
-      price: '15.50',
-      stock: 100,
-      sku: 'SEED-TEE-001',
       images: [PLACEHOLDER_IMG('tshirt')],
-      attributes: { size: 'M' },
+      attributes: { material: 'cotton' },
       status: ProductStatus.PENDING,
+      variants: [
+        {
+          sku: 'SEED-TEE-M-BLK',
+          price: '15.50',
+          availableStock: 10,
+          options: { size: 'M', color: 'black' },
+          images: [PLACEHOLDER_IMG('tee-black')],
+          unitPrice: '8.00',
+        },
+        {
+          sku: 'SEED-TEE-L-RED',
+          price: '16.50',
+          availableStock: 10,
+          options: { size: 'L', color: 'red' },
+          images: [PLACEHOLDER_IMG('tee-red')],
+          unitPrice: '8.00',
+        },
+      ],
     },
     {
       title: 'Face Serum',
-      description: 'Rejected listing — seed REJECTED',
+      description: 'Rejected listing',
       categoryId: 'cat-beauty',
-      price: '24.00',
-      stock: 20,
-      sku: 'SEED-SERUM-001',
       images: [PLACEHOLDER_IMG('serum')],
       attributes: null,
       status: ProductStatus.REJECTED,
       rejectionReason: 'Incomplete product description',
+      variants: [
+        {
+          sku: 'SEED-SERUM-001',
+          price: '24.00',
+          availableStock: 0,
+          unitPrice: '12.00',
+        },
+      ],
     },
     {
       title: 'Building Blocks Set',
-      description: 'Hidden by seller — seed HIDDEN',
+      description: 'Hidden by seller',
       categoryId: 'cat-toys',
-      price: '39.90',
-      stock: 12,
-      sku: 'SEED-BLOCKS-001',
       images: [PLACEHOLDER_IMG('blocks')],
       attributes: { pieces: 200 },
       status: ProductStatus.HIDDEN,
+      variants: [
+        {
+          sku: 'SEED-BLOCKS-001',
+          price: '39.90',
+          availableStock: 12,
+          unitPrice: '20.00',
+        },
+      ],
     },
     {
       title: 'Desk Lamp',
-      description: 'Home living — seed ACTIVE for listing filter',
+      description: 'Home living — ACTIVE',
       categoryId: 'cat-home-living',
-      price: '45.00',
-      stock: 8,
-      sku: 'SEED-LAMP-001',
       images: [PLACEHOLDER_IMG('lamp'), PLACEHOLDER_IMG('lamp-2')],
       attributes: { color: 'white' },
       status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-LAMP-001',
+          price: '45.00',
+          availableStock: 8,
+          unitPrice: '22.00',
+        },
+      ],
+    },
+    {
+      title: 'Gold Enrollment Package',
+      description: 'MLM enrollment SKU',
+      categoryId: 'cat-electronics',
+      images: [PLACEHOLDER_IMG('pkg-gold')],
+      attributes: { mlm: true },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'PKG-GOLD',
+          price: '199.00',
+          availableStock: 5,
+          unitPrice: '199.00',
+          isEnrollmentPackage: true,
+        },
+      ],
     },
   ];
 
-  for (const item of products) {
-    const product = await upsertProductBySku(productsRepo, {
+  const productBySku = new Map<string, Product>();
+  for (const item of seedProducts) {
+    const product = await upsertProductByTitle(productsRepo, {
       shopId: approvedShop.id,
       title: item.title,
       description: item.description,
       categoryId: item.categoryId,
-      price: item.price,
-      stock: item.stock,
-      sku: item.sku,
       images: item.images,
       attributes: item.attributes,
       status: item.status,
       rejectionReason: item.rejectionReason ?? null,
     });
+
+    const variantSummaries: string[] = [];
+    for (const v of item.variants) {
+      const variant = await upsertVariant(variantsRepo, {
+        shopId: approvedShop.id,
+        productId: product.id,
+        sku: v.sku,
+        price: v.price,
+        availableStock: v.availableStock,
+        options: v.options ?? null,
+        images: v.images ?? [],
+        unitPrice: v.unitPrice,
+        isEnrollmentPackage: v.isEnrollmentPackage ?? false,
+      });
+      productBySku.set(v.sku, product);
+      variantSummaries.push(`${v.sku}(${v.availableStock})`);
+    }
+
     console.log(
-      `  ${product.status.padEnd(8)} ${(product.sku ?? '').padEnd(18)} stock=${product.stock} — ${product.title}`,
+      `  ${product.status.padEnd(8)} ${product.title} → ${variantSummaries.join(', ')}`,
     );
   }
+
+  // Keep tee stock under SEED-TEE-001 alias for slip demos — map slips to SEED-TEE-M-BLK
+  // Also ensure SEED-TEE-001 exists for backward slip demos
+  const teeProduct = [...productBySku.values()].find(
+    (p) => p.title === 'Cotton T-Shirt',
+  )!;
+  await upsertVariant(variantsRepo, {
+    shopId: approvedShop.id,
+    productId: teeProduct.id,
+    sku: 'SEED-TEE-001',
+    price: '15.50',
+    availableStock: 20,
+    options: { size: 'M', color: 'legacy' },
+    images: [],
+    unitPrice: '8.00',
+    isEnrollmentPackage: false,
+  });
 
   console.log('\n=== 5) Inventory — warehouses ===');
   const whHn = await upsertWarehouse(warehousesRepo, {
@@ -574,54 +695,7 @@ async function seed(): Promise<void> {
   console.log(`  ${whHn.code.padEnd(10)} ${whHn.address}`);
   console.log(`  ${whHcm.code.padEnd(10)} ${whHcm.address}`);
 
-  console.log('\n=== 6) Inventory — variants (SKU stock) ===');
-  // availableStock reflects APPROVED slips only (see section 7).
-  const variants: Array<{
-    sku: string;
-    availableStock: number;
-    unitPrice: string | null;
-    isEnrollmentPackage: boolean;
-  }> = [
-    {
-      sku: 'SEED-MOUSE-001',
-      availableStock: 100,
-      unitPrice: '18.50',
-      isEnrollmentPackage: false,
-    },
-    {
-      sku: 'SEED-KB-001',
-      availableStock: 0,
-      unitPrice: '55.00',
-      isEnrollmentPackage: false,
-    },
-    {
-      sku: 'SEED-TEE-001',
-      availableStock: 20,
-      unitPrice: '8.00',
-      isEnrollmentPackage: false,
-    },
-    {
-      sku: 'PKG-GOLD',
-      availableStock: 5,
-      unitPrice: '199.00',
-      isEnrollmentPackage: true,
-    },
-  ];
-
-  for (const item of variants) {
-    const variant = await upsertVariant(variantsRepo, {
-      shopId: approvedShop.id,
-      sku: item.sku,
-      availableStock: item.availableStock,
-      unitPrice: item.unitPrice,
-      isEnrollmentPackage: item.isEnrollmentPackage,
-    });
-    console.log(
-      `  ${variant.sku.padEnd(18)} stock=${String(variant.availableStock).padStart(4)} enroll=${variant.isEnrollmentPackage}`,
-    );
-  }
-
-  console.log('\n=== 7) Inventory — slips + ledger ===');
+  console.log('\n=== 6) Inventory — slips + ledger ===');
   await resetSeedSlipsAndLedger(slipsRepo, ledgerRepo, approvedShop.id);
 
   const now = new Date();
@@ -752,10 +826,12 @@ Flow accounts:
   warehouse@example.com          WAREHOUSE staff
 
 Inventory FE quick test (login as seller@example.com):
-  GET  /inventory/warehouses     → KHO-HN, KHO-HCM
-  GET  /inventory/variants       → SEED-MOUSE-001 (100), SEED-KB-001 (0), SEED-TEE-001 (20), PKG-GOLD (5)
-  GET  /inventory/slips?status=PENDING  → 3 pending slips (approve / reject)
-  GET  /inventory/ledger         → 2 ledger rows for approved INs
+  POST /products                    → create with variants[] (no images in JSON)
+  POST /products/:id/images         → multipart gallery (avatar-style)
+  GET  /inventory/warehouses        → KHO-HN, KHO-HCM
+  GET  /inventory/variants          → SKUs under products (stock on variant)
+  GET  /inventory/slips?status=PENDING
+  GET  /products/listing            → stock = SUM(variant.availableStock)
 
 Admin inbox (login as admin@example.com):
   GET  /admin/inventory/slips?status=PENDING

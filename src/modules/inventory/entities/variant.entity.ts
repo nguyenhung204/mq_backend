@@ -17,12 +17,29 @@ export class Variant {
   @Column({ name: 'shop_id', type: 'uuid' })
   shopId: string;
 
+  @Index()
+  @Column({ name: 'product_id', type: 'uuid' })
+  productId: string;
+
   @Column({ type: 'varchar', length: 64 })
   sku: string;
 
   @Column({ name: 'available_stock', type: 'int', default: 0 })
   availableStock: number;
 
+  /** Sell price for this SKU (source of truth for listing / checkout). */
+  @Column({ type: 'numeric', precision: 12, scale: 2 })
+  price: string;
+
+  /** e.g. { size: "M", color: "black" } */
+  @Column({ type: 'simple-json', nullable: true })
+  options: Record<string, string> | null;
+
+  /** Optional gallery; FE falls back to product.images when empty. */
+  @Column({ type: 'simple-json', default: '[]' })
+  images: string[];
+
+  /** Optional purchase/cost price for inventory reporting. */
   @Column({
     name: 'unit_price',
     type: 'numeric',

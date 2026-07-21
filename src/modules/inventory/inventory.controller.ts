@@ -86,6 +86,7 @@ export class InventoryController {
     const pagination = normalizePagination(query.page, query.pageSize);
     return this.variantService.list(user.id, user.roles, {
       q: query.q,
+      productId: query.productId,
       ...pagination,
     });
   }

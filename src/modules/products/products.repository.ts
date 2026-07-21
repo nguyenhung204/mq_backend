@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { ProductStatus } from '../../common/constants/product-status';
 import { ShopStatus } from '../../common/constants/shop-status';
 import {
@@ -15,11 +15,13 @@ export interface InsertProductData {
   title: string;
   description: string;
   categoryId: string;
-  price: string;
-  stock: number;
-  sku: string | null;
-  images: string[];
+  images?: string[];
   attributes: Record<string, unknown> | null;
+}
+
+export interface ProductPriceRange {
+  minPrice: number;
+  maxPrice: number;
 }
 
 export interface ListProductsFilter extends PaginationInput {
@@ -43,46 +45,42 @@ export class ProductsRepository {
     return this.orm.findOne({ where: { id } });
   }
 
-  async findByShopAndSku(
-    shopId: string,
-    sku: string,
-  ): Promise<Product | null> {
-    return this.orm.findOne({ where: { shopId, sku } });
-  }
-
-  async insert(data: InsertProductData): Promise<Product> {
-    const product = this.orm.create({
+  async insert(
+    data: InsertProductData,
+    manager?: EntityManager,
+  ): Promise<Product> {
+    const repo = manager ? manager.getRepository(Product) : this.orm;
+    const product = repo.create({
       shopId: data.shopId,
       title: data.title,
       description: data.description,
       categoryId: data.categoryId,
-      price: data.price,
-      stock: data.stock,
-      sku: data.sku,
-      images: data.images,
+      images: data.images ?? [],
       attributes: data.attributes,
       status: ProductStatus.PENDING,
       rejectionReason: null,
     });
-    return this.orm.save(product);
+    return repo.save(product);
   }
 
-  async save(product: Product): Promise<Product> {
-    return this.orm.save(product);
+  async save(product: Product, manager?: EntityManager): Promise<Product> {
+    return manager
+      ? manager.save(Product, product)
+      : this.orm.save(product);
   }
 
   async list(filter: ListProductsFilter): Promise<PaginatedResult<Product>> {
     const qb = this.orm.createQueryBuilder('product');
 
     if (filter.shopId) {
-      qb.andWhere('product.shop_id = :shopId', { shopId: filter.shopId });
+      qb.andWhere('product.shopId = :shopId', { shopId: filter.shopId });
     }
     if (filter.status) {
       qb.andWhere('product.status = :status', { status: filter.status });
     }
 
     const { skip, take } = getSkipTake(filter);
-    qb.orderBy('product.created_at', 'DESC').skip(skip).take(take);
+    qb.orderBy('product.createdAt', 'DESC').skip(skip).take(take);
 
     const [items, total] = await qb.getManyAndCount();
     return {
@@ -101,8 +99,6 @@ export class ProductsRepository {
       .where('product.status = :productStatus', {
         productStatus: ProductStatus.ACTIVE,
       })
-      // EXISTS avoids TypeORM join + orderBy bug:
-      // "Cannot read properties of undefined (reading 'databaseName')"
       .andWhere(
         `EXISTS (
           SELECT 1 FROM shops shop
@@ -138,5 +134,93 @@ export class ProductsRepository {
       page: filter.page,
       pageSize: filter.pageSize,
     };
+  }
+
+  async sumStockByProductIds(
+    productIds: string[],
+  ): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (productIds.length === 0) return map;
+
+    const rows: Array<{ product_id: string; stock: string }> =
+      await this.orm.manager.query(
+        `
+        SELECT product_id, COALESCE(SUM(available_stock), 0)::text AS stock
+        FROM inventory_variants
+        WHERE product_id = ANY($1::uuid[])
+        GROUP BY product_id
+        `,
+        [productIds],
+      );
+
+    for (const row of rows) {
+      map.set(row.product_id, Number(row.stock));
+    }
+    for (const id of productIds) {
+      if (!map.has(id)) map.set(id, 0);
+    }
+    return map;
+  }
+
+  async priceRangeByProductIds(
+    productIds: string[],
+  ): Promise<Map<string, ProductPriceRange>> {
+    const map = new Map<string, ProductPriceRange>();
+    if (productIds.length === 0) return map;
+
+    const rows: Array<{
+      product_id: string;
+      min_price: string;
+      max_price: string;
+    }> = await this.orm.manager.query(
+      `
+      SELECT
+        product_id,
+        MIN(price)::text AS min_price,
+        MAX(price)::text AS max_price
+      FROM inventory_variants
+      WHERE product_id = ANY($1::uuid[])
+      GROUP BY product_id
+      `,
+      [productIds],
+    );
+
+    for (const row of rows) {
+      map.set(row.product_id, {
+        minPrice: Number(row.min_price),
+        maxPrice: Number(row.max_price),
+      });
+    }
+    return map;
+  }
+
+  async findByIds(ids: string[]): Promise<Product[]> {
+    if (ids.length === 0) return [];
+    return this.orm.find({ where: { id: In(ids) } });
+  }
+
+  /**
+   * Public PDP: ACTIVE product whose shop is APPROVED and not suspended.
+   */
+  async findPublicById(productId: string): Promise<Product | null> {
+    return this.orm
+      .createQueryBuilder('product')
+      .where('product.id = :productId', { productId })
+      .andWhere('product.status = :productStatus', {
+        productStatus: ProductStatus.ACTIVE,
+      })
+      .andWhere(
+        `EXISTS (
+          SELECT 1 FROM shops shop
+          WHERE shop.id = product.shop_id
+            AND shop.status = :shopStatus
+            AND shop.is_suspended = :isSuspended
+        )`,
+        {
+          shopStatus: ShopStatus.APPROVED,
+          isSuspended: false,
+        },
+      )
+      .getOne();
   }
 }

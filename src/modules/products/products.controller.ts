@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -29,14 +30,19 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { normalizePagination } from '../../common/pagination';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { AddProductVariantDto } from './dto/add-product-variant.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import { ListProductsQueryDto } from './dto/list-products-query.dto';
+import { RemoveProductImagesDto } from './dto/remove-product-images.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { UpdateProductVariantDto } from './dto/update-product-variant.dto';
+import { ProductGalleryService } from './product-gallery.service';
 import {
   PRODUCT_IMAGE_FIELD,
   PRODUCT_IMAGE_MAX_BYTES,
   PRODUCT_IMAGE_MAX_COUNT,
 } from './product-image.constants';
+import { ProductVariantService } from './product-variant.service';
 import { ProductsService } from './products.service';
 
 @ApiTags('Product')
@@ -44,51 +50,21 @@ import { ProductsService } from './products.service';
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('products')
 export class ProductsController {
-  constructor(private readonly productsService: ProductsService) {}
+  constructor(
+    private readonly productsService: ProductsService,
+    private readonly productVariantService: ProductVariantService,
+    private readonly productGalleryService: ProductGalleryService,
+  ) {}
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @RequirePermissions(Permission.CREATE_PRODUCT)
-  @ApiOperation({ summary: 'Create product (SELLER) — status PENDING' })
-  create(@CurrentUser() user: AuthUser, @Body() dto: CreateProductDto) {
-    return this.productsService.create(user.id, user.roles, dto);
-  }
-
-  @Post('images')
-  @HttpCode(HttpStatus.CREATED)
-  @RequirePermissions(Permission.CREATE_PRODUCT)
   @ApiOperation({
     summary:
-      'Upload product images to MinIO (WebP, max 5MB each, up to 10 files)',
+      'Create product + variants (SELLER) — images via multipart after create',
   })
-  @ApiConsumes('multipart/form-data')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      required: [PRODUCT_IMAGE_FIELD],
-      properties: {
-        [PRODUCT_IMAGE_FIELD]: {
-          type: 'array',
-          items: { type: 'string', format: 'binary' },
-          maxItems: PRODUCT_IMAGE_MAX_COUNT,
-        },
-      },
-    },
-  })
-  @UseInterceptors(
-    FilesInterceptor(PRODUCT_IMAGE_FIELD, PRODUCT_IMAGE_MAX_COUNT, {
-      storage: memoryStorage(),
-      limits: {
-        fileSize: PRODUCT_IMAGE_MAX_BYTES,
-        files: PRODUCT_IMAGE_MAX_COUNT,
-      },
-    }),
-  )
-  uploadImages(
-    @CurrentUser() user: AuthUser,
-    @UploadedFiles() files: Express.Multer.File[],
-  ) {
-    return this.productsService.uploadImages(user.id, user.roles, files);
+  create(@CurrentUser() user: AuthUser, @Body() dto: CreateProductDto) {
+    return this.productsService.create(user.id, user.roles, dto);
   }
 
   @Get()
@@ -104,7 +80,7 @@ export class ProductsController {
 
   @Get(':productId')
   @RequirePermissions(Permission.VIEW_PROD_BKG)
-  @ApiOperation({ summary: 'Get own product detail (SELLER)' })
+  @ApiOperation({ summary: 'Get own product detail with variants (SELLER)' })
   getById(
     @CurrentUser() user: AuthUser,
     @Param('productId', ParseUUIDPipe) productId: string,
@@ -116,7 +92,7 @@ export class ProductsController {
   @RequirePermissions(Permission.EDIT_PRODUCT)
   @ApiOperation({
     summary:
-      'Update product (SELLER) — may trigger PENDING if REJECTED+sensitive',
+      'Update product metadata (SELLER) — images via multipart endpoints',
   })
   update(
     @CurrentUser() user: AuthUser,
@@ -146,5 +122,156 @@ export class ProductsController {
     @Param('productId', ParseUUIDPipe) productId: string,
   ) {
     return this.productsService.unhide(user.id, user.roles, productId);
+  }
+
+  @Post(':productId/variants')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermissions(Permission.EDIT_PRODUCT)
+  @ApiOperation({ summary: 'Add a variant SKU to an existing product' })
+  addVariant(
+    @CurrentUser() user: AuthUser,
+    @Param('productId', ParseUUIDPipe) productId: string,
+    @Body() dto: AddProductVariantDto,
+  ) {
+    return this.productVariantService.add(user.id, user.roles, productId, dto);
+  }
+
+  @Patch(':productId/variants/:variantId')
+  @RequirePermissions(Permission.EDIT_PRODUCT)
+  @ApiOperation({ summary: 'Update variant price and/or options' })
+  updateVariant(
+    @CurrentUser() user: AuthUser,
+    @Param('productId', ParseUUIDPipe) productId: string,
+    @Param('variantId', ParseUUIDPipe) variantId: string,
+    @Body() dto: UpdateProductVariantDto,
+  ) {
+    return this.productVariantService.update(
+      user.id,
+      user.roles,
+      productId,
+      variantId,
+      dto,
+    );
+  }
+
+  @Post(':productId/images')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.EDIT_PRODUCT)
+  @ApiOperation({
+    summary:
+      'Upload product gallery images (avatar-style multipart → WebP → MinIO)',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: [PRODUCT_IMAGE_FIELD],
+      properties: {
+        [PRODUCT_IMAGE_FIELD]: {
+          type: 'array',
+          items: { type: 'string', format: 'binary' },
+          maxItems: PRODUCT_IMAGE_MAX_COUNT,
+        },
+      },
+    },
+  })
+  @UseInterceptors(
+    FilesInterceptor(PRODUCT_IMAGE_FIELD, PRODUCT_IMAGE_MAX_COUNT, {
+      storage: memoryStorage(),
+      limits: {
+        fileSize: PRODUCT_IMAGE_MAX_BYTES,
+        files: PRODUCT_IMAGE_MAX_COUNT,
+      },
+    }),
+  )
+  uploadProductImages(
+    @CurrentUser() user: AuthUser,
+    @Param('productId', ParseUUIDPipe) productId: string,
+    @UploadedFiles() files: Express.Multer.File[],
+  ) {
+    return this.productGalleryService.uploadProductImages(
+      user.id,
+      user.roles,
+      productId,
+      files,
+    );
+  }
+
+  @Delete(':productId/images')
+  @RequirePermissions(Permission.EDIT_PRODUCT)
+  @ApiOperation({ summary: 'Remove product gallery images by URL' })
+  removeProductImages(
+    @CurrentUser() user: AuthUser,
+    @Param('productId', ParseUUIDPipe) productId: string,
+    @Body() dto: RemoveProductImagesDto,
+  ) {
+    return this.productGalleryService.removeProductImages(
+      user.id,
+      user.roles,
+      productId,
+      dto.urls,
+    );
+  }
+
+  @Post(':productId/variants/:variantId/images')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.EDIT_PRODUCT)
+  @ApiOperation({
+    summary: 'Upload variant images (avatar-style multipart)',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: [PRODUCT_IMAGE_FIELD],
+      properties: {
+        [PRODUCT_IMAGE_FIELD]: {
+          type: 'array',
+          items: { type: 'string', format: 'binary' },
+          maxItems: PRODUCT_IMAGE_MAX_COUNT,
+        },
+      },
+    },
+  })
+  @UseInterceptors(
+    FilesInterceptor(PRODUCT_IMAGE_FIELD, PRODUCT_IMAGE_MAX_COUNT, {
+      storage: memoryStorage(),
+      limits: {
+        fileSize: PRODUCT_IMAGE_MAX_BYTES,
+        files: PRODUCT_IMAGE_MAX_COUNT,
+      },
+    }),
+  )
+  uploadVariantImages(
+    @CurrentUser() user: AuthUser,
+    @Param('productId', ParseUUIDPipe) productId: string,
+    @Param('variantId', ParseUUIDPipe) variantId: string,
+    @UploadedFiles() files: Express.Multer.File[],
+  ) {
+    return this.productGalleryService.uploadVariantImages(
+      user.id,
+      user.roles,
+      productId,
+      variantId,
+      files,
+    );
+  }
+
+  @Delete(':productId/variants/:variantId/images')
+  @RequirePermissions(Permission.EDIT_PRODUCT)
+  @ApiOperation({ summary: 'Remove variant images by URL' })
+  removeVariantImages(
+    @CurrentUser() user: AuthUser,
+    @Param('productId', ParseUUIDPipe) productId: string,
+    @Param('variantId', ParseUUIDPipe) variantId: string,
+    @Body() dto: RemoveProductImagesDto,
+  ) {
+    return this.productGalleryService.removeVariantImages(
+      user.id,
+      user.roles,
+      productId,
+      variantId,
+      dto.urls,
+    );
   }
 }
