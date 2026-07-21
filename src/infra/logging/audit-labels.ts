@@ -100,6 +100,11 @@ const ACTION_COPY: Record<string, AuditActionCopy> = {
     summary: 'Seller hid a product from public listing',
     category: 'Products',
   },
+  'product.unhide': {
+    title: 'Product unhidden by seller',
+    summary: 'Seller unhid a product and resubmitted it for admin review',
+    category: 'Products',
+  },
   'product.images.upload': {
     title: 'Product images uploaded',
     summary: 'Seller uploaded product images to storage',

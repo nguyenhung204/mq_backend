@@ -221,7 +221,7 @@ describe('ProductsService', () => {
       sku: null,
       images: ['https://cdn.example.com/a.jpg'],
       attributes: null,
-      status: ProductStatus.ACTIVE,
+      status: ProductStatus.PENDING,
       rejectionReason: null,
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -230,6 +230,30 @@ describe('ProductsService', () => {
 
     const result = await service.hide('user-1', [UserRole.SELLER], 'prod-1');
     expect(result.data.status).toBe(ProductStatus.HIDDEN);
+  });
+
+  it('unhides HIDDEN product back to PENDING', async () => {
+    shopsRepository.findByOwnerId.mockResolvedValue(eligibleShop);
+    productsRepository.findById.mockResolvedValue({
+      id: 'prod-1',
+      shopId: 'shop-1',
+      title: 'Title',
+      description: 'desc',
+      categoryId: 'cat-electronics',
+      price: '19.99',
+      stock: 5,
+      sku: null,
+      images: ['https://cdn.example.com/a.jpg'],
+      attributes: null,
+      status: ProductStatus.HIDDEN,
+      rejectionReason: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    productsRepository.save.mockImplementation(async (product) => product);
+
+    const result = await service.unhide('user-1', [UserRole.SELLER], 'prod-1');
+    expect(result.data.status).toBe(ProductStatus.PENDING);
   });
 
   it('uploads images for eligible shop', async () => {

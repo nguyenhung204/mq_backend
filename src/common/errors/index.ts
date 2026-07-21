@@ -17,6 +17,7 @@ export {
   ProductNotFoundException,
   ProductNotPendingException,
   ProductNotActiveException,
+  ProductNotHiddenException,
   CategoryNotFoundException,
   CategorySlugTakenException,
   ProductSkuTakenException,

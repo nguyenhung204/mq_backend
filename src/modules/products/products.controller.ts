@@ -135,4 +135,16 @@ export class ProductsController {
   ) {
     return this.productsService.hide(user.id, user.roles, productId);
   }
+
+  @Post(':productId/unhide')
+  @RequirePermissions(Permission.EDIT_PRODUCT)
+  @ApiOperation({
+    summary: 'Seller unhide product → PENDING (back to admin review queue)',
+  })
+  unhide(
+    @CurrentUser() user: AuthUser,
+    @Param('productId', ParseUUIDPipe) productId: string,
+  ) {
+    return this.productsService.unhide(user.id, user.roles, productId);
+  }
 }

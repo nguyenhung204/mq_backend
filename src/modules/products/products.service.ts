@@ -4,6 +4,7 @@ import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import {
   ProductNotFoundException,
+  ProductNotHiddenException,
   ProductSkuTakenException,
   ShopNotEligibleException,
 } from '../../common/errors/domain.exceptions';
@@ -232,6 +233,37 @@ export class ProductsService {
 
     return {
       message: 'Product hidden successfully',
+      data: this.toProductView(saved),
+    };
+  }
+
+  /**
+   * Unhide a HIDDEN product back to PENDING for admin review
+   * (e.g. seller hid while waiting for approval, then wants it visible in the queue again).
+   */
+  async unhide(ownerId: string, ownerRoles: UserRole[], productId: string) {
+    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
+    const product = await this.findOwnedOrFail(shop.id, productId);
+
+    if (product.status !== ProductStatus.HIDDEN) {
+      throw new ProductNotHiddenException();
+    }
+
+    product.status = ProductStatus.PENDING;
+    product.rejectionReason = null;
+    const saved = await this.productsRepository.save(product);
+
+    this.audit.info({
+      action: 'product.unhide',
+      outcome: 'success',
+      actorId: ownerId,
+      resourceType: 'product',
+      resourceId: saved.id,
+      meta: { shopId: shop.id, status: saved.status },
+    });
+
+    return {
+      message: 'Product unhidden and submitted for review',
       data: this.toProductView(saved),
     };
   }

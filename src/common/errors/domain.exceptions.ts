@@ -233,6 +233,16 @@ export class ProductNotActiveException extends DomainException {
   }
 }
 
+export class ProductNotHiddenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PRODUCT_NOT_HIDDEN,
+      'Product is not hidden',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
 export class CategoryNotFoundException extends DomainException {
   constructor() {
     super(
