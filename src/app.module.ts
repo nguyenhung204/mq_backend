@@ -21,11 +21,16 @@ import { ShopsModule } from './modules/shops/shops.module';
 import { ProductsModule } from './modules/products/products.module';
 import { UsersModule } from './modules/users/users.module';
 import { AuditModule } from './modules/audit/audit.module';
+import { InventoryModule } from './modules/inventory/inventory.module';
 import { User } from './modules/users/entities/user.entity';
 import { Notification } from './modules/notifications/entities/notification.entity';
 import { Shop } from './modules/shops/entities/shop.entity';
 import { Product } from './modules/products/entities/product.entity';
 import { Category } from './modules/products/entities/category.entity';
+import { Warehouse } from './modules/inventory/entities/warehouse.entity';
+import { Variant } from './modules/inventory/entities/variant.entity';
+import { InventorySlip } from './modules/inventory/entities/inventory-slip.entity';
+import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
 
 @Module({
   imports: [
@@ -44,7 +49,17 @@ import { Category } from './modules/products/entities/category.entity';
       useFactory: (config: ConfigService) => ({
         type: 'postgres',
         url: config.getOrThrow<string>('databaseUrl'),
-        entities: [User, Notification, Shop, Product, Category],
+        entities: [
+          User,
+          Notification,
+          Shop,
+          Product,
+          Category,
+          Warehouse,
+          Variant,
+          InventorySlip,
+          StockLedger,
+        ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
       }),
@@ -68,6 +83,7 @@ import { Category } from './modules/products/entities/category.entity';
     ShopsModule,
     ProductsModule,
     AuditModule,
+    InventoryModule,
   ],
   providers: [
     {
