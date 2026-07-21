@@ -56,7 +56,10 @@ export class CreateProductDto {
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(10)
-  @IsUrl({}, { each: true })
+  @IsUrl(
+    { require_tld: false, protocols: ['http', 'https'] },
+    { each: true },
+  )
   images: string[];
 
   @ApiPropertyOptional({ type: 'object', additionalProperties: true })
