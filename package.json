@@ -20,7 +20,8 @@
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "infra:up": "docker compose up -d postgres redis minio",
     "infra:down": "docker compose down",
-    "seed:users": "pnpm exec ts-node -r dotenv/config src/database/seed-users.ts"
+    "seed:users": "pnpm exec ts-node -r dotenv/config src/database/seed-users.ts",
+    "seed:demo": "pnpm exec ts-node -r dotenv/config src/database/seed-demo.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1090.0",
