@@ -24,6 +24,7 @@ import { User } from './modules/users/entities/user.entity';
 import { Notification } from './modules/notifications/entities/notification.entity';
 import { Shop } from './modules/shops/entities/shop.entity';
 import { Product } from './modules/products/entities/product.entity';
+import { Category } from './modules/products/entities/category.entity';
 
 @Module({
   imports: [
@@ -42,7 +43,7 @@ import { Product } from './modules/products/entities/product.entity';
       useFactory: (config: ConfigService) => ({
         type: 'postgres',
         url: config.getOrThrow<string>('databaseUrl'),
-        entities: [User, Notification, Shop, Product],
+        entities: [User, Notification, Shop, Product, Category],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
       }),
