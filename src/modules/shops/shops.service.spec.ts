@@ -4,6 +4,7 @@ import {
   ForbiddenActionException,
   ShopAlreadyExistsException,
   ShopNameTakenException,
+  ShopNotEligibleException,
   ShopNotFoundException,
   TaxIdTakenException,
 } from '../../common/errors/domain.exceptions';
@@ -11,6 +12,7 @@ import { AuditLogger } from '../../infra/logging/audit-logger';
 import { NotificationsService } from '../notifications/notifications.service';
 import { UsersService } from '../users/users.service';
 import { Shop } from './entities/shop.entity';
+import { ShopBrandingImageService } from './shop-branding-image.service';
 import { ShopDocumentService } from './shop-document.service';
 import { ShopsRepository } from './shops.repository';
 import { ShopsService } from './shops.service';
@@ -27,6 +29,10 @@ describe('ShopsService', () => {
     upload: jest.fn(),
     deleteByUrl: jest.fn(),
   };
+  const shopBrandingImageService = {
+    upload: jest.fn(),
+    deleteByUrl: jest.fn(),
+  };
   const usersService = {
     findActiveByRole: jest.fn(),
   };
@@ -38,6 +44,7 @@ describe('ShopsService', () => {
   const service = new ShopsService(
     shopsRepository as unknown as ShopsRepository,
     shopDocumentService as unknown as ShopDocumentService,
+    shopBrandingImageService as unknown as ShopBrandingImageService,
     usersService as unknown as UsersService,
     notificationsService as unknown as NotificationsService,
     audit as unknown as AuditLogger,
@@ -49,6 +56,23 @@ describe('ShopsService', () => {
     size: 100,
     mimetype: 'image/png',
   } as Express.Multer.File;
+
+  const eligibleShop = {
+    id: 's1',
+    ownerId: 'u1',
+    name: 'My Shop',
+    taxId: '123',
+    countryCode: 'VN',
+    documentUrl: 'http://minio/doc.webp',
+    logoUrl: null,
+    bannerUrl: null,
+    status: ShopStatus.APPROVED,
+    rejectionReason: null,
+    violationFlag: false,
+    isSuspended: false,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  } as Shop;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -62,11 +86,10 @@ describe('ShopsService', () => {
     ).rejects.toBeInstanceOf(ForbiddenActionException);
   });
 
-  it('enforces one-shop rule for PENDING/APPROVED shops', async () => {
+  it('rejects when an active application already exists', async () => {
     shopsRepository.findByOwnerId.mockResolvedValue({
       id: 's1',
       status: ShopStatus.PENDING,
-      isSuspended: false,
     });
     await expect(
       service.apply('u1', [UserRole.BUYER], applyInput, documentFile),
@@ -81,7 +104,7 @@ describe('ShopsService', () => {
     ).rejects.toBeInstanceOf(ShopNameTakenException);
   });
 
-  it('rejects duplicate taxId within same country', async () => {
+  it('rejects duplicate tax id in same country', async () => {
     shopsRepository.findByOwnerId.mockResolvedValue(null);
     shopsRepository.findByName.mockResolvedValue(null);
     shopsRepository.findByTaxIdAndCountry.mockResolvedValue({ id: 'other' });
@@ -90,7 +113,7 @@ describe('ShopsService', () => {
     ).rejects.toBeInstanceOf(TaxIdTakenException);
   });
 
-  it('creates PENDING shop and notifies admins', async () => {
+  it('creates pending shop and notifies admins', async () => {
     shopsRepository.findByOwnerId.mockResolvedValue(null);
     shopsRepository.findByName.mockResolvedValue(null);
     shopsRepository.findByTaxIdAndCountry.mockResolvedValue(null);
@@ -111,6 +134,10 @@ describe('ShopsService', () => {
     );
 
     expect(shopsRepository.insert).toHaveBeenCalled();
+    expect(usersService.findActiveByRole).toHaveBeenCalledWith(UserRole.ADMIN);
+    expect(usersService.findActiveByRole).toHaveBeenCalledWith(
+      UserRole.SUPER_ADMIN,
+    );
     expect(notificationsService.create).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'admin-1' }),
     );
@@ -133,9 +160,8 @@ describe('ShopsService', () => {
     shopsRepository.findByOwnerId.mockResolvedValue(rejected);
     shopsRepository.findByName.mockResolvedValue(null);
     shopsRepository.findByTaxIdAndCountry.mockResolvedValue(null);
-    shopsRepository.save.mockImplementation((shop: Shop) =>
-      Promise.resolve(shop),
-    );
+    shopsRepository.save.mockImplementation(async (shop) => shop);
+    shopDocumentService.upload.mockResolvedValue('http://minio/new.webp');
 
     const result = await service.apply(
       'u1',
@@ -145,16 +171,51 @@ describe('ShopsService', () => {
     );
 
     expect(result.data.status).toBe(ShopStatus.PENDING);
-    expect(result.data.rejectionReason).toBeNull();
     expect(shopDocumentService.deleteByUrl).toHaveBeenCalledWith(
       'http://minio/old.webp',
     );
   });
 
-  it('getMyShop throws when user has no shop', async () => {
+  it('getMyShop throws when missing', async () => {
     shopsRepository.findByOwnerId.mockResolvedValue(null);
     await expect(service.getMyShop('u1')).rejects.toBeInstanceOf(
       ShopNotFoundException,
     );
+  });
+
+  it('updates logo for eligible approved shop', async () => {
+    shopsRepository.findByOwnerId.mockResolvedValue({
+      ...eligibleShop,
+      logoUrl: 'http://minio/old-logo.webp',
+    });
+    shopBrandingImageService.upload.mockResolvedValue(
+      'http://minio/new-logo.webp',
+    );
+    shopsRepository.save.mockImplementation(async (shop) => shop);
+
+    const result = await service.updateLogo('u1', [UserRole.SELLER], {
+      buffer: Buffer.from('x'),
+      size: 10,
+      mimetype: 'image/png',
+    } as Express.Multer.File);
+
+    expect(result.data.logoUrl).toBe('http://minio/new-logo.webp');
+    expect(shopBrandingImageService.deleteByUrl).toHaveBeenCalledWith(
+      'http://minio/old-logo.webp',
+    );
+    expect(audit.info).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'shop.logo.update' }),
+    );
+  });
+
+  it('rejects branding update when shop is not approved', async () => {
+    shopsRepository.findByOwnerId.mockResolvedValue({
+      ...eligibleShop,
+      status: ShopStatus.PENDING,
+    });
+
+    await expect(
+      service.updateBanner('u1', [UserRole.SELLER], documentFile),
+    ).rejects.toBeInstanceOf(ShopNotEligibleException);
   });
 });

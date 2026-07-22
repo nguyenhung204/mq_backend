@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Subject } from 'rxjs';
+import { NotificationNotFoundException } from '../../common/errors/domain.exceptions';
 import { Notification } from './entities/notification.entity';
 import { NotificationsRepository } from './notifications.repository';
 
@@ -36,7 +37,59 @@ export class NotificationsService {
     return saved;
   }
 
-  async listForUser(userId: string): Promise<Notification[]> {
-    return this.notificationsRepository.findRecentByUserId(userId);
+  async listForUser(userId: string) {
+    const [items, unreadCount] = await Promise.all([
+      this.notificationsRepository.findRecentByUserId(userId),
+      this.notificationsRepository.countUnreadByUserId(userId),
+    ]);
+
+    return {
+      message: 'Notifications retrieved successfully',
+      data: {
+        items: items.map((item) => this.toView(item)),
+        unreadCount,
+      },
+    };
+  }
+
+  async markRead(userId: string, notificationId: string) {
+    const notification = await this.notificationsRepository.findOwnedById(
+      userId,
+      notificationId,
+    );
+    if (!notification) {
+      throw new NotificationNotFoundException();
+    }
+
+    if (!notification.readAt) {
+      notification.readAt = new Date();
+      await this.notificationsRepository.save(notification);
+    }
+
+    return {
+      message: 'Notification marked as read',
+      data: this.toView(notification),
+    };
+  }
+
+  async markAllRead(userId: string) {
+    const markedCount =
+      await this.notificationsRepository.markAllReadByUserId(userId);
+
+    return {
+      message: 'All notifications marked as read',
+      data: { markedCount },
+    };
+  }
+
+  private toView(notification: Notification) {
+    return {
+      id: notification.id,
+      userId: notification.userId,
+      title: notification.title,
+      body: notification.body,
+      readAt: notification.readAt,
+      createdAt: notification.createdAt,
+    };
   }
 }

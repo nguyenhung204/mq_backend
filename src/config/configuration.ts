@@ -37,4 +37,8 @@ export default () => ({
     .map((origin) => origin.trim())
     .filter(Boolean),
   logLevel: process.env.LOG_LEVEL ?? 'info',
+  audit: {
+    dir: process.env.AUDIT_LOG_DIR ?? 'logs/audit',
+    retentionDays: parseInt(process.env.AUDIT_RETENTION_DAYS ?? '30', 10),
+  },
 });

@@ -18,10 +18,14 @@ import { RbacModule } from './common/rbac/rbac.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { ShopsModule } from './modules/shops/shops.module';
+import { ProductsModule } from './modules/products/products.module';
 import { UsersModule } from './modules/users/users.module';
+import { AuditModule } from './modules/audit/audit.module';
 import { User } from './modules/users/entities/user.entity';
 import { Notification } from './modules/notifications/entities/notification.entity';
 import { Shop } from './modules/shops/entities/shop.entity';
+import { Product } from './modules/products/entities/product.entity';
+import { Category } from './modules/products/entities/category.entity';
 
 @Module({
   imports: [
@@ -40,7 +44,7 @@ import { Shop } from './modules/shops/entities/shop.entity';
       useFactory: (config: ConfigService) => ({
         type: 'postgres',
         url: config.getOrThrow<string>('databaseUrl'),
-        entities: [User, Notification, Shop],
+        entities: [User, Notification, Shop, Product, Category],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
       }),
@@ -62,6 +66,8 @@ import { Shop } from './modules/shops/entities/shop.entity';
     AuthModule,
     NotificationsModule,
     ShopsModule,
+    ProductsModule,
+    AuditModule,
   ],
   providers: [
     {

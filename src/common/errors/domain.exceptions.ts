@@ -194,3 +194,129 @@ export class ShopDocumentTooLargeException extends DomainException {
     );
   }
 }
+
+export class ShopNotEligibleException extends DomainException {
+  constructor(
+    message = 'Shop is locked or not yet approved for product operations',
+  ) {
+    super(ErrorCode.SHOP_NOT_ELIGIBLE, message, HttpStatus.FORBIDDEN);
+  }
+}
+
+export class ProductNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PRODUCT_NOT_FOUND,
+      'Product not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class ProductNotPendingException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PRODUCT_NOT_PENDING,
+      'Product is not pending review',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class ProductNotActiveException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PRODUCT_NOT_ACTIVE,
+      'Product is not active',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class ProductNotHiddenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PRODUCT_NOT_HIDDEN,
+      'Product is not hidden',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class CategoryNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.CATEGORY_NOT_FOUND,
+      'Category not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class CategorySlugTakenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.CATEGORY_SLUG_TAKEN,
+      'Category slug already exists',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class ProductSkuTakenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PRODUCT_SKU_TAKEN,
+      'SKU is already used in this shop',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class InvalidProductImageException extends DomainException {
+  constructor(
+    message = 'Product image must be a valid image (JPEG, PNG, WebP, or GIF)',
+  ) {
+    super(ErrorCode.INVALID_PRODUCT_IMAGE, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class ProductImageTooLargeException extends DomainException {
+  constructor(maxBytes = 5 * 1024 * 1024) {
+    const mb = Math.round(maxBytes / (1024 * 1024));
+    super(
+      ErrorCode.PRODUCT_IMAGE_TOO_LARGE,
+      `Product image must be smaller than ${mb}MB`,
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class NotificationNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.NOTIFICATION_NOT_FOUND,
+      'Notification not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class InvalidShopImageException extends DomainException {
+  constructor(
+    message = 'Shop image must be a valid JPEG, PNG, WebP, or GIF',
+  ) {
+    super(ErrorCode.INVALID_SHOP_IMAGE, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class ShopImageTooLargeException extends DomainException {
+  constructor(maxBytes = 5 * 1024 * 1024) {
+    const mb = Math.round(maxBytes / (1024 * 1024));
+    super(
+      ErrorCode.SHOP_IMAGE_TOO_LARGE,
+      `Shop image must be smaller than ${mb}MB`,
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}

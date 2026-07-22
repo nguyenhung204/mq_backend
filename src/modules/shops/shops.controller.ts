@@ -18,19 +18,25 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { memoryStorage } from 'multer';
+import { Permission } from '../../common/constants/permissions';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { ShopApplyDto } from './dto/shop-apply.dto';
 import {
+  SHOP_BANNER_FIELD,
+  SHOP_BRANDING_MAX_BYTES,
   SHOP_DOCUMENT_FIELD,
   SHOP_DOCUMENT_MAX_BYTES,
+  SHOP_LOGO_FIELD,
 } from './shop.constants';
 import { ShopsService } from './shops.service';
 
 @ApiTags('Shop')
 @ApiCookieAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('shops')
 export class ShopsController {
   constructor(private readonly shopsService: ShopsService) {}
@@ -69,5 +75,65 @@ export class ShopsController {
   @ApiOperation({ summary: "Get current user's shop (any status)" })
   getMyShop(@CurrentUser() user: AuthUser) {
     return this.shopsService.getMyShop(user.id);
+  }
+
+  @Post('me/logo')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.EDIT_SHOP)
+  @ApiOperation({
+    summary:
+      'Upload shop logo (SELLER, approved shop) — MinIO WebP square, max 5MB',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: [SHOP_LOGO_FIELD],
+      properties: {
+        [SHOP_LOGO_FIELD]: { type: 'string', format: 'binary' },
+      },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor(SHOP_LOGO_FIELD, {
+      storage: memoryStorage(),
+      limits: { fileSize: SHOP_BRANDING_MAX_BYTES, files: 1 },
+    }),
+  )
+  updateLogo(
+    @CurrentUser() user: AuthUser,
+    @UploadedFile() logo: Express.Multer.File,
+  ) {
+    return this.shopsService.updateLogo(user.id, user.roles, logo);
+  }
+
+  @Post('me/banner')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.EDIT_SHOP)
+  @ApiOperation({
+    summary:
+      'Upload shop banner (SELLER, approved shop) — MinIO WebP 1600×400, max 5MB',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: [SHOP_BANNER_FIELD],
+      properties: {
+        [SHOP_BANNER_FIELD]: { type: 'string', format: 'binary' },
+      },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor(SHOP_BANNER_FIELD, {
+      storage: memoryStorage(),
+      limits: { fileSize: SHOP_BRANDING_MAX_BYTES, files: 1 },
+    }),
+  )
+  updateBanner(
+    @CurrentUser() user: AuthUser,
+    @UploadedFile() banner: Express.Multer.File,
+  ) {
+    return this.shopsService.updateBanner(user.id, user.roles, banner);
   }
 }

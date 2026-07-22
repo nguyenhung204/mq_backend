@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { isMutatingAction } from './audit-actions';
+import { AuditFileStore, AuditOutcome } from './audit-file.store';
 
-export type AuditOutcome = 'success' | 'failure' | 'denied';
+export type { AuditOutcome } from './audit-file.store';
 
 export interface AuditLogInput {
   action: string;
@@ -15,14 +17,15 @@ export interface AuditLogInput {
 }
 
 /**
- * Structured audit / business event logger (Pino).
- * Keeps a consistent shape so logs stay readable across modules.
+ * Structured audit / business event logger.
+ * Dual-write: Pino (ops) + JSONL file for mutating system actions (admin view).
  */
 @Injectable()
 export class AuditLogger {
   constructor(
     @InjectPinoLogger(AuditLogger.name)
     private readonly logger: PinoLogger,
+    private readonly auditFileStore: AuditFileStore,
   ) {}
 
   info(input: AuditLogInput): void {
@@ -63,13 +66,36 @@ export class AuditLogger {
 
     if (level === 'info') {
       this.logger.info(payload, message);
-      return;
-    }
-    if (level === 'warn') {
+    } else if (level === 'warn') {
       this.logger.warn(payload, message);
-      return;
+    } else {
+      this.logger.error(payload, message);
     }
-    this.logger.error(payload, message);
+
+    if (isMutatingAction(input.action)) {
+      this.auditFileStore.append({
+        level,
+        action: input.action,
+        outcome,
+        actor: payload.actor,
+        resource: payload.resource,
+        reason: payload.reason,
+        meta: this.sanitizeMeta(input.meta),
+      });
+    }
+  }
+
+  private sanitizeMeta(
+    meta?: Record<string, unknown>,
+  ): Record<string, unknown> | undefined {
+    if (!meta) {
+      return undefined;
+    }
+    try {
+      return JSON.parse(JSON.stringify(meta)) as Record<string, unknown>;
+    } catch {
+      return undefined;
+    }
   }
 
   private formatMessage(

@@ -1,0 +1,172 @@
+/**
+ * Human-readable English labels for audit actions (admin UI).
+ * Keep `action` codes stable; only presentation text lives here.
+ */
+export interface AuditActionCopy {
+  title: string;
+  summary: string;
+  category: string;
+}
+
+const OUTCOME_LABEL: Record<string, string> = {
+  success: 'Succeeded',
+  failure: 'Failed',
+  denied: 'Denied',
+};
+
+const ACTION_COPY: Record<string, AuditActionCopy> = {
+  'auth.logout': {
+    title: 'Signed out',
+    summary: 'User signed out and all refresh sessions were revoked',
+    category: 'Account',
+  },
+  'auth.forgot_password.reset': {
+    title: 'Password reset',
+    summary: 'Password was reset via forgot-password OTP',
+    category: 'Account',
+  },
+  'user.profile.update': {
+    title: 'Profile updated',
+    summary: 'User updated profile information',
+    category: 'Account',
+  },
+  'user.avatar.update': {
+    title: 'Avatar updated',
+    summary: 'User uploaded a new profile avatar',
+    category: 'Account',
+  },
+  'user.email.change_request': {
+    title: 'Email change requested',
+    summary: 'User requested an email change OTP',
+    category: 'Account',
+  },
+  'user.email.changed': {
+    title: 'Email changed',
+    summary: 'User confirmed a new email address',
+    category: 'Account',
+  },
+  'user.password.change': {
+    title: 'Password changed',
+    summary: 'User changed their password while signed in',
+    category: 'Account',
+  },
+  'admin.user.lock': {
+    title: 'Account locked',
+    summary: 'Admin locked a customer account',
+    category: 'Users',
+  },
+  'admin.user.unlock': {
+    title: 'Account unlocked',
+    summary: 'Admin unlocked a customer account',
+    category: 'Users',
+  },
+  'admin.user.delete': {
+    title: 'Account deleted',
+    summary: 'Admin soft-deleted a customer account',
+    category: 'Users',
+  },
+  'shop.apply': {
+    title: 'Shop application submitted',
+    summary: 'Buyer submitted or resubmitted a shop application',
+    category: 'Shops',
+  },
+  'shop.logo.update': {
+    title: 'Shop logo updated',
+    summary: 'Seller uploaded a new shop logo',
+    category: 'Shops',
+  },
+  'shop.banner.update': {
+    title: 'Shop banner updated',
+    summary: 'Seller uploaded a new shop banner',
+    category: 'Shops',
+  },
+  'admin.shop.approve': {
+    title: 'Shop approved',
+    summary: 'Admin approved a shop and granted Seller role',
+    category: 'Shops',
+  },
+  'admin.shop.reject': {
+    title: 'Shop rejected',
+    summary: 'Admin rejected a shop application',
+    category: 'Shops',
+  },
+  'admin.shop.violation_lock': {
+    title: 'Shop suspended',
+    summary: 'Admin suspended an approved shop for policy violation',
+    category: 'Shops',
+  },
+  'product.create': {
+    title: 'Product created',
+    summary: 'Seller created a product (pending review)',
+    category: 'Products',
+  },
+  'product.update': {
+    title: 'Product updated',
+    summary: 'Seller updated product details',
+    category: 'Products',
+  },
+  'product.hide': {
+    title: 'Product hidden by seller',
+    summary: 'Seller hid a product from public listing',
+    category: 'Products',
+  },
+  'product.unhide': {
+    title: 'Product unhidden by seller',
+    summary: 'Seller unhid a product and resubmitted it for admin review',
+    category: 'Products',
+  },
+  'product.images.upload': {
+    title: 'Product images uploaded',
+    summary: 'Seller uploaded product images to storage',
+    category: 'Products',
+  },
+  'admin.product.approve': {
+    title: 'Product approved',
+    summary: 'Admin approved a product for public listing',
+    category: 'Products',
+  },
+  'admin.product.reject': {
+    title: 'Product rejected',
+    summary: 'Admin rejected a product listing',
+    category: 'Products',
+  },
+  'admin.product.hide': {
+    title: 'Product hidden by admin',
+    summary: 'Admin hid a product from public listing',
+    category: 'Products',
+  },
+  'admin.category.create': {
+    title: 'Category created',
+    summary: 'Admin created a platform category',
+    category: 'Catalog',
+  },
+  'admin.category.update': {
+    title: 'Category updated',
+    summary: 'Admin updated a platform category',
+    category: 'Catalog',
+  },
+};
+
+function humanizeActionCode(action: string): string {
+  return action
+    .split('.')
+    .map((part) => part.replace(/_/g, ' '))
+    .join(' → ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function describeAuditAction(action: string): AuditActionCopy {
+  const known = ACTION_COPY[action];
+  if (known) {
+    return known;
+  }
+  return {
+    title: humanizeActionCode(action),
+    summary: `System event: ${action}`,
+    category: 'Other',
+  };
+}
+
+export function describeAuditOutcome(outcome: string): string {
+  return OUTCOME_LABEL[outcome] ?? outcome;
+}

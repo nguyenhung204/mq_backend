@@ -7,11 +7,13 @@ import {
 import { Reflector } from '@nestjs/core';
 import { Observable, map } from 'rxjs';
 import { RESPONSE_MESSAGE_KEY } from '../decorators/response-message.decorator';
+import { PaginatedData, PaginationMeta } from '../pagination';
 
 export interface ApiResponseBody<T = unknown> {
   statusCode: number;
   message: string;
   data: T;
+  meta?: PaginationMeta;
 }
 
 @Injectable()
@@ -35,27 +37,69 @@ export class ResponseInterceptor implements NestInterceptor {
         const statusCode = response.statusCode || 200;
 
         if (this.isApiResponse(body)) {
-          return {
+          return this.withPagination({
             statusCode: body.statusCode ?? statusCode,
             message: body.message,
             data: body.data ?? null,
-          };
+            meta: body.meta,
+          });
         }
 
         if (this.isMessagePayload(body)) {
-          return {
+          return this.withPagination({
             statusCode,
             message: body.message,
             data: body.data ?? null,
-          };
+            meta: body.meta,
+          });
         }
 
-        return {
+        return this.withPagination({
           statusCode,
           message: defaultMessage,
           data: body ?? null,
-        };
+        });
       }),
+    );
+  }
+
+  /**
+   * Flatten `{ items, meta }` (from toPaginatedData) so the envelope is:
+   * `{ statusCode, message, data: items[], meta }` — matches list contracts.
+   */
+  private withPagination(body: ApiResponseBody): ApiResponseBody {
+    if (body.meta !== undefined) {
+      return body;
+    }
+
+    if (!this.isPaginatedData(body.data)) {
+      return body;
+    }
+
+    return {
+      statusCode: body.statusCode,
+      message: body.message,
+      data: body.data.items,
+      meta: body.data.meta,
+    };
+  }
+
+  private isPaginatedData(value: unknown): value is PaginatedData<unknown> {
+    if (typeof value !== 'object' || value === null) {
+      return false;
+    }
+    const candidate = value as Record<string, unknown>;
+    if (!Array.isArray(candidate.items) || typeof candidate.meta !== 'object') {
+      return false;
+    }
+    if (candidate.meta === null) {
+      return false;
+    }
+    const meta = candidate.meta as Record<string, unknown>;
+    return (
+      typeof meta.page === 'number' &&
+      typeof meta.pageSize === 'number' &&
+      typeof meta.total === 'number'
     );
   }
 
@@ -71,7 +115,7 @@ export class ResponseInterceptor implements NestInterceptor {
 
   private isMessagePayload(
     body: unknown,
-  ): body is { message: string; data?: unknown } {
+  ): body is { message: string; data?: unknown; meta?: PaginationMeta } {
     return (
       typeof body === 'object' &&
       body !== null &&
