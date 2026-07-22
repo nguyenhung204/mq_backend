@@ -74,6 +74,11 @@ const TEMPLATE_MAP: Record<MailTemplate, TemplateDefinition> = {
     title: 'You have been assigned a shop role',
     subject: 'MQ Shopping — staff role assignment',
   },
+  ORDER_CANCELLED: {
+    file: 'order-cancelled.html',
+    title: 'Your order has been cancelled',
+    subject: 'Your MQ Shopping order was cancelled',
+  },
 };
 
 export class MailTemplateRenderer {
@@ -98,6 +103,7 @@ export class MailTemplateRenderer {
       role: variables.role ?? '',
       temporaryPassword: variables.temporaryPassword ?? '',
       fullName: variables.fullName ?? 'there',
+      orderCode: variables.orderCode ?? '',
     });
 
     const filledBody = this.interpolate(body, safeVars);

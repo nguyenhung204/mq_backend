@@ -7,12 +7,14 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { ProductsModule } from '../products/products.module';
 import { ShopsModule } from '../shops/shops.module';
 import { UsersModule } from '../users/users.module';
+import { AdminOrdersController } from './admin-orders.controller';
 import { CheckoutService } from './checkout.service';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderStatusHistory } from './entities/order-status-history.entity';
 import { Order } from './entities/order.entity';
 import { RmaRequest } from './entities/rma-request.entity';
 import { SellerSettlement } from './entities/seller-settlement.entity';
+import { OrderCancelService } from './order-cancel.service';
 import { OrderExpiryJob } from './order-expiry.job';
 import { OrderItemRepository } from './order-item.repository';
 import { OrderPaymentService } from './order-payment.service';
@@ -42,7 +44,7 @@ import { ShippingQuoteService } from './shipping-quote.service';
     RbacModule,
     LoggingModule,
   ],
-  controllers: [OrdersController],
+  controllers: [OrdersController, AdminOrdersController],
   providers: [
     OrderRepository,
     OrderItemRepository,
@@ -54,6 +56,7 @@ import { ShippingQuoteService } from './shipping-quote.service';
     CheckoutService,
     OrdersService,
     OrderStatusService,
+    OrderCancelService,
     OrderExpiryJob,
   ],
   exports: [
@@ -63,6 +66,7 @@ import { ShippingQuoteService } from './shipping-quote.service';
     OrderStockService,
     OrdersService,
     OrderStatusService,
+    OrderCancelService,
   ],
 })
 export class OrdersModule {}

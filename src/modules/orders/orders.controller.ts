@@ -21,8 +21,10 @@ import { normalizePagination } from '../../common/pagination';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { CheckoutService } from './checkout.service';
 import { CheckoutDto } from './dto/checkout.dto';
+import { CancelOrderDto } from './dto/cancel-order.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
+import { OrderCancelService } from './order-cancel.service';
 import { OrderStatusService } from './order-status.service';
 import { OrdersService } from './orders.service';
 
@@ -35,6 +37,7 @@ export class OrdersController {
     private readonly checkoutService: CheckoutService,
     private readonly ordersService: OrdersService,
     private readonly orderStatusService: OrderStatusService,
+    private readonly orderCancelService: OrderCancelService,
   ) {}
 
   @Post('checkout')
@@ -93,6 +96,26 @@ export class OrdersController {
       orderId,
       dto.status,
       dto.note,
+    );
+  }
+
+  @Post(':orderId/cancel')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.CANCEL_ORDER)
+  @ApiOperation({
+    summary:
+      'Cancel order (buyer/seller) — release reserved→available; seller cancel emails buyer',
+  })
+  cancel(
+    @CurrentUser() user: AuthUser,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: CancelOrderDto,
+  ) {
+    return this.orderCancelService.cancelAsActor(
+      user.id,
+      user.roles,
+      orderId,
+      dto.reason,
     );
   }
 }
