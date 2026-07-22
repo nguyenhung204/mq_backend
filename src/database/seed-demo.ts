@@ -26,6 +26,7 @@ interface SeedUser {
   fullName: string;
   roles: UserRole[];
   status?: UserStatus;
+  shopId?: string | null;
 }
 
 function resolveAdminPassword(): string {
@@ -154,6 +155,9 @@ async function upsertUser(
     existing.fullName = item.fullName;
     existing.roles = item.roles;
     existing.status = status;
+    if (item.shopId !== undefined) {
+      existing.shopId = item.shopId;
+    }
     return repo.save(existing);
   }
 
@@ -165,6 +169,7 @@ async function upsertUser(
       avatarUrl: null,
       status,
       roles: item.roles,
+      shopId: item.shopId ?? null,
     }),
   );
 }
@@ -493,6 +498,17 @@ async function seed(): Promise<void> {
     status: ShopStatus.APPROVED,
   });
   console.log(`  APPROVED   ${approvedShop.name} (${approvedShop.id})`);
+
+  // Bind warehouse staff to approved shop (admin-assigned shopId)
+  const warehouseStaff = usersByEmail.get('warehouse@example.com');
+  if (warehouseStaff) {
+    warehouseStaff.shopId = approvedShop.id;
+    await usersRepo.save(warehouseStaff);
+    usersByEmail.set(warehouseStaff.email, warehouseStaff);
+    console.log(
+      `  staff     warehouse@example.com → shopId=${approvedShop.id}`,
+    );
+  }
 
   const pendingShop = await upsertShop(shopsRepo, {
     ownerId: buyerPending.id,
@@ -896,7 +912,7 @@ Flow accounts:
   seller-suspended@example.com   SELLER — shop suspended
   locked@example.com             LOCKED account
   admin@example.com              ADMIN review queues (products + inventory slips)
-  warehouse@example.com          WAREHOUSE staff
+  warehouse@example.com          WAREHOUSE staff (shopId = Seed Electronics Store)
 
 Inventory FE quick test (login as seller@example.com):
   POST /products                    → create with variants[] (no images in JSON)

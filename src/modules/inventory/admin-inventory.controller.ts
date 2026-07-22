@@ -18,6 +18,7 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { normalizePagination } from '../../common/pagination';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { AdminInventoryService } from './admin-inventory.service';
+import { AdminListLedgerQueryDto } from './dto/admin-list-ledger-query.dto';
 import { AdminListSlipsQueryDto } from './dto/admin-list-slips-query.dto';
 
 @ApiTags('InventoryAdmin')
@@ -38,6 +39,23 @@ export class AdminInventoryController {
     return this.adminInventoryService.listSlips({
       status: query.status,
       shopId: query.shopId,
+      ...pagination,
+    });
+  }
+
+  @Get('ledger')
+  @RequirePermissions(Permission.VIEW_INVENTORY)
+  @ApiOperation({
+    summary:
+      'Read-only stock ledger for a shop (ADMIN) — requires shopId; optional sku/from/to',
+  })
+  listLedger(@Query() query: AdminListLedgerQueryDto) {
+    const pagination = normalizePagination(query.page, query.pageSize);
+    return this.adminInventoryService.listLedger({
+      shopId: query.shopId,
+      sku: query.sku,
+      from: query.from,
+      to: query.to,
       ...pagination,
     });
   }

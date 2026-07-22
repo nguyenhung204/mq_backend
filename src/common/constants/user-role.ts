@@ -19,3 +19,27 @@ export const ASSIGNABLE_ROLES: UserRole[] = [
   UserRole.ADMIN,
   UserRole.SUPER_ADMIN,
 ];
+
+/** Shop-scoped operational staff roles (require users.shopId). */
+export const SHOP_STAFF_ROLES: UserRole[] = [
+  UserRole.WAREHOUSE,
+  UserRole.CS,
+  UserRole.ACCOUNTANT,
+];
+
+export function isShopStaffRole(role: UserRole): boolean {
+  return SHOP_STAFF_ROLES.includes(role);
+}
+
+export function staffRoleLabel(role: UserRole): string {
+  switch (role) {
+    case UserRole.WAREHOUSE:
+      return 'Nhân viên kho';
+    case UserRole.CS:
+      return 'Nhân viên CSKH';
+    case UserRole.ACCOUNTANT:
+      return 'Kế toán';
+    default:
+      return role;
+  }
+}

@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { ProductStatus } from '../../common/constants/product-status';
 import { UserRole } from '../../common/constants/user-role';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { VariantRepository } from '../inventory/variant.repository';
 import { ProductAccessService } from './product-access.service';
 import { ProductImageService } from './product-image.service';
 import { sameJson, toProductView, toVariantView } from './product.mapper';
+import { resubmitIfRejected } from './product-resubmit';
 import { ProductsRepository } from './products.repository';
 
 /**
@@ -33,16 +33,8 @@ export class ProductGalleryService {
 
     const previous = [...product.images];
     product.images = [...product.images, ...urls];
-    let saved = await this.productsRepository.save(product);
-
-    if (
-      saved.status === ProductStatus.REJECTED &&
-      !sameJson(previous, saved.images)
-    ) {
-      saved.status = ProductStatus.PENDING;
-      saved.rejectionReason = null;
-      saved = await this.productsRepository.save(saved);
-    }
+    resubmitIfRejected(product, !sameJson(previous, product.images));
+    const saved = await this.productsRepository.save(product);
 
     this.audit.info({
       action: 'product.images.upload',

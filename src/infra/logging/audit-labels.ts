@@ -65,6 +65,31 @@ const ACTION_COPY: Record<string, AuditActionCopy> = {
     summary: 'Admin soft-deleted a customer account',
     category: 'Users',
   },
+  'admin.staff.create': {
+    title: 'Staff created',
+    summary: 'Admin created a shop staff account',
+    category: 'Users',
+  },
+  'admin.staff.assign_roles': {
+    title: 'Staff roles assigned',
+    summary: 'Admin assigned shop staff roles',
+    category: 'Users',
+  },
+  'admin.staff.lock': {
+    title: 'Staff locked',
+    summary: 'Admin locked a shop staff account',
+    category: 'Users',
+  },
+  'admin.staff.unlock': {
+    title: 'Staff unlocked',
+    summary: 'Admin unlocked a shop staff account',
+    category: 'Users',
+  },
+  'admin.staff.delete': {
+    title: 'Staff deleted',
+    summary: 'Admin soft-deleted a shop staff account',
+    category: 'Users',
+  },
   'shop.apply': {
     title: 'Shop application submitted',
     summary: 'Buyer submitted or resubmitted a shop application',

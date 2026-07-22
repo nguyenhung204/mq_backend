@@ -2,7 +2,6 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Permission } from '../../common/constants/permissions';
-import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import {
   ProductNotFoundException,
@@ -13,7 +12,7 @@ import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { RbacService } from '../../common/rbac/rbac.service';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { Product } from '../products/entities/product.entity';
-import { ShopsRepository } from '../shops/shops.repository';
+import { ShopsService } from '../shops/shops.service';
 import { Variant } from './entities/variant.entity';
 import { VariantRepository } from './variant.repository';
 
@@ -37,7 +36,7 @@ export class VariantService {
     private readonly variantRepo: VariantRepository,
     @InjectRepository(Product)
     private readonly productsOrm: Repository<Product>,
-    private readonly shopsRepository: ShopsRepository,
+    private readonly shopsService: ShopsService,
     private readonly rbac: RbacService,
     private readonly audit: AuditLogger,
   ) {}
@@ -133,10 +132,6 @@ export class VariantService {
       this.rbac.can(actorRoles, Permission.VIEW_INVENTORY);
     if (!allowed) throw new ShopNotEligibleException('No inventory access');
 
-    const shop = await this.shopsRepository.findByOwnerId(actorId);
-    if (!shop || shop.status !== ShopStatus.APPROVED || shop.isSuspended) {
-      throw new ShopNotEligibleException();
-    }
-    return shop;
+    return this.shopsService.resolveShopForInventoryActor(actorId);
   }
 }

@@ -4,7 +4,6 @@ import { DataSource } from 'typeorm';
 import { InventorySlipStatus } from '../../common/constants/inventory-slip-status';
 import { InventorySlipType } from '../../common/constants/inventory-slip-type';
 import { Permission } from '../../common/constants/permissions';
-import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import {
   InventorySlipAlreadyProcessedException,
@@ -18,7 +17,7 @@ import {
 import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { RbacService } from '../../common/rbac/rbac.service';
 import { AuditLogger } from '../../infra/logging/audit-logger';
-import { ShopsRepository } from '../shops/shops.repository';
+import { ShopsService } from '../shops/shops.service';
 import { InventorySlipItem } from './entities/inventory-slip-item.entity';
 import { InventorySlip } from './entities/inventory-slip.entity';
 import { InventorySlipItemRepository } from './inventory-slip-item.repository';
@@ -52,7 +51,7 @@ export class InventorySlipService {
     private readonly variantRepo: VariantRepository,
     private readonly warehouseRepo: WarehouseRepository,
     private readonly ledgerRepo: StockLedgerRepository,
-    private readonly shopsRepository: ShopsRepository,
+    private readonly shopsService: ShopsService,
     private readonly rbac: RbacService,
     private readonly audit: AuditLogger,
     private readonly dataSource: DataSource,
@@ -342,10 +341,6 @@ export class InventorySlipService {
       this.rbac.can(actorRoles, Permission.EDIT_INVENTORY);
     if (!allowed) throw new ShopNotEligibleException('No inventory access');
 
-    const shop = await this.shopsRepository.findByOwnerId(actorId);
-    if (!shop || shop.status !== ShopStatus.APPROVED || shop.isSuspended) {
-      throw new ShopNotEligibleException();
-    }
-    return shop;
+    return this.shopsService.resolveShopForInventoryActor(actorId);
   }
 }

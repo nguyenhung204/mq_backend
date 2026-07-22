@@ -2,6 +2,9 @@ import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { Shop } from '../shops/entities/shop.entity';
+import { AdminStaffController } from './admin-staff.controller';
+import { AdminStaffService } from './admin-staff.service';
 import { AdminUsersController } from './admin-users.controller';
 import { AdminUsersService } from './admin-users.service';
 import { AvatarImageService } from './avatar-image.service';
@@ -13,16 +16,17 @@ import { UsersService } from './users.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([User]),
+    TypeOrmModule.forFeature([User, Shop]),
     forwardRef(() => AuthModule),
     NotificationsModule,
   ],
-  controllers: [UsersController, AdminUsersController],
+  controllers: [UsersController, AdminUsersController, AdminStaffController],
   providers: [
     UsersRepository,
     UsersService,
     UsersProfileService,
     AdminUsersService,
+    AdminStaffService,
     AvatarImageService,
   ],
   exports: [UsersService, UsersRepository],

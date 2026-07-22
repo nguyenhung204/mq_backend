@@ -12,17 +12,8 @@ import {
   Query,
   UploadedFiles,
   UseGuards,
-  UseInterceptors,
 } from '@nestjs/common';
-import { FilesInterceptor } from '@nestjs/platform-express';
-import {
-  ApiBody,
-  ApiConsumes,
-  ApiCookieAuth,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
-import { memoryStorage } from 'multer';
+import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Permission } from '../../common/constants/permissions';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
@@ -37,11 +28,7 @@ import { RemoveProductImagesDto } from './dto/remove-product-images.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { UpdateProductVariantDto } from './dto/update-product-variant.dto';
 import { ProductGalleryService } from './product-gallery.service';
-import {
-  PRODUCT_IMAGE_FIELD,
-  PRODUCT_IMAGE_MAX_BYTES,
-  PRODUCT_IMAGE_MAX_COUNT,
-} from './product-image.constants';
+import { ProductImageUpload } from './product-image-upload.decorator';
 import { ProductVariantService } from './product-variant.service';
 import { ProductsService } from './products.service';
 
@@ -161,29 +148,7 @@ export class ProductsController {
     summary:
       'Upload product gallery images (avatar-style multipart → WebP → MinIO)',
   })
-  @ApiConsumes('multipart/form-data')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      required: [PRODUCT_IMAGE_FIELD],
-      properties: {
-        [PRODUCT_IMAGE_FIELD]: {
-          type: 'array',
-          items: { type: 'string', format: 'binary' },
-          maxItems: PRODUCT_IMAGE_MAX_COUNT,
-        },
-      },
-    },
-  })
-  @UseInterceptors(
-    FilesInterceptor(PRODUCT_IMAGE_FIELD, PRODUCT_IMAGE_MAX_COUNT, {
-      storage: memoryStorage(),
-      limits: {
-        fileSize: PRODUCT_IMAGE_MAX_BYTES,
-        files: PRODUCT_IMAGE_MAX_COUNT,
-      },
-    }),
-  )
+  @ProductImageUpload()
   uploadProductImages(
     @CurrentUser() user: AuthUser,
     @Param('productId', ParseUUIDPipe) productId: string,
@@ -219,29 +184,7 @@ export class ProductsController {
   @ApiOperation({
     summary: 'Upload variant images (avatar-style multipart)',
   })
-  @ApiConsumes('multipart/form-data')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      required: [PRODUCT_IMAGE_FIELD],
-      properties: {
-        [PRODUCT_IMAGE_FIELD]: {
-          type: 'array',
-          items: { type: 'string', format: 'binary' },
-          maxItems: PRODUCT_IMAGE_MAX_COUNT,
-        },
-      },
-    },
-  })
-  @UseInterceptors(
-    FilesInterceptor(PRODUCT_IMAGE_FIELD, PRODUCT_IMAGE_MAX_COUNT, {
-      storage: memoryStorage(),
-      limits: {
-        fileSize: PRODUCT_IMAGE_MAX_BYTES,
-        files: PRODUCT_IMAGE_MAX_COUNT,
-      },
-    }),
-  )
+  @ProductImageUpload()
   uploadVariantImages(
     @CurrentUser() user: AuthUser,
     @Param('productId', ParseUUIDPipe) productId: string,

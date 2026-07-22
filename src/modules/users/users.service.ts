@@ -11,6 +11,7 @@ export interface CreateUserInput {
   passwordHash: string;
   roles: UserRole[];
   fullName?: string | null;
+  shopId?: string | null;
 }
 
 export interface UpdateProfileInput {
@@ -61,7 +62,33 @@ export class UsersService {
       fullName: input.fullName ?? null,
       avatarUrl: null,
       status: UserStatus.ACTIVE,
+      shopId: input.shopId ?? null,
     });
+  }
+
+  async createStaff(input: CreateUserInput): Promise<User> {
+    return this.usersRepository.insert({
+      email: input.email,
+      passwordHash: input.passwordHash,
+      roles: input.roles,
+      fullName: input.fullName ?? null,
+      avatarUrl: null,
+      status: UserStatus.ACTIVE,
+      shopId: input.shopId ?? null,
+    });
+  }
+
+  async save(user: User): Promise<User> {
+    return this.usersRepository.save(user);
+  }
+
+  async listStaff(filter: {
+    shopId?: string;
+    role?: UserRole;
+    page: number;
+    pageSize: number;
+  }): Promise<PaginatedResult<User>> {
+    return this.usersRepository.listStaff(filter);
   }
 
   async updateProfile(userId: string, input: UpdateProfileInput): Promise<User> {
@@ -112,6 +139,7 @@ export class UsersService {
       avatarUrl: user.avatarUrl,
       status: user.status,
       roles: user.roles,
+      shopId: user.shopId,
     };
   }
 }

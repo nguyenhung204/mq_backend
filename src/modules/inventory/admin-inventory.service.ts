@@ -5,10 +5,19 @@ import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { InventorySlipItemRepository } from './inventory-slip-item.repository';
 import { InventorySlipRepository } from './inventory-slip.repository';
 import { InventorySlipService } from './inventory-slip.service';
+import { StockLedgerRepository } from './stock-ledger.repository';
+import { StockLedgerService } from './stock-ledger.service';
 
 export interface AdminListSlipsInput extends PaginationInput {
   status?: InventorySlipStatus;
   shopId?: string;
+}
+
+export interface AdminListLedgerInput extends PaginationInput {
+  shopId: string;
+  sku?: string;
+  from?: Date;
+  to?: Date;
 }
 
 @Injectable()
@@ -17,6 +26,8 @@ export class AdminInventoryService {
     private readonly slipRepo: InventorySlipRepository,
     private readonly itemRepo: InventorySlipItemRepository,
     private readonly slipService: InventorySlipService,
+    private readonly ledgerRepo: StockLedgerRepository,
+    private readonly ledgerService: StockLedgerService,
   ) {}
 
   async listSlips(input: AdminListSlipsInput) {
@@ -51,6 +62,26 @@ export class AdminInventoryService {
     return {
       message: 'Inventory slip retrieved successfully',
       data: this.slipService.toView(slip, items),
+    };
+  }
+
+  async listLedger(input: AdminListLedgerInput) {
+    const result = await this.ledgerRepo.list({
+      shopId: input.shopId,
+      sku: input.sku,
+      from: input.from,
+      to: input.to,
+      page: input.page,
+      pageSize: input.pageSize,
+    });
+
+    return {
+      message: 'Stock ledger retrieved successfully',
+      data: toPaginatedData(
+        result.items.map((e) => this.ledgerService.toView(e)),
+        result.total,
+        { page: result.page, pageSize: result.pageSize },
+      ),
     };
   }
 

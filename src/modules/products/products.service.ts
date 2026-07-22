@@ -19,6 +19,7 @@ import {
   toPriceString,
   toProductView,
 } from './product.mapper';
+import { resubmitIfRejected } from './product-resubmit';
 import {
   ListProductsFilter,
   ProductsRepository,
@@ -201,11 +202,7 @@ export class ProductsService {
     }
 
     const sensitiveChanged = this.applySensitiveUpdate(product, input);
-
-    if (product.status === ProductStatus.REJECTED && sensitiveChanged) {
-      product.status = ProductStatus.PENDING;
-      product.rejectionReason = null;
-    }
+    resubmitIfRejected(product, sensitiveChanged);
 
     const saved = await this.productsRepository.save(product);
     const variants = await this.variantRepository.findByProductId(saved.id);
