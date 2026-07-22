@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import { DataSource } from 'typeorm';
 import { InventorySlipStatus } from '../../common/constants/inventory-slip-status';
 import { InventorySlipType } from '../../common/constants/inventory-slip-type';
@@ -7,6 +8,7 @@ import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import {
   InventorySlipAlreadyProcessedException,
+  InventorySlipDuplicateSkuException,
   InventorySlipNotFoundException,
   InsufficientStockException,
   ShopNotEligibleException,
@@ -17,17 +19,23 @@ import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { RbacService } from '../../common/rbac/rbac.service';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { ShopsRepository } from '../shops/shops.repository';
+import { InventorySlipItem } from './entities/inventory-slip-item.entity';
 import { InventorySlip } from './entities/inventory-slip.entity';
+import { InventorySlipItemRepository } from './inventory-slip-item.repository';
 import { InventorySlipRepository } from './inventory-slip.repository';
 import { StockLedgerRepository } from './stock-ledger.repository';
 import { VariantRepository } from './variant.repository';
 import { WarehouseRepository } from './warehouse.repository';
 
-export interface CreateSlipInput {
+export interface CreateSlipItemInput {
   sku: string;
   quantity: number;
-  type: InventorySlipType;
   unitCost?: number | null;
+}
+
+export interface CreateSlipInput {
+  type: InventorySlipType;
+  items: CreateSlipItemInput[];
   warehouseCode?: string | null;
   locationNote?: string | null;
 }
@@ -40,6 +48,7 @@ export interface ListSlipsInput extends PaginationInput {
 export class InventorySlipService {
   constructor(
     private readonly slipRepo: InventorySlipRepository,
+    private readonly itemRepo: InventorySlipItemRepository,
     private readonly variantRepo: VariantRepository,
     private readonly warehouseRepo: WarehouseRepository,
     private readonly ledgerRepo: StockLedgerRepository,
@@ -55,9 +64,15 @@ export class InventorySlipService {
     input: CreateSlipInput,
   ) {
     const shop = await this.assertEligibleShop(actorId, actorRoles);
+    this.assertUniqueSkus(input.items);
 
-    const variant = await this.variantRepo.findByShopAndSku(shop.id, input.sku);
-    if (!variant) throw new VariantNotFoundException();
+    for (const line of input.items) {
+      const variant = await this.variantRepo.findByShopAndSku(
+        shop.id,
+        line.sku,
+      );
+      if (!variant) throw new VariantNotFoundException();
+    }
 
     if (input.warehouseCode) {
       const warehouse = await this.warehouseRepo.findByShopAndCode(
@@ -69,14 +84,22 @@ export class InventorySlipService {
 
     const slip = await this.slipRepo.insert({
       shopId: shop.id,
-      sku: input.sku,
+      code: this.generateSlipCode(),
       type: input.type,
-      quantity: input.quantity,
-      unitCost:
-        input.unitCost != null ? Number(input.unitCost).toFixed(2) : null,
+      createdByUserId: actorId,
       warehouseCode: input.warehouseCode ?? null,
       locationNote: input.locationNote ?? null,
     });
+
+    const items = await this.itemRepo.insertMany(
+      input.items.map((line) => ({
+        slipId: slip.id,
+        sku: line.sku,
+        quantity: line.quantity,
+        unitCost:
+          line.unitCost != null ? Number(line.unitCost).toFixed(2) : null,
+      })),
+    );
 
     this.audit.info({
       action: 'inventory.slip.create',
@@ -84,12 +107,17 @@ export class InventorySlipService {
       actorId,
       resourceType: 'inventory_slip',
       resourceId: slip.id,
-      meta: { shopId: shop.id, sku: slip.sku, type: slip.type, quantity: slip.quantity },
+      meta: {
+        shopId: shop.id,
+        code: slip.code,
+        type: slip.type,
+        itemCount: items.length,
+      },
     });
 
     return {
       message: 'Inventory slip created successfully',
-      data: this.toView(slip),
+      data: this.toView(slip, items),
     };
   }
 
@@ -106,10 +134,16 @@ export class InventorySlipService {
       pageSize: input.pageSize,
     });
 
+    const itemsBySlip = await this.itemRepo.findBySlipIds(
+      result.items.map((s) => s.id),
+    );
+
     return {
       message: 'Inventory slips retrieved successfully',
       data: toPaginatedData(
-        result.items.map((s) => this.toView(s)),
+        result.items.map((s) =>
+          this.toView(s, itemsBySlip.get(s.id) ?? []),
+        ),
         result.total,
         { page: result.page, pageSize: result.pageSize },
       ),
@@ -124,10 +158,11 @@ export class InventorySlipService {
     const shop = await this.assertEligibleShop(actorId, actorRoles);
     const slip = await this.slipRepo.findByIdAndShop(slipId, shop.id);
     if (!slip) throw new InventorySlipNotFoundException();
+    const items = await this.itemRepo.findBySlipId(slip.id);
 
     return {
       message: 'Inventory slip retrieved successfully',
-      data: this.toView(slip),
+      data: this.toView(slip, items),
     };
   }
 
@@ -140,9 +175,20 @@ export class InventorySlipService {
   }
 
   /**
+   * Admin approve / reject — no shop ownership check.
+   */
+  async processAsAdmin(
+    actorId: string,
+    slipId: string,
+    action: 'approve' | 'reject',
+  ) {
+    return this.processInternal(actorId, slipId, action, null);
+  }
+
+  /**
    * Atomic approve / reject inside a DB transaction.
    *
-   * APPROVE: pessimistic-locks the variant row, adjusts availableStock, writes ledger.
+   * APPROVE: for each item, lock variant, adjust stock, write one ledger row.
    * REJECT: flips slip status only — stock unchanged.
    */
   async process(
@@ -152,74 +198,96 @@ export class InventorySlipService {
     action: 'approve' | 'reject',
   ) {
     const shop = await this.assertEligibleShop(actorId, actorRoles);
+    return this.processInternal(actorId, slipId, action, shop.id);
+  }
 
+  private async processInternal(
+    actorId: string,
+    slipId: string,
+    action: 'approve' | 'reject',
+    shopId: string | null,
+  ) {
     return this.dataSource.transaction(async (manager) => {
-      const slip = await manager.findOne(InventorySlip, {
-        where: { id: slipId, shopId: shop.id },
-      });
+      const where = shopId ? { id: slipId, shopId } : { id: slipId };
+      const slip = await manager.findOne(InventorySlip, { where });
       if (!slip) throw new InventorySlipNotFoundException();
       if (slip.status !== InventorySlipStatus.PENDING) {
         throw new InventorySlipAlreadyProcessedException();
       }
 
+      const items = await this.itemRepo.findBySlipIdWithManager(
+        slip.id,
+        manager,
+      );
+
       if (action === 'approve') {
-        const variant = await this.variantRepo.findByShopAndSkuForUpdate(
-          shop.id,
-          slip.sku,
-          manager,
-        );
-        if (!variant) throw new VariantNotFoundException();
+        for (const item of items) {
+          const variant = await this.variantRepo.findByShopAndSkuForUpdate(
+            slip.shopId,
+            item.sku,
+            manager,
+          );
+          if (!variant) throw new VariantNotFoundException();
 
-        const quantityBefore = variant.availableStock;
-        let quantityAfter: number;
+          const quantityBefore = variant.availableStock;
+          let quantityAfter: number;
 
-        if (slip.type === InventorySlipType.ADJUST_OUT) {
-          if (quantityBefore < slip.quantity) throw new InsufficientStockException();
-          quantityAfter = quantityBefore - slip.quantity;
-        } else {
-          quantityAfter = quantityBefore + slip.quantity;
+          if (slip.type === InventorySlipType.ADJUST_OUT) {
+            if (quantityBefore < item.quantity) {
+              throw new InsufficientStockException();
+            }
+            quantityAfter = quantityBefore - item.quantity;
+          } else {
+            quantityAfter = quantityBefore + item.quantity;
+          }
+
+          variant.availableStock = quantityAfter;
+          if (
+            item.unitCost != null &&
+            (slip.type === InventorySlipType.IN ||
+              slip.type === InventorySlipType.ADJUST_IN)
+          ) {
+            variant.costPrice = item.unitCost;
+          }
+          await this.variantRepo.save(variant, manager);
+
+          await this.ledgerRepo.insert(
+            {
+              slipId: slip.id,
+              slipItemId: item.id,
+              shopId: slip.shopId,
+              sku: item.sku,
+              type: slip.type,
+              quantity: item.quantity,
+              quantityBefore,
+              quantityAfter,
+            },
+            manager,
+          );
         }
-
-        variant.availableStock = quantityAfter;
-        // Keep SKU cost_price in sync with latest inbound unit cost when provided
-        if (
-          slip.unitCost != null &&
-          (slip.type === InventorySlipType.IN ||
-            slip.type === InventorySlipType.ADJUST_IN)
-        ) {
-          variant.costPrice = slip.unitCost;
-        }
-        await this.variantRepo.save(variant, manager);
 
         slip.status = InventorySlipStatus.APPROVED;
         slip.processedAt = new Date();
         await this.slipRepo.save(slip, manager);
-
-        await this.ledgerRepo.insert(
-          {
-            slipId: slip.id,
-            shopId: shop.id,
-            sku: slip.sku,
-            type: slip.type,
-            quantity: slip.quantity,
-            quantityBefore,
-            quantityAfter,
-          },
-          manager,
-        );
       } else {
         slip.status = InventorySlipStatus.REJECTED;
         slip.processedAt = new Date();
         await this.slipRepo.save(slip, manager);
       }
 
+      const auditPrefix = shopId === null ? 'admin.inventory.slip' : 'inventory.slip';
       this.audit.info({
-        action: `inventory.slip.${action}`,
+        action: `${auditPrefix}.${action}`,
         outcome: 'success',
         actorId,
         resourceType: 'inventory_slip',
         resourceId: slip.id,
-        meta: { shopId: shop.id, sku: slip.sku, type: slip.type },
+        meta: {
+          shopId: slip.shopId,
+          code: slip.code,
+          type: slip.type,
+          itemCount: items.length,
+        },
       });
 
       return {
@@ -227,25 +295,44 @@ export class InventorySlipService {
           action === 'approve'
             ? 'Inventory slip approved and stock updated'
             : 'Inventory slip rejected',
-        data: this.toView(slip),
+        data: this.toView(slip, items),
       };
     });
   }
 
-  toView(s: InventorySlip) {
+  toView(s: InventorySlip, items: InventorySlipItem[]) {
     return {
       id: s.id,
+      code: s.code,
       shopId: s.shopId,
-      sku: s.sku,
       type: s.type,
-      quantity: s.quantity,
-      unitCost: s.unitCost != null ? Number(s.unitCost) : null,
       status: s.status,
       warehouseCode: s.warehouseCode,
       locationNote: s.locationNote,
+      createdByUserId: s.createdByUserId,
       processedAt: s.processedAt,
       createdAt: s.createdAt,
+      items: items.map((item) => ({
+        id: item.id,
+        sku: item.sku,
+        quantity: item.quantity,
+        unitCost: item.unitCost != null ? Number(item.unitCost) : null,
+      })),
     };
+  }
+
+  private assertUniqueSkus(items: CreateSlipItemInput[]) {
+    const seen = new Set<string>();
+    for (const line of items) {
+      if (seen.has(line.sku)) throw new InventorySlipDuplicateSkuException();
+      seen.add(line.sku);
+    }
+  }
+
+  private generateSlipCode(): string {
+    const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const suffix = randomBytes(2).toString('hex').toUpperCase();
+    return `PN-${day}-${suffix}`;
   }
 
   private async assertEligibleShop(actorId: string, actorRoles: UserRole[]) {

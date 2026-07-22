@@ -9,36 +9,21 @@ import { InventorySlipStatus } from '../../../common/constants/inventory-slip-st
 import { InventorySlipType } from '../../../common/constants/inventory-slip-type';
 
 @Entity({ name: 'inventory_slips' })
+@Index(['shopId', 'code'], { unique: true })
 export class InventorySlip {
   @PrimaryGeneratedColumn('uuid')
   id: string;
+
+  /** Human-readable slip code, unique within shop (e.g. PN-20260722-A1B2). */
+  @Column({ type: 'varchar', length: 32 })
+  code: string;
 
   @Index()
   @Column({ name: 'shop_id', type: 'uuid' })
   shopId: string;
 
-  @Index()
-  @Column({ type: 'varchar', length: 64 })
-  sku: string;
-
   @Column({ type: 'varchar', length: 20 })
   type: InventorySlipType;
-
-  @Column({ type: 'int' })
-  quantity: number;
-
-  /**
-   * Unit cost for this slip (per unit). Typical on IN / ADJUST_IN.
-   * Snapshot for the movement — not the same as variant.costPrice history.
-   */
-  @Column({
-    name: 'unit_cost',
-    type: 'numeric',
-    precision: 12,
-    scale: 2,
-    nullable: true,
-  })
-  unitCost: string | null;
 
   @Index()
   @Column({
@@ -53,6 +38,9 @@ export class InventorySlip {
 
   @Column({ name: 'location_note', type: 'varchar', length: 300, nullable: true })
   locationNote: string | null;
+
+  @Column({ name: 'created_by_user_id', type: 'uuid' })
+  createdByUserId: string;
 
   @Column({ name: 'processed_at', type: 'timestamptz', nullable: true })
   processedAt: Date | null;

@@ -381,6 +381,16 @@ export class InventorySlipAlreadyProcessedException extends DomainException {
   }
 }
 
+export class InventorySlipDuplicateSkuException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.INVENTORY_SLIP_DUPLICATE_SKU,
+      'Duplicate SKU in slip items',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
 export class InsufficientStockException extends DomainException {
   constructor() {
     super(

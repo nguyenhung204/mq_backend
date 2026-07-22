@@ -11,6 +11,7 @@ import { StockLedger } from './entities/stock-ledger.entity';
 
 export interface InsertLedgerData {
   slipId: string;
+  slipItemId: string;
   shopId: string;
   sku: string;
   type: InventorySlipType;
@@ -43,6 +44,7 @@ export class StockLedgerRepository {
   ): Promise<StockLedger> {
     const entry = manager.create(StockLedger, {
       slipId: data.slipId,
+      slipItemId: data.slipItemId,
       shopId: data.shopId,
       sku: data.sku,
       type: data.type,

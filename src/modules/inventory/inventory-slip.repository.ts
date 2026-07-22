@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { InventorySlipStatus } from '../../common/constants/inventory-slip-status';
 import { InventorySlipType } from '../../common/constants/inventory-slip-type';
 import {
@@ -12,10 +12,9 @@ import { InventorySlip } from './entities/inventory-slip.entity';
 
 export interface InsertSlipData {
   shopId: string;
-  sku: string;
+  code: string;
   type: InventorySlipType;
-  quantity: number;
-  unitCost?: string | null;
+  createdByUserId: string;
   warehouseCode?: string | null;
   locationNote?: string | null;
 }
@@ -52,10 +51,9 @@ export class InventorySlipRepository {
   async insert(data: InsertSlipData): Promise<InventorySlip> {
     const slip = this.orm.create({
       shopId: data.shopId,
-      sku: data.sku,
+      code: data.code,
       type: data.type,
-      quantity: data.quantity,
-      unitCost: data.unitCost ?? null,
+      createdByUserId: data.createdByUserId,
       status: InventorySlipStatus.PENDING,
       warehouseCode: data.warehouseCode ?? null,
       locationNote: data.locationNote ?? null,
@@ -106,5 +104,10 @@ export class InventorySlipRepository {
 
     const [items, total] = await qb.getManyAndCount();
     return { items, total, page: filter.page, pageSize: filter.pageSize };
+  }
+
+  async findByIds(ids: string[]): Promise<InventorySlip[]> {
+    if (ids.length === 0) return [];
+    return this.orm.find({ where: { id: In(ids) } });
   }
 }

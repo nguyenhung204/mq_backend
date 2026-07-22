@@ -7,6 +7,7 @@ import { ProductStatus } from '../common/constants/product-status';
 import { ShopStatus } from '../common/constants/shop-status';
 import { UserRole } from '../common/constants/user-role';
 import { UserStatus } from '../common/constants/user-status';
+import { InventorySlipItem } from '../modules/inventory/entities/inventory-slip-item.entity';
 import { InventorySlip } from '../modules/inventory/entities/inventory-slip.entity';
 import { StockLedger } from '../modules/inventory/entities/stock-ledger.entity';
 import { Variant } from '../modules/inventory/entities/variant.entity';
@@ -342,10 +343,11 @@ async function upsertVariant(
 }
 
 /**
- * Replace all seed slips + their ledger rows for a shop (idempotent re-seed).
+ * Replace all seed slips + items + ledger rows for a shop (idempotent re-seed).
  */
 async function resetSeedSlipsAndLedger(
   slipsRepo: Repository<InventorySlip>,
+  itemsRepo: Repository<InventorySlipItem>,
   ledgerRepo: Repository<StockLedger>,
   shopId: string,
 ): Promise<void> {
@@ -356,6 +358,11 @@ async function resetSeedSlipsAndLedger(
 
   const slipIds = seedSlips.map((s) => s.id);
   await ledgerRepo
+    .createQueryBuilder()
+    .delete()
+    .where('slip_id IN (:...slipIds)', { slipIds })
+    .execute();
+  await itemsRepo
     .createQueryBuilder()
     .delete()
     .where('slip_id IN (:...slipIds)', { slipIds })
@@ -378,10 +385,30 @@ async function seed(): Promise<void> {
   });
   await bootstrap.initialize();
   await bootstrap.query(`
-    TRUNCATE TABLE stock_ledger, inventory_slips, inventory_variants RESTART IDENTITY CASCADE;
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'stock_ledger') THEN
+        TRUNCATE TABLE stock_ledger RESTART IDENTITY CASCADE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'inventory_slip_items') THEN
+        TRUNCATE TABLE inventory_slip_items RESTART IDENTITY CASCADE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'inventory_slips') THEN
+        TRUNCATE TABLE inventory_slips RESTART IDENTITY CASCADE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'inventory_variants') THEN
+        TRUNCATE TABLE inventory_variants RESTART IDENTITY CASCADE;
+      END IF;
+    END $$;
     ALTER TABLE products DROP COLUMN IF EXISTS stock;
     ALTER TABLE products DROP COLUMN IF EXISTS sku;
     ALTER TABLE products DROP COLUMN IF EXISTS price;
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'inventory_slips') THEN
+        ALTER TABLE inventory_slips DROP COLUMN IF EXISTS sku;
+        ALTER TABLE inventory_slips DROP COLUMN IF EXISTS quantity;
+        ALTER TABLE inventory_slips DROP COLUMN IF EXISTS unit_cost;
+      END IF;
+    END $$;
     DROP INDEX IF EXISTS uq_products_shop_sku;
     DO $$ BEGIN
       IF EXISTS (
@@ -417,6 +444,7 @@ async function seed(): Promise<void> {
       Warehouse,
       Variant,
       InventorySlip,
+      InventorySlipItem,
       StockLedger,
     ],
     synchronize: process.env.TYPEORM_SYNC === 'true',
@@ -430,6 +458,7 @@ async function seed(): Promise<void> {
   const warehousesRepo = dataSource.getRepository(Warehouse);
   const variantsRepo = dataSource.getRepository(Variant);
   const slipsRepo = dataSource.getRepository(InventorySlip);
+  const slipItemsRepo = dataSource.getRepository(InventorySlipItem);
   const ledgerRepo = dataSource.getRepository(StockLedger);
 
   console.log('=== 1) Users ===');
@@ -715,82 +744,87 @@ async function seed(): Promise<void> {
   console.log(`  ${whHn.code.padEnd(10)} ${whHn.address}`);
   console.log(`  ${whHcm.code.padEnd(10)} ${whHcm.address}`);
 
-  console.log('\n=== 6) Inventory — slips + ledger ===');
-  await resetSeedSlipsAndLedger(slipsRepo, ledgerRepo, approvedShop.id);
+  console.log('\n=== 6) Inventory — slips + items + ledger ===');
+  await resetSeedSlipsAndLedger(
+    slipsRepo,
+    slipItemsRepo,
+    ledgerRepo,
+    approvedShop.id,
+  );
 
   const now = new Date();
-  const seedSlips: Array<{
+  type SeedLine = {
     sku: string;
-    type: InventorySlipType;
     quantity: number;
-    status: InventorySlipStatus;
     unitCost: string | null;
-    warehouseCode: string | null;
-    locationNote: string;
     quantityBefore?: number;
     quantityAfter?: number;
+  };
+  const seedSlips: Array<{
+    code: string;
+    type: InventorySlipType;
+    status: InventorySlipStatus;
+    warehouseCode: string | null;
+    locationNote: string;
+    lines: SeedLine[];
   }> = [
-    // PENDING — seller / admin inbox to approve
     {
-      sku: 'SEED-MOUSE-001',
+      code: 'PN-SEED-001',
       type: InventorySlipType.IN,
-      quantity: 30,
       status: InventorySlipStatus.PENDING,
-      unitCost: '18.50',
       warehouseCode: 'KHO-HN',
-      locationNote: `${SEED_NOTE} pending IN — approve to +30 mouse stock`,
+      locationNote: `${SEED_NOTE} pending multi-SKU IN — approve to restock mouse+kb`,
+      lines: [
+        { sku: 'SEED-MOUSE-001', quantity: 30, unitCost: '18.50' },
+        { sku: 'SEED-KB-001', quantity: 10, unitCost: '55.00' },
+      ],
     },
     {
-      sku: 'SEED-KB-001',
+      code: 'PN-SEED-002',
       type: InventorySlipType.ADJUST_IN,
-      quantity: 10,
       status: InventorySlipStatus.PENDING,
-      unitCost: '55.00',
       warehouseCode: 'KHO-HCM',
       locationNote: `${SEED_NOTE} pending ADJUST_IN keyboard`,
+      lines: [{ sku: 'SEED-KB-001', quantity: 10, unitCost: '55.00' }],
     },
-    // PENDING ADJUST_OUT larger than stock — approve → 422 INSUFFICIENT_STOCK
     {
-      sku: 'SEED-KB-001',
+      code: 'PN-SEED-003',
       type: InventorySlipType.ADJUST_OUT,
-      quantity: 50,
       status: InventorySlipStatus.PENDING,
-      unitCost: null,
       warehouseCode: null,
       locationNote: `${SEED_NOTE} pending ADJUST_OUT overstock — expect INSUFFICIENT_STOCK`,
+      lines: [{ sku: 'SEED-KB-001', quantity: 50, unitCost: null }],
     },
-    // APPROVED — already applied to availableStock + ledger
     {
-      sku: 'SEED-MOUSE-001',
+      code: 'PN-SEED-004',
       type: InventorySlipType.IN,
-      quantity: 100,
       status: InventorySlipStatus.APPROVED,
-      unitCost: '18.50',
       warehouseCode: 'KHO-HN',
-      locationNote: `${SEED_NOTE} approved IN mouse 0→100`,
-      quantityBefore: 0,
-      quantityAfter: 100,
+      locationNote: `${SEED_NOTE} approved multi-SKU IN mouse+tee`,
+      lines: [
+        {
+          sku: 'SEED-MOUSE-001',
+          quantity: 100,
+          unitCost: '18.50',
+          quantityBefore: 0,
+          quantityAfter: 100,
+        },
+        {
+          sku: 'SEED-TEE-001',
+          quantity: 20,
+          unitCost: '8.00',
+          quantityBefore: 0,
+          quantityAfter: 20,
+        },
+      ],
     },
     {
-      sku: 'SEED-TEE-001',
-      type: InventorySlipType.IN,
-      quantity: 20,
-      status: InventorySlipStatus.APPROVED,
-      unitCost: '8.00',
-      warehouseCode: 'KHO-HCM',
-      locationNote: `${SEED_NOTE} approved IN tee 0→20`,
-      quantityBefore: 0,
-      quantityAfter: 20,
-    },
-    // REJECTED — no stock / ledger change
-    {
-      sku: 'SEED-MOUSE-001',
+      code: 'PN-SEED-005',
       type: InventorySlipType.ADJUST_OUT,
-      quantity: 15,
       status: InventorySlipStatus.REJECTED,
-      unitCost: null,
       warehouseCode: 'KHO-HN',
       locationNote: `${SEED_NOTE} rejected write-off`,
+      lines: [{ sku: 'SEED-MOUSE-001', quantity: 15, unitCost: null }],
     },
   ];
 
@@ -800,37 +834,48 @@ async function seed(): Promise<void> {
     const slip = await slipsRepo.save(
       slipsRepo.create({
         shopId: approvedShop.id,
-        sku: item.sku,
+        code: item.code,
         type: item.type,
-        quantity: item.quantity,
-        unitCost: item.unitCost,
         status: item.status,
         warehouseCode: item.warehouseCode,
         locationNote: item.locationNote,
+        createdByUserId: seller.id,
         processedAt: processed,
       }),
     );
 
-    if (
-      item.status === InventorySlipStatus.APPROVED &&
-      item.quantityBefore != null &&
-      item.quantityAfter != null
-    ) {
-      await ledgerRepo.save(
-        ledgerRepo.create({
+    for (const line of item.lines) {
+      const slipItem = await slipItemsRepo.save(
+        slipItemsRepo.create({
           slipId: slip.id,
-          shopId: approvedShop.id,
-          sku: item.sku,
-          type: item.type,
-          quantity: item.quantity,
-          quantityBefore: item.quantityBefore,
-          quantityAfter: item.quantityAfter,
+          sku: line.sku,
+          quantity: line.quantity,
+          unitCost: line.unitCost,
         }),
       );
+
+      if (
+        item.status === InventorySlipStatus.APPROVED &&
+        line.quantityBefore != null &&
+        line.quantityAfter != null
+      ) {
+        await ledgerRepo.save(
+          ledgerRepo.create({
+            slipId: slip.id,
+            slipItemId: slipItem.id,
+            shopId: approvedShop.id,
+            sku: line.sku,
+            type: item.type,
+            quantity: line.quantity,
+            quantityBefore: line.quantityBefore,
+            quantityAfter: line.quantityAfter,
+          }),
+        );
+      }
     }
 
     console.log(
-      `  ${item.status.padEnd(8)} ${item.type.padEnd(11)} qty=${String(item.quantity).padStart(3)} ${item.sku}`,
+      `  ${item.status.padEnd(8)} ${item.type.padEnd(11)} ${item.code} (${item.lines.length} lines)`,
     );
   }
 
@@ -859,6 +904,7 @@ Inventory FE quick test (login as seller@example.com):
   GET  /inventory/warehouses        → KHO-HN, KHO-HCM
   GET  /inventory/variants          → SKUs under products (stock on variant)
   GET  /inventory/slips?status=PENDING
+  POST /inventory/slips             → { type, items:[{sku,quantity,unitCost?}], warehouseCode? }
   GET  /products/listing            → stock = SUM(variant.availableStock)
 
 Admin inbox (login as admin@example.com):
@@ -866,7 +912,7 @@ Admin inbox (login as admin@example.com):
   POST /admin/inventory/slips/:slipId/approve|reject
 
 Edge case slip:
-  PENDING ADJUST_OUT SEED-KB-001 qty=50 while stock=0 → approve returns 422 INSUFFICIENT_STOCK
+  PENDING ADJUST_OUT PN-SEED-003 SEED-KB-001 qty=50 while stock=0 → approve returns 422 INSUFFICIENT_STOCK
 `);
 
   await dataSource.destroy();

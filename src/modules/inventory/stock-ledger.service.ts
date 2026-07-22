@@ -52,6 +52,7 @@ export class StockLedgerService {
     return {
       id: e.id,
       slipId: e.slipId,
+      slipItemId: e.slipItemId,
       sku: e.sku,
       type: e.type,
       quantity: e.quantity,

@@ -32,5 +32,6 @@ export {
   VariantSkuTakenException,
   InventorySlipNotFoundException,
   InventorySlipAlreadyProcessedException,
+  InventorySlipDuplicateSkuException,
   InsufficientStockException,
 } from './domain.exceptions';

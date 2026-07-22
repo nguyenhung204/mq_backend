@@ -29,6 +29,7 @@ import { Product } from './modules/products/entities/product.entity';
 import { Category } from './modules/products/entities/category.entity';
 import { Warehouse } from './modules/inventory/entities/warehouse.entity';
 import { Variant } from './modules/inventory/entities/variant.entity';
+import { InventorySlipItem } from './modules/inventory/entities/inventory-slip-item.entity';
 import { InventorySlip } from './modules/inventory/entities/inventory-slip.entity';
 import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
 
@@ -58,6 +59,7 @@ import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
           Warehouse,
           Variant,
           InventorySlip,
+          InventorySlipItem,
           StockLedger,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,

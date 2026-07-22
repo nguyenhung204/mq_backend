@@ -388,46 +388,63 @@ components:
     InventorySlipStatus:
       type: string
       enum: [PENDING, APPROVED, REJECTED]
-    CreateInventorySlipRequest:
+    CreateInventorySlipItem:
       type: object
-      required: [sku, quantity, type]
+      required: [sku, quantity]
       properties:
         sku:
           type: string
         quantity:
           type: integer
           minimum: 1
-        type:
-          $ref: "#/components/schemas/InventorySlipType"
         unitCost:
           type: number
           minimum: 0
           nullable: true
-          description: Per-unit cost for this slip (typical for IN); on approve IN/ADJUST_IN updates variant.costPrice
+          description: Per-unit cost for this line; on approve IN/ADJUST_IN updates variant.costPrice
+    CreateInventorySlipRequest:
+      type: object
+      required: [type, items]
+      properties:
+        type:
+          $ref: "#/components/schemas/InventorySlipType"
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/CreateInventorySlipItem"
         warehouseCode:
           type: string
         locationNote:
           type: string
           description: Optional address/map override on slip
+    InventorySlipItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        sku:
+          type: string
+        quantity:
+          type: integer
+        unitCost:
+          type: number
+          nullable: true
     InventorySlip:
       type: object
       properties:
         id:
           type: string
           format: uuid
+        code:
+          type: string
+          description: Auto-generated slip code unique per shop
         shopId:
           type: string
           format: uuid
-        sku:
-          type: string
         type:
           $ref: "#/components/schemas/InventorySlipType"
-        quantity:
-          type: integer
-        unitCost:
-          type: number
-          nullable: true
-          description: Snapshot cost for this slip
         status:
           $ref: "#/components/schemas/InventorySlipStatus"
         warehouseCode:
@@ -436,6 +453,9 @@ components:
         locationNote:
           type: string
           nullable: true
+        createdByUserId:
+          type: string
+          format: uuid
         createdAt:
           type: string
           format: date-time
@@ -443,6 +463,10 @@ components:
           type: string
           format: date-time
           nullable: true
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InventorySlipItem"
     InventorySlipResponse:
       type: object
       properties:
@@ -464,6 +488,9 @@ components:
           type: string
           format: uuid
         slipId:
+          type: string
+          format: uuid
+        slipItemId:
           type: string
           format: uuid
         sku:
