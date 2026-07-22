@@ -55,4 +55,25 @@ export class OrderStockService {
       await this.variantRepo.save(variant, manager);
     }
   }
+
+  /** reserved -= qty only (DELIVERED — stock left the warehouse). */
+  async consumeReserved(
+    lines: StockLine[],
+    manager: EntityManager,
+  ): Promise<void> {
+    const sorted = [...lines].sort((a, b) =>
+      a.variantId.localeCompare(b.variantId),
+    );
+
+    for (const line of sorted) {
+      const variant = await this.variantRepo.findByIdForUpdate(
+        line.variantId,
+        manager,
+      );
+      if (!variant) continue;
+      const qty = Math.min(line.quantity, variant.reservedStock);
+      variant.reservedStock -= qty;
+      await this.variantRepo.save(variant, manager);
+    }
+  }
 }

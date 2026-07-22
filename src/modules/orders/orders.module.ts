@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { RbacModule } from '../../common/rbac/rbac.module';
 import { LoggingModule } from '../../infra/logging/logging.module';
 import { InventoryModule } from '../inventory/inventory.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { ProductsModule } from '../products/products.module';
 import { ShopsModule } from '../shops/shops.module';
 import { UsersModule } from '../users/users.module';
@@ -16,10 +17,12 @@ import { OrderExpiryJob } from './order-expiry.job';
 import { OrderItemRepository } from './order-item.repository';
 import { OrderPaymentService } from './order-payment.service';
 import { OrderStatusHistoryRepository } from './order-status-history.repository';
+import { OrderStatusService } from './order-status.service';
 import { OrderStockService } from './order-stock.service';
 import { OrderRepository } from './order.repository';
 import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
+import { SellerSettlementRepository } from './seller-settlement.repository';
 import { ShippingQuoteService } from './shipping-quote.service';
 
 @Module({
@@ -35,6 +38,7 @@ import { ShippingQuoteService } from './shipping-quote.service';
     ProductsModule,
     ShopsModule,
     UsersModule,
+    NotificationsModule,
     RbacModule,
     LoggingModule,
   ],
@@ -43,11 +47,13 @@ import { ShippingQuoteService } from './shipping-quote.service';
     OrderRepository,
     OrderItemRepository,
     OrderStatusHistoryRepository,
+    SellerSettlementRepository,
     ShippingQuoteService,
     OrderPaymentService,
     OrderStockService,
     CheckoutService,
     OrdersService,
+    OrderStatusService,
     OrderExpiryJob,
   ],
   exports: [
@@ -56,6 +62,7 @@ import { ShippingQuoteService } from './shipping-quote.service';
     OrderStatusHistoryRepository,
     OrderStockService,
     OrdersService,
+    OrderStatusService,
   ],
 })
 export class OrdersModule {}

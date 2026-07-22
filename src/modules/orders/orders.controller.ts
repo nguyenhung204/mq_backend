@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -21,6 +22,8 @@ import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { CheckoutService } from './checkout.service';
 import { CheckoutDto } from './dto/checkout.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
+import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
+import { OrderStatusService } from './order-status.service';
 import { OrdersService } from './orders.service';
 
 @ApiTags('Orders')
@@ -31,6 +34,7 @@ export class OrdersController {
   constructor(
     private readonly checkoutService: CheckoutService,
     private readonly ordersService: OrdersService,
+    private readonly orderStatusService: OrderStatusService,
   ) {}
 
   @Post('checkout')
@@ -70,5 +74,25 @@ export class OrdersController {
     @Param('orderId', ParseUUIDPipe) orderId: string,
   ) {
     return this.ordersService.getById(user.id, user.roles, orderId);
+  }
+
+  @Patch(':orderId/status')
+  @RequirePermissions(Permission.UPDATE_ORDER)
+  @ApiOperation({
+    summary:
+      'Seller/staff shipping progress — CONFIRMED→PACKED→SHIPPED→DELIVERED (settlement on deliver)',
+  })
+  updateStatus(
+    @CurrentUser() user: AuthUser,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: UpdateOrderStatusDto,
+  ) {
+    return this.orderStatusService.updateStatus(
+      user.id,
+      user.roles,
+      orderId,
+      dto.status,
+      dto.note,
+    );
   }
 }
