@@ -21,7 +21,7 @@ import {
 import { toPaginatedData } from '../../common/pagination';
 import { RbacService } from '../../common/rbac/rbac.service';
 import { AuditLogger } from '../../infra/logging/audit-logger';
-import { MailService } from '../../infra/mail/mail.service';
+import { MailService, MailTemplate } from '../../infra/mail/mail.service';
 import { PasswordService } from '../auth/password.service';
 import { TokenService } from '../auth/token.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -174,15 +174,17 @@ export class AdminStaffService {
     );
     await this.tokenService.revokeAllUserRefreshTokens(user.id);
 
-    await this.mailService.send({
-      template: 'ACCOUNT_LOCKED',
-      to: user.email,
-      variables: { message: 'Your staff account has been locked' },
-    });
     await this.notificationsService.create({
       userId: user.id,
       title: 'Account locked',
       body: 'Your staff account has been locked by an administrator',
+    });
+    await this.sendMailSafe({
+      action: 'admin.staff.lock_mail',
+      userId: user.id,
+      template: 'ACCOUNT_LOCKED',
+      to: user.email,
+      variables: { message: 'Your staff account has been locked' },
     });
 
     this.audit.info({
@@ -207,15 +209,17 @@ export class AdminStaffService {
       UserStatus.ACTIVE,
     );
 
-    await this.mailService.send({
-      template: 'ACCOUNT_UNLOCKED',
-      to: user.email,
-      variables: { message: 'Your staff account has been unlocked' },
-    });
     await this.notificationsService.create({
       userId: user.id,
       title: 'Account unlocked',
       body: 'Your staff account has been unlocked',
+    });
+    await this.sendMailSafe({
+      action: 'admin.staff.unlock_mail',
+      userId: user.id,
+      template: 'ACCOUNT_UNLOCKED',
+      to: user.email,
+      variables: { message: 'Your staff account has been unlocked' },
     });
 
     this.audit.info({
@@ -240,15 +244,17 @@ export class AdminStaffService {
     await this.usersService.softDelete(user.id);
     await this.tokenService.revokeAllUserRefreshTokens(user.id);
 
-    await this.mailService.send({
-      template: 'ACCOUNT_DELETED',
-      to: email,
-      variables: { message: 'Your staff account has been deleted' },
-    });
     await this.notificationsService.create({
       userId: user.id,
       title: 'Account deleted',
       body: 'Your staff account has been removed from the system',
+    });
+    await this.sendMailSafe({
+      action: 'admin.staff.delete_mail',
+      userId: user.id,
+      template: 'ACCOUNT_DELETED',
+      to: email,
+      variables: { message: 'Your staff account has been deleted' },
     });
 
     this.events.emit('user.deleted', { userId: user.id, email, actorId });
@@ -342,7 +348,9 @@ export class AdminStaffService {
       body: `Bạn đang làm việc cho shop ${input.shopName} với vai trò ${roleLabel}.`,
     });
 
-    await this.mailService.send({
+    await this.sendMailSafe({
+      action: 'admin.staff.assign_roles_mail',
+      userId: input.user.id,
       template: 'STAFF_ROLE_ASSIGNED',
       to: input.user.email,
       variables: {
@@ -354,6 +362,32 @@ export class AdminStaffService {
         message: `Bạn được gán vai trò ${roleLabel} tại shop ${input.shopName}.${passwordHint}`,
       },
     });
+  }
+
+  private async sendMailSafe(input: {
+    action: string;
+    userId: string;
+    template: MailTemplate;
+    to: string;
+    variables: Record<string, string>;
+  }): Promise<void> {
+    try {
+      await this.mailService.send({
+        template: input.template,
+        to: input.to,
+        variables: input.variables,
+      });
+    } catch (err) {
+      this.audit.error({
+        action: input.action,
+        outcome: 'failure',
+        resourceType: 'user',
+        resourceId: input.userId,
+        reason: 'Failed to send staff notification email',
+        meta: { template: input.template, to: input.to },
+        err,
+      });
+    }
   }
 
   private generateTempPassword(): string {
