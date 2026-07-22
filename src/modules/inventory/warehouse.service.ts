@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { Permission } from '../../common/constants/permissions';
-import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import {
   ShopNotEligibleException,
@@ -8,7 +7,7 @@ import {
 } from '../../common/errors/domain.exceptions';
 import { RbacService } from '../../common/rbac/rbac.service';
 import { AuditLogger } from '../../infra/logging/audit-logger';
-import { ShopsRepository } from '../shops/shops.repository';
+import { ShopsService } from '../shops/shops.service';
 import { Warehouse } from './entities/warehouse.entity';
 import { WarehouseRepository } from './warehouse.repository';
 
@@ -21,7 +20,7 @@ export interface CreateWarehouseInput {
 export class WarehouseService {
   constructor(
     private readonly warehouseRepo: WarehouseRepository,
-    private readonly shopsRepository: ShopsRepository,
+    private readonly shopsService: ShopsService,
     private readonly rbac: RbacService,
     private readonly audit: AuditLogger,
   ) {}
@@ -85,10 +84,6 @@ export class WarehouseService {
       this.rbac.can(actorRoles, Permission.VIEW_INVENTORY);
     if (!allowed) throw new ShopNotEligibleException('No inventory access');
 
-    const shop = await this.shopsRepository.findByOwnerId(actorId);
-    if (!shop || shop.status !== ShopStatus.APPROVED || shop.isSuspended) {
-      throw new ShopNotEligibleException();
-    }
-    return shop;
+    return this.shopsService.resolveShopForInventoryActor(actorId);
   }
 }

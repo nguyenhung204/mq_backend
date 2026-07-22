@@ -1,0 +1,368 @@
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { randomBytes } from 'crypto';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Repository } from 'typeorm';
+import { Permission } from '../../common/constants/permissions';
+import { ShopStatus } from '../../common/constants/shop-status';
+import {
+  isShopStaffRole,
+  staffRoleLabel,
+  UserRole,
+} from '../../common/constants/user-role';
+import { UserStatus } from '../../common/constants/user-status';
+import {
+  EmailAlreadyInUseException,
+  ForbiddenActionException,
+  ShopNotApprovedException,
+  ShopNotFoundException,
+  UserNotFoundException,
+} from '../../common/errors/domain.exceptions';
+import { toPaginatedData } from '../../common/pagination';
+import { RbacService } from '../../common/rbac/rbac.service';
+import { AuditLogger } from '../../infra/logging/audit-logger';
+import { MailService } from '../../infra/mail/mail.service';
+import { PasswordService } from '../auth/password.service';
+import { TokenService } from '../auth/token.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { Shop } from '../shops/entities/shop.entity';
+import { User } from './entities/user.entity';
+import { UsersService } from './users.service';
+
+@Injectable()
+export class AdminStaffService {
+  constructor(
+    private readonly usersService: UsersService,
+    @InjectRepository(Shop)
+    private readonly shopsOrm: Repository<Shop>,
+    private readonly passwordService: PasswordService,
+    private readonly tokenService: TokenService,
+    private readonly mailService: MailService,
+    private readonly notificationsService: NotificationsService,
+    private readonly events: EventEmitter2,
+    private readonly audit: AuditLogger,
+    private readonly rbac: RbacService,
+  ) {}
+
+  async createStaff(
+    actorId: string,
+    actorRoles: UserRole[],
+    input: {
+      email: string;
+      fullName?: string;
+      role: UserRole;
+      shopId: string;
+    },
+  ) {
+    this.assertCan(actorRoles, Permission.MANAGE_STAFF);
+    this.assertCanAssignStaffRoles(actorRoles, [input.role]);
+
+    const shop = await this.assertAssignableShop(input.shopId);
+    const email = input.email.toLowerCase();
+    if (await this.usersService.existsByEmail(email)) {
+      throw new EmailAlreadyInUseException();
+    }
+
+    const temporaryPassword = this.generateTempPassword();
+    const passwordHash = await this.passwordService.hash(temporaryPassword);
+    const user = await this.usersService.createStaff({
+      email,
+      passwordHash,
+      roles: [input.role],
+      fullName: input.fullName ?? null,
+      shopId: shop.id,
+    });
+
+    await this.notifyRoleAssignment({
+      user,
+      shopName: shop.name,
+      roles: user.roles,
+      temporaryPassword,
+    });
+
+    this.audit.info({
+      action: 'admin.staff.create',
+      outcome: 'success',
+      actorId,
+      resourceType: 'user',
+      resourceId: user.id,
+      meta: { shopId: shop.id, roles: user.roles },
+    });
+
+    return {
+      message: 'Staff account created successfully',
+      data: {
+        user: this.usersService.toProfile(user),
+        temporaryPassword,
+      },
+    };
+  }
+
+  async listStaff(
+    actorRoles: UserRole[],
+    input: {
+      shopId?: string;
+      role?: UserRole;
+      page: number;
+      pageSize: number;
+    },
+  ) {
+    this.assertCan(actorRoles, Permission.MANAGE_STAFF);
+    if (input.role) {
+      this.assertListRoleFilter(input.role);
+    }
+
+    const result = await this.usersService.listStaff(input);
+    return {
+      message: 'Staff retrieved successfully',
+      data: toPaginatedData(
+        result.items.map((user) => this.usersService.toProfile(user)),
+        result.total,
+        { page: result.page, pageSize: result.pageSize },
+      ),
+    };
+  }
+
+  async updateRoles(
+    actorId: string,
+    actorRoles: UserRole[],
+    userId: string,
+    input: { roles: UserRole[]; shopId?: string },
+  ) {
+    this.assertCan(actorRoles, Permission.ASSIGN_ROLES);
+    this.assertCanAssignStaffRoles(actorRoles, input.roles);
+
+    const user = await this.usersService.findByIdOrFail(userId);
+    if (!user.shopId && !input.shopId) {
+      throw new ForbiddenActionException('shopId is required for shop staff');
+    }
+
+    const shopId = input.shopId ?? user.shopId!;
+    const shop = await this.assertAssignableShop(shopId);
+
+    user.roles = [...new Set(input.roles)];
+    user.shopId = shop.id;
+    const saved = await this.usersService.save(user);
+
+    await this.notifyRoleAssignment({
+      user: saved,
+      shopName: shop.name,
+      roles: saved.roles,
+    });
+
+    this.audit.info({
+      action: 'admin.staff.assign_roles',
+      outcome: 'success',
+      actorId,
+      resourceType: 'user',
+      resourceId: saved.id,
+      meta: { shopId: shop.id, roles: saved.roles },
+    });
+
+    return {
+      message: 'Staff roles updated successfully',
+      data: this.usersService.toProfile(saved),
+    };
+  }
+
+  async lockStaff(actorId: string, actorRoles: UserRole[], userId: string) {
+    this.assertCan(actorRoles, Permission.MANAGE_STAFF);
+    const user = await this.requireShopStaff(userId);
+    const updated = await this.usersService.setStatus(
+      user.id,
+      UserStatus.LOCKED,
+    );
+    await this.tokenService.revokeAllUserRefreshTokens(user.id);
+
+    await this.mailService.send({
+      template: 'ACCOUNT_LOCKED',
+      to: user.email,
+      variables: { message: 'Your staff account has been locked' },
+    });
+    await this.notificationsService.create({
+      userId: user.id,
+      title: 'Account locked',
+      body: 'Your staff account has been locked by an administrator',
+    });
+
+    this.audit.info({
+      action: 'admin.staff.lock',
+      outcome: 'success',
+      actorId,
+      resourceType: 'user',
+      resourceId: user.id,
+    });
+
+    return {
+      message: 'Staff account locked successfully',
+      data: { userId: updated.id, status: updated.status },
+    };
+  }
+
+  async unlockStaff(actorId: string, actorRoles: UserRole[], userId: string) {
+    this.assertCan(actorRoles, Permission.MANAGE_STAFF);
+    const user = await this.requireShopStaff(userId);
+    const updated = await this.usersService.setStatus(
+      user.id,
+      UserStatus.ACTIVE,
+    );
+
+    await this.mailService.send({
+      template: 'ACCOUNT_UNLOCKED',
+      to: user.email,
+      variables: { message: 'Your staff account has been unlocked' },
+    });
+    await this.notificationsService.create({
+      userId: user.id,
+      title: 'Account unlocked',
+      body: 'Your staff account has been unlocked',
+    });
+
+    this.audit.info({
+      action: 'admin.staff.unlock',
+      outcome: 'success',
+      actorId,
+      resourceType: 'user',
+      resourceId: user.id,
+    });
+
+    return {
+      message: 'Staff account unlocked successfully',
+      data: { userId: updated.id, status: updated.status },
+    };
+  }
+
+  async deleteStaff(actorId: string, actorRoles: UserRole[], userId: string) {
+    this.assertCan(actorRoles, Permission.MANAGE_STAFF);
+    const user = await this.requireShopStaff(userId);
+    const email = user.email;
+
+    await this.usersService.softDelete(user.id);
+    await this.tokenService.revokeAllUserRefreshTokens(user.id);
+
+    await this.mailService.send({
+      template: 'ACCOUNT_DELETED',
+      to: email,
+      variables: { message: 'Your staff account has been deleted' },
+    });
+    await this.notificationsService.create({
+      userId: user.id,
+      title: 'Account deleted',
+      body: 'Your staff account has been removed from the system',
+    });
+
+    this.events.emit('user.deleted', { userId: user.id, email, actorId });
+
+    this.audit.info({
+      action: 'admin.staff.delete',
+      outcome: 'success',
+      actorId,
+      resourceType: 'user',
+      resourceId: user.id,
+      meta: { email },
+    });
+
+    return {
+      message: 'Staff account deleted successfully',
+      data: null,
+    };
+  }
+
+  private async requireShopStaff(userId: string): Promise<User> {
+    const user = await this.usersService.findByIdOrFail(userId);
+    if (!user.shopId || !user.roles.some(isShopStaffRole)) {
+      throw new UserNotFoundException();
+    }
+    return user;
+  }
+
+  private async assertAssignableShop(shopId: string) {
+    const shop = await this.shopsOrm.findOne({ where: { id: shopId } });
+    if (!shop) throw new ShopNotFoundException();
+    if (shop.status !== ShopStatus.APPROVED || shop.isSuspended) {
+      throw new ShopNotApprovedException();
+    }
+    return shop;
+  }
+
+  private assertListRoleFilter(role: UserRole): void {
+    const allowed = new Set<UserRole>([
+      UserRole.BUYER,
+      UserRole.WAREHOUSE,
+      UserRole.CS,
+      UserRole.ACCOUNTANT,
+    ]);
+    if (!allowed.has(role)) {
+      throw new ForbiddenActionException(
+        'role filter must be BUYER, WAREHOUSE, CS, or ACCOUNTANT',
+      );
+    }
+  }
+
+  private assertCanAssignStaffRoles(
+    actorRoles: UserRole[],
+    roles: UserRole[],
+  ): void {
+    if (!roles.length) {
+      throw new ForbiddenActionException('At least one staff role is required');
+    }
+    for (const role of roles) {
+      if (!isShopStaffRole(role)) {
+        throw new ForbiddenActionException(
+          'Only WAREHOUSE, CS, or ACCOUNTANT roles can be assigned to shop staff',
+        );
+      }
+    }
+    // Admin has APPROVE on ASSIGN_ROLES — still allowed for staff roles only (above).
+    // SuperAdmin has ALL — same staff-only policy for this MVP.
+    if (!this.rbac.can(actorRoles, Permission.ASSIGN_ROLES)) {
+      // create uses MANAGE_STAFF; role check still validates staff roles
+      if (!this.rbac.can(actorRoles, Permission.MANAGE_STAFF)) {
+        throw new ForbiddenActionException();
+      }
+    }
+  }
+
+  private async notifyRoleAssignment(input: {
+    user: User;
+    shopName: string;
+    roles: UserRole[];
+    temporaryPassword?: string;
+  }) {
+    const primary =
+      input.roles.find(isShopStaffRole) ?? input.roles[0] ?? UserRole.WAREHOUSE;
+    const roleLabel = staffRoleLabel(primary);
+    const passwordHint = input.temporaryPassword
+      ? ` Mật khẩu tạm: ${input.temporaryPassword}`
+      : '';
+
+    await this.notificationsService.create({
+      userId: input.user.id,
+      title: 'Gán vai trò nhân viên shop',
+      body: `Bạn đang làm việc cho shop ${input.shopName} với vai trò ${roleLabel}.`,
+    });
+
+    await this.mailService.send({
+      template: 'STAFF_ROLE_ASSIGNED',
+      to: input.user.email,
+      variables: {
+        fullName: input.user.fullName ?? input.user.email,
+        shopName: input.shopName,
+        role: primary,
+        roleLabel,
+        temporaryPassword: input.temporaryPassword ?? '',
+        message: `Bạn được gán vai trò ${roleLabel} tại shop ${input.shopName}.${passwordHint}`,
+      },
+    });
+  }
+
+  private generateTempPassword(): string {
+    return randomBytes(9).toString('base64url').slice(0, 12);
+  }
+
+  private assertCan(roles: UserRole[], permission: Permission): void {
+    if (!this.rbac.can(roles, permission)) {
+      throw new ForbiddenActionException();
+    }
+  }
+}

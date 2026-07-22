@@ -1,11 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { Permission } from '../../common/constants/permissions';
-import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import { ShopNotEligibleException } from '../../common/errors/domain.exceptions';
 import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { RbacService } from '../../common/rbac/rbac.service';
-import { ShopsRepository } from '../shops/shops.repository';
+import { ShopsService } from '../shops/shops.service';
 import { StockLedger } from './entities/stock-ledger.entity';
 import { StockLedgerRepository } from './stock-ledger.repository';
 
@@ -19,7 +18,7 @@ export interface ListLedgerInput extends PaginationInput {
 export class StockLedgerService {
   constructor(
     private readonly ledgerRepo: StockLedgerRepository,
-    private readonly shopsRepository: ShopsRepository,
+    private readonly shopsService: ShopsService,
     private readonly rbac: RbacService,
   ) {}
 
@@ -67,10 +66,6 @@ export class StockLedgerService {
       throw new ShopNotEligibleException('No inventory access');
     }
 
-    const shop = await this.shopsRepository.findByOwnerId(actorId);
-    if (!shop || shop.status !== ShopStatus.APPROVED || shop.isSuspended) {
-      throw new ShopNotEligibleException();
-    }
-    return shop;
+    return this.shopsService.resolveShopForInventoryActor(actorId);
   }
 }

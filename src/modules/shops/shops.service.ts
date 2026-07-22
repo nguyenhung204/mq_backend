@@ -265,4 +265,26 @@ export class ShopsService {
       ),
     );
   }
+
+  /**
+   * Resolve shop for inventory actors:
+   * - Staff (user.shopId) → that shop
+   * - Seller owner → shops.owner_id
+   */
+  async resolveShopForInventoryActor(actorId: string): Promise<Shop> {
+    const user = await this.usersService.findById(actorId);
+    if (user?.shopId) {
+      const shop = await this.shopsRepository.findById(user.shopId);
+      if (!shop || shop.status !== ShopStatus.APPROVED || shop.isSuspended) {
+        throw new ShopNotEligibleException();
+      }
+      return shop;
+    }
+
+    const shop = await this.shopsRepository.findByOwnerId(actorId);
+    if (!shop || shop.status !== ShopStatus.APPROVED || shop.isSuspended) {
+      throw new ShopNotEligibleException();
+    }
+    return shop;
+  }
 }

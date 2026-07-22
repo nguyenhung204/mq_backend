@@ -17,6 +17,7 @@ export interface InsertUserData {
   fullName?: string | null;
   avatarUrl?: string | null;
   status?: UserStatus;
+  shopId?: string | null;
 }
 
 export interface ListUsersFilter extends PaginationInput {
@@ -71,6 +72,7 @@ export class UsersRepository {
       avatarUrl: data.avatarUrl ?? null,
       status: data.status ?? UserStatus.ACTIVE,
       roles: data.roles,
+      shopId: data.shopId ?? null,
     });
     return this.orm.save(user);
   }
@@ -119,6 +121,89 @@ export class UsersRepository {
 
     const { skip, take } = getSkipTake(filter);
 
+    qb.orderBy('user.createdAt', 'DESC').skip(skip).take(take);
+
+    const [items, total] = await qb.getManyAndCount();
+    return {
+      items,
+      total,
+      page: filter.page,
+      pageSize: filter.pageSize,
+    };
+  }
+
+  async listStaff(filter: {
+    shopId?: string;
+    role?: UserRole;
+    page: number;
+    pageSize: number;
+  }): Promise<PaginatedResult<User>> {
+    /**
+     * Pool for admin staff management:
+     * - Shop staff: WAREHOUSE / CS / ACCOUNTANT
+     * - Candidates: BUYER without SELLER (not yet assigned to a shop role)
+     * Excludes SELLER / ADMIN / SUPER_ADMIN accounts.
+     */
+    const rolesCol = `string_to_array(user.roles, ',')`;
+    const qb = this.orm
+      .createQueryBuilder('user')
+      .where('user.status != :deleted', { deleted: UserStatus.DELETED })
+      .andWhere(
+        `(
+          :warehouse = ANY(${rolesCol})
+          OR :cs = ANY(${rolesCol})
+          OR :accountant = ANY(${rolesCol})
+          OR (
+            :buyer = ANY(${rolesCol})
+            AND NOT (:seller = ANY(${rolesCol}))
+            AND NOT (:admin = ANY(${rolesCol}))
+            AND NOT (:superAdmin = ANY(${rolesCol}))
+          )
+        )`,
+        {
+          warehouse: UserRole.WAREHOUSE,
+          cs: UserRole.CS,
+          accountant: UserRole.ACCOUNTANT,
+          buyer: UserRole.BUYER,
+          seller: UserRole.SELLER,
+          admin: UserRole.ADMIN,
+          superAdmin: UserRole.SUPER_ADMIN,
+        },
+      )
+      // Anyone with SELLER is a shop owner — never in this list
+      .andWhere(`NOT (:seller = ANY(${rolesCol}))`, {
+        seller: UserRole.SELLER,
+      });
+
+    if (filter.shopId) {
+      // Staff of this shop, or unassigned buyers (candidates)
+      qb.andWhere(
+        `(
+          user.shopId = :shopId
+          OR (
+            user.shopId IS NULL
+            AND :buyer = ANY(${rolesCol})
+            AND NOT (:seller = ANY(${rolesCol}))
+          )
+        )`,
+        {
+          shopId: filter.shopId,
+          buyer: UserRole.BUYER,
+          seller: UserRole.SELLER,
+        },
+      );
+    }
+
+    if (filter.role) {
+      qb.andWhere(`:role = ANY(${rolesCol})`, { role: filter.role });
+      if (filter.role === UserRole.BUYER) {
+        qb.andWhere(`NOT (:seller = ANY(${rolesCol}))`, {
+          seller: UserRole.SELLER,
+        });
+      }
+    }
+
+    const { skip, take } = getSkipTake(filter);
     qb.orderBy('user.createdAt', 'DESC').skip(skip).take(take);
 
     const [items, total] = await qb.getManyAndCount();

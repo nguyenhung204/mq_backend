@@ -69,6 +69,11 @@ const TEMPLATE_MAP: Record<MailTemplate, TemplateDefinition> = {
     title: 'Your product has been hidden',
     subject: 'Your MQ Shopping product has been hidden',
   },
+  STAFF_ROLE_ASSIGNED: {
+    file: 'staff-role-assigned.html',
+    title: 'You have been assigned a shop role',
+    subject: 'MQ Shopping — staff role assignment',
+  },
 };
 
 export class MailTemplateRenderer {
@@ -89,6 +94,10 @@ export class MailTemplateRenderer {
       code: variables.code ?? '',
       shopName: variables.shopName ?? 'your shop',
       productTitle: variables.productTitle ?? 'your product',
+      roleLabel: variables.roleLabel ?? 'staff',
+      role: variables.role ?? '',
+      temporaryPassword: variables.temporaryPassword ?? '',
+      fullName: variables.fullName ?? 'there',
     });
 
     const filledBody = this.interpolate(body, safeVars);

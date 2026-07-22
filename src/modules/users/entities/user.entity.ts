@@ -33,6 +33,14 @@ export class User {
   @Column({ type: 'simple-array' })
   roles: UserRole[];
 
+  /**
+   * Shop this staff member works for (WAREHOUSE / CS / ACCOUNTANT).
+   * Null for buyers, sellers (owner via shops.owner_id), and platform admins.
+   */
+  @Index()
+  @Column({ name: 'shop_id', type: 'uuid', nullable: true })
+  shopId: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
