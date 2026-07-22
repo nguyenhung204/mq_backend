@@ -392,11 +392,119 @@ export class InventorySlipDuplicateSkuException extends DomainException {
 }
 
 export class InsufficientStockException extends DomainException {
-  constructor() {
+  constructor(message = 'Insufficient available stock') {
     super(
       ErrorCode.INSUFFICIENT_STOCK,
-      'Insufficient available stock for this adjustment',
+      message,
       HttpStatus.UNPROCESSABLE_ENTITY,
+    );
+  }
+}
+
+export class OrderMultiShopException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.ORDER_MULTI_SHOP,
+      'Cannot order items from multiple shops in one checkout',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class OrderOwnShopForbiddenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.ORDER_OWN_SHOP_FORBIDDEN,
+      'Cannot purchase from your own shop',
+      HttpStatus.FORBIDDEN,
+    );
+  }
+}
+
+export class OrderNotFoundException extends DomainException {
+  constructor() {
+    super(ErrorCode.ORDER_NOT_FOUND, 'Order not found', HttpStatus.NOT_FOUND);
+  }
+}
+
+export class OrderNotCancellableException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.ORDER_NOT_CANCELLABLE,
+      'Order cannot be cancelled in its current status',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class OrderInvalidTransitionException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.ORDER_INVALID_TRANSITION,
+      'Invalid order status transition',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class RmaNotFoundException extends DomainException {
+  constructor() {
+    super(ErrorCode.RMA_NOT_FOUND, 'RMA request not found', HttpStatus.NOT_FOUND);
+  }
+}
+
+export class RmaWindowExpiredException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.RMA_WINDOW_EXPIRED,
+      'RMA window of 7 days after delivery has expired',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class RmaNotAllowedException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.RMA_NOT_ALLOWED,
+      'RMA is only allowed for delivered orders',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class RmaAlreadyExistsException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.RMA_ALREADY_EXISTS,
+      'An active RMA already exists for this order',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class RmaNotPendingException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.RMA_NOT_PENDING,
+      'RMA is not in PENDING status',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class InvalidRmaEvidenceException extends DomainException {
+  constructor(message = 'Invalid RMA evidence image') {
+    super(ErrorCode.INVALID_RMA_EVIDENCE, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class RmaEvidenceTooLargeException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.RMA_EVIDENCE_TOO_LARGE,
+      'RMA evidence image exceeds size limit',
+      HttpStatus.PAYLOAD_TOO_LARGE,
     );
   }
 }
