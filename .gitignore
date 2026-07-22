@@ -46,9 +46,11 @@ lerna-debug.log*
 .temp
 .tmp
 .pnpm-store
+.cursor/
 
 # Local data
 /data/
+/docs/
 
 # Runtime data
 pids

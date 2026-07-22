@@ -33,13 +33,15 @@ export class AdminProductsService {
 
   async list(filter: ListProductsFilter) {
     const result = await this.productsRepository.list(filter);
+    const views = await Promise.all(
+      result.items.map((item) => this.productsService.toProductViewAsync(item)),
+    );
     return {
       message: 'Products retrieved successfully',
-      data: toPaginatedData(
-        result.items.map((item) => this.productsService.toProductView(item)),
-        result.total,
-        { page: result.page, pageSize: result.pageSize },
-      ),
+      data: toPaginatedData(views, result.total, {
+        page: result.page,
+        pageSize: result.pageSize,
+      }),
     };
   }
 
@@ -71,7 +73,7 @@ export class AdminProductsService {
 
     return {
       message: 'Product approved successfully',
-      data: this.productsService.toProductView(saved),
+      data: await this.productsService.toProductViewAsync(saved),
     };
   }
 
@@ -104,7 +106,7 @@ export class AdminProductsService {
 
     return {
       message: 'Product rejected',
-      data: this.productsService.toProductView(saved),
+      data: await this.productsService.toProductViewAsync(saved),
     };
   }
 
@@ -132,7 +134,7 @@ export class AdminProductsService {
 
     return {
       message: 'Product hidden successfully',
-      data: this.productsService.toProductView(saved),
+      data: await this.productsService.toProductViewAsync(saved),
     };
   }
 

@@ -26,4 +26,12 @@ export {
   NotificationNotFoundException,
   InvalidShopImageException,
   ShopImageTooLargeException,
+  WarehouseNotFoundException,
+  WarehouseCodeTakenException,
+  VariantNotFoundException,
+  VariantSkuTakenException,
+  InventorySlipNotFoundException,
+  InventorySlipAlreadyProcessedException,
+  InventorySlipDuplicateSkuException,
+  InsufficientStockException,
 } from './domain.exceptions';

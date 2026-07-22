@@ -320,3 +320,83 @@ export class ShopImageTooLargeException extends DomainException {
     );
   }
 }
+
+export class WarehouseNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WAREHOUSE_NOT_FOUND,
+      'Warehouse not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class WarehouseCodeTakenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WAREHOUSE_CODE_TAKEN,
+      'Warehouse code already exists in this shop',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class VariantNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.VARIANT_NOT_FOUND,
+      'Inventory variant (SKU) not found in this shop',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class VariantSkuTakenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.VARIANT_SKU_TAKEN,
+      'SKU already exists in this shop',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class InventorySlipNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.INVENTORY_SLIP_NOT_FOUND,
+      'Inventory slip not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class InventorySlipAlreadyProcessedException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.INVENTORY_SLIP_ALREADY_PROCESSED,
+      'Inventory slip has already been approved or rejected',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class InventorySlipDuplicateSkuException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.INVENTORY_SLIP_DUPLICATE_SKU,
+      'Duplicate SKU in slip items',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class InsufficientStockException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.INSUFFICIENT_STOCK,
+      'Insufficient available stock for this adjustment',
+      HttpStatus.UNPROCESSABLE_ENTITY,
+    );
+  }
+}
