@@ -63,7 +63,7 @@ describe('ProductsService', () => {
     title: 'Wireless Mouse',
     description: 'Ergonomic mouse',
     categoryId: 'cat-electronics',
-    variants: [{ sku: 'SKU-001', price: 19.99, options: { color: 'black' } }],
+    variants: [{ sku: 'SKU-001', sellingPrice: 19.99, options: { color: 'black' } }],
   };
 
   const baseProduct = {
@@ -85,11 +85,11 @@ describe('ProductsService', () => {
     shopId: 'shop-1',
     productId: 'prod-1',
     sku: 'SKU-001',
-    price: '19.99',
+    sellingPrice: '19.99',
     availableStock: 0,
     options: { color: 'black' },
     images: [] as string[],
-    unitPrice: null,
+    costPrice: null,
     isEnrollmentPackage: false,
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -138,7 +138,7 @@ describe('ProductsService', () => {
       expect.objectContaining({
         sku: 'SKU-001',
         productId: 'prod-1',
-        price: '19.99',
+        sellingPrice: '19.99',
         availableStock: 0,
       }),
       expect.anything(),

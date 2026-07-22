@@ -176,8 +176,8 @@ export class ProductsRepository {
       `
       SELECT
         product_id,
-        MIN(price)::text AS min_price,
-        MAX(price)::text AS max_price
+        MIN(selling_price)::text AS min_price,
+        MAX(selling_price)::text AS max_price
       FROM inventory_variants
       WHERE product_id = ANY($1::uuid[])
       GROUP BY product_id

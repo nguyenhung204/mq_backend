@@ -111,11 +111,11 @@ describe('ListingService', () => {
         productId: 'prod-1',
         shopId: 'shop-1',
         sku: 'TEE-M',
-        price: '15.50',
+        sellingPrice: '15.50',
         availableStock: 4,
         options: { size: 'M' },
         images: [],
-        unitPrice: '8.00',
+        costPrice: '8.00',
         isEnrollmentPackage: false,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -130,8 +130,8 @@ describe('ListingService', () => {
     expect(result.data.price).toBe(15.5);
     expect(result.data.variants).toHaveLength(1);
     expect(result.data.variants[0].sku).toBe('TEE-M');
-    expect(result.data.variants[0]).not.toHaveProperty('unitPrice');
-    expect(result.data.displayMode).toBe(ProductDisplayMode.NORMAL);
+    expect(result.data.variants[0]).not.toHaveProperty('costPrice');
+    expect(result.data.variants[0].sellingPrice).toBe(15.5);
     expect(result.data).not.toHaveProperty('rejectionReason');
   });
 

@@ -138,7 +138,7 @@ export class ProductsController {
 
   @Patch(':productId/variants/:variantId')
   @RequirePermissions(Permission.EDIT_PRODUCT)
-  @ApiOperation({ summary: 'Update variant price and/or options' })
+  @ApiOperation({ summary: 'Update variant selling price and/or options' })
   updateVariant(
     @CurrentUser() user: AuthUser,
     @Param('productId', ParseUUIDPipe) productId: string,

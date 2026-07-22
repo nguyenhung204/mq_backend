@@ -305,11 +305,11 @@ async function upsertVariant(
     shopId: string;
     productId: string;
     sku: string;
-    price: string;
+    sellingPrice: string;
     availableStock: number;
     options?: Record<string, string> | null;
     images?: string[];
-    unitPrice: string | null;
+    costPrice: string | null;
     isEnrollmentPackage: boolean;
   },
 ): Promise<Variant> {
@@ -318,11 +318,11 @@ async function upsertVariant(
   });
   if (existing) {
     existing.productId = data.productId;
-    existing.price = data.price;
+    existing.sellingPrice = data.sellingPrice;
     existing.availableStock = data.availableStock;
     existing.options = data.options ?? null;
     existing.images = data.images ?? [];
-    existing.unitPrice = data.unitPrice;
+    existing.costPrice = data.costPrice;
     existing.isEnrollmentPackage = data.isEnrollmentPackage;
     return repo.save(existing);
   }
@@ -331,11 +331,11 @@ async function upsertVariant(
       shopId: data.shopId,
       productId: data.productId,
       sku: data.sku,
-      price: data.price,
+      sellingPrice: data.sellingPrice,
       availableStock: data.availableStock,
       options: data.options ?? null,
       images: data.images ?? [],
-      unitPrice: data.unitPrice,
+      costPrice: data.costPrice,
       isEnrollmentPackage: data.isEnrollmentPackage,
     }),
   );
@@ -383,6 +383,26 @@ async function seed(): Promise<void> {
     ALTER TABLE products DROP COLUMN IF EXISTS sku;
     ALTER TABLE products DROP COLUMN IF EXISTS price;
     DROP INDEX IF EXISTS uq_products_shop_sku;
+    DO $$ BEGIN
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'inventory_variants' AND column_name = 'price'
+      ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'inventory_variants' AND column_name = 'selling_price'
+      ) THEN
+        ALTER TABLE inventory_variants RENAME COLUMN price TO selling_price;
+      END IF;
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'inventory_variants' AND column_name = 'unit_price'
+      ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'inventory_variants' AND column_name = 'cost_price'
+      ) THEN
+        ALTER TABLE inventory_variants RENAME COLUMN unit_price TO cost_price;
+      END IF;
+    END $$;
   `);
   await bootstrap.destroy();
 
@@ -491,11 +511,11 @@ async function seed(): Promise<void> {
     rejectionReason?: string | null;
     variants: Array<{
       sku: string;
-      price: string;
+      sellingPrice: string;
       availableStock: number;
       options?: Record<string, string>;
       images?: string[];
-      unitPrice: string | null;
+      costPrice: string | null;
       isEnrollmentPackage?: boolean;
     }>;
   };
@@ -511,10 +531,10 @@ async function seed(): Promise<void> {
       variants: [
         {
           sku: 'SEED-MOUSE-001',
-          price: '29.99',
+          sellingPrice: '29.99',
           availableStock: 100,
           options: { color: 'black' },
-          unitPrice: '18.50',
+          costPrice: '18.50',
         },
       ],
     },
@@ -528,10 +548,10 @@ async function seed(): Promise<void> {
       variants: [
         {
           sku: 'SEED-KB-001',
-          price: '89.00',
+          sellingPrice: '89.00',
           availableStock: 0,
           options: { layout: 'ANSI' },
-          unitPrice: '55.00',
+          costPrice: '55.00',
         },
       ],
     },
@@ -545,19 +565,19 @@ async function seed(): Promise<void> {
       variants: [
         {
           sku: 'SEED-TEE-M-BLK',
-          price: '15.50',
+          sellingPrice: '15.50',
           availableStock: 10,
           options: { size: 'M', color: 'black' },
           images: [PLACEHOLDER_IMG('tee-black')],
-          unitPrice: '8.00',
+          costPrice: '8.00',
         },
         {
           sku: 'SEED-TEE-L-RED',
-          price: '16.50',
+          sellingPrice: '16.50',
           availableStock: 10,
           options: { size: 'L', color: 'red' },
           images: [PLACEHOLDER_IMG('tee-red')],
-          unitPrice: '8.00',
+          costPrice: '8.00',
         },
       ],
     },
@@ -572,9 +592,9 @@ async function seed(): Promise<void> {
       variants: [
         {
           sku: 'SEED-SERUM-001',
-          price: '24.00',
+          sellingPrice: '24.00',
           availableStock: 0,
-          unitPrice: '12.00',
+          costPrice: '12.00',
         },
       ],
     },
@@ -588,9 +608,9 @@ async function seed(): Promise<void> {
       variants: [
         {
           sku: 'SEED-BLOCKS-001',
-          price: '39.90',
+          sellingPrice: '39.90',
           availableStock: 12,
-          unitPrice: '20.00',
+          costPrice: '20.00',
         },
       ],
     },
@@ -604,9 +624,9 @@ async function seed(): Promise<void> {
       variants: [
         {
           sku: 'SEED-LAMP-001',
-          price: '45.00',
+          sellingPrice: '45.00',
           availableStock: 8,
-          unitPrice: '22.00',
+          costPrice: '22.00',
         },
       ],
     },
@@ -620,9 +640,9 @@ async function seed(): Promise<void> {
       variants: [
         {
           sku: 'PKG-GOLD',
-          price: '199.00',
+          sellingPrice: '199.00',
           availableStock: 5,
-          unitPrice: '199.00',
+          costPrice: '199.00',
           isEnrollmentPackage: true,
         },
       ],
@@ -648,11 +668,11 @@ async function seed(): Promise<void> {
         shopId: approvedShop.id,
         productId: product.id,
         sku: v.sku,
-        price: v.price,
+        sellingPrice: v.sellingPrice,
         availableStock: v.availableStock,
         options: v.options ?? null,
         images: v.images ?? [],
-        unitPrice: v.unitPrice,
+        costPrice: v.costPrice,
         isEnrollmentPackage: v.isEnrollmentPackage ?? false,
       });
       productBySku.set(v.sku, product);
@@ -673,11 +693,11 @@ async function seed(): Promise<void> {
     shopId: approvedShop.id,
     productId: teeProduct.id,
     sku: 'SEED-TEE-001',
-    price: '15.50',
+    sellingPrice: '15.50',
     availableStock: 20,
     options: { size: 'M', color: 'legacy' },
     images: [],
-    unitPrice: '8.00',
+    costPrice: '8.00',
     isEnrollmentPackage: false,
   });
 
@@ -704,6 +724,7 @@ async function seed(): Promise<void> {
     type: InventorySlipType;
     quantity: number;
     status: InventorySlipStatus;
+    unitCost: string | null;
     warehouseCode: string | null;
     locationNote: string;
     quantityBefore?: number;
@@ -715,6 +736,7 @@ async function seed(): Promise<void> {
       type: InventorySlipType.IN,
       quantity: 30,
       status: InventorySlipStatus.PENDING,
+      unitCost: '18.50',
       warehouseCode: 'KHO-HN',
       locationNote: `${SEED_NOTE} pending IN — approve to +30 mouse stock`,
     },
@@ -723,6 +745,7 @@ async function seed(): Promise<void> {
       type: InventorySlipType.ADJUST_IN,
       quantity: 10,
       status: InventorySlipStatus.PENDING,
+      unitCost: '55.00',
       warehouseCode: 'KHO-HCM',
       locationNote: `${SEED_NOTE} pending ADJUST_IN keyboard`,
     },
@@ -732,6 +755,7 @@ async function seed(): Promise<void> {
       type: InventorySlipType.ADJUST_OUT,
       quantity: 50,
       status: InventorySlipStatus.PENDING,
+      unitCost: null,
       warehouseCode: null,
       locationNote: `${SEED_NOTE} pending ADJUST_OUT overstock — expect INSUFFICIENT_STOCK`,
     },
@@ -741,6 +765,7 @@ async function seed(): Promise<void> {
       type: InventorySlipType.IN,
       quantity: 100,
       status: InventorySlipStatus.APPROVED,
+      unitCost: '18.50',
       warehouseCode: 'KHO-HN',
       locationNote: `${SEED_NOTE} approved IN mouse 0→100`,
       quantityBefore: 0,
@@ -751,6 +776,7 @@ async function seed(): Promise<void> {
       type: InventorySlipType.IN,
       quantity: 20,
       status: InventorySlipStatus.APPROVED,
+      unitCost: '8.00',
       warehouseCode: 'KHO-HCM',
       locationNote: `${SEED_NOTE} approved IN tee 0→20`,
       quantityBefore: 0,
@@ -762,6 +788,7 @@ async function seed(): Promise<void> {
       type: InventorySlipType.ADJUST_OUT,
       quantity: 15,
       status: InventorySlipStatus.REJECTED,
+      unitCost: null,
       warehouseCode: 'KHO-HN',
       locationNote: `${SEED_NOTE} rejected write-off`,
     },
@@ -776,6 +803,7 @@ async function seed(): Promise<void> {
         sku: item.sku,
         type: item.type,
         quantity: item.quantity,
+        unitCost: item.unitCost,
         status: item.status,
         warehouseCode: item.warehouseCode,
         locationNote: item.locationNote,

@@ -17,11 +17,15 @@ export class CreateProductVariantDto {
   @MaxLength(64)
   sku: string;
 
-  @ApiProperty({ minimum: 0, example: 15.5, description: 'Sell price for this SKU' })
+  @ApiProperty({
+    minimum: 0,
+    example: 15.5,
+    description: 'Sell price for this SKU',
+  })
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  price: number;
+  sellingPrice: number;
 
   @ApiPropertyOptional({
     type: 'object',

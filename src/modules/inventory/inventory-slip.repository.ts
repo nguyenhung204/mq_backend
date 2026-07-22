@@ -15,6 +15,7 @@ export interface InsertSlipData {
   sku: string;
   type: InventorySlipType;
   quantity: number;
+  unitCost?: string | null;
   warehouseCode?: string | null;
   locationNote?: string | null;
 }
@@ -54,6 +55,7 @@ export class InventorySlipRepository {
       sku: data.sku,
       type: data.type,
       quantity: data.quantity,
+      unitCost: data.unitCost ?? null,
       status: InventorySlipStatus.PENDING,
       warehouseCode: data.warehouseCode ?? null,
       locationNote: data.locationNote ?? null,

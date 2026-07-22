@@ -27,6 +27,7 @@ export interface CreateSlipInput {
   sku: string;
   quantity: number;
   type: InventorySlipType;
+  unitCost?: number | null;
   warehouseCode?: string | null;
   locationNote?: string | null;
 }
@@ -71,6 +72,8 @@ export class InventorySlipService {
       sku: input.sku,
       type: input.type,
       quantity: input.quantity,
+      unitCost:
+        input.unitCost != null ? Number(input.unitCost).toFixed(2) : null,
       warehouseCode: input.warehouseCode ?? null,
       locationNote: input.locationNote ?? null,
     });
@@ -178,6 +181,14 @@ export class InventorySlipService {
         }
 
         variant.availableStock = quantityAfter;
+        // Keep SKU cost_price in sync with latest inbound unit cost when provided
+        if (
+          slip.unitCost != null &&
+          (slip.type === InventorySlipType.IN ||
+            slip.type === InventorySlipType.ADJUST_IN)
+        ) {
+          variant.costPrice = slip.unitCost;
+        }
         await this.variantRepo.save(variant, manager);
 
         slip.status = InventorySlipStatus.APPROVED;
@@ -228,6 +239,7 @@ export class InventorySlipService {
       sku: s.sku,
       type: s.type,
       quantity: s.quantity,
+      unitCost: s.unitCost != null ? Number(s.unitCost) : null,
       status: s.status,
       warehouseCode: s.warehouseCode,
       locationNote: s.locationNote,

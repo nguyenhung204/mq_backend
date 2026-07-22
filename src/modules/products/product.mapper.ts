@@ -11,11 +11,11 @@ export function toVariantView(v: Variant) {
     productId: v.productId,
     shopId: v.shopId,
     sku: v.sku,
-    price: Number(v.price),
+    sellingPrice: Number(v.sellingPrice),
     availableStock: v.availableStock,
     options: v.options,
     images: v.images ?? [],
-    unitPrice: v.unitPrice != null ? Number(v.unitPrice) : null,
+    costPrice: v.costPrice != null ? Number(v.costPrice) : null,
     isEnrollmentPackage: v.isEnrollmentPackage,
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
@@ -29,7 +29,7 @@ export function toProductView(
 ) {
   const resolvedStock =
     stock ?? variants.reduce((sum, v) => sum + v.availableStock, 0);
-  const prices = variants.map((v) => Number(v.price));
+  const prices = variants.map((v) => Number(v.sellingPrice));
   const minPrice = prices.length > 0 ? Math.min(...prices) : 0;
   const maxPrice = prices.length > 0 ? Math.max(...prices) : 0;
 
@@ -71,7 +71,7 @@ export function toPublicVariantView(v: Variant) {
     id: v.id,
     productId: v.productId,
     sku: v.sku,
-    price: Number(v.price),
+    sellingPrice: Number(v.sellingPrice),
     availableStock: v.availableStock,
     options: v.options,
     images: v.images ?? [],
@@ -79,7 +79,7 @@ export function toPublicVariantView(v: Variant) {
   };
 }
 
-/** Customer-facing PDP payload (no rejectionReason / unitPrice / internal status). */
+/** Customer-facing PDP payload (no rejectionReason / costPrice / internal status). */
 export function toPublicProductDetail(
   product: Product,
   variants: Variant[] = [],
@@ -87,7 +87,7 @@ export function toPublicProductDetail(
 ) {
   const resolvedStock =
     stock ?? variants.reduce((sum, v) => sum + v.availableStock, 0);
-  const prices = variants.map((v) => Number(v.price));
+  const prices = variants.map((v) => Number(v.sellingPrice));
   const minPrice = prices.length > 0 ? Math.min(...prices) : 0;
   const maxPrice = prices.length > 0 ? Math.max(...prices) : 0;
 

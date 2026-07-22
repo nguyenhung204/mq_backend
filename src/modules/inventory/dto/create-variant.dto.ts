@@ -27,7 +27,7 @@ export class CreateVariantDto {
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  price: number;
+  sellingPrice: number;
 
   @ApiPropertyOptional({
     type: 'object',
@@ -40,13 +40,13 @@ export class CreateVariantDto {
   @ApiPropertyOptional({
     minimum: 0,
     nullable: true,
-    description: 'Optional purchase/cost price',
+    description: 'Optional purchase/cost price on the SKU',
   })
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  unitPrice?: number | null;
+  costPrice?: number | null;
 
   @ApiPropertyOptional({ default: false })
   @IsOptional()

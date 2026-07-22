@@ -90,7 +90,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [productId, sku, price]
+              required: [productId, sku, sellingPrice]
               properties:
                 productId:
                   type: string
@@ -98,7 +98,7 @@ paths:
                 sku:
                   type: string
                   maxLength: 64
-                price:
+                sellingPrice:
                   type: number
                   minimum: 0
                   description: Sell price
@@ -106,10 +106,10 @@ paths:
                   type: object
                   additionalProperties:
                     type: string
-                unitPrice:
+                costPrice:
                   type: number
                   minimum: 0
-                  description: Purchase/cost (optional)
+                  description: Purchase/cost on SKU (optional)
                 isEnrollmentPackage:
                   type: boolean
       responses:
@@ -399,6 +399,11 @@ components:
           minimum: 1
         type:
           $ref: "#/components/schemas/InventorySlipType"
+        unitCost:
+          type: number
+          minimum: 0
+          nullable: true
+          description: Per-unit cost for this slip (typical for IN); on approve IN/ADJUST_IN updates variant.costPrice
         warehouseCode:
           type: string
         locationNote:
@@ -419,6 +424,10 @@ components:
           $ref: "#/components/schemas/InventorySlipType"
         quantity:
           type: integer
+        unitCost:
+          type: number
+          nullable: true
+          description: Snapshot cost for this slip
         status:
           $ref: "#/components/schemas/InventorySlipStatus"
         warehouseCode:

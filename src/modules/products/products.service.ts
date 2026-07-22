@@ -33,7 +33,7 @@ const SENSITIVE_FIELDS = [
 
 export interface CreateProductVariantInput {
   sku: string;
-  price: number;
+  sellingPrice: number;
   options?: Record<string, string>;
 }
 
@@ -74,7 +74,7 @@ export class ProductsService {
 
     const normalizedVariants = input.variants.map((v) => ({
       sku: this.normalizeSku(v.sku),
-      price: toPriceString(v.price),
+      sellingPrice: toPriceString(v.sellingPrice),
       options: v.options ?? null,
     }));
     this.assertUniqueSkus(normalizedVariants.map((v) => v.sku));
@@ -105,7 +105,7 @@ export class ProductsService {
                 shopId: shop.id,
                 productId: created.id,
                 sku: v.sku,
-                price: v.price,
+                sellingPrice: v.sellingPrice,
                 availableStock: 0,
                 options: v.options,
                 images: [],

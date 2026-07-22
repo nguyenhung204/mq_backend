@@ -28,8 +28,8 @@ export class Variant {
   availableStock: number;
 
   /** Sell price for this SKU (source of truth for listing / checkout). */
-  @Column({ type: 'numeric', precision: 12, scale: 2 })
-  price: string;
+  @Column({ name: 'selling_price', type: 'numeric', precision: 12, scale: 2 })
+  sellingPrice: string;
 
   /** e.g. { size: "M", color: "black" } */
   @Column({ type: 'simple-json', nullable: true })
@@ -39,15 +39,15 @@ export class Variant {
   @Column({ type: 'simple-json', default: '[]' })
   images: string[];
 
-  /** Optional purchase/cost price for inventory reporting. */
+  /** Optional purchase/cost price for inventory reporting (current on SKU). */
   @Column({
-    name: 'unit_price',
+    name: 'cost_price',
     type: 'numeric',
     precision: 12,
     scale: 2,
     nullable: true,
   })
-  unitPrice: string | null;
+  costPrice: string | null;
 
   @Column({ name: 'is_enrollment_package', type: 'boolean', default: false })
   isEnrollmentPackage: boolean;

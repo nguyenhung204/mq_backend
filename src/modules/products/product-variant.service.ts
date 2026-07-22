@@ -10,12 +10,12 @@ import { ProductsRepository } from './products.repository';
 
 export interface AddProductVariantInput {
   sku: string;
-  price: number;
+  sellingPrice: number;
   options?: Record<string, string>;
 }
 
 export interface UpdateProductVariantInput {
-  price?: number;
+  sellingPrice?: number;
   options?: Record<string, string> | null;
 }
 
@@ -43,7 +43,7 @@ export class ProductVariantService {
       shopId: shop.id,
       productId: product.id,
       sku,
-      price: toPriceString(input.price),
+      sellingPrice: toPriceString(input.sellingPrice),
       availableStock: 0,
       options: input.options ?? null,
       images: [],
@@ -80,10 +80,10 @@ export class ProductVariantService {
     );
 
     let priceChanged = false;
-    if (input.price !== undefined) {
-      const nextPrice = toPriceString(input.price);
-      if (variant.price !== nextPrice) {
-        variant.price = nextPrice;
+    if (input.sellingPrice !== undefined) {
+      const nextPrice = toPriceString(input.sellingPrice);
+      if (variant.sellingPrice !== nextPrice) {
+        variant.sellingPrice = nextPrice;
         priceChanged = true;
       }
     }

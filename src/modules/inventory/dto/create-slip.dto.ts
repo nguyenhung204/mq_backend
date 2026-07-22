@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import {
   IsEnum,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   MaxLength,
@@ -25,6 +26,17 @@ export class CreateSlipDto {
   @ApiProperty({ enum: InventorySlipType })
   @IsEnum(InventorySlipType)
   type: InventorySlipType;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    example: 18.5,
+    description: 'Unit cost for this slip (per unit). Typical for IN / ADJUST_IN.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  unitCost?: number | null;
 
   @ApiPropertyOptional({ maxLength: 32, example: 'KHO-HN' })
   @IsOptional()

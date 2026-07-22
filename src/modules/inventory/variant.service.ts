@@ -20,9 +20,9 @@ import { VariantRepository } from './variant.repository';
 export interface CreateVariantInput {
   productId: string;
   sku: string;
-  price: number;
+  sellingPrice: number;
   options?: Record<string, string>;
-  unitPrice?: number | null;
+  costPrice?: number | null;
   isEnrollmentPackage?: boolean;
 }
 
@@ -63,11 +63,11 @@ export class VariantService {
       shopId: shop.id,
       productId: product.id,
       sku,
-      price: Number(input.price).toFixed(2),
+      sellingPrice: Number(input.sellingPrice).toFixed(2),
       availableStock: 0,
       options: input.options ?? null,
       images: [],
-      unitPrice: input.unitPrice != null ? String(input.unitPrice) : null,
+      costPrice: input.costPrice != null ? String(input.costPrice) : null,
       isEnrollmentPackage: input.isEnrollmentPackage ?? false,
     });
 
@@ -116,11 +116,11 @@ export class VariantService {
       shopId: v.shopId,
       productId: v.productId,
       sku: v.sku,
-      price: Number(v.price),
+      sellingPrice: Number(v.sellingPrice),
       availableStock: v.availableStock,
       options: v.options,
       images: v.images ?? [],
-      unitPrice: v.unitPrice != null ? Number(v.unitPrice) : null,
+      costPrice: v.costPrice != null ? Number(v.costPrice) : null,
       isEnrollmentPackage: v.isEnrollmentPackage,
       createdAt: v.createdAt,
       updatedAt: v.updatedAt,

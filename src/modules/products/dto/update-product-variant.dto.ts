@@ -8,7 +8,7 @@ export class UpdateProductVariantDto {
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
-  price?: number;
+  sellingPrice?: number;
 
   @ApiPropertyOptional({
     type: 'object',

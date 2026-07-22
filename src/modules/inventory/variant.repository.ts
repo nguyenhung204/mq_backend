@@ -12,11 +12,11 @@ export interface InsertVariantData {
   shopId: string;
   productId: string;
   sku: string;
-  price: string;
+  sellingPrice: string;
   availableStock?: number;
   options?: Record<string, string> | null;
   images?: string[];
-  unitPrice?: string | null;
+  costPrice?: string | null;
   isEnrollmentPackage?: boolean;
 }
 
@@ -107,11 +107,11 @@ export class VariantRepository {
       shopId: data.shopId,
       productId: data.productId,
       sku: data.sku,
-      price: data.price,
+      sellingPrice: data.sellingPrice,
       availableStock: data.availableStock ?? 0,
       options: data.options ?? null,
       images: data.images ?? [],
-      unitPrice: data.unitPrice ?? null,
+      costPrice: data.costPrice ?? null,
       isEnrollmentPackage: data.isEnrollmentPackage ?? false,
     });
     return repo.save(variant);

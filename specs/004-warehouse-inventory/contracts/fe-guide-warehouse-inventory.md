@@ -4,7 +4,7 @@
 > **Auth:** Cookie-based JWT — include `credentials: 'include'` on every request.  
 > **Content-Type:** `application/json` (except image uploads = `multipart/form-data`).
 
-> **Product ↔ Variant (003+004 redesign):** 1 Product : N Variants. Stock lives only on `variant.availableStock`. **Sell price lives on `variant.price`** (product has no `price`). Listing `stock` = sum of variants; listing `price`/`minPrice`/`maxPrice` from variants. Create product with `variants: [{ sku, price, options? }]` (no images in JSON); upload images via `POST /products/:id/images` (avatar-style multipart). Create variant requires `productId` + `price`.
+> **Product ↔ Variant (003+004 redesign):** 1 Product : N Variants. Stock lives only on `variant.availableStock`. **Sell price lives on `variant.sellingPrice`** (product has no `price`). Listing `stock` = sum of variants; listing `price`/`minPrice`/`maxPrice` from variants. Create product with `variants: [{ sku, sellingPrice, options? }]` (no images in JSON); upload images via `POST /products/:id/images`. Create variant requires `productId` + `sellingPrice` (+ optional `costPrice`).
 
 > **Product FE guide (full create/edit/listing):** [`../../003-product-listing/contracts/fe-guide-product-listing.md`](../../003-product-listing/contracts/fe-guide-product-listing.md)
 
@@ -186,9 +186,9 @@ POST /inventory/variants
 {
   "productId": "prod-uuid",
   "sku": "MOUSE-001",
-  "price": 29.99,
+  "sellingPrice": 29.99,
   "options": { "color": "black" },
-  "unitPrice": 18.5,
+  "costPrice": 18.5,
   "isEnrollmentPackage": false
 }
 ```
@@ -197,9 +197,9 @@ POST /inventory/variants
 |-------|------|----------|-----------|
 | `productId` | UUID | ✅ | Must belong to caller's shop |
 | `sku` | string | ✅ | max 64, unique per shop |
-| `price` | number | ✅ | ≥ 0 — **sell price** |
+| `sellingPrice` | number | ✅ | ≥ 0 — **sell price** |
 | `options` | object | ❌ | e.g. `{ size, color }` |
-| `unitPrice` | number | ❌ | ≥ 0 — purchase/cost |
+| `costPrice` | number | ❌ | ≥ 0 — purchase/cost on SKU |
 | `isEnrollmentPackage` | boolean | ❌ | default false |
 
 > Prefer creating variants with the product: `POST /products` `{ variants: [{ sku, price, options? }] }` or `POST /products/:id/variants`. Images: `POST /products/:id/variants/:variantId/images` (multipart).
@@ -241,9 +241,9 @@ GET /inventory/variants?q=MOUSE&page=1&pageSize=20
         "shopId": "shop-uuid",
         "productId": "prod-uuid",
         "sku": "MOUSE-001",
-        "price": 29.99,
+        "sellingPrice": 29.99,
         "availableStock": 50,
-        "unitPrice": 18.5,
+        "costPrice": 18.5,
         "isEnrollmentPackage": false,
         "createdAt": "2026-07-21T13:00:00.000Z",
         "updatedAt": "2026-07-21T14:00:00.000Z"
@@ -280,6 +280,7 @@ POST /inventory/slips
   "sku": "MOUSE-001",
   "quantity": 50,
   "type": "IN",
+  "unitCost": 18.5,
   "warehouseCode": "KHO-HN",
   "locationNote": "Kệ A3, tầng 2"
 }
@@ -290,6 +291,7 @@ POST /inventory/slips
 | `sku` | string | ✅ | Must exist as a variant in this shop |
 | `quantity` | integer | ✅ | ≥ 1 (always positive — direction controlled by `type`) |
 | `type` | enum | ✅ | `IN` · `ADJUST_IN` · `ADJUST_OUT` |
+| `unitCost` | number | ❌ | ≥ 0 — per-unit cost for this slip (typical for `IN`) |
 | `warehouseCode` | string | ❌ | Must exist in this shop if provided |
 | `locationNote` | string | ❌ | max 300 chars |
 
@@ -312,6 +314,7 @@ POST /inventory/slips
     "sku": "MOUSE-001",
     "type": "IN",
     "quantity": 50,
+    "unitCost": 18.5,
     "status": "PENDING",
     "warehouseCode": "KHO-HN",
     "locationNote": "Kệ A3, tầng 2",
@@ -617,11 +620,11 @@ export interface Variant {
   shopId: string;
   productId: string;
   sku: string;
-  price: number; // sell price
+  sellingPrice: number; // sell price
   availableStock: number;
   options: Record<string, string> | null;
   images: string[];
-  unitPrice: number | null; // purchase/cost
+  costPrice: number | null; // purchase/cost on SKU
   isEnrollmentPackage: boolean;
   createdAt: string;
   updatedAt: string;
@@ -633,6 +636,7 @@ export interface InventorySlip {
   sku: string;
   type: InventorySlipType;
   quantity: number;
+  unitCost: number | null;
   status: InventorySlipStatus;
   warehouseCode: string | null;
   locationNote: string | null;
@@ -675,9 +679,9 @@ export interface CreateWarehouseRequest {
 export interface CreateVariantRequest {
   productId: string;
   sku: string;                    // max 64
-  price: number;                  // sell price >= 0
+  sellingPrice: number;           // sell price >= 0
   options?: Record<string, string>;
-  unitPrice?: number | null;      // purchase/cost >= 0
+  costPrice?: number | null;       // purchase/cost on SKU
   isEnrollmentPackage?: boolean;  // default false
 }
 
@@ -685,6 +689,7 @@ export interface CreateSlipRequest {
   sku: string;               // must exist in shop
   quantity: number;          // >= 1
   type: InventorySlipType;
+  unitCost?: number | null;  // per-unit cost for this slip
   warehouseCode?: string;    // optional, max 32
   locationNote?: string;     // optional, max 300
 }
@@ -726,14 +731,14 @@ export interface ListLedgerParams {
 ```
 1. Create product (+ variants) once
    POST /products  { title, description, categoryId, variants: [{ sku, price, options? }] }
-   — or add SKU later: POST /products/:id/variants { sku, price, options? }
-   — inventory shortcut: POST /inventory/variants { productId, sku, price, … }
+   — or add SKU later: POST /products/:id/variants { sku, sellingPrice, options? }
+   — inventory shortcut: POST /inventory/variants { productId, sku, sellingPrice, costPrice?, … }
 
 2. (Optional) Create warehouse (once per location)
    POST /inventory/warehouses  { code: "KHO-HN", address: "..." }
 
 3. Create inventory slip (every time stock arrives)
-   POST /inventory/slips  { sku: "MOUSE-001", quantity: 100, type: "IN", warehouseCode: "KHO-HN" }
+   POST /inventory/slips  { sku: "MOUSE-001", quantity: 100, type: "IN", unitCost: 18.5, warehouseCode: "KHO-HN" }
    → status: "PENDING"
 
 4. Approve the slip (seller self-approves or waits for admin)
@@ -778,8 +783,8 @@ POST /inventory/slips/:slipId/approve
 - **`processedAt` null guard:** Always check `processedAt !== null` before displaying approval time.
 - **`quantityAfter` on ledger** is the authoritative post-approve stock — use it for ledger display, not `variant.availableStock` snapshots in history.
 - **Ledger is append-only** — never attempt to delete or edit ledger entries from FE.
-- **Do not edit sell price via inventory slip** — use `PATCH /products/:id/variants/:variantId` `{ price }`.
-
+- **Do not edit sell price via inventory slip** — use `PATCH /products/:id/variants/:variantId` `{ sellingPrice }`.
+- **Cost:** `variant.costPrice` = current cost on SKU; `slip.unitCost` = cost for that receipt. On approve `IN`/`ADJUST_IN` with `unitCost`, BE sets `variant.costPrice = unitCost`.
 ---
 
 ## 12. Seed Data (local FE testing)
@@ -812,7 +817,7 @@ Admin: `admin@example.com` / `Admin123!` (or `SEED_ADMIN_*` env overrides)
 
 **Variants**
 
-| sku | price (sell) | availableStock | notes |
+| sku | sellingPrice | availableStock | notes |
 |-----|--------------|----------------|-------|
 | `SEED-MOUSE-001` | 29.99 | 100 | After approved IN |
 | `SEED-KB-001` | 89.00 | 0 | Out of stock |
