@@ -1,5 +1,4 @@
 import { OrderStatus } from '../../common/constants/order-status';
-import { PermissionScope } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import {
   ForbiddenActionException,
@@ -17,17 +16,20 @@ describe('OrderCancelService', () => {
     save: jest.fn(async (o: unknown) => o),
   };
   const itemRepo = {
-    findByOrderId: jest.fn().mockResolvedValue([
-      { variantId: 'v1', quantity: 1 },
-    ]),
+    findByOrderId: jest.fn().mockResolvedValue([{ variantId: 'v1', quantity: 1 }]),
   };
   const historyRepo = {
     insert: jest.fn(),
     findByOrderId: jest.fn().mockResolvedValue([]),
   };
   const stock = { release: jest.fn() };
-  const shopsService = {
-    resolveShopForInventoryActor: jest.fn().mockResolvedValue({ id: 'shop-1' }),
+  const ordersService = {
+    toDetailView: jest.fn(async (o: unknown) => o),
+  };
+  const access = {
+    requirePermission: jest.fn(),
+    requireReviewScope: jest.fn(),
+    assertResourceAccess: jest.fn(),
   };
   const usersService = {
     findById: jest.fn().mockResolvedValue({
@@ -37,10 +39,6 @@ describe('OrderCancelService', () => {
   };
   const notifications = { create: jest.fn() };
   const mailService = { send: jest.fn() };
-  const rbac = {
-    can: jest.fn().mockReturnValue(true),
-    getScope: jest.fn().mockReturnValue(PermissionScope.SELF),
-  };
   const audit = { info: jest.fn(), error: jest.fn() };
 
   const service = new OrderCancelService(
@@ -49,11 +47,11 @@ describe('OrderCancelService', () => {
     itemRepo as never,
     historyRepo as never,
     stock as never,
-    shopsService as never,
+    ordersService as never,
+    access as never,
     usersService as never,
     notifications as never,
     mailService as never,
-    rbac as never,
     audit as never,
   );
 
@@ -72,8 +70,7 @@ describe('OrderCancelService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    rbac.can.mockReturnValue(true);
-    rbac.getScope.mockReturnValue(PermissionScope.SELF);
+    access.assertResourceAccess.mockResolvedValue(undefined);
     itemRepo.findByOrderId.mockResolvedValue([
       { variantId: 'v1', quantity: 1 },
     ]);
@@ -82,6 +79,7 @@ describe('OrderCancelService', () => {
       id: 'buyer-1',
       email: 'buyer@example.com',
     });
+    ordersService.toDetailView.mockImplementation(async (o: unknown) => o);
     dataSource.transaction.mockImplementation(
       async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
         const manager = {
@@ -109,7 +107,6 @@ describe('OrderCancelService', () => {
 
   it('seller cancel notifies buyer in-app and email', async () => {
     orderRepo.findById.mockResolvedValue({ ...paidOrder });
-    rbac.getScope.mockReturnValue(PermissionScope.SHOP);
 
     await service.cancelAsActor(
       'seller-1',
@@ -142,7 +139,9 @@ describe('OrderCancelService', () => {
 
   it('rejects other buyer cancelling', async () => {
     orderRepo.findById.mockResolvedValue({ ...paidOrder });
-    rbac.getScope.mockReturnValue(PermissionScope.SELF);
+    access.assertResourceAccess.mockRejectedValue(
+      new ForbiddenActionException(),
+    );
 
     await expect(
       service.cancelAsActor('buyer-2', [UserRole.BUYER], 'order-1', 'Nope'),
@@ -151,7 +150,6 @@ describe('OrderCancelService', () => {
 
   it('admin cancel notifies buyer', async () => {
     orderRepo.findById.mockResolvedValue({ ...paidOrder });
-    rbac.getScope.mockReturnValue(PermissionScope.ALL);
 
     await service.cancelAsAdmin(
       'admin-1',
@@ -160,6 +158,7 @@ describe('OrderCancelService', () => {
       'Admin cancel',
     );
 
+    expect(access.requireReviewScope).toHaveBeenCalled();
     expect(notifications.create).toHaveBeenCalled();
     expect(mailService.send).toHaveBeenCalled();
     expect(stock.release).toHaveBeenCalled();
@@ -171,5 +170,31 @@ describe('OrderCancelService', () => {
     await expect(
       service.cancelAsActor('buyer-1', [UserRole.BUYER], 'x', 'Gone'),
     ).rejects.toBeInstanceOf(OrderNotFoundException);
+  });
+
+  it('cancelExpiredPending releases stock for PENDING', async () => {
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...paidOrder,
+            status: OrderStatus.PENDING,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const ok = await service.cancelExpiredPending(
+      'order-1',
+      'Auto-cancelled: unpaid PENDING over 30 days',
+    );
+
+    expect(ok).toBe(true);
+    expect(stock.release).toHaveBeenCalled();
+    expect(historyRepo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ actorId: null }),
+      expect.anything(),
+    );
   });
 });

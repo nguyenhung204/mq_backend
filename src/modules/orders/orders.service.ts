@@ -1,15 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { OrderStatus } from '../../common/constants/order-status';
-import { Permission, PermissionScope } from '../../common/constants/permissions';
+import { Permission } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
-import {
-  ForbiddenActionException,
-  OrderNotFoundException,
-} from '../../common/errors/domain.exceptions';
+import { OrderNotFoundException } from '../../common/errors/domain.exceptions';
 import { PaginationInput, toPaginatedData } from '../../common/pagination';
-import { RbacService } from '../../common/rbac/rbac.service';
-import { ShopsService } from '../shops/shops.service';
+import { Order } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
+import { OrderAccessService } from './order-access.service';
 import { OrderItemRepository } from './order-item.repository';
 import { OrderStatusHistoryRepository } from './order-status-history.repository';
 import { toOrderView } from './order.mapper';
@@ -21,8 +18,7 @@ export class OrdersService {
     private readonly orderRepo: OrderRepository,
     private readonly itemRepo: OrderItemRepository,
     private readonly historyRepo: OrderStatusHistoryRepository,
-    private readonly shopsService: ShopsService,
-    private readonly rbac: RbacService,
+    private readonly access: OrderAccessService,
   ) {}
 
   async list(
@@ -30,25 +26,15 @@ export class OrdersService {
     actorRoles: UserRole[],
     input: PaginationInput & { status?: OrderStatus },
   ) {
-    if (!this.rbac.can(actorRoles, Permission.VIEW_ORDER)) {
-      throw new ForbiddenActionException();
-    }
-
-    const scope = this.rbac.getScope(actorRoles, Permission.VIEW_ORDER);
-    let buyerId: string | undefined;
-    let shopId: string | undefined;
-
-    if (scope === PermissionScope.SELF) {
-      buyerId = actorId;
-    } else if (scope === PermissionScope.SHOP) {
-      const shop =
-        await this.shopsService.resolveShopForInventoryActor(actorId);
-      shopId = shop.id;
-    }
+    const filter = await this.access.resolveListFilter(
+      actorId,
+      actorRoles,
+      Permission.VIEW_ORDER,
+    );
 
     const result = await this.orderRepo.list({
-      buyerId,
-      shopId,
+      buyerId: filter.buyerId,
+      shopId: filter.shopId,
       status: input.status,
       page: input.page,
       pageSize: input.pageSize,
@@ -67,41 +53,33 @@ export class OrdersService {
   }
 
   async getById(actorId: string, actorRoles: UserRole[], orderId: string) {
-    if (!this.rbac.can(actorRoles, Permission.VIEW_ORDER)) {
-      throw new ForbiddenActionException();
-    }
+    this.access.requirePermission(actorRoles, Permission.VIEW_ORDER);
 
     const order = await this.orderRepo.findById(orderId);
     if (!order) throw new OrderNotFoundException();
 
-    await this.assertCanView(actorId, actorRoles, order.buyerId, order.shopId);
+    await this.access.assertResourceAccess({
+      actorId,
+      actorRoles,
+      permission: Permission.VIEW_ORDER,
+      buyerId: order.buyerId,
+      shopId: order.shopId,
+      deniedAs: 'not_found',
+    });
 
+    return {
+      message: 'Order retrieved successfully',
+      data: await this.toDetailView(order),
+    };
+  }
+
+  /** Shared items + history projection for mutations (cancel / status). */
+  async toDetailView(order: Order) {
     const [items, history] = await Promise.all([
       this.itemRepo.findByOrderId(order.id),
       this.historyRepo.findByOrderId(order.id),
     ]);
-
-    return {
-      message: 'Order retrieved successfully',
-      data: toOrderView(order, items, history),
-    };
-  }
-
-  private async assertCanView(
-    actorId: string,
-    actorRoles: UserRole[],
-    buyerId: string,
-    shopId: string,
-  ): Promise<void> {
-    const scope = this.rbac.getScope(actorRoles, Permission.VIEW_ORDER);
-    if (scope === PermissionScope.ALL) return;
-    if (scope === PermissionScope.SELF && actorId === buyerId) return;
-    if (scope === PermissionScope.SHOP) {
-      const shop =
-        await this.shopsService.resolveShopForInventoryActor(actorId);
-      if (shop.id === shopId) return;
-    }
-    throw new OrderNotFoundException();
+    return toOrderView(order, items, history);
   }
 
   private async groupItems(

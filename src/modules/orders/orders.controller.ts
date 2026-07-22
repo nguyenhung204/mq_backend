@@ -22,11 +22,13 @@ import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { CheckoutService } from './checkout.service';
 import { CheckoutDto } from './dto/checkout.dto';
 import { CancelOrderDto } from './dto/cancel-order.dto';
+import { CreateRmaDto } from './dto/create-rma.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
 import { OrderCancelService } from './order-cancel.service';
 import { OrderStatusService } from './order-status.service';
 import { OrdersService } from './orders.service';
+import { RmaService } from './rma.service';
 
 @ApiTags('Orders')
 @ApiCookieAuth()
@@ -38,6 +40,7 @@ export class OrdersController {
     private readonly ordersService: OrdersService,
     private readonly orderStatusService: OrderStatusService,
     private readonly orderCancelService: OrderCancelService,
+    private readonly rmaService: RmaService,
   ) {}
 
   @Post('checkout')
@@ -117,5 +120,23 @@ export class OrdersController {
       orderId,
       dto.reason,
     );
+  }
+
+  @Post(':orderId/rma')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary:
+      'Buyer create RMA (DELIVERED within 7 days) — evidence via POST /rma/:id/evidence',
+  })
+  createRma(
+    @CurrentUser() user: AuthUser,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: CreateRmaDto,
+  ) {
+    return this.rmaService.create(user.id, user.roles, orderId, {
+      reason: dto.reason,
+      bankInfo: dto.bankInfo,
+    });
   }
 }

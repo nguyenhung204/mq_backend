@@ -5,23 +5,21 @@ import {
   OrderStatus,
   SHIPPING_PROGRESS_STATUSES,
 } from '../../common/constants/order-status';
-import { Permission, PermissionScope } from '../../common/constants/permissions';
+import { Permission } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import {
-  ForbiddenActionException,
   OrderInvalidTransitionException,
   OrderNotFoundException,
 } from '../../common/errors/domain.exceptions';
-import { RbacService } from '../../common/rbac/rbac.service';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { NotificationsService } from '../notifications/notifications.service';
-import { ShopsService } from '../shops/shops.service';
 import { Order } from './entities/order.entity';
+import { OrderAccessService } from './order-access.service';
 import { OrderItemRepository } from './order-item.repository';
 import { OrderStatusHistoryRepository } from './order-status-history.repository';
 import { OrderStockService } from './order-stock.service';
-import { toOrderView } from './order.mapper';
 import { OrderRepository } from './order.repository';
+import { OrdersService } from './orders.service';
 import { SellerSettlementRepository } from './seller-settlement.repository';
 
 @Injectable()
@@ -33,9 +31,9 @@ export class OrderStatusService {
     private readonly historyRepo: OrderStatusHistoryRepository,
     private readonly settlementRepo: SellerSettlementRepository,
     private readonly stock: OrderStockService,
-    private readonly shopsService: ShopsService,
+    private readonly ordersService: OrdersService,
+    private readonly access: OrderAccessService,
     private readonly notifications: NotificationsService,
-    private readonly rbac: RbacService,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -46,9 +44,7 @@ export class OrderStatusService {
     nextStatus: OrderStatus,
     note?: string,
   ) {
-    if (!this.rbac.can(actorRoles, Permission.UPDATE_ORDER)) {
-      throw new ForbiddenActionException();
-    }
+    this.access.requirePermission(actorRoles, Permission.UPDATE_ORDER);
     if (
       !SHIPPING_PROGRESS_STATUSES.includes(
         nextStatus as (typeof SHIPPING_PROGRESS_STATUSES)[number],
@@ -60,7 +56,12 @@ export class OrderStatusService {
     const existing = await this.orderRepo.findById(orderId);
     if (!existing) throw new OrderNotFoundException();
 
-    await this.assertCanUpdateShop(actorId, actorRoles, existing.shopId);
+    await this.access.assertResourceAccess({
+      actorId,
+      actorRoles,
+      permission: Permission.UPDATE_ORDER,
+      shopId: existing.shopId,
+    });
 
     if (!canTransitionOrderStatus(existing.status, nextStatus)) {
       throw new OrderInvalidTransitionException();
@@ -125,30 +126,10 @@ export class OrderStatusService {
       meta: { status: updated.status, shopId: updated.shopId },
     });
 
-    const [items, history] = await Promise.all([
-      this.itemRepo.findByOrderId(updated.id),
-      this.historyRepo.findByOrderId(updated.id),
-    ]);
-
     return {
       message: 'Order status updated successfully',
-      data: toOrderView(updated, items, history),
+      data: await this.ordersService.toDetailView(updated),
     };
-  }
-
-  private async assertCanUpdateShop(
-    actorId: string,
-    actorRoles: UserRole[],
-    shopId: string,
-  ): Promise<void> {
-    const scope = this.rbac.getScope(actorRoles, Permission.UPDATE_ORDER);
-    if (scope === PermissionScope.ALL) return;
-    if (scope === PermissionScope.SHOP) {
-      const shop =
-        await this.shopsService.resolveShopForInventoryActor(actorId);
-      if (shop.id === shopId) return;
-    }
-    throw new ForbiddenActionException();
   }
 
   private async notifyBuyer(order: Order): Promise<void> {

@@ -7,7 +7,6 @@ import {
   OrderInvalidTransitionException,
   OrderNotFoundException,
 } from '../../common/errors/domain.exceptions';
-import { PermissionScope } from '../../common/constants/permissions';
 import { OrderStatusService } from './order-status.service';
 
 describe('OrderStatusService', () => {
@@ -28,17 +27,20 @@ describe('OrderStatusService', () => {
       { variantId: 'v1', quantity: 2 },
     ]),
   };
-  const historyRepo = { insert: jest.fn(), findByOrderId: jest.fn().mockResolvedValue([]) };
+  const historyRepo = {
+    insert: jest.fn(),
+    findByOrderId: jest.fn().mockResolvedValue([]),
+  };
   const settlementRepo = { insert: jest.fn() };
   const stock = { consumeReserved: jest.fn() };
-  const shopsService = {
-    resolveShopForInventoryActor: jest.fn().mockResolvedValue({ id: 'shop-1' }),
+  const ordersService = {
+    toDetailView: jest.fn(async (o: { status: OrderStatus }) => o),
+  };
+  const access = {
+    requirePermission: jest.fn(),
+    assertResourceAccess: jest.fn().mockResolvedValue(undefined),
   };
   const notifications = { create: jest.fn() };
-  const rbac = {
-    can: jest.fn().mockReturnValue(true),
-    getScope: jest.fn().mockReturnValue(PermissionScope.SHOP),
-  };
   const audit = { info: jest.fn() };
 
   const service = new OrderStatusService(
@@ -48,9 +50,9 @@ describe('OrderStatusService', () => {
     historyRepo as never,
     settlementRepo as never,
     stock as never,
-    shopsService as never,
+    ordersService as never,
+    access as never,
     notifications as never,
-    rbac as never,
     audit as never,
   );
 
@@ -69,15 +71,12 @@ describe('OrderStatusService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    rbac.can.mockReturnValue(true);
-    rbac.getScope.mockReturnValue(PermissionScope.SHOP);
-    shopsService.resolveShopForInventoryActor.mockResolvedValue({
-      id: 'shop-1',
-    });
+    access.assertResourceAccess.mockResolvedValue(undefined);
     itemRepo.findByOrderId.mockResolvedValue([
       { variantId: 'v1', quantity: 2 },
     ]);
     historyRepo.findByOrderId.mockResolvedValue([]);
+    ordersService.toDetailView.mockImplementation(async (o: unknown) => o);
   });
 
   it('allows PAID → CONFIRMED', () => {

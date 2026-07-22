@@ -1,0 +1,256 @@
+import { OrderStatus } from '../../common/constants/order-status';
+import { RmaStatus } from '../../common/constants/rma-status';
+import { UserRole } from '../../common/constants/user-role';
+import {
+  ForbiddenActionException,
+  RmaAlreadyExistsException,
+  RmaNotAllowedException,
+  RmaWindowExpiredException,
+} from '../../common/errors/domain.exceptions';
+import { RmaService } from './rma.service';
+
+describe('RmaService', () => {
+  const dataSource = {
+    transaction: jest.fn(),
+  };
+  const rmaRepo = {
+    findById: jest.fn(),
+    findActiveByOrderId: jest.fn(),
+    insert: jest.fn(),
+    save: jest.fn(async (r: unknown) => r),
+    list: jest.fn(),
+  };
+  const orderRepo = {
+    findById: jest.fn(),
+    save: jest.fn(async (o: unknown) => o),
+  };
+  const historyRepo = { insert: jest.fn() };
+  const evidenceImages = {
+    uploadMany: jest.fn(),
+    deleteUrls: jest.fn(),
+  };
+  const shopsRepo = {
+    findById: jest.fn().mockResolvedValue({ id: 'shop-1', ownerId: 'seller-1' }),
+  };
+  const usersService = {
+    findActiveByShopAndRole: jest.fn().mockResolvedValue([{ id: 'cs-1' }]),
+    findActiveByRole: jest.fn().mockResolvedValue([{ id: 'acc-1' }]),
+  };
+  const notifications = { create: jest.fn() };
+  const access = {
+    requirePermission: jest.fn(),
+    requireReviewScope: jest.fn(),
+  };
+  const audit = { info: jest.fn(), error: jest.fn() };
+
+  const service = new RmaService(
+    dataSource as never,
+    rmaRepo as never,
+    orderRepo as never,
+    historyRepo as never,
+    evidenceImages as never,
+    shopsRepo as never,
+    usersService as never,
+    notifications as never,
+    access as never,
+    audit as never,
+  );
+
+  const deliveredOrder = {
+    id: 'order-1',
+    code: 'ORD-1',
+    buyerId: 'buyer-1',
+    shopId: 'shop-1',
+    status: OrderStatus.DELIVERED,
+    deliveredAt: new Date(),
+  };
+
+  const pendingRma = {
+    id: 'rma-1',
+    orderId: 'order-1',
+    buyerId: 'buyer-1',
+    shopId: 'shop-1',
+    status: RmaStatus.PENDING,
+    reason: 'Broken',
+    evidenceUrls: [] as string[],
+    bankInfo: {
+      bankName: 'VCB',
+      accountNumber: '123',
+      accountName: 'A',
+    },
+    reviewerId: null as string | null,
+    reviewNote: null as string | null,
+    decidedAt: null as Date | null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    rmaRepo.findActiveByOrderId.mockResolvedValue(null);
+    rmaRepo.insert.mockResolvedValue({ ...pendingRma });
+    notifications.create.mockResolvedValue({});
+    orderRepo.findById.mockResolvedValue({ ...deliveredOrder });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({ ...deliveredOrder }),
+        };
+        return fn(manager);
+      },
+    );
+  });
+
+  it('creates RMA for delivered order within window and notifies seller+CS', async () => {
+    const result = await service.create(
+      'buyer-1',
+      [UserRole.BUYER],
+      'order-1',
+      {
+        reason: 'Broken item',
+        bankInfo: pendingRma.bankInfo,
+      },
+    );
+
+    expect(result.data.status).toBe(RmaStatus.PENDING);
+    expect(notifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'seller-1' }),
+    );
+    expect(notifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'cs-1' }),
+    );
+  });
+
+  it('rejects create when order is not delivered', async () => {
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...deliveredOrder,
+            status: OrderStatus.SHIPPED,
+            deliveredAt: null,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+
+    await expect(
+      service.create('buyer-1', [UserRole.BUYER], 'order-1', {
+        reason: 'Broken item',
+        bankInfo: pendingRma.bankInfo,
+      }),
+    ).rejects.toBeInstanceOf(RmaNotAllowedException);
+  });
+
+  it('rejects create when RMA window expired', async () => {
+    const old = new Date();
+    old.setUTCDate(old.getUTCDate() - 8);
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...deliveredOrder,
+            deliveredAt: old,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+
+    await expect(
+      service.create('buyer-1', [UserRole.BUYER], 'order-1', {
+        reason: 'Broken item',
+        bankInfo: pendingRma.bankInfo,
+      }),
+    ).rejects.toBeInstanceOf(RmaWindowExpiredException);
+  });
+
+  it('rejects create when active RMA exists', async () => {
+    rmaRepo.findActiveByOrderId.mockResolvedValue({ ...pendingRma });
+
+    await expect(
+      service.create('buyer-1', [UserRole.BUYER], 'order-1', {
+        reason: 'Broken item',
+        bankInfo: pendingRma.bankInfo,
+      }),
+    ).rejects.toBeInstanceOf(RmaAlreadyExistsException);
+  });
+
+  it('rejects create by non-buyer', async () => {
+    await expect(
+      service.create('other', [UserRole.BUYER], 'order-1', {
+        reason: 'Broken item',
+        bankInfo: pendingRma.bankInfo,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenActionException);
+  });
+
+  it('approves RMA and sets order REFUND_APPROVED', async () => {
+    rmaRepo.findById.mockResolvedValue({ ...pendingRma });
+
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ ...pendingRma })
+            .mockResolvedValueOnce({ ...deliveredOrder }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const result = await service.approve(
+      'acc-1',
+      [UserRole.ACCOUNTANT],
+      'rma-1',
+      'ok',
+    );
+
+    expect(access.requireReviewScope).toHaveBeenCalled();
+    expect(result.data.status).toBe(RmaStatus.APPROVED);
+    expect(orderRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ status: OrderStatus.REFUND_APPROVED }),
+      expect.anything(),
+    );
+    expect(historyRepo.insert).toHaveBeenCalled();
+    expect(notifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'buyer-1' }),
+    );
+  });
+
+  it('rejects RMA without changing order status', async () => {
+    rmaRepo.findById.mockResolvedValue({ ...pendingRma });
+    orderRepo.findById.mockResolvedValue({ ...deliveredOrder });
+
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({ ...pendingRma }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const result = await service.reject(
+      'admin-1',
+      [UserRole.ADMIN],
+      'rma-1',
+      'Not eligible',
+    );
+
+    expect(result.data.status).toBe(RmaStatus.REJECTED);
+    expect(orderRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('forbids approve without review scope', async () => {
+    access.requireReviewScope.mockImplementation(() => {
+      throw new ForbiddenActionException();
+    });
+
+    await expect(
+      service.approve('buyer-1', [UserRole.BUYER], 'rma-1'),
+    ).rejects.toBeInstanceOf(ForbiddenActionException);
+  });
+});

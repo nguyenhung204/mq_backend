@@ -8,6 +8,7 @@ import { ProductsModule } from '../products/products.module';
 import { ShopsModule } from '../shops/shops.module';
 import { UsersModule } from '../users/users.module';
 import { AdminOrdersController } from './admin-orders.controller';
+import { AdminRmaController } from './admin-rma.controller';
 import { CheckoutService } from './checkout.service';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderStatusHistory } from './entities/order-status-history.entity';
@@ -16,6 +17,7 @@ import { RmaRequest } from './entities/rma-request.entity';
 import { SellerSettlement } from './entities/seller-settlement.entity';
 import { OrderCancelService } from './order-cancel.service';
 import { OrderExpiryJob } from './order-expiry.job';
+import { OrderAccessService } from './order-access.service';
 import { OrderItemRepository } from './order-item.repository';
 import { OrderPaymentService } from './order-payment.service';
 import { OrderStatusHistoryRepository } from './order-status-history.repository';
@@ -24,6 +26,10 @@ import { OrderStockService } from './order-stock.service';
 import { OrderRepository } from './order.repository';
 import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
+import { RmaController } from './rma.controller';
+import { RmaEvidenceImageService } from './rma-evidence-image.service';
+import { RmaRepository } from './rma.repository';
+import { RmaService } from './rma.service';
 import { SellerSettlementRepository } from './seller-settlement.repository';
 import { ShippingQuoteService } from './shipping-quote.service';
 
@@ -44,12 +50,19 @@ import { ShippingQuoteService } from './shipping-quote.service';
     RbacModule,
     LoggingModule,
   ],
-  controllers: [OrdersController, AdminOrdersController],
+  controllers: [
+    OrdersController,
+    AdminOrdersController,
+    RmaController,
+    AdminRmaController,
+  ],
   providers: [
     OrderRepository,
     OrderItemRepository,
     OrderStatusHistoryRepository,
     SellerSettlementRepository,
+    RmaRepository,
+    OrderAccessService,
     ShippingQuoteService,
     OrderPaymentService,
     OrderStockService,
@@ -57,6 +70,8 @@ import { ShippingQuoteService } from './shipping-quote.service';
     OrdersService,
     OrderStatusService,
     OrderCancelService,
+    RmaEvidenceImageService,
+    RmaService,
     OrderExpiryJob,
   ],
   exports: [
@@ -67,6 +82,7 @@ import { ShippingQuoteService } from './shipping-quote.service';
     OrdersService,
     OrderStatusService,
     OrderCancelService,
+    RmaService,
   ],
 })
 export class OrdersModule {}
