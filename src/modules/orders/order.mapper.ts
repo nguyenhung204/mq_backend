@@ -1,0 +1,51 @@
+import { OrderItem } from './entities/order-item.entity';
+import { Order } from './entities/order.entity';
+import { OrderStatusHistory } from './entities/order-status-history.entity';
+
+export function toOrderItemView(item: OrderItem) {
+  return {
+    id: item.id,
+    variantId: item.variantId,
+    productId: item.productId,
+    sku: item.sku,
+    titleSnapshot: item.titleSnapshot,
+    unitPrice: Number(item.unitPrice),
+    quantity: item.quantity,
+    lineTotal: Number(item.lineTotal),
+  };
+}
+
+export function toOrderView(
+  order: Order,
+  items: OrderItem[],
+  history?: OrderStatusHistory[],
+) {
+  return {
+    id: order.id,
+    code: order.code,
+    buyerId: order.buyerId,
+    shopId: order.shopId,
+    status: order.status,
+    subtotal: Number(order.subtotal),
+    shippingFee: Number(order.shippingFee),
+    total: Number(order.total),
+    currency: order.currency,
+    paymentMethod: order.paymentMethod,
+    shippingAddress: order.shippingAddress,
+    note: order.note,
+    cancelReason: order.cancelReason,
+    paidAt: order.paidAt,
+    deliveredAt: order.deliveredAt,
+    items: items.map(toOrderItemView),
+    history: history?.map((h) => ({
+      id: h.id,
+      fromStatus: h.fromStatus,
+      toStatus: h.toStatus,
+      actorId: h.actorId,
+      note: h.note,
+      createdAt: h.createdAt,
+    })),
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+  };
+}

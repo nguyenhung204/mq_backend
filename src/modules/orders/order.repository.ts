@@ -1,0 +1,100 @@
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { EntityManager, LessThan, Repository } from 'typeorm';
+import { OrderStatus } from '../../common/constants/order-status';
+import {
+  getSkipTake,
+  PaginatedResult,
+  PaginationInput,
+} from '../../common/pagination';
+import { Order, OrderShippingAddress } from './entities/order.entity';
+import { PaymentMethod } from '../../common/constants/payment-method';
+
+export interface InsertOrderData {
+  code: string;
+  buyerId: string;
+  shopId: string;
+  status: OrderStatus;
+  subtotal: string;
+  shippingFee: string;
+  total: string;
+  currency: string;
+  paymentMethod: PaymentMethod;
+  shippingAddress: OrderShippingAddress;
+  note?: string | null;
+  paidAt?: Date | null;
+}
+
+export interface ListOrdersFilter extends PaginationInput {
+  buyerId?: string;
+  shopId?: string;
+  status?: OrderStatus;
+}
+
+@Injectable()
+export class OrderRepository {
+  constructor(
+    @InjectRepository(Order)
+    private readonly orm: Repository<Order>,
+  ) {}
+
+  async findById(id: string): Promise<Order | null> {
+    return this.orm.findOne({ where: { id } });
+  }
+
+  async insert(data: InsertOrderData, manager?: EntityManager): Promise<Order> {
+    const repo = manager ? manager.getRepository(Order) : this.orm;
+    const order = repo.create({
+      code: data.code,
+      buyerId: data.buyerId,
+      shopId: data.shopId,
+      status: data.status,
+      subtotal: data.subtotal,
+      shippingFee: data.shippingFee,
+      total: data.total,
+      currency: data.currency,
+      paymentMethod: data.paymentMethod,
+      shippingAddress: data.shippingAddress,
+      note: data.note ?? null,
+      cancelReason: null,
+      paidAt: data.paidAt ?? null,
+      deliveredAt: null,
+    });
+    return repo.save(order);
+  }
+
+  async save(order: Order, manager?: EntityManager): Promise<Order> {
+    return manager ? manager.save(Order, order) : this.orm.save(order);
+  }
+
+  async list(filter: ListOrdersFilter): Promise<PaginatedResult<Order>> {
+    const qb = this.orm.createQueryBuilder('o');
+
+    if (filter.buyerId) {
+      qb.andWhere('o.buyerId = :buyerId', { buyerId: filter.buyerId });
+    }
+    if (filter.shopId) {
+      qb.andWhere('o.shopId = :shopId', { shopId: filter.shopId });
+    }
+    if (filter.status) {
+      qb.andWhere('o.status = :status', { status: filter.status });
+    }
+
+    const { skip, take } = getSkipTake(filter);
+    qb.orderBy('o.createdAt', 'DESC').skip(skip).take(take);
+
+    const [items, total] = await qb.getManyAndCount();
+    return { items, total, page: filter.page, pageSize: filter.pageSize };
+  }
+
+  async findExpiredPending(before: Date, limit = 100): Promise<Order[]> {
+    return this.orm.find({
+      where: {
+        status: OrderStatus.PENDING,
+        createdAt: LessThan(before),
+      },
+      order: { createdAt: 'ASC' },
+      take: limit,
+    });
+  }
+}
