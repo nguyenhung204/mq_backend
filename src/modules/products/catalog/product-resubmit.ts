@@ -1,5 +1,5 @@
-import { ProductStatus } from '../../common/constants/product-status';
-import { Product } from './entities/product.entity';
+import { ProductStatus } from '../../../common/constants/product-status';
+import { Product } from '../entities/product.entity';
 
 /**
  * If product is REJECTED and sensitive data changed, send it back to PENDING review.

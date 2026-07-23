@@ -4,23 +4,23 @@ import { InventoryModule } from '../inventory/inventory.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { ShopsModule } from '../shops/shops.module';
 import { UsersModule } from '../users/users.module';
-import { AdminCategoriesController } from './admin-categories.controller';
-import { AdminProductsController } from './admin-products.controller';
-import { AdminProductsService } from './admin-products.service';
-import { CategoriesController } from './categories.controller';
-import { CategoriesRepository } from './categories.repository';
-import { CategoriesService } from './categories.service';
+import { AdminProductsController } from './admin/admin-products.controller';
+import { AdminProductsService } from './admin/admin-products.service';
+import { ProductsController } from './catalog/products.controller';
+import { ProductsRepository } from './catalog/products.repository';
+import { ProductsService } from './catalog/products.service';
+import { AdminCategoriesController } from './categories/admin-categories.controller';
+import { CategoriesController } from './categories/categories.controller';
+import { CategoriesRepository } from './categories/categories.repository';
+import { CategoriesService } from './categories/categories.service';
 import { Category } from './entities/category.entity';
 import { Product } from './entities/product.entity';
-import { ListingController } from './listing.controller';
-import { ListingService } from './listing.service';
-import { ProductAccessService } from './product-access.service';
-import { ProductGalleryService } from './product-gallery.service';
-import { ProductImageService } from './product-image.service';
-import { ProductVariantService } from './product-variant.service';
-import { ProductsController } from './products.controller';
-import { ProductsRepository } from './products.repository';
-import { ProductsService } from './products.service';
+import { ProductGalleryService } from './gallery/product-gallery.service';
+import { ProductImageService } from './gallery/product-image.service';
+import { ListingController } from './listing/listing.controller';
+import { ListingService } from './listing/listing.service';
+import { ProductAccessService } from './shared/product-access.service';
+import { ProductVariantService } from './variants/product-variant.service';
 
 @Module({
   imports: [

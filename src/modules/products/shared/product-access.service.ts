@@ -1,17 +1,17 @@
 import { Injectable } from '@nestjs/common';
-import { ShopStatus } from '../../common/constants/shop-status';
-import { UserRole } from '../../common/constants/user-role';
+import { ShopStatus } from '../../../common/constants/shop-status';
+import { UserRole } from '../../../common/constants/user-role';
 import {
   ProductNotFoundException,
   ShopNotEligibleException,
   VariantNotFoundException,
-} from '../../common/errors/domain.exceptions';
-import { Variant } from '../inventory/entities/variant.entity';
-import { VariantRepository } from '../inventory/variant.repository';
-import { Shop } from '../shops/entities/shop.entity';
-import { ShopsRepository } from '../shops/shops.repository';
-import { Product } from './entities/product.entity';
-import { ProductsRepository } from './products.repository';
+} from '../../../common/errors/domain.exceptions';
+import { Variant } from '../../inventory/entities/variant.entity';
+import { VariantRepository } from '../../inventory/variant.repository';
+import { Shop } from '../../shops/entities/shop.entity';
+import { ShopsRepository } from '../../shops/shops.repository';
+import { Product } from '../entities/product.entity';
+import { ProductsRepository } from '../catalog/products.repository';
 
 /**
  * Shared ownership / eligibility checks for seller product operations.

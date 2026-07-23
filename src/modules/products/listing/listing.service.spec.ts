@@ -1,9 +1,9 @@
-import { ProductStatus } from '../../common/constants/product-status';
-import { ProductNotFoundException } from '../../common/errors/domain.exceptions';
-import { VariantRepository } from '../inventory/variant.repository';
+import { ProductStatus } from '../../../common/constants/product-status';
+import { ProductNotFoundException } from '../../../common/errors/domain.exceptions';
+import { VariantRepository } from '../../inventory/variant.repository';
 import { ListingService } from './listing.service';
 import { ProductDisplayMode } from './listing.constants';
-import { ProductsRepository } from './products.repository';
+import { ProductsRepository } from '../catalog/products.repository';
 
 describe('ListingService', () => {
   const productsRepository = {
