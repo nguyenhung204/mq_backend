@@ -54,6 +54,30 @@ export class RmaRepository {
     });
   }
 
+  /** Latest RMA for an order (any status) — for OrderView detail. */
+  async findLatestByOrderId(orderId: string): Promise<RmaRequest | null> {
+    return this.orm.findOne({
+      where: { orderId },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  /** Latest RMA per order id (any status) — for list badges. */
+  async findLatestByOrderIds(
+    orderIds: string[],
+  ): Promise<Map<string, RmaRequest>> {
+    const map = new Map<string, RmaRequest>();
+    if (!orderIds.length) return map;
+    const rows = await this.orm.find({
+      where: { orderId: In(orderIds) },
+      order: { createdAt: 'DESC' },
+    });
+    for (const row of rows) {
+      if (!map.has(row.orderId)) map.set(row.orderId, row);
+    }
+    return map;
+  }
+
   async insert(
     data: InsertRmaData,
     manager?: EntityManager,

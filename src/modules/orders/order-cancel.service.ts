@@ -13,6 +13,7 @@ import {
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MailService } from '../../infra/mail/mail.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { ShopsRepository } from '../shops/shops.repository';
 import { UsersService } from '../users/users.service';
 import { Order } from './entities/order.entity';
 import { OrderAccessService } from './order-access.service';
@@ -32,6 +33,7 @@ export class OrderCancelService {
     private readonly stock: OrderStockService,
     private readonly ordersService: OrdersService,
     private readonly access: OrderAccessService,
+    private readonly shopsRepo: ShopsRepository,
     private readonly usersService: UsersService,
     private readonly notifications: NotificationsService,
     private readonly mailService: MailService,
@@ -80,7 +82,9 @@ export class OrderCancelService {
       }
       return this.releaseAndMarkCancelled(order, reason, null, manager);
     });
-    return updated != null;
+    if (!updated) return false;
+    await this.notifySellerCancelled(updated, reason);
+    return true;
   }
 
   private async cancel(
@@ -130,10 +134,12 @@ export class OrderCancelService {
       return this.releaseAndMarkCancelled(order, reason, actorId, manager);
     });
 
-    // Buyer self-cancel: no notify. Seller/Admin cancel: in-app + email to buyer.
+    // Buyer self-cancel: no buyer notify. Seller/Admin cancel: in-app + email to buyer.
     if (opts.adminPath || actorId !== updated.buyerId) {
       await this.notifyBuyerCancelled(updated, reason);
     }
+    // Always in-app notify shop owner (skip if they were the actor).
+    await this.notifySellerCancelled(updated, reason, actorId);
 
     this.audit.info({
       action: opts.adminPath ? 'admin.order.cancel' : 'order.cancel',
@@ -218,6 +224,27 @@ export class OrderCancelService {
         meta: { toBuyerId: order.buyerId },
         err,
       });
+    }
+  }
+
+  /** In-app only — shop owner when an order on their shop is cancelled. */
+  private async notifySellerCancelled(
+    order: Order,
+    reason: string,
+    actorId?: string | null,
+  ): Promise<void> {
+    try {
+      const shop = await this.shopsRepo.findById(order.shopId);
+      if (!shop?.ownerId) return;
+      if (actorId && shop.ownerId === actorId) return;
+
+      await this.notifications.create({
+        userId: shop.ownerId,
+        title: 'Order cancelled',
+        body: `Order ${order.code} was cancelled: ${reason}`,
+      });
+    } catch {
+      // non-blocking
     }
   }
 }

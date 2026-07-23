@@ -1,6 +1,8 @@
 import { OrderItem } from './entities/order-item.entity';
 import { Order } from './entities/order.entity';
 import { OrderStatusHistory } from './entities/order-status-history.entity';
+import { RmaRequest } from './entities/rma-request.entity';
+import { toRmaView } from './rma.mapper';
 
 export function toOrderItemView(item: OrderItem) {
   return {
@@ -20,6 +22,7 @@ export function toOrderView(
   order: Order,
   items: OrderItem[],
   history?: OrderStatusHistory[],
+  rma?: RmaRequest | null,
 ) {
   return {
     id: order.id,
@@ -46,6 +49,8 @@ export function toOrderView(
       note: h.note,
       createdAt: h.createdAt,
     })),
+    /** Populated on detail; list responses leave null (no N+1). */
+    rma: rma ? toRmaView(rma) : null,
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
   };

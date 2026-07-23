@@ -31,6 +31,9 @@ describe('OrderCancelService', () => {
     requireReviewScope: jest.fn(),
     assertResourceAccess: jest.fn(),
   };
+  const shopsRepo = {
+    findById: jest.fn().mockResolvedValue({ id: 'shop-1', ownerId: 'owner-1' }),
+  };
   const usersService = {
     findById: jest.fn().mockResolvedValue({
       id: 'buyer-1',
@@ -49,6 +52,7 @@ describe('OrderCancelService', () => {
     stock as never,
     ordersService as never,
     access as never,
+    shopsRepo as never,
     usersService as never,
     notifications as never,
     mailService as never,
@@ -71,6 +75,7 @@ describe('OrderCancelService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     access.assertResourceAccess.mockResolvedValue(undefined);
+    shopsRepo.findById.mockResolvedValue({ id: 'shop-1', ownerId: 'owner-1' });
     itemRepo.findByOrderId.mockResolvedValue([
       { variantId: 'v1', quantity: 1 },
     ]);
@@ -90,7 +95,7 @@ describe('OrderCancelService', () => {
     );
   });
 
-  it('buyer self-cancel does not notify', async () => {
+  it('buyer self-cancel notifies seller in-app only', async () => {
     orderRepo.findById.mockResolvedValue({ ...paidOrder });
 
     await service.cancelAsActor(
@@ -101,12 +106,18 @@ describe('OrderCancelService', () => {
     );
 
     expect(stock.release).toHaveBeenCalled();
-    expect(notifications.create).not.toHaveBeenCalled();
+    expect(notifications.create).toHaveBeenCalledWith({
+      userId: 'owner-1',
+      title: 'Order cancelled',
+      body: expect.stringContaining('ORD-1'),
+    });
+    expect(notifications.create).toHaveBeenCalledTimes(1);
     expect(mailService.send).not.toHaveBeenCalled();
   });
 
-  it('seller cancel notifies buyer in-app and email', async () => {
+  it('seller cancel notifies buyer in-app and email, not self', async () => {
     orderRepo.findById.mockResolvedValue({ ...paidOrder });
+    shopsRepo.findById.mockResolvedValue({ id: 'shop-1', ownerId: 'seller-1' });
 
     await service.cancelAsActor(
       'seller-1',
@@ -117,6 +128,9 @@ describe('OrderCancelService', () => {
 
     expect(notifications.create).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'buyer-1' }),
+    );
+    expect(notifications.create).not.toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'seller-1' }),
     );
     expect(mailService.send).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -148,7 +162,7 @@ describe('OrderCancelService', () => {
     ).rejects.toBeInstanceOf(ForbiddenActionException);
   });
 
-  it('admin cancel notifies buyer', async () => {
+  it('admin cancel notifies buyer and seller', async () => {
     orderRepo.findById.mockResolvedValue({ ...paidOrder });
 
     await service.cancelAsAdmin(
@@ -159,7 +173,12 @@ describe('OrderCancelService', () => {
     );
 
     expect(access.requireReviewScope).toHaveBeenCalled();
-    expect(notifications.create).toHaveBeenCalled();
+    expect(notifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'buyer-1' }),
+    );
+    expect(notifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'owner-1' }),
+    );
     expect(mailService.send).toHaveBeenCalled();
     expect(stock.release).toHaveBeenCalled();
   });
@@ -195,6 +214,9 @@ describe('OrderCancelService', () => {
     expect(historyRepo.insert).toHaveBeenCalledWith(
       expect.objectContaining({ actorId: null }),
       expect.anything(),
+    );
+    expect(notifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'owner-1' }),
     );
   });
 });

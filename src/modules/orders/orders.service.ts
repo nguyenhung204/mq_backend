@@ -12,6 +12,7 @@ import { OrderItemRepository } from './order-item.repository';
 import { OrderStatusHistoryRepository } from './order-status-history.repository';
 import { toOrderView } from './order.mapper';
 import { OrderRepository } from './order.repository';
+import { RmaRepository } from './rma.repository';
 
 @Injectable()
 export class OrdersService {
@@ -19,6 +20,7 @@ export class OrdersService {
     private readonly orderRepo: OrderRepository,
     private readonly itemRepo: OrderItemRepository,
     private readonly historyRepo: OrderStatusHistoryRepository,
+    private readonly rmaRepo: RmaRepository,
     private readonly access: OrderAccessService,
   ) {}
 
@@ -44,6 +46,7 @@ export class OrdersService {
 
     const itemsByOrder = await this.groupItems(result.items.map((o) => o.id));
 
+    // List keeps rma: null (no N+1). Detail populates via toDetailView.
     return {
       message: 'Orders retrieved successfully',
       data: toPaginatedData(
@@ -101,13 +104,14 @@ export class OrdersService {
     };
   }
 
-  /** Shared items + history projection for mutations (cancel / status). */
+  /** Shared items + history + latest RMA for mutations / detail. */
   async toDetailView(order: Order) {
-    const [items, history] = await Promise.all([
+    const [items, history, rma] = await Promise.all([
       this.itemRepo.findByOrderId(order.id),
       this.historyRepo.findByOrderId(order.id),
+      this.rmaRepo.findLatestByOrderId(order.id),
     ]);
-    return toOrderView(order, items, history);
+    return toOrderView(order, items, history, rma);
   }
 
   private async groupItems(

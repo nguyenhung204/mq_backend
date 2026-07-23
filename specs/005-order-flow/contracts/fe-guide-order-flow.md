@@ -302,6 +302,10 @@ POST /orders/:orderId/rma
 Điều kiện: order `DELIVERED` và ≤ **7 ngày** kể từ `deliveredAt`.  
 → RMA `PENDING`, `evidenceUrls: []`; notify Seller + CS.
 
+**Order detail:** `GET /orders/:id` trả `rma: RmaView | null` (RMA mới nhất). FE:
+- Hiện trạng thái hoàn / RMA từ `order.rma` (+ `order.status === REFUND_APPROVED`)
+- Ẩn **Request return** khi `rma` thuộc `PENDING` | `APPROVED` | `CLOSED` (cùng rule `RMA_ALREADY_EXISTS`). `REJECTED` cho phép tạo lại.
+
 ### Evidence ảnh (optional — giống product)
 
 ```
@@ -485,6 +489,9 @@ interface OrderView {
   paymentMethod: PaymentMethod;
   shippingAddress: ShippingAddress;
   items: OrderItemView[];
+  history?: OrderHistoryView[];
+  /** Detail only — latest RMA (any status); list leaves `null`. Hide Request return when status is PENDING|APPROVED|CLOSED. */
+  rma: RmaView | null;
   cancelReason: string | null;
   paidAt: string | null;
   deliveredAt: string | null;
@@ -492,9 +499,20 @@ interface OrderView {
   updatedAt: string;
 }
 
+interface OrderHistoryView {
+  id: string;
+  fromStatus: OrderStatus | null;
+  toStatus: OrderStatus;
+  actorId: string;
+  note: string | null;
+  createdAt: string;
+}
+
 interface RmaView {
   id: string;
   orderId: string;
+  buyerId: string;
+  shopId: string;
   status: RmaStatus;
   reason: string;
   evidenceUrls: string[]; // filled via multipart upload, max 5, optional
@@ -503,9 +521,11 @@ interface RmaView {
     accountNumber: string;
     accountName: string;
   };
+  reviewerId: string | null;
   reviewNote: string | null;
   decidedAt: string | null;
   createdAt: string;
+  updatedAt: string;
 }
 ```
 
@@ -537,8 +557,8 @@ interface RmaView {
 - [ ] Chọn `COD` vs `MOCK` (dev); currency hiển thị **USD**
 - [ ] Buyer order list + detail + cancel button theo status
 - [ ] Seller: pipeline CONFIRMED → … → DELIVERED
-- [ ] Sau DELIVERED: nút RMA nếu còn ≤ 7 ngày
-- [ ] RMA: tạo JSON (reason + bank) → optional upload max 5 ảnh multipart
+- [ ] Sau DELIVERED: nút RMA nếu còn ≤ 7 ngày **và** `order.rma` không active (`PENDING`/`APPROVED`/`CLOSED`)
+- [ ] RMA: tạo JSON (reason + bank) → optional upload max 5 ảnh multipart; detail hiện `order.rma`
 - [ ] Admin: inbox `GET /admin/orders` (filter status/shopId) + form tạo đơn hộ (`checkout` / `shipping-quote`)
 - [ ] Admin: cancel + RMA inbox approve/reject
 - [ ] Copy UI khi `REFUND_APPROVED`: “Chờ kế toán hoàn tiền ngoài hệ thống”
