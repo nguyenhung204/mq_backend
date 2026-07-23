@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
+import {
+  getSkipTake,
+  PaginatedResult,
+  PaginationInput,
+} from '../../common/pagination';
 import { Notification } from './entities/notification.entity';
 
 export interface InsertNotificationData {
@@ -26,15 +31,23 @@ export class NotificationsRepository {
     return this.orm.save(notification);
   }
 
-  async findRecentByUserId(
+  async listByUserId(
     userId: string,
-    limit = 50,
-  ): Promise<Notification[]> {
-    return this.orm.find({
+    pagination: PaginationInput,
+  ): Promise<PaginatedResult<Notification>> {
+    const { skip, take } = getSkipTake(pagination);
+    const [items, total] = await this.orm.findAndCount({
       where: { userId },
       order: { createdAt: 'DESC' },
-      take: limit,
+      skip,
+      take,
     });
+    return {
+      items,
+      total,
+      page: pagination.page,
+      pageSize: pagination.pageSize,
+    };
   }
 
   async countUnreadByUserId(userId: string): Promise<number> {

@@ -8,6 +8,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { LoggerModule } from 'nestjs-pino';
 import configuration from './config/configuration';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { IdempotencyInterceptor } from './common/interceptors/idempotency.interceptor';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 import { MailModule } from './infra/mail/mail.module';
 import { RedisModule } from './infra/redis/redis.module';
@@ -22,6 +23,7 @@ import { ProductsModule } from './modules/products/products.module';
 import { UsersModule } from './modules/users/users.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
+import { OrdersModule } from './modules/orders/orders.module';
 import { User } from './modules/users/entities/user.entity';
 import { Notification } from './modules/notifications/entities/notification.entity';
 import { Shop } from './modules/shops/entities/shop.entity';
@@ -32,6 +34,11 @@ import { Variant } from './modules/inventory/entities/variant.entity';
 import { InventorySlipItem } from './modules/inventory/entities/inventory-slip-item.entity';
 import { InventorySlip } from './modules/inventory/entities/inventory-slip.entity';
 import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
+import { Order } from './modules/orders/entities/order.entity';
+import { OrderItem } from './modules/orders/entities/order-item.entity';
+import { OrderStatusHistory } from './modules/orders/entities/order-status-history.entity';
+import { RmaRequest } from './modules/orders/entities/rma-request.entity';
+import { SellerSettlement } from './modules/orders/entities/seller-settlement.entity';
 
 @Module({
   imports: [
@@ -61,6 +68,11 @@ import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
           InventorySlip,
           InventorySlipItem,
           StockLedger,
+          Order,
+          OrderItem,
+          OrderStatusHistory,
+          RmaRequest,
+          SellerSettlement,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
@@ -86,11 +98,17 @@ import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
     ProductsModule,
     AuditModule,
     InventoryModule,
+    OrdersModule,
   ],
   providers: [
     {
       provide: APP_FILTER,
       useClass: AllExceptionsFilter,
+    },
+    {
+      // Outer: cache final envelope after ResponseInterceptor on @Idempotent routes.
+      provide: APP_INTERCEPTOR,
+      useClass: IdempotencyInterceptor,
     },
     {
       provide: APP_INTERCEPTOR,

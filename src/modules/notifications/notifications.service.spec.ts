@@ -6,7 +6,7 @@ import { NotificationsService } from './notifications.service';
 describe('NotificationsService', () => {
   const repository = {
     insert: jest.fn(),
-    findRecentByUserId: jest.fn(),
+    listByUserId: jest.fn(),
     countUnreadByUserId: jest.fn(),
     findOwnedById: jest.fn(),
     markAllReadByUserId: jest.fn(),
@@ -21,7 +21,7 @@ describe('NotificationsService', () => {
     jest.clearAllMocks();
   });
 
-  it('lists recent items with unreadCount', async () => {
+  it('lists paginated items with unreadCount', async () => {
     const item = {
       id: 'n1',
       userId: 'u1',
@@ -30,14 +30,29 @@ describe('NotificationsService', () => {
       readAt: null,
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
     } as Notification;
-    repository.findRecentByUserId.mockResolvedValue([item]);
+    repository.listByUserId.mockResolvedValue({
+      items: [item],
+      total: 1,
+      page: 1,
+      pageSize: 20,
+    });
     repository.countUnreadByUserId.mockResolvedValue(1);
 
-    const result = await service.listForUser('u1');
+    const result = await service.listForUser('u1', { page: 1, pageSize: 20 });
 
+    expect(repository.listByUserId).toHaveBeenCalledWith('u1', {
+      page: 1,
+      pageSize: 20,
+    });
     expect(result.data.unreadCount).toBe(1);
     expect(result.data.items).toHaveLength(1);
     expect(result.data.items[0].title).toBe('New shop application');
+    expect(result.data.meta).toEqual({
+      page: 1,
+      pageSize: 20,
+      total: 1,
+      totalPages: 1,
+    });
   });
 
   it('marks owned notification as read', async () => {

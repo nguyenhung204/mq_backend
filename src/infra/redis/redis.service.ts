@@ -21,6 +21,24 @@ export class RedisService implements OnModuleDestroy {
     await this.client.set(key, JSON.stringify(value), 'EX', ttlSeconds);
   }
 
+  /**
+   * SET key NX EX — returns true only if the key was created (lock acquired).
+   */
+  async setNxJson(
+    key: string,
+    value: unknown,
+    ttlSeconds: number,
+  ): Promise<boolean> {
+    const result = await this.client.set(
+      key,
+      JSON.stringify(value),
+      'EX',
+      ttlSeconds,
+      'NX',
+    );
+    return result === 'OK';
+  }
+
   async getJson<T>(key: string): Promise<T | null> {
     const raw = await this.client.get(key);
     if (!raw) {

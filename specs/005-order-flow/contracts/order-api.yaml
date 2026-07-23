@@ -1,0 +1,679 @@
+openapi: 3.0.3
+info:
+  title: MQ Shopping Order API
+  version: 1.0.0
+  description: >
+    Order checkout (single shop), shipping status updates, cancel, and RMA.
+    MVP: payment + shipping are stubs; RMA approve sets REFUND_APPROVED without payment gateway.
+    Stock: availableStock ↔ reservedStock; no stock_ledger rows for reserve/release.
+    Checkout requires Idempotency-Key header (Redis, 24h TTL).
+servers:
+  - url: /api/v1
+tags:
+  - name: Orders
+  - name: OrderAdmin
+  - name: Rma
+  - name: RmaAdmin
+paths:
+  /orders/shipping-quote:
+    post:
+      tags: [Orders]
+      summary: Preview shipping fee (no order created)
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShippingQuoteRequest"
+      responses:
+        "200":
+          description: Shipping fee quote
+        "400":
+          description: Multi-shop / validation
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Forbidden — e.g. ORDER_OWN_SHOP_FORBIDDEN
+
+  /orders/checkout:
+    post:
+      tags: [Orders]
+      summary: Place order (single shop, reserve stock)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutRequest"
+      responses:
+        "201":
+          description: Order created (PENDING or PAID)
+        "400":
+          description: Multi-shop / own-shop / validation / insufficient stock / missing Idempotency-Key
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Forbidden — e.g. ORDER_OWN_SHOP_FORBIDDEN
+        "409":
+          description: Idempotency-Key already in progress
+        "422":
+          description: Idempotency-Key reused with a different body
+
+  /orders:
+    get:
+      tags: [Orders]
+      summary: List orders (view=buyer purchases | view=shop seller inbox)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/StatusFilter"
+        - $ref: "#/components/parameters/OrderListView"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated orders
+
+  /orders/{orderId}:
+    get:
+      tags: [Orders]
+      summary: Get order detail
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200":
+          description: Order detail
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /orders/{orderId}/status:
+    patch:
+      tags: [Orders]
+      summary: Seller/staff update shipping progress
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  $ref: "#/components/schemas/OrderStatusUpdate"
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: Status updated
+        "400":
+          description: Invalid transition
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /orders/{orderId}/cancel:
+    post:
+      tags: [Orders]
+      summary: Cancel order (buyer/seller) — release reserved stock
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 3
+                  maxLength: 500
+      responses:
+        "200":
+          description: Cancelled
+        "400":
+          description: Not cancellable (already shipped/delivered)
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /orders/{orderId}/rma:
+    post:
+      tags: [Rma]
+      summary: Buyer create RMA (DELIVERED within 7 days); evidence optional via separate upload
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRmaRequest"
+      responses:
+        "201":
+          description: RMA PENDING (evidenceUrls empty until upload)
+        "400":
+          description: Outside 7-day window / wrong status
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Active RMA already exists
+
+  /rma/{rmaId}/evidence:
+    post:
+      tags: [Rma]
+      summary: Upload RMA evidence images (multipart, max 5, optional)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RmaId"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [images]
+              properties:
+                images:
+                  type: array
+                  maxItems: 5
+                  items:
+                    type: string
+                    format: binary
+      responses:
+        "200":
+          description: Evidence URLs appended (total ≤ 5)
+        "400":
+          description: Too many images / invalid file
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    delete:
+      tags: [Rma]
+      summary: Remove evidence URLs while RMA is PENDING
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RmaId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [urls]
+              properties:
+                urls:
+                  type: array
+                  items:
+                    type: string
+                    format: uri
+      responses:
+        "200":
+          description: URLs removed
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /admin/orders/shipping-quote:
+    post:
+      tags: [OrderAdmin]
+      summary: Admin preview shipping fee for a buyer cart
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminShippingQuoteRequest"
+      responses:
+        "200":
+          description: Shipping fee quote
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Buyer not found
+
+  /admin/orders/checkout:
+    post:
+      tags: [OrderAdmin]
+      summary: Admin create order on behalf of a buyer
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminCheckoutRequest"
+      responses:
+        "201":
+          description: Order created for target buyerId
+        "400":
+          description: Validation / missing Idempotency-Key
+        "403":
+          description: Not CREATE_ORDER ALL / buyer not ACTIVE
+        "404":
+          description: Buyer not found
+        "409":
+          description: Idempotency-Key already in progress
+        "422":
+          description: Idempotency-Key reused with a different body
+
+  /admin/orders:
+    get:
+      tags: [OrderAdmin]
+      summary: Admin list orders (cross-shop)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/StatusFilter"
+        - name: shopId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated orders
+
+  /admin/orders/{orderId}/cancel:
+    post:
+      tags: [OrderAdmin]
+      summary: Admin cancel (no extra approval; release stock)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: Cancelled
+
+  /settlements:
+    get:
+      tags: [Settlements]
+      summary: Seller list shop settlements (pending reconcile by default)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/SettlementStatus"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated settlements; meta includes pendingTotal
+
+  /admin/settlements:
+    get:
+      tags: [SettlementAdmin]
+      summary: Admin/Accountant list settlements cross-shop
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/SettlementStatus"
+        - name: shopId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated settlements; meta includes pendingTotal
+
+  /admin/rma:
+    get:
+      tags: [RmaAdmin]
+      summary: Admin/Accountant RMA inbox
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [PENDING, APPROVED, REJECTED, CLOSED]
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated RMA
+
+  /admin/rma/{rmaId}:
+    get:
+      tags: [RmaAdmin]
+      summary: Admin/Accountant RMA detail
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RmaId"
+      responses:
+        "200":
+          description: RmaView plus orderCode and orderStatus
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /admin/rma/{rmaId}/approve:
+    post:
+      tags: [RmaAdmin]
+      summary: Approve RMA → order REFUND_APPROVED (no payment gateway)
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RmaId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: Approved; external refund by accountant
+
+  /admin/rma/{rmaId}/reject:
+    post:
+      tags: [RmaAdmin]
+      summary: Reject RMA
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RmaId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: Rejected
+
+  /admin/rma/{rmaId}/mark-refunded:
+    post:
+      tags: [RmaAdmin]
+      summary: Accountant confirm external refund → order REFUNDED, RMA CLOSED
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RmaId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: Order REFUNDED and RMA CLOSED
+        "400":
+          description: Order not REFUND_APPROVED
+        "409":
+          description: RMA not APPROVED
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: access_token
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >
+        Client UUID for this place-order attempt. Retry with the same key and body
+        to replay the cached response. Change cart/address → new key. TTL 24h.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._-]+$'
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RmaId:
+      name: rmaId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    StatusFilter:
+      name: status
+      in: query
+      schema:
+        $ref: "#/components/schemas/OrderStatus"
+    OrderListView:
+      name: view
+      in: query
+      description: >
+        Dual-role inbox selector. buyer = my purchases; shop = orders for my shop.
+        Omit = highest scope (BUYER+SELLER → shop only, never mix).
+      schema:
+        type: string
+        enum: [buyer, shop]
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  schemas:
+    OrderStatus:
+      type: string
+      enum:
+        - PENDING
+        - PAID
+        - CONFIRMED
+        - PACKED
+        - SHIPPED
+        - DELIVERED
+        - CANCELLED
+        - REFUND_APPROVED
+        - REFUNDED
+    SettlementStatus:
+      type: string
+      enum:
+        - PENDING_RECONCILE
+
+    OrderStatusUpdate:
+      type: string
+      enum: [CONFIRMED, PACKED, SHIPPED, DELIVERED]
+      description: Forward shipping progress only
+
+    PaymentMethod:
+      type: string
+      enum: [COD, MOCK]
+
+    ShippingAddress:
+      type: object
+      required: [fullName, phone, line1, city]
+      properties:
+        fullName:
+          type: string
+          maxLength: 120
+        phone:
+          type: string
+          maxLength: 32
+        line1:
+          type: string
+          maxLength: 200
+        line2:
+          type: string
+          maxLength: 200
+        city:
+          type: string
+          maxLength: 80
+        district:
+          type: string
+          maxLength: 80
+        postalCode:
+          type: string
+          maxLength: 20
+        country:
+          type: string
+          maxLength: 2
+          default: VN
+
+    CheckoutItem:
+      type: object
+      required: [variantId, quantity]
+      properties:
+        variantId:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          minimum: 1
+
+    ShippingQuoteRequest:
+      type: object
+      required: [items, shippingAddress]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/CheckoutItem"
+        shippingAddress:
+          $ref: "#/components/schemas/ShippingAddress"
+      description: >
+        Preview only — does not create an order or reserve stock.
+        Checkout re-quotes when placing the order.
+
+    CheckoutRequest:
+      type: object
+      required: [items, shippingAddress, paymentMethod]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/CheckoutItem"
+        shippingAddress:
+          $ref: "#/components/schemas/ShippingAddress"
+        paymentMethod:
+          $ref: "#/components/schemas/PaymentMethod"
+        note:
+          type: string
+          maxLength: 500
+
+    AdminShippingQuoteRequest:
+      allOf:
+        - $ref: "#/components/schemas/ShippingQuoteRequest"
+        - type: object
+          required: [buyerId]
+          properties:
+            buyerId:
+              type: string
+              format: uuid
+
+    AdminCheckoutRequest:
+      allOf:
+        - $ref: "#/components/schemas/CheckoutRequest"
+        - type: object
+          required: [buyerId]
+          properties:
+            buyerId:
+              type: string
+              format: uuid
+              description: Target customer — becomes order.buyerId
+
+    CreateRmaRequest:
+      type: object
+      required: [reason, bankInfo]
+      properties:
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 2000
+        bankInfo:
+          type: object
+          required: [bankName, accountNumber, accountName]
+          properties:
+            bankName:
+              type: string
+              maxLength: 120
+            accountNumber:
+              type: string
+              maxLength: 64
+            accountName:
+              type: string
+              maxLength: 120
+      description: >
+        Evidence images are NOT in this body. After create, optionally
+        POST /rma/{rmaId}/evidence (multipart field "images", max 5).
+
+  responses:
+    Unauthorized:
+      description: Missing/invalid auth
+    Forbidden:
+      description: Missing permission or shop scope
+    NotFound:
+      description: Resource not found
