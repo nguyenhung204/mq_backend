@@ -1,9 +1,13 @@
 import { OrderStatus } from '../../common/constants/order-status';
+import { PermissionScope } from '../../common/constants/permissions';
 import { PaymentMethod } from '../../common/constants/payment-method';
 import { UserRole } from '../../common/constants/user-role';
+import { UserStatus } from '../../common/constants/user-status';
 import {
+  ForbiddenActionException,
   OrderMultiShopException,
   OrderOwnShopForbiddenException,
+  UserNotFoundException,
   VariantNotFoundException,
 } from '../../common/errors/domain.exceptions';
 import { CheckoutService } from './checkout.service';
@@ -34,8 +38,13 @@ describe('CheckoutService', () => {
     }),
   };
   const stock = { reserve: jest.fn() };
-  const rbac = { can: jest.fn().mockReturnValue(true) };
-  const audit = { info: jest.fn() };
+  const notifications = { create: jest.fn() };
+  const mailService = { send: jest.fn() };
+  const rbac = {
+    can: jest.fn().mockReturnValue(true),
+    getScope: jest.fn().mockReturnValue(PermissionScope.ALL),
+  };
+  const audit = { info: jest.fn(), error: jest.fn() };
 
   const service = new CheckoutService(
     dataSource as never,
@@ -49,6 +58,8 @@ describe('CheckoutService', () => {
     shippingQuote as never,
     payment as never,
     stock as never,
+    notifications as never,
+    mailService as never,
     rbac as never,
     audit as never,
   );
@@ -63,9 +74,15 @@ describe('CheckoutService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     rbac.can.mockReturnValue(true);
+    rbac.getScope.mockReturnValue(PermissionScope.ALL);
     shippingQuote.quote.mockResolvedValue({ fee: '5.00' });
     shopsRepo.findById.mockResolvedValue({ id: 'shop-1', ownerId: 'owner-1' });
-    usersService.findById.mockResolvedValue({ id: 'buyer-1', shopId: null });
+    usersService.findById.mockResolvedValue({
+      id: 'buyer-1',
+      shopId: null,
+      status: UserStatus.ACTIVE,
+      email: 'buyer@example.com',
+    });
     productsRepo.findById.mockResolvedValue({ id: 'prod-1', title: 'Mouse' });
     orderRepo.insert.mockResolvedValue({
       id: 'order-1',
@@ -182,5 +199,132 @@ describe('CheckoutService', () => {
     expect(orderRepo.insert).toHaveBeenCalled();
     expect(result.data.shopId).toBe('shop-1');
     expect(result.message).toMatch(/placed/i);
+  });
+
+  it('quotes shipping without creating an order', async () => {
+    variantRepo.findByIds.mockResolvedValue([
+      {
+        id: 'v1',
+        shopId: 'shop-1',
+        productId: 'prod-1',
+        sku: 'MOUSE-001',
+        sellingPrice: '29.99',
+      },
+    ]);
+
+    const result = await service.quoteShipping('buyer-1', [UserRole.BUYER], {
+      items: [{ variantId: 'v1', quantity: 2 }],
+      shippingAddress: address,
+    });
+
+    expect(shippingQuote.quote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        shopId: 'shop-1',
+        itemCount: 2,
+        shippingAddress: expect.objectContaining({ city: 'HCM' }),
+      }),
+    );
+    expect(result.data).toEqual({
+      shopId: 'shop-1',
+      itemCount: 2,
+      shippingFee: 5,
+      currency: 'USD',
+    });
+    expect(stock.reserve).not.toHaveBeenCalled();
+    expect(orderRepo.insert).not.toHaveBeenCalled();
+  });
+
+  it('admin checkout places order for target buyer', async () => {
+    variantRepo.findByIds.mockResolvedValue([
+      {
+        id: 'v1',
+        shopId: 'shop-1',
+        productId: 'prod-1',
+        sku: 'MOUSE-001',
+        sellingPrice: '29.99',
+      },
+    ]);
+    usersService.findById.mockResolvedValue({
+      id: 'buyer-99',
+      shopId: null,
+      status: UserStatus.ACTIVE,
+      email: 'customer@example.com',
+    });
+    orderRepo.insert.mockResolvedValue({
+      id: 'order-1',
+      code: 'ORD-1',
+      buyerId: 'buyer-99',
+      shopId: 'shop-1',
+      status: OrderStatus.PAID,
+      subtotal: '29.99',
+      shippingFee: '5.00',
+      total: '34.99',
+      currency: 'USD',
+      paymentMethod: PaymentMethod.MOCK,
+      shippingAddress: address,
+      note: null,
+      cancelReason: null,
+      paidAt: new Date(),
+      deliveredAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const result = await service.checkoutAsAdmin(
+      'admin-1',
+      [UserRole.ADMIN],
+      'buyer-99',
+      {
+        items: [{ variantId: 'v1', quantity: 1 }],
+        shippingAddress: address,
+        paymentMethod: PaymentMethod.MOCK,
+      },
+    );
+
+    expect(orderRepo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ buyerId: 'buyer-99' }),
+      expect.anything(),
+    );
+    expect(historyRepo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorId: 'admin-1',
+        note: expect.stringMatching(/on behalf/i),
+      }),
+      expect.anything(),
+    );
+    expect(result.data.buyerId).toBe('buyer-99');
+    expect(notifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'buyer-99' }),
+    );
+    expect(mailService.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        template: 'ORDER_PLACED_BY_ADMIN',
+        to: 'customer@example.com',
+      }),
+    );
+  });
+
+  it('admin checkout rejects when CREATE_ORDER is not ALL', async () => {
+    rbac.getScope.mockReturnValue(PermissionScope.SELF);
+
+    await expect(
+      service.checkoutAsAdmin('buyer-1', [UserRole.BUYER], 'buyer-99', {
+        items: [{ variantId: 'v1', quantity: 1 }],
+        shippingAddress: address,
+        paymentMethod: PaymentMethod.MOCK,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenActionException);
+  });
+
+  it('admin checkout rejects missing buyer', async () => {
+    usersService.findById.mockResolvedValue(null);
+
+    await expect(
+      service.checkoutAsAdmin('admin-1', [UserRole.ADMIN], 'missing', {
+        items: [{ variantId: 'v1', quantity: 1 }],
+        shippingAddress: address,
+        paymentMethod: PaymentMethod.MOCK,
+      }),
+    ).rejects.toBeInstanceOf(UserNotFoundException);
   });
 });

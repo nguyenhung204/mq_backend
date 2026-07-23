@@ -1,8 +1,11 @@
 import { Injectable } from '@nestjs/common';
+import { OrderShippingAddress } from './entities/order.entity';
 
 export interface ShippingQuoteInput {
   shopId: string;
   itemCount: number;
+  /** Destination — unused by flat stub; required by carrier APIs later. */
+  shippingAddress?: OrderShippingAddress;
 }
 
 export interface ShippingQuoteResult {

@@ -269,4 +269,4 @@ shops
 | `CANCEL_ORDER` | SELF | SHOP | — | APPROVE | — | ALL |
 | `PROCESS_RMA` | SELF (create) | SHOP | ALL | ALL | APPROVE | ALL |
 
-\* Seller **không** checkout shop của chính mình. Muốn mua shop khác: cần role `BUYER` (hoặc tài khoản buyer riêng). Admin `CREATE_ORDER` ALL chỉ dùng nội bộ / hỗ trợ nếu có — MVP FE focus buyer.
+\* Seller **không** checkout shop của chính mình. Muốn mua shop khác: cần role `BUYER` (hoặc tài khoản buyer riêng). Admin `CREATE_ORDER` **ALL**: `POST /admin/orders/checkout` với `buyerId` — tạo đơn hộ khách (own-shop check theo buyer đích).

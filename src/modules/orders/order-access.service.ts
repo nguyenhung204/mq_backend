@@ -55,6 +55,14 @@ export class OrderAccessService {
     }
   }
 
+  /** Platform-wide list/actions (admin inbox). */
+  requireAllScope(actorRoles: UserRole[], permission: Permission): void {
+    this.requirePermission(actorRoles, permission);
+    if (this.rbac.getScope(actorRoles, permission) !== PermissionScope.ALL) {
+      throw new ForbiddenActionException();
+    }
+  }
+
   async assertResourceAccess(
     input: AssertOrderResourceAccessInput,
   ): Promise<void> {

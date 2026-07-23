@@ -13,9 +13,11 @@
 |-------|----------|
 | Cart | **No BE cart** — FE gửi `items[]` lúc checkout |
 | Multi-shop | **Forbidden** — mọi `variantId` phải cùng 1 `shopId` |
-| Own shop | **Seller không mua shop mình** (`owner_id` hoặc `user.shopId`) |
+| Own shop | **Seller/buyer không mua shop mình** (`owner_id` hoặc `user.shopId`) — admin tạo hộ cũng check theo **buyer đích** |
+| Admin checkout | **Có** — `POST /admin/orders/checkout` + `buyerId` (scope `CREATE_ORDER` ALL) |
+| Admin list | **Có** — `GET /admin/orders` cross-shop (`VIEW_ORDER` ALL; filter `status`/`shopId`) |
 | Currency | **USD** (order + settlement + shippingFee stub) |
-| Shipping fee | **Stub** flat fee USD (vd. `5.00`) |
+| Shipping fee | **Stub** flat fee USD (vd. `5.00`) — FE preview qua `POST /orders/shipping-quote`; checkout quote lại khi đặt |
 | Payment | **Stub:** `COD` → `PENDING`; `MOCK` → `PAID` |
 | RMA refund | Approve → order `REFUND_APPROVED` — **không** gọi payment gateway; KT chuyển ngoài |
 | RMA evidence | **Optional** multipart upload max **5** ảnh (giống product gallery) |
@@ -62,6 +64,62 @@ DELIVERED → (RMA approve) → REFUND_APPROVED → (later/007) REFUNDED
 ---
 
 ## 2. Checkout (Flow 01)
+
+### 2.1 Preview phí ship (không tạo đơn)
+
+```
+POST /orders/shipping-quote
+```
+
+**Permission:** `CREATE_ORDER` (BUYER)  
+**Khi nào gọi:** màn checkout — user đổi địa chỉ / đổi `items[]` (debounce ~300–500ms). Không tạo order, không reserve stock.
+
+**Request** (giống checkout, **không** có `paymentMethod` / `note`):
+
+```json
+{
+  "items": [{ "variantId": "uuid", "quantity": 2 }],
+  "shippingAddress": {
+    "fullName": "Nguyen Van A",
+    "phone": "0901234567",
+    "line1": "123 Nguyen Hue",
+    "city": "HCM",
+    "district": "Q1",
+    "country": "VN"
+  }
+}
+```
+
+**Response `200` (envelope chuẩn):**
+
+```json
+{
+  "message": "Shipping quote retrieved successfully",
+  "data": {
+    "shopId": "uuid",
+    "itemCount": 2,
+    "shippingFee": 5,
+    "currency": "USD"
+  }
+}
+```
+
+| Field | FE dùng |
+|-------|---------|
+| `shippingFee` | Hiện dòng “Phí vận chuyển” |
+| `currency` | Luôn `USD` (MVP) |
+| `shopId` | Optional — assert 1 shop / debug |
+| `itemCount` | Debug / copy “N sản phẩm” |
+
+**Rule giống checkout:** 1 shop; `ORDER_OWN_SHOP_FORBIDDEN` nếu mua shop mình; `ORDER_MULTI_SHOP` / `VARIANT_NOT_FOUND` tương tự.
+
+**Lưu ý UX:**
+
+- Tổng tạm = `sum(lineTotal)` (FE tính từ giá listing) + `data.shippingFee`
+- Khi bấm đặt hàng, gọi `POST /orders/checkout` — BE **quote lại**; lấy `data.shippingFee` / `data.total` từ order response làm nguồn đúng (có thể lệch nếu sau này carrier đổi giá giữa preview và checkout)
+- MVP stub luôn `5` USD → preview gần như cố định; vẫn gọi API để sẵn sàng khi gắn GHN/GHTK
+
+### 2.2 Đặt hàng
 
 ```
 POST /orders/checkout
@@ -127,13 +185,13 @@ POST /orders/checkout
 
 > Tiền tệ: **`currency: "USD"`** mặc định. `shippingFee` stub cùng đơn vị USD.
 
-**Errors:**
+**Errors (checkout + shipping-quote):**
 
-| HTTP | Code (dự kiến) | Khi nào |
-|------|----------------|---------|
+| HTTP | Code | Khi nào |
+|------|------|---------|
 | 400 | `ORDER_MULTI_SHOP` | Items nhiều shop |
 | 403 | `ORDER_OWN_SHOP_FORBIDDEN` | Buyer là owner / staff (`shopId`) của shop đó |
-| 400 | `INSUFFICIENT_STOCK` | Không đủ `availableStock` |
+| 400 | `INSUFFICIENT_STOCK` | Không đủ `availableStock` (**chỉ checkout**) |
 | 404 | `VARIANT_NOT_FOUND` | SKU không tồn tại |
 
 ---
@@ -244,10 +302,72 @@ POST /admin/rma/:rmaId/reject    { "note": "…" }
 
 | UI | Method | Path |
 |----|--------|------|
-| Orders inbox | `GET` | `/admin/orders?status&shopId&page&pageSize` |
+| Quote ship (hộ buyer) | `POST` | `/admin/orders/shipping-quote` |
+| Tạo đơn hộ buyer | `POST` | `/admin/orders/checkout` |
+| Orders inbox | `GET` | `/admin/orders?status&shopId&page&pageSize` — cross-shop (`VIEW_ORDER` ALL) |
 | Force cancel | `POST` | `/admin/orders/:orderId/cancel` |
 | RMA inbox | `GET` | `/admin/rma?status=` |
 | Approve / reject RMA | `POST` | `/admin/rma/:id/approve\|reject` |
+
+### Admin tạo đơn hộ khách
+
+```
+POST /admin/orders/checkout
+```
+
+**Permission:** `CREATE_ORDER` với scope **ALL** (Admin / Super Admin). Buyer thường gọi `/orders/checkout` — **không** gửi `buyerId`.
+
+```json
+{
+  "buyerId": "uuid-of-customer",
+  "items": [{ "variantId": "uuid", "quantity": 1 }],
+  "shippingAddress": {
+    "fullName": "Nguyen Van A",
+    "phone": "0901234567",
+    "line1": "123 Nguyen Hue",
+    "city": "HCM",
+    "country": "VN"
+  },
+  "paymentMethod": "COD",
+  "note": "CS tạo hộ — gọi điện xác nhận"
+}
+```
+
+**BE:**
+
+1. Verify `buyerId` tồn tại + `ACTIVE`  
+2. Own-shop / multi-shop check theo **buyer đích** (không theo admin)  
+3. Reserve stock + tạo order với `order.buyerId = buyerId`  
+4. History `actorId` = admin; note “on behalf of buyer”  
+5. **Notify buyer** (in-app + email soft-fail): nếu `PENDING` → nhắc thanh toán; nếu đã `PAID` (MOCK) → chỉ báo đơn đã tạo  
+6. Response giống checkout buyer (`201` + `OrderView`)
+
+**Errors thêm (checkout / quote hộ):**
+
+| HTTP | Code | Khi nào |
+|------|------|---------|
+| 404 | `USER_NOT_FOUND` | `buyerId` không tồn tại / deleted |
+| 403 | `FORBIDDEN` | Buyer không `ACTIVE`, hoặc actor không phải ALL |
+
+**Preview phí:**
+
+```
+POST /admin/orders/shipping-quote
+{ "buyerId": "…", "items": […], "shippingAddress": {…} }
+```
+
+Cùng shape `ShippingQuoteView` như `/orders/shipping-quote`.
+
+### Admin list cross-shop
+
+```
+GET /admin/orders?status=PENDING&shopId=<uuid>&page=1&pageSize=20
+```
+
+- Scope: `VIEW_ORDER` **ALL** (Admin / CS / Warehouse / Accountant) — seller dùng `GET /orders` (shop-scoped)
+- Optional filters: `status`, `shopId`; pagination như list buyer
+- Response: cùng paginated `OrderView` như `GET /orders`
+- `403` nếu actor không có scope ALL
 
 ---
 
@@ -269,20 +389,42 @@ type PaymentMethod = 'COD' | 'MOCK';
 
 type RmaStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CLOSED';
 
+interface ShippingAddress {
+  fullName: string;
+  phone: string;
+  line1: string;
+  line2?: string;
+  city: string;
+  district?: string;
+  postalCode?: string;
+  country?: string; // default BE: 'VN'
+}
+
+interface ShippingQuoteRequest {
+  items: { variantId: string; quantity: number }[];
+  shippingAddress: ShippingAddress;
+}
+
+interface ShippingQuoteView {
+  shopId: string;
+  itemCount: number;
+  shippingFee: number;
+  currency: 'USD';
+}
+
 interface CheckoutRequest {
   items: { variantId: string; quantity: number }[];
-  shippingAddress: {
-    fullName: string;
-    phone: string;
-    line1: string;
-    line2?: string;
-    city: string;
-    district?: string;
-    postalCode?: string;
-    country?: string;
-  };
+  shippingAddress: ShippingAddress;
   paymentMethod: PaymentMethod;
   note?: string;
+}
+
+interface AdminCheckoutRequest extends CheckoutRequest {
+  buyerId: string; // required — target customer
+}
+
+interface AdminShippingQuoteRequest extends ShippingQuoteRequest {
+  buyerId: string;
 }
 
 interface OrderItemView {
@@ -307,7 +449,7 @@ interface OrderView {
   total: number;
   currency: 'USD';
   paymentMethod: PaymentMethod;
-  shippingAddress: CheckoutRequest['shippingAddress'];
+  shippingAddress: ShippingAddress;
   items: OrderItemView[];
   cancelReason: string | null;
   paidAt: string | null;
@@ -348,21 +490,63 @@ interface RmaView {
 | `RMA_NOT_ALLOWED` | 400 | Order chưa DELIVERED |
 | `RMA_ALREADY_EXISTS` | 409 | Đã có RMA active |
 | `ORDER_NOT_FOUND` | 404 | |
+| `USER_NOT_FOUND` | 404 | Admin checkout — `buyerId` không tồn tại |
 | `RMA_NOT_FOUND` | 404 | |
 
 ---
 
 ## 10. FE checklist
 
+- [ ] Checkout UI: gọi `POST /orders/shipping-quote` khi đổi địa chỉ / items (debounce); hiện `shippingFee` + tổng tạm
+- [ ] Đặt hàng: `POST /orders/checkout` — dùng `data.total` / `data.shippingFee` từ response (không tin preview cứng)
 - [ ] Checkout: validate 1 shop trước khi gọi API (UX); vẫn handle `ORDER_MULTI_SHOP` / `ORDER_OWN_SHOP_FORBIDDEN`
 - [ ] Chọn `COD` vs `MOCK` (dev); currency hiển thị **USD**
 - [ ] Buyer order list + detail + cancel button theo status
 - [ ] Seller: pipeline CONFIRMED → … → DELIVERED
 - [ ] Sau DELIVERED: nút RMA nếu còn ≤ 7 ngày
 - [ ] RMA: tạo JSON (reason + bank) → optional upload max 5 ảnh multipart
+- [ ] Admin: inbox `GET /admin/orders` (filter status/shopId) + form tạo đơn hộ (`checkout` / `shipping-quote`)
 - [ ] Admin: cancel + RMA inbox approve/reject
 - [ ] Copy UI khi `REFUND_APPROVED`: “Chờ kế toán hoàn tiền ngoài hệ thống”
 - [ ] Restock: deep-link tạo phiếu kho 004, không expect BE tự cộng stock
+
+---
+
+## 11. Phase 6 — Seed & smoke
+
+Sau `pnpm seed:demo` (truncate orders + inventory mỗi lần chạy):
+
+| Code | Status | Dùng để |
+|------|--------|---------|
+| `ORD-SEED-PENDING` | `PENDING` | Cancel buyer/admin; expiry cron |
+| `ORD-SEED-PAID` | `PAID` | Seller confirm → pack |
+| `ORD-SEED-SHIPPED` | `SHIPPED` | Mark `DELIVERED` |
+| `ORD-SEED-DELIVERED` | `DELIVERED` | + RMA `PENDING` sample |
+
+SKU: `SEED-MOUSE-001` @ Seed Electronics Store. Buyer: `buyer@example.com`. Password: seed default.
+
+**Smoke (cookie session):**
+
+```bash
+# Buyer
+curl -b cookies.txt "$API/orders"
+curl -b cookies.txt -X POST "$API/orders/shipping-quote" -H 'Content-Type: application/json' \
+  -d '{"items":[{"variantId":"<mouse>","quantity":1}],"shippingAddress":{...}}'
+
+# Seller pipeline
+curl -b cookies.txt -X PATCH "$API/orders/<ORD-SEED-PAID-id>/status" \
+  -H 'Content-Type: application/json' -d '{"status":"CONFIRMED"}'
+
+# Admin inbox + on-behalf
+curl -b cookies.txt "$API/admin/orders?status=PENDING"
+curl -b cookies.txt -X POST "$API/admin/orders/checkout" -H 'Content-Type: application/json' \
+  -d '{"buyerId":"<buyer>","items":[...],"shippingAddress":{...},"paymentMethod":"COD"}'
+
+# Admin RMA
+curl -b cookies.txt "$API/admin/rma?status=PENDING"
+```
+
+Worker: `OrderExpiryJob` daily 03:00 → `cancelExpiredPending` (PENDING > 30 ngày).
 
 ---
 

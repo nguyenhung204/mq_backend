@@ -79,6 +79,11 @@ const TEMPLATE_MAP: Record<MailTemplate, TemplateDefinition> = {
     title: 'Your order has been cancelled',
     subject: 'Your MQ Shopping order was cancelled',
   },
+  ORDER_PLACED_BY_ADMIN: {
+    file: 'order-placed-by-admin.html',
+    title: 'An order was created for you',
+    subject: 'MQ Shopping — order created by support',
+  },
 };
 
 export class MailTemplateRenderer {
@@ -104,6 +109,9 @@ export class MailTemplateRenderer {
       temporaryPassword: variables.temporaryPassword ?? '',
       fullName: variables.fullName ?? 'there',
       orderCode: variables.orderCode ?? '',
+      total: variables.total ?? '',
+      currency: variables.currency ?? 'USD',
+      status: variables.status ?? '',
     });
 
     const filledBody = this.interpolate(body, safeVars);

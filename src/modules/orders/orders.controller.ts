@@ -24,6 +24,7 @@ import { CheckoutDto } from './dto/checkout.dto';
 import { CancelOrderDto } from './dto/cancel-order.dto';
 import { CreateRmaDto } from './dto/create-rma.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
+import { ShippingQuoteDto } from './dto/shipping-quote.dto';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
 import { OrderCancelService } from './order-cancel.service';
 import { OrderStatusService } from './order-status.service';
@@ -42,6 +43,23 @@ export class OrdersController {
     private readonly orderCancelService: OrderCancelService,
     private readonly rmaService: RmaService,
   ) {}
+
+  @Post('shipping-quote')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.CREATE_ORDER)
+  @ApiOperation({
+    summary:
+      'Preview shipping fee (no order) — same single-shop cart rules as checkout',
+  })
+  shippingQuote(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: ShippingQuoteDto,
+  ) {
+    return this.checkoutService.quoteShipping(user.id, user.roles, {
+      items: dto.items,
+      shippingAddress: dto.shippingAddress,
+    });
+  }
 
   @Post('checkout')
   @HttpCode(HttpStatus.CREATED)

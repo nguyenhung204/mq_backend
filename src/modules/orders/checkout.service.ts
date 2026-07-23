@@ -1,21 +1,27 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ORDER_CURRENCY_USD } from '../../common/constants/order.constants';
-import { Permission } from '../../common/constants/permissions';
+import { OrderStatus } from '../../common/constants/order-status';
+import { Permission, PermissionScope } from '../../common/constants/permissions';
 import { PaymentMethod } from '../../common/constants/payment-method';
 import { UserRole } from '../../common/constants/user-role';
+import { UserStatus } from '../../common/constants/user-status';
 import {
   ForbiddenActionException,
   OrderMultiShopException,
   OrderOwnShopForbiddenException,
+  UserNotFoundException,
   VariantNotFoundException,
 } from '../../common/errors/domain.exceptions';
 import { RbacService } from '../../common/rbac/rbac.service';
 import { AuditLogger } from '../../infra/logging/audit-logger';
+import { MailService } from '../../infra/mail/mail.service';
 import { VariantRepository } from '../inventory/variant.repository';
+import { NotificationsService } from '../notifications/notifications.service';
 import { ProductsRepository } from '../products/products.repository';
 import { ShopsRepository } from '../shops/shops.repository';
 import { UsersService } from '../users/users.service';
+import { Order } from './entities/order.entity';
 import { OrderShippingAddress } from './entities/order.entity';
 import { OrderItemRepository } from './order-item.repository';
 import { OrderPaymentService } from './order-payment.service';
@@ -38,6 +44,11 @@ export interface CheckoutInput {
   note?: string;
 }
 
+export interface ShippingQuoteRequest {
+  items: Array<{ variantId: string; quantity: number }>;
+  shippingAddress: OrderShippingAddress;
+}
+
 @Injectable()
 export class CheckoutService {
   constructor(
@@ -52,30 +63,106 @@ export class CheckoutService {
     private readonly shippingQuote: ShippingQuoteService,
     private readonly payment: OrderPaymentService,
     private readonly stock: OrderStockService,
+    private readonly notifications: NotificationsService,
+    private readonly mailService: MailService,
     private readonly rbac: RbacService,
     private readonly audit: AuditLogger,
   ) {}
 
-  async checkout(buyerId: string, buyerRoles: UserRole[], input: CheckoutInput) {
-    if (!this.rbac.can(buyerRoles, Permission.CREATE_ORDER)) {
-      throw new ForbiddenActionException();
-    }
+  /** Preview fee only — same cart/shop rules as checkout, no stock reserve. */
+  async quoteShipping(
+    actorId: string,
+    actorRoles: UserRole[],
+    input: ShippingQuoteRequest,
+  ) {
+    this.requireCreateOrder(actorRoles);
+    return this.quoteShippingForBuyer(actorId, input);
+  }
 
-    const merged = this.mergeItems(input.items);
-    const variants = await this.variantRepo.findByIds(
-      merged.map((i) => i.variantId),
+  /** Admin preview fee for a target buyer (own-shop rules apply to that buyer). */
+  async quoteShippingAsAdmin(
+    actorId: string,
+    actorRoles: UserRole[],
+    buyerId: string,
+    input: ShippingQuoteRequest,
+  ) {
+    this.requireCreateOnBehalf(actorRoles);
+    await this.assertActiveBuyer(buyerId);
+    return this.quoteShippingForBuyer(buyerId, input);
+  }
+
+  async checkout(
+    actorId: string,
+    actorRoles: UserRole[],
+    input: CheckoutInput,
+  ) {
+    this.requireCreateOrder(actorRoles);
+    return this.placeOrder({
+      actorId,
+      buyerId: actorId,
+      input,
+      onBehalf: false,
+    });
+  }
+
+  /** Admin creates order for a buyer — order.buyerId = target customer. */
+  async checkoutAsAdmin(
+    actorId: string,
+    actorRoles: UserRole[],
+    buyerId: string,
+    input: CheckoutInput,
+  ) {
+    this.requireCreateOnBehalf(actorRoles);
+    await this.assertActiveBuyer(buyerId);
+    return this.placeOrder({
+      actorId,
+      buyerId,
+      input,
+      onBehalf: true,
+    });
+  }
+
+  private async quoteShippingForBuyer(
+    buyerId: string,
+    input: ShippingQuoteRequest,
+  ) {
+    const { shopId, itemCount } = await this.resolveCartShop(
+      buyerId,
+      input.items,
     );
-    if (variants.length !== merged.length) {
-      throw new VariantNotFoundException();
-    }
+    const shippingAddress: OrderShippingAddress = {
+      ...input.shippingAddress,
+      country: input.shippingAddress.country ?? 'VN',
+    };
+    const { fee } = await this.shippingQuote.quote({
+      shopId,
+      itemCount,
+      shippingAddress,
+    });
 
-    const shopIds = new Set(variants.map((v) => v.shopId));
-    if (shopIds.size !== 1) {
-      throw new OrderMultiShopException();
-    }
-    const shopId = variants[0].shopId;
+    return {
+      message: 'Shipping quote retrieved successfully',
+      data: {
+        shopId,
+        itemCount,
+        shippingFee: Number(fee),
+        currency: ORDER_CURRENCY_USD,
+      },
+    };
+  }
 
-    await this.assertNotOwnShop(buyerId, shopId);
+  private async placeOrder(opts: {
+    actorId: string;
+    buyerId: string;
+    input: CheckoutInput;
+    onBehalf: boolean;
+  }) {
+    const { actorId, buyerId, input, onBehalf } = opts;
+
+    const { merged, variants, shopId } = await this.loadSingleShopCart(
+      buyerId,
+      input.items,
+    );
 
     const variantById = new Map(variants.map((v) => [v.id, v]));
     const productIds = [...new Set(variants.map((v) => v.productId))];
@@ -96,10 +183,16 @@ export class CheckoutService {
       };
     });
 
+    const itemCount = lineRows.reduce((n, r) => n + r.quantity, 0);
+    const shippingAddress: OrderShippingAddress = {
+      ...input.shippingAddress,
+      country: input.shippingAddress.country ?? 'VN',
+    };
     const subtotal = moneyAdd(...lineRows.map((r) => r.lineTotal));
     const { fee: shippingFee } = await this.shippingQuote.quote({
       shopId,
-      itemCount: lineRows.reduce((n, r) => n + r.quantity, 0),
+      itemCount,
+      shippingAddress,
     });
     const total = moneyAdd(subtotal, shippingFee);
     const paymentResult = this.payment.resolveInitialStatus(input.paymentMethod);
@@ -124,10 +217,7 @@ export class CheckoutService {
           total,
           currency: ORDER_CURRENCY_USD,
           paymentMethod: input.paymentMethod,
-          shippingAddress: {
-            ...input.shippingAddress,
-            country: input.shippingAddress.country ?? 'VN',
-          },
+          shippingAddress,
           note: input.note ?? null,
           paidAt: paymentResult.paidAt,
         },
@@ -144,8 +234,8 @@ export class CheckoutService {
           orderId: created.id,
           fromStatus: null,
           toStatus: created.status,
-          actorId: buyerId,
-          note: 'Order placed',
+          actorId,
+          note: onBehalf ? 'Order placed by admin on behalf of buyer' : 'Order placed',
         },
         manager,
       );
@@ -155,14 +245,20 @@ export class CheckoutService {
 
     const items = await this.itemRepo.findByOrderId(order.id);
 
+    if (onBehalf) {
+      await this.notifyBuyerOrderPlacedByAdmin(order);
+    }
+
     this.audit.info({
-      action: 'order.checkout',
+      action: onBehalf ? 'admin.order.checkout' : 'order.checkout',
       outcome: 'success',
-      actorId: buyerId,
+      actorId,
       resourceType: 'order',
       resourceId: order.id,
       meta: {
         shopId,
+        buyerId,
+        onBehalf,
         status: order.status,
         total: order.total,
         itemCount: items.length,
@@ -170,9 +266,114 @@ export class CheckoutService {
     });
 
     return {
-      message: 'Order placed successfully',
+      message: onBehalf
+        ? 'Order placed for buyer successfully'
+        : 'Order placed successfully',
       data: toOrderView(order, items),
     };
+  }
+
+  private async notifyBuyerOrderPlacedByAdmin(order: Order): Promise<void> {
+    const needsPayment = order.status === OrderStatus.PENDING;
+    const title = needsPayment
+      ? 'Order created — payment needed'
+      : 'Order created for you';
+    const body = needsPayment
+      ? `Support created order ${order.code}. Please open the app to review and complete payment (total ${order.total} ${order.currency}).`
+      : `Support created order ${order.code} for you (total ${order.total} ${order.currency}, status ${order.status}).`;
+
+    try {
+      await this.notifications.create({
+        userId: order.buyerId,
+        title,
+        body,
+      });
+    } catch {
+      // non-blocking
+    }
+
+    try {
+      const buyer = await this.usersService.findById(order.buyerId);
+      if (!buyer?.email) return;
+      await this.mailService.send({
+        template: 'ORDER_PLACED_BY_ADMIN',
+        to: buyer.email,
+        variables: {
+          orderCode: order.code,
+          message: needsPayment
+            ? 'Please open the app to review this order and complete payment.'
+            : 'Your order is already marked paid in the system. Open the app to track shipping.',
+          total: String(order.total),
+          currency: order.currency,
+          status: order.status,
+        },
+      });
+    } catch (err) {
+      this.audit.error({
+        action: 'admin.order.checkout_mail',
+        outcome: 'failure',
+        resourceType: 'order',
+        resourceId: order.id,
+        reason: 'Failed to send order-placed-by-admin email',
+        meta: { toBuyerId: order.buyerId },
+        err,
+      });
+    }
+  }
+
+  private requireCreateOrder(actorRoles: UserRole[]): void {
+    if (!this.rbac.can(actorRoles, Permission.CREATE_ORDER)) {
+      throw new ForbiddenActionException();
+    }
+  }
+
+  private requireCreateOnBehalf(actorRoles: UserRole[]): void {
+    this.requireCreateOrder(actorRoles);
+    const scope = this.rbac.getScope(actorRoles, Permission.CREATE_ORDER);
+    if (scope !== PermissionScope.ALL) {
+      throw new ForbiddenActionException();
+    }
+  }
+
+  private async assertActiveBuyer(buyerId: string): Promise<void> {
+    const buyer = await this.usersService.findById(buyerId);
+    if (!buyer || buyer.status === UserStatus.DELETED) {
+      throw new UserNotFoundException();
+    }
+    if (buyer.status !== UserStatus.ACTIVE) {
+      throw new ForbiddenActionException();
+    }
+  }
+
+  private async resolveCartShop(
+    buyerId: string,
+    items: Array<{ variantId: string; quantity: number }>,
+  ): Promise<{ shopId: string; itemCount: number }> {
+    const { merged, shopId } = await this.loadSingleShopCart(buyerId, items);
+    const itemCount = merged.reduce((n, r) => n + r.quantity, 0);
+    return { shopId, itemCount };
+  }
+
+  private async loadSingleShopCart(
+    buyerId: string,
+    items: Array<{ variantId: string; quantity: number }>,
+  ) {
+    const merged = this.mergeItems(items);
+    const variants = await this.variantRepo.findByIds(
+      merged.map((i) => i.variantId),
+    );
+    if (variants.length !== merged.length) {
+      throw new VariantNotFoundException();
+    }
+
+    const shopIds = new Set(variants.map((v) => v.shopId));
+    if (shopIds.size !== 1) {
+      throw new OrderMultiShopException();
+    }
+    const shopId = variants[0].shopId;
+    await this.assertNotOwnShop(buyerId, shopId);
+
+    return { merged, variants, shopId };
   }
 
   private mergeItems(

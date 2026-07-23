@@ -3,7 +3,11 @@ import * as argon2 from 'argon2';
 import { DataSource, Like, Repository } from 'typeorm';
 import { InventorySlipStatus } from '../common/constants/inventory-slip-status';
 import { InventorySlipType } from '../common/constants/inventory-slip-type';
+import { OrderStatus } from '../common/constants/order-status';
+import { PaymentMethod } from '../common/constants/payment-method';
 import { ProductStatus } from '../common/constants/product-status';
+import { RmaStatus } from '../common/constants/rma-status';
+import { SettlementStatus } from '../common/constants/settlement-status';
 import { ShopStatus } from '../common/constants/shop-status';
 import { UserRole } from '../common/constants/user-role';
 import { UserStatus } from '../common/constants/user-status';
@@ -12,6 +16,11 @@ import { InventorySlip } from '../modules/inventory/entities/inventory-slip.enti
 import { StockLedger } from '../modules/inventory/entities/stock-ledger.entity';
 import { Variant } from '../modules/inventory/entities/variant.entity';
 import { Warehouse } from '../modules/inventory/entities/warehouse.entity';
+import { OrderItem } from '../modules/orders/entities/order-item.entity';
+import { OrderStatusHistory } from '../modules/orders/entities/order-status-history.entity';
+import { Order } from '../modules/orders/entities/order.entity';
+import { RmaRequest } from '../modules/orders/entities/rma-request.entity';
+import { SellerSettlement } from '../modules/orders/entities/seller-settlement.entity';
 import { Category } from '../modules/products/entities/category.entity';
 import { Product } from '../modules/products/entities/product.entity';
 import { Shop } from '../modules/shops/entities/shop.entity';
@@ -391,6 +400,21 @@ async function seed(): Promise<void> {
   await bootstrap.initialize();
   await bootstrap.query(`
     DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'rma_requests') THEN
+        TRUNCATE TABLE rma_requests RESTART IDENTITY CASCADE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'seller_settlements') THEN
+        TRUNCATE TABLE seller_settlements RESTART IDENTITY CASCADE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'order_status_history') THEN
+        TRUNCATE TABLE order_status_history RESTART IDENTITY CASCADE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'order_items') THEN
+        TRUNCATE TABLE order_items RESTART IDENTITY CASCADE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'orders') THEN
+        TRUNCATE TABLE orders RESTART IDENTITY CASCADE;
+      END IF;
       IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'stock_ledger') THEN
         TRUNCATE TABLE stock_ledger RESTART IDENTITY CASCADE;
       END IF;
@@ -499,7 +523,7 @@ async function seed(): Promise<void> {
   });
   console.log(`  APPROVED   ${approvedShop.name} (${approvedShop.id})`);
 
-  // Bind warehouse staff to approved shop (admin-assigned shopId)
+  // Bind warehouse + CS staff to approved shop
   const warehouseStaff = usersByEmail.get('warehouse@example.com');
   if (warehouseStaff) {
     warehouseStaff.shopId = approvedShop.id;
@@ -508,6 +532,13 @@ async function seed(): Promise<void> {
     console.log(
       `  staff     warehouse@example.com → shopId=${approvedShop.id}`,
     );
+  }
+  const csStaff = usersByEmail.get('cs@example.com');
+  if (csStaff) {
+    csStaff.shopId = approvedShop.id;
+    await usersRepo.save(csStaff);
+    usersByEmail.set(csStaff.email, csStaff);
+    console.log(`  staff     cs@example.com → shopId=${approvedShop.id}`);
   }
 
   const pendingShop = await upsertShop(shopsRepo, {
@@ -895,6 +926,217 @@ async function seed(): Promise<void> {
     );
   }
 
+  console.log('\n=== 6) Orders + RMA (buyer@example.com) ===');
+  const ordersRepo = dataSource.getRepository(Order);
+  const orderItemsRepo = dataSource.getRepository(OrderItem);
+  const orderHistoryRepo = dataSource.getRepository(OrderStatusHistory);
+  const settlementsRepo = dataSource.getRepository(SellerSettlement);
+  const rmaRepo = dataSource.getRepository(RmaRequest);
+  const buyer = usersByEmail.get('buyer@example.com')!;
+  const mouse = await variantsRepo.findOne({
+    where: { shopId: approvedShop.id, sku: 'SEED-MOUSE-001' },
+  });
+  if (!mouse) {
+    throw new Error('SEED-MOUSE-001 variant missing — cannot seed orders');
+  }
+
+  const seedAddress = {
+    fullName: 'Seed Buyer',
+    phone: '0901234567',
+    line1: '123 Nguyen Hue',
+    city: 'HCM',
+    district: 'Q1',
+    country: 'VN',
+  };
+
+  type SeedOrderSpec = {
+    code: string;
+    status: OrderStatus;
+    paymentMethod: PaymentMethod;
+    qty: number;
+    note: string;
+    paid?: boolean;
+    delivered?: boolean;
+    withRma?: boolean;
+  };
+
+  const seedOrderSpecs: SeedOrderSpec[] = [
+    {
+      code: 'ORD-SEED-PENDING',
+      status: OrderStatus.PENDING,
+      paymentMethod: PaymentMethod.COD,
+      qty: 1,
+      note: `${SEED_NOTE} pending COD — cancel / expiry demos`,
+    },
+    {
+      code: 'ORD-SEED-PAID',
+      status: OrderStatus.PAID,
+      paymentMethod: PaymentMethod.MOCK,
+      qty: 1,
+      note: `${SEED_NOTE} paid MOCK — seller confirm → pack`,
+      paid: true,
+    },
+    {
+      code: 'ORD-SEED-SHIPPED',
+      status: OrderStatus.SHIPPED,
+      paymentMethod: PaymentMethod.MOCK,
+      qty: 1,
+      note: `${SEED_NOTE} shipped — next DELIVERED`,
+      paid: true,
+    },
+    {
+      code: 'ORD-SEED-DELIVERED',
+      status: OrderStatus.DELIVERED,
+      paymentMethod: PaymentMethod.MOCK,
+      qty: 1,
+      note: `${SEED_NOTE} delivered — RMA window open`,
+      paid: true,
+      delivered: true,
+      withRma: true,
+    },
+  ];
+
+  for (const spec of seedOrderSpecs) {
+    const unit = Number(mouse.sellingPrice);
+    const lineTotal = (unit * spec.qty).toFixed(2);
+    const shippingFee = '5.00';
+    const subtotal = lineTotal;
+    const total = (Number(subtotal) + Number(shippingFee)).toFixed(2);
+
+    if (spec.status === OrderStatus.DELIVERED) {
+      mouse.availableStock = Math.max(0, mouse.availableStock - spec.qty);
+    } else if (spec.status !== OrderStatus.CANCELLED) {
+      mouse.availableStock = Math.max(0, mouse.availableStock - spec.qty);
+      mouse.reservedStock += spec.qty;
+    }
+    await variantsRepo.save(mouse);
+
+    const order = await ordersRepo.save(
+      ordersRepo.create({
+        code: spec.code,
+        buyerId: buyer.id,
+        shopId: approvedShop.id,
+        status: spec.status,
+        subtotal,
+        shippingFee,
+        total,
+        currency: 'USD',
+        paymentMethod: spec.paymentMethod,
+        shippingAddress: seedAddress,
+        note: spec.note,
+        cancelReason: null,
+        paidAt: spec.paid ? new Date() : null,
+        deliveredAt: spec.delivered ? new Date() : null,
+      }),
+    );
+
+    await orderItemsRepo.save(
+      orderItemsRepo.create({
+        orderId: order.id,
+        variantId: mouse.id,
+        productId: mouse.productId,
+        sku: mouse.sku,
+        titleSnapshot: 'Seed Wireless Mouse',
+        unitPrice: mouse.sellingPrice,
+        quantity: spec.qty,
+        lineTotal,
+      }),
+    );
+
+    const historySteps: Array<{
+      from: OrderStatus | null;
+      to: OrderStatus;
+      note: string;
+    }> = [{ from: null, to: OrderStatus.PENDING, note: 'Seed placed' }];
+    if (spec.paid) {
+      historySteps.push({
+        from: OrderStatus.PENDING,
+        to: OrderStatus.PAID,
+        note: 'Seed MOCK paid',
+      });
+    }
+    if (
+      [
+        OrderStatus.SHIPPED,
+        OrderStatus.DELIVERED,
+      ].includes(spec.status)
+    ) {
+      historySteps.push(
+        {
+          from: OrderStatus.PAID,
+          to: OrderStatus.CONFIRMED,
+          note: 'Seed confirmed',
+        },
+        {
+          from: OrderStatus.CONFIRMED,
+          to: OrderStatus.PACKED,
+          note: 'Seed packed',
+        },
+        {
+          from: OrderStatus.PACKED,
+          to: OrderStatus.SHIPPED,
+          note: 'Seed shipped',
+        },
+      );
+    }
+    if (spec.status === OrderStatus.DELIVERED) {
+      historySteps.push({
+        from: OrderStatus.SHIPPED,
+        to: OrderStatus.DELIVERED,
+        note: 'Seed delivered',
+      });
+    }
+
+    for (const step of historySteps) {
+      await orderHistoryRepo.save(
+        orderHistoryRepo.create({
+          orderId: order.id,
+          fromStatus: step.from,
+          toStatus: step.to,
+          actorId: buyer.id,
+          note: step.note,
+        }),
+      );
+    }
+
+    if (spec.delivered) {
+      await settlementsRepo.save(
+        settlementsRepo.create({
+          shopId: approvedShop.id,
+          orderId: order.id,
+          amount: subtotal,
+          currency: 'USD',
+          status: SettlementStatus.PENDING_RECONCILE,
+        }),
+      );
+    }
+
+    if (spec.withRma) {
+      await rmaRepo.save(
+        rmaRepo.create({
+          orderId: order.id,
+          buyerId: buyer.id,
+          shopId: approvedShop.id,
+          status: RmaStatus.PENDING,
+          reason: `${SEED_NOTE} sample RMA — defective unit`,
+          evidenceUrls: [],
+          bankInfo: {
+            bankName: 'VCB',
+            accountNumber: '0123456789',
+            accountName: 'SEED BUYER',
+          },
+          reviewerId: null,
+          reviewNote: null,
+          decidedAt: null,
+        }),
+      );
+    }
+
+    console.log(
+      `  ${spec.status.padEnd(10)} ${spec.code} qty=${spec.qty}${spec.withRma ? ' +RMA' : ''}`,
+    );
+  }
+
   console.log('\n=== Credentials ===');
   console.log('Default password:', resolveDefaultPassword());
   console.log(
@@ -913,6 +1155,7 @@ Flow accounts:
   locked@example.com             LOCKED account
   admin@example.com              ADMIN review queues (products + inventory slips)
   warehouse@example.com          WAREHOUSE staff (shopId = Seed Electronics Store)
+  cs@example.com                 CS (shopId bound for demos)
 
 Inventory FE quick test (login as seller@example.com):
   POST /products                    → create with variants[] (no images in JSON)
@@ -926,6 +1169,16 @@ Inventory FE quick test (login as seller@example.com):
 Admin inbox (login as admin@example.com):
   GET  /admin/inventory/slips?status=PENDING
   POST /admin/inventory/slips/:slipId/approve|reject
+  GET  /admin/orders?status=PENDING
+  GET  /admin/rma?status=PENDING
+  POST /admin/orders/checkout       → { buyerId, items, shippingAddress, paymentMethod }
+
+Order smoke (buyer@example.com / seller@example.com):
+  ORD-SEED-PENDING   PENDING   — cancel / expiry
+  ORD-SEED-PAID      PAID      — seller confirm → pack
+  ORD-SEED-SHIPPED   SHIPPED   — mark DELIVERED
+  ORD-SEED-DELIVERED DELIVERED — sample RMA PENDING
+  SKU SEED-MOUSE-001 @ Seed Electronics Store
 
 Edge case slip:
   PENDING ADJUST_OUT PN-SEED-003 SEED-KB-001 qty=50 while stock=0 → approve returns 422 INSUFFICIENT_STOCK

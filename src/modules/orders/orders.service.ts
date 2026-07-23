@@ -52,6 +52,32 @@ export class OrdersService {
     };
   }
 
+  /** Cross-shop inbox — VIEW_ORDER ALL (admin / CS / warehouse / accountant). */
+  async listAdmin(
+    actorRoles: UserRole[],
+    input: PaginationInput & { status?: OrderStatus; shopId?: string },
+  ) {
+    this.access.requireAllScope(actorRoles, Permission.VIEW_ORDER);
+
+    const result = await this.orderRepo.list({
+      shopId: input.shopId,
+      status: input.status,
+      page: input.page,
+      pageSize: input.pageSize,
+    });
+
+    const itemsByOrder = await this.groupItems(result.items.map((o) => o.id));
+
+    return {
+      message: 'Orders retrieved successfully',
+      data: toPaginatedData(
+        result.items.map((o) => toOrderView(o, itemsByOrder.get(o.id) ?? [])),
+        result.total,
+        { page: result.page, pageSize: result.pageSize },
+      ),
+    };
+  }
+
   async getById(actorId: string, actorRoles: UserRole[], orderId: string) {
     this.access.requirePermission(actorRoles, Permission.VIEW_ORDER);
 
