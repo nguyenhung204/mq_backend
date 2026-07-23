@@ -61,11 +61,12 @@ paths:
   /orders:
     get:
       tags: [Orders]
-      summary: List orders (buyer = own; seller/staff = shop-scoped)
+      summary: List orders (view=buyer purchases | view=shop seller inbox)
       security:
         - cookieAuth: []
       parameters:
         - $ref: "#/components/parameters/StatusFilter"
+        - $ref: "#/components/parameters/OrderListView"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PageSize"
       responses:
@@ -393,6 +394,15 @@ components:
       in: query
       schema:
         $ref: "#/components/schemas/OrderStatus"
+    OrderListView:
+      name: view
+      in: query
+      description: >
+        Dual-role inbox selector. buyer = my purchases; shop = orders for my shop.
+        Omit = highest scope (BUYER+SELLER → shop only, never mix).
+      schema:
+        type: string
+        enum: [buyer, shop]
     Page:
       name: page
       in: query

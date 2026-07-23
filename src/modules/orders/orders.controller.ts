@@ -80,12 +80,14 @@ export class OrdersController {
   @Get()
   @RequirePermissions(Permission.VIEW_ORDER)
   @ApiOperation({
-    summary: 'List orders (buyer SELF / seller SHOP / admin ALL)',
+    summary:
+      'List orders — view=buyer (purchases) | view=shop (seller inbox); default = highest scope',
   })
   list(@CurrentUser() user: AuthUser, @Query() query: ListOrdersQueryDto) {
     const pagination = normalizePagination(query.page, query.pageSize);
     return this.ordersService.list(user.id, user.roles, {
       status: query.status,
+      view: query.view,
       ...pagination,
     });
   }

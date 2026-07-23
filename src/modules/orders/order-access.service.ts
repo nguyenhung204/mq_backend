@@ -7,6 +7,7 @@ import {
 } from '../../common/errors/domain.exceptions';
 import { RbacService } from '../../common/rbac/rbac.service';
 import { ShopsService } from '../shops/shops.service';
+import { OrderListView } from './dto/list-orders-query.dto';
 
 export type OrderAccessDeniedAs = 'forbidden' | 'not_found';
 
@@ -29,6 +30,9 @@ export interface OrderListScopeFilter {
 
 /**
  * Shared order RBAC: permission gate + SELF / SHOP / ALL (/ APPROVE) resource checks.
+ *
+ * Detail (assertResourceAccess): dual-role OR — SELF as buyer or SHOP as seller.
+ * List (resolveListFilter): one inbox at a time — never mix purchases into shop inbox.
  */
 @Injectable()
 export class OrderAccessService {
@@ -66,43 +70,100 @@ export class OrderAccessService {
   async assertResourceAccess(
     input: AssertOrderResourceAccessInput,
   ): Promise<void> {
-    const scope = this.rbac.getScope(input.actorRoles, input.permission);
-    if (scope === PermissionScope.ALL) return;
-    if (input.allowApprove && scope === PermissionScope.APPROVE) return;
+    const scopes = this.collectGrantedScopes(
+      input.actorRoles,
+      input.permission,
+    );
+
+    if (scopes.has(PermissionScope.ALL)) return;
+    if (input.allowApprove && scopes.has(PermissionScope.APPROVE)) return;
+
     if (
       input.buyerId &&
-      scope === PermissionScope.SELF &&
+      scopes.has(PermissionScope.SELF) &&
       input.actorId === input.buyerId
     ) {
       return;
     }
-    if (scope === PermissionScope.SHOP) {
-      const shop = await this.shopsService.resolveShopForInventoryActor(
-        input.actorId,
-      );
-      if (shop.id === input.shopId) return;
+
+    if (scopes.has(PermissionScope.SHOP)) {
+      try {
+        const shop = await this.shopsService.resolveShopForInventoryActor(
+          input.actorId,
+        );
+        if (shop.id === input.shopId) return;
+      } catch {
+        // No eligible shop — fall through; SELF may already have matched above.
+      }
     }
+
     if (input.deniedAs === 'not_found') {
       throw new OrderNotFoundException();
     }
     throw new ForbiddenActionException();
   }
 
+  /**
+   * List filter for one inbox.
+   * - `view=buyer` → purchases (SELF)
+   * - `view=shop` → shop sales (SHOP)
+   * - omitted → highest scope only (BUYER+SELLER → SHOP, not OR)
+   */
   async resolveListFilter(
     actorId: string,
     actorRoles: UserRole[],
     permission: Permission,
+    view?: OrderListView,
   ): Promise<OrderListScopeFilter> {
     this.requirePermission(actorRoles, permission);
-    const scope = this.rbac.getScope(actorRoles, permission);
-    if (scope === PermissionScope.SELF) {
+    const scopes = this.collectGrantedScopes(actorRoles, permission);
+
+    if (scopes.has(PermissionScope.ALL)) {
+      return {};
+    }
+
+    if (view === OrderListView.BUYER) {
+      if (!scopes.has(PermissionScope.SELF)) {
+        throw new ForbiddenActionException();
+      }
       return { buyerId: actorId };
     }
-    if (scope === PermissionScope.SHOP) {
+
+    if (view === OrderListView.SHOP) {
+      if (!scopes.has(PermissionScope.SHOP)) {
+        throw new ForbiddenActionException();
+      }
       const shop =
         await this.shopsService.resolveShopForInventoryActor(actorId);
       return { shopId: shop.id };
     }
+
+    // Default: highest scope only — never OR purchases into seller inbox.
+    const best = this.rbac.getScope(actorRoles, permission);
+    if (best === PermissionScope.SELF) {
+      return { buyerId: actorId };
+    }
+    if (best === PermissionScope.SHOP) {
+      const shop =
+        await this.shopsService.resolveShopForInventoryActor(actorId);
+      return { shopId: shop.id };
+    }
+
     return {};
+  }
+
+  /** Distinct non-NONE scopes granted by any of the actor's roles. */
+  private collectGrantedScopes(
+    actorRoles: UserRole[],
+    permission: Permission,
+  ): Set<PermissionScope> {
+    const scopes = new Set<PermissionScope>();
+    for (const role of actorRoles) {
+      const scope = this.rbac.getRoleScope(role, permission);
+      if (scope !== PermissionScope.NONE) {
+        scopes.add(scope);
+      }
+    }
+    return scopes;
   }
 }

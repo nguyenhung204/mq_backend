@@ -173,6 +173,7 @@ POST /orders/checkout
         "variantId": "…",
         "sku": "MOUSE-001",
         "titleSnapshot": "Wireless Mouse Pro",
+        "imageSnapshot": "https://…/mouse.webp",
         "unitPrice": 29.99,
         "quantity": 2,
         "lineTotal": 59.98
@@ -199,12 +200,14 @@ POST /orders/checkout
 ## 3. List / detail
 
 ```
-GET /orders?status=&page=&pageSize=
+GET /orders?status=&page=&pageSize=&view=buyer|shop
 GET /orders/:orderId
 ```
 
-- **Buyer:** chỉ đơn của mình  
-- **Seller / WAREHOUSE / CS:** đơn của shop (qua owner hoặc `user.shopId`)
+- **Buyer inbox:** `view=buyer` — chỉ đơn mình mua  
+- **Seller inbox:** `view=shop` (hoặc bỏ `view` khi account có SELLER) — chỉ đơn **của shop mình**  
+- **Dual BUYER+SELLER:** không gộp 2 inbox. Màn seller bắt buộc `view=shop`; màn mua hàng dùng `view=buyer`. Detail `GET /orders/:id` vẫn xem được cả đơn mua lẫn đơn shop (OR).
+- **Admin ALL:** không filter shop/buyer trên `GET /orders` (hoặc dùng `GET /admin/orders`)
 
 ---
 
@@ -433,6 +436,8 @@ interface OrderItemView {
   productId: string;
   sku: string;
   titleSnapshot: string;
+  /** First variant image, else product image, at checkout; null if none */
+  imageSnapshot: string | null;
   unitPrice: number;
   quantity: number;
   lineTotal: number;

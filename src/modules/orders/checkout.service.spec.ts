@@ -83,7 +83,11 @@ describe('CheckoutService', () => {
       status: UserStatus.ACTIVE,
       email: 'buyer@example.com',
     });
-    productsRepo.findById.mockResolvedValue({ id: 'prod-1', title: 'Mouse' });
+    productsRepo.findById.mockResolvedValue({
+      id: 'prod-1',
+      title: 'Mouse',
+      images: ['https://cdn.example.com/product-mouse.webp'],
+    });
     orderRepo.insert.mockResolvedValue({
       id: 'order-1',
       code: 'ORD-1',
@@ -180,6 +184,7 @@ describe('CheckoutService', () => {
         productId: 'prod-1',
         sku: 'MOUSE-001',
         sellingPrice: '29.99',
+        images: ['https://cdn.example.com/mouse.webp'],
       },
     ]);
 
@@ -197,8 +202,24 @@ describe('CheckoutService', () => {
       expect.anything(),
     );
     expect(orderRepo.insert).toHaveBeenCalled();
+    expect(itemRepo.insertMany).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          sku: 'MOUSE-001',
+          titleSnapshot: 'Mouse',
+          imageSnapshot: 'https://cdn.example.com/mouse.webp',
+          quantity: 2,
+        }),
+      ],
+      expect.anything(),
+    );
     expect(result.data.shopId).toBe('shop-1');
     expect(result.message).toMatch(/placed/i);
+    expect(notifications.create).toHaveBeenCalledWith({
+      userId: 'owner-1',
+      title: 'New order',
+      body: expect.stringContaining('ORD-1'),
+    });
   });
 
   it('quotes shipping without creating an order', async () => {
@@ -295,6 +316,12 @@ describe('CheckoutService', () => {
     expect(result.data.buyerId).toBe('buyer-99');
     expect(notifications.create).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'buyer-99' }),
+    );
+    expect(notifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'owner-1',
+        title: 'New order',
+      }),
     );
     expect(mailService.send).toHaveBeenCalledWith(
       expect.objectContaining({

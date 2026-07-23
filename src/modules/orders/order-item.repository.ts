@@ -9,6 +9,7 @@ export interface InsertOrderItemData {
   productId: string;
   sku: string;
   titleSnapshot: string;
+  imageSnapshot: string | null;
   unitPrice: string;
   quantity: number;
   lineTotal: string;

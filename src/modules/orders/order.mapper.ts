@@ -9,6 +9,7 @@ export function toOrderItemView(item: OrderItem) {
     productId: item.productId,
     sku: item.sku,
     titleSnapshot: item.titleSnapshot,
+    imageSnapshot: item.imageSnapshot,
     unitPrice: Number(item.unitPrice),
     quantity: item.quantity,
     lineTotal: Number(item.lineTotal),

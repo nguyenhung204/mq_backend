@@ -150,6 +150,11 @@ const CATEGORIES: Array<{
 const PLACEHOLDER_IMG = (label: string) =>
   `https://placehold.co/800x800/png?text=${encodeURIComponent(label)}`;
 
+function firstImage(images: string[] | null | undefined): string | null {
+  const url = images?.[0]?.trim();
+  return url ? url : null;
+}
+
 async function upsertUser(
   repo: Repository<User>,
   item: SeedUser,
@@ -459,6 +464,16 @@ async function seed(): Promise<void> {
         ALTER TABLE inventory_variants RENAME COLUMN unit_price TO cost_price;
       END IF;
     END $$;
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'order_items')
+         AND NOT EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_name = 'order_items' AND column_name = 'image_snapshot'
+         ) THEN
+        ALTER TABLE order_items
+          ADD COLUMN image_snapshot varchar(2048) NULL;
+      END IF;
+    END $$;
   `);
   await bootstrap.destroy();
 
@@ -475,6 +490,11 @@ async function seed(): Promise<void> {
       InventorySlip,
       InventorySlipItem,
       StockLedger,
+      Order,
+      OrderItem,
+      OrderStatusHistory,
+      SellerSettlement,
+      RmaRequest,
     ],
     synchronize: process.env.TYPEORM_SYNC === 'true',
   });
@@ -1037,6 +1057,7 @@ async function seed(): Promise<void> {
         productId: mouse.productId,
         sku: mouse.sku,
         titleSnapshot: 'Seed Wireless Mouse',
+        imageSnapshot: firstImage(mouse.images) ?? PLACEHOLDER_IMG('mouse'),
         unitPrice: mouse.sellingPrice,
         quantity: spec.qty,
         lineTotal,

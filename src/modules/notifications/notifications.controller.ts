@@ -7,13 +7,16 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Sse,
   UseGuards,
 } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Observable, filter, map } from 'rxjs';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { normalizePagination } from '../../common/pagination';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { NotificationsService } from './notifications.service';
 
@@ -26,10 +29,11 @@ export class NotificationsController {
 
   @Get()
   @ApiOperation({
-    summary: 'List recent notifications for the authenticated user',
+    summary: 'List notifications for the authenticated user (paginated)',
   })
-  list(@CurrentUser() user: AuthUser) {
-    return this.notificationsService.listForUser(user.id);
+  list(@CurrentUser() user: AuthUser, @Query() query: PaginationQueryDto) {
+    const pagination = normalizePagination(query.page, query.pageSize);
+    return this.notificationsService.listForUser(user.id, pagination);
   }
 
   @Post('read-all')

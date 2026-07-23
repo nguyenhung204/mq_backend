@@ -166,17 +166,21 @@ export class CheckoutService {
 
     const variantById = new Map(variants.map((v) => [v.id, v]));
     const productIds = [...new Set(variants.map((v) => v.productId))];
-    const titles = await this.loadProductTitles(productIds);
+    const products = await this.loadProductSnapshots(productIds);
 
     const lineRows = merged.map((line) => {
       const variant = variantById.get(line.variantId)!;
+      const product = products.get(variant.productId);
       const unitPrice = toMoneyString(Number(variant.sellingPrice));
       const lineTotal = moneyMul(unitPrice, line.quantity);
+      const imageSnapshot =
+        firstImage(variant.images) ?? firstImage(product?.images) ?? null;
       return {
         variantId: variant.id,
         productId: variant.productId,
         sku: variant.sku,
-        titleSnapshot: titles.get(variant.productId) ?? variant.sku,
+        titleSnapshot: product?.title ?? variant.sku,
+        imageSnapshot,
         unitPrice,
         quantity: line.quantity,
         lineTotal,
@@ -248,6 +252,7 @@ export class CheckoutService {
     if (onBehalf) {
       await this.notifyBuyerOrderPlacedByAdmin(order);
     }
+    await this.notifySellerNewOrder(order);
 
     this.audit.info({
       action: onBehalf ? 'admin.order.checkout' : 'order.checkout',
@@ -318,6 +323,22 @@ export class CheckoutService {
         meta: { toBuyerId: order.buyerId },
         err,
       });
+    }
+  }
+
+  /** In-app only — shop owner when a new order lands on their shop. */
+  private async notifySellerNewOrder(order: Order): Promise<void> {
+    try {
+      const shop = await this.shopsRepo.findById(order.shopId);
+      if (!shop?.ownerId || shop.ownerId === order.buyerId) return;
+
+      await this.notifications.create({
+        userId: shop.ownerId,
+        title: 'New order',
+        body: `Order ${order.code} placed (total ${order.total} ${order.currency}, status ${order.status}).`,
+      });
+    } catch {
+      // non-blocking
     }
   }
 
@@ -403,14 +424,25 @@ export class CheckoutService {
     }
   }
 
-  private async loadProductTitles(
+  private async loadProductSnapshots(
     productIds: string[],
-  ): Promise<Map<string, string>> {
-    const map = new Map<string, string>();
+  ): Promise<Map<string, { title: string; images: string[] }>> {
+    const map = new Map<string, { title: string; images: string[] }>();
     for (const id of productIds) {
       const product = await this.productsRepo.findById(id);
-      if (product) map.set(id, product.title);
+      if (product) {
+        map.set(id, {
+          title: product.title,
+          images: product.images ?? [],
+        });
+      }
     }
     return map;
   }
+}
+
+function firstImage(images: string[] | null | undefined): string | null {
+  if (!images?.length) return null;
+  const url = images[0]?.trim();
+  return url ? url : null;
 }

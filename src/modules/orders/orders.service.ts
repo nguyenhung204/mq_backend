@@ -6,6 +6,7 @@ import { OrderNotFoundException } from '../../common/errors/domain.exceptions';
 import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { Order } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
+import { OrderListView } from './dto/list-orders-query.dto';
 import { OrderAccessService } from './order-access.service';
 import { OrderItemRepository } from './order-item.repository';
 import { OrderStatusHistoryRepository } from './order-status-history.repository';
@@ -24,12 +25,13 @@ export class OrdersService {
   async list(
     actorId: string,
     actorRoles: UserRole[],
-    input: PaginationInput & { status?: OrderStatus },
+    input: PaginationInput & { status?: OrderStatus; view?: OrderListView },
   ) {
     const filter = await this.access.resolveListFilter(
       actorId,
       actorRoles,
       Permission.VIEW_ORDER,
+      input.view,
     );
 
     const result = await this.orderRepo.list({

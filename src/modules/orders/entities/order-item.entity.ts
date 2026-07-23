@@ -27,6 +27,10 @@ export class OrderItem {
   @Column({ name: 'title_snapshot', type: 'varchar', length: 200 })
   titleSnapshot: string;
 
+  /** First variant/product image URL at checkout time (immutable for FE). */
+  @Column({ name: 'image_snapshot', type: 'varchar', length: 2048, nullable: true })
+  imageSnapshot: string | null;
+
   @Column({ name: 'unit_price', type: 'numeric', precision: 12, scale: 2 })
   unitPrice: string;
 
