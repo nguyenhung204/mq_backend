@@ -7,6 +7,7 @@ import { AdminShopsService } from './admin-shops.service';
 import { Shop } from './entities/shop.entity';
 import { ShopBrandingImageService } from './shop-branding-image.service';
 import { ShopDocumentService } from './shop-document.service';
+import { ShopStorefrontController } from './shop-storefront.controller';
 import { ShopsController } from './shops.controller';
 import { ShopsRepository } from './shops.repository';
 import { ShopsService } from './shops.service';
@@ -17,7 +18,7 @@ import { ShopsService } from './shops.service';
     UsersModule,
     NotificationsModule,
   ],
-  controllers: [ShopsController, AdminShopsController],
+  controllers: [ShopsController, ShopStorefrontController, AdminShopsController],
   providers: [
     ShopsRepository,
     ShopsService,

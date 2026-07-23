@@ -32,6 +32,9 @@ export interface ListProductsFilter extends PaginationInput {
 export interface ListPublicProductsFilter extends PaginationInput {
   q?: string;
   categoryId?: string;
+  shopId?: string;
+  minPrice?: number;
+  maxPrice?: number;
 }
 
 @Injectable()
@@ -122,6 +125,25 @@ export class ProductsRepository {
       qb.andWhere('product.title ILIKE :q', {
         q: `%${filter.q.trim()}%`,
       });
+    }
+
+    if (filter.shopId) {
+      qb.andWhere('product.shopId = :shopId', { shopId: filter.shopId });
+    }
+
+    if (filter.minPrice != null || filter.maxPrice != null) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1 FROM inventory_variants v
+          WHERE v.product_id = product.id
+            AND (:minPrice::numeric IS NULL OR v.selling_price >= :minPrice)
+            AND (:maxPrice::numeric IS NULL OR v.selling_price <= :maxPrice)
+        )`,
+        {
+          minPrice: filter.minPrice ?? null,
+          maxPrice: filter.maxPrice ?? null,
+        },
+      );
     }
 
     const { skip, take } = getSkipTake(filter);

@@ -1,7 +1,13 @@
-import { Injectable } from '@nestjs/common';
-import { ProductNotFoundException } from '../../common/errors/domain.exceptions';
+import { HttpStatus, Injectable } from '@nestjs/common';
+import { ShopStatus } from '../../common/constants/shop-status';
+import {
+  DomainException,
+  ProductNotFoundException,
+} from '../../common/errors/domain.exceptions';
+import { ErrorCode } from '../../common/errors/error-codes';
 import { toPaginatedData } from '../../common/pagination';
 import { VariantRepository } from '../inventory/variant.repository';
+import { ShopsRepository } from '../shops/shops.repository';
 import { Product } from './entities/product.entity';
 import {
   OUT_OF_STOCK_WATERMARK_TEXT,
@@ -19,9 +25,22 @@ export class ListingService {
   constructor(
     private readonly productsRepository: ProductsRepository,
     private readonly variantRepository: VariantRepository,
+    private readonly shopsRepository: ShopsRepository,
   ) {}
 
   async list(filter: ListPublicProductsFilter) {
+    if (
+      filter.minPrice != null &&
+      filter.maxPrice != null &&
+      filter.minPrice > filter.maxPrice
+    ) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'minPrice must be less than or equal to maxPrice',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
     const result = await this.productsRepository.listPublic(filter);
     const productIds = result.items.map((p) => p.id);
     const [stockMap, priceMap] = await Promise.all([
@@ -49,18 +68,31 @@ export class ListingService {
     const product = await this.productsRepository.findPublicById(productId);
     if (!product) throw new ProductNotFoundException();
 
-    const variants = await this.variantRepository.findByProductId(product.id);
-    const stock =
-      (await this.productsRepository.sumStockByProductIds([product.id])).get(
-        product.id,
-      ) ?? 0;
+    const [variants, stockMap, shop] = await Promise.all([
+      this.variantRepository.findByProductId(product.id),
+      this.productsRepository.sumStockByProductIds([product.id]),
+      this.shopsRepository.findById(product.shopId),
+    ]);
+    const stock = stockMap.get(product.id) ?? 0;
     const detail = toPublicProductDetail(product, variants, stock);
     const outOfStock = stock <= 0;
+
+    const shopPublic =
+      shop &&
+      shop.status === ShopStatus.APPROVED &&
+      !shop.isSuspended
+        ? {
+            id: shop.id,
+            name: shop.name,
+            logoUrl: shop.logoUrl,
+          }
+        : null;
 
     return {
       message: 'Product retrieved successfully',
       data: {
         ...detail,
+        shop: shopPublic,
         displayMode: outOfStock
           ? ProductDisplayMode.OUT_OF_STOCK_WATERMARK
           : ProductDisplayMode.NORMAL,
@@ -79,6 +111,7 @@ export class ListingService {
     const maxPrice = priceRange?.maxPrice ?? 0;
     return {
       id: product.id,
+      shopId: product.shopId,
       title: product.title,
       /** Lowest sell price (FE can show range via minPrice/maxPrice). */
       price: minPrice,

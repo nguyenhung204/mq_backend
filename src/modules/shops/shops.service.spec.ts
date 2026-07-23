@@ -19,6 +19,7 @@ import { ShopsService } from './shops.service';
 
 describe('ShopsService', () => {
   const shopsRepository = {
+    findById: jest.fn(),
     findByOwnerId: jest.fn(),
     findByName: jest.fn(),
     findByTaxIdAndCountry: jest.fn(),
@@ -217,5 +218,41 @@ describe('ShopsService', () => {
     await expect(
       service.updateBanner('u1', [UserRole.SELLER], documentFile),
     ).rejects.toBeInstanceOf(ShopNotEligibleException);
+  });
+
+  it('returns public storefront for APPROVED shop', async () => {
+    shopsRepository.findById.mockResolvedValue(eligibleShop);
+
+    const result = await service.getStorefront('s1');
+
+    expect(result.message).toMatch(/retrieved/i);
+    expect(result.data).toEqual({
+      id: 's1',
+      name: 'My Shop',
+      logoUrl: null,
+      bannerUrl: null,
+      countryCode: 'VN',
+    });
+    expect(result.data).not.toHaveProperty('taxId');
+    expect(result.data).not.toHaveProperty('ownerId');
+    expect(result.data).not.toHaveProperty('documentUrl');
+  });
+
+  it('404 storefront when shop is PENDING or suspended', async () => {
+    shopsRepository.findById.mockResolvedValue({
+      ...eligibleShop,
+      status: ShopStatus.PENDING,
+    });
+    await expect(service.getStorefront('s1')).rejects.toBeInstanceOf(
+      ShopNotFoundException,
+    );
+
+    shopsRepository.findById.mockResolvedValue({
+      ...eligibleShop,
+      isSuspended: true,
+    });
+    await expect(service.getStorefront('s1')).rejects.toBeInstanceOf(
+      ShopNotFoundException,
+    );
   });
 });
