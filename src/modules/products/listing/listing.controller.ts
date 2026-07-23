@@ -11,13 +11,17 @@ export class ListingController {
 
   @Get()
   @ApiOperation({
-    summary: 'Customer browse — ACTIVE products from APPROVED shops',
+    summary:
+      'Customer browse — ACTIVE products from APPROVED shops (filters: q, categoryId, shopId, minPrice, maxPrice)',
   })
   list(@Query() query: ListingQueryDto) {
     const pagination = normalizePagination(query.page, query.pageSize);
     return this.listingService.list({
       q: query.q,
       categoryId: query.categoryId,
+      shopId: query.shopId,
+      minPrice: query.minPrice,
+      maxPrice: query.maxPrice,
       ...pagination,
     });
   }
@@ -25,7 +29,7 @@ export class ListingController {
   @Get(':productId')
   @ApiOperation({
     summary:
-      'Customer product detail (PDP) — ACTIVE + APPROVED shop only; includes variants',
+      'Customer product detail (PDP) — ACTIVE + APPROVED shop only; includes variants and shop card',
   })
   getById(@Param('productId', ParseUUIDPipe) productId: string) {
     return this.listingService.getById(productId);

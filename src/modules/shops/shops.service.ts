@@ -107,6 +107,35 @@ export class ShopsService {
     };
   }
 
+  /**
+   * Public storefront card — APPROVED + not suspended only.
+   * Does not expose taxId, documentUrl, ownerId, or internal flags.
+   */
+  async getStorefront(shopId: string) {
+    const shop = await this.shopsRepository.findById(shopId);
+    if (
+      !shop ||
+      shop.status !== ShopStatus.APPROVED ||
+      shop.isSuspended
+    ) {
+      throw new ShopNotFoundException();
+    }
+    return {
+      message: 'Shop retrieved successfully',
+      data: this.toStorefrontView(shop),
+    };
+  }
+
+  toStorefrontView(shop: Shop) {
+    return {
+      id: shop.id,
+      name: shop.name,
+      logoUrl: shop.logoUrl,
+      bannerUrl: shop.bannerUrl,
+      countryCode: shop.countryCode,
+    };
+  }
+
   async updateLogo(
     ownerId: string,
     ownerRoles: UserRole[],

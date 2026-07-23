@@ -17,7 +17,7 @@ import { RbacService } from '../../../common/rbac/rbac.service';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { MailService } from '../../../infra/mail/mail.service';
 import { VariantRepository } from '../../inventory/variant.repository';
-import { ProductsRepository } from '../../products/products.repository';
+import { ProductsRepository } from '../../products/catalog/products.repository';
 import { ShopsRepository } from '../../shops/shops.repository';
 import { UsersService } from '../../users/users.service';
 import { Order } from '../entities/order.entity';
