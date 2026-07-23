@@ -1,0 +1,126 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiCookieAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Permission } from '../../common/constants/permissions';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Idempotent } from '../../common/decorators/idempotent.decorator';
+import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { normalizePagination } from '../../common/pagination';
+import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { CheckoutService } from './checkout/checkout.service';
+import {
+  AdminCheckoutDto,
+  AdminShippingQuoteDto,
+} from './dto/admin-checkout.dto';
+import { AdminListOrdersQueryDto } from './dto/admin-list-orders-query.dto';
+import { CancelOrderDto } from './dto/cancel-order.dto';
+import { OrderCancelService } from './cancel/order-cancel.service';
+import { OrdersService } from './orders.service';
+
+@ApiTags('OrderAdmin')
+@ApiCookieAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller('admin/orders')
+export class AdminOrdersController {
+  constructor(
+    private readonly orderCancelService: OrderCancelService,
+    private readonly checkoutService: CheckoutService,
+    private readonly ordersService: OrdersService,
+  ) {}
+
+  @Get()
+  @RequirePermissions(Permission.VIEW_ORDER)
+  @ApiOperation({
+    summary: 'Admin/CS list orders cross-shop (optional status + shopId)',
+  })
+  list(@CurrentUser() user: AuthUser, @Query() query: AdminListOrdersQueryDto) {
+    const pagination = normalizePagination(query.page, query.pageSize);
+    return this.ordersService.listAdmin(user.roles, {
+      status: query.status,
+      shopId: query.shopId,
+      ...pagination,
+    });
+  }
+
+  @Post('shipping-quote')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.CREATE_ORDER)
+  @ApiOperation({
+    summary:
+      'Admin preview shipping fee for a buyer cart (own-shop rules on that buyer)',
+  })
+  shippingQuote(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: AdminShippingQuoteDto,
+  ) {
+    return this.checkoutService.quoteShippingAsAdmin(
+      user.id,
+      user.roles,
+      dto.buyerId,
+      {
+        items: dto.items,
+        shippingAddress: dto.shippingAddress,
+      },
+    );
+  }
+
+  @Post('checkout')
+  @HttpCode(HttpStatus.CREATED)
+  @Idempotent()
+  @RequirePermissions(Permission.CREATE_ORDER)
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description:
+      'Client UUID for this admin place-order attempt. Retry with the same key+body to replay; new cart → new key.',
+  })
+  @ApiOperation({
+    summary:
+      'Admin create order on behalf of buyer — order.buyerId = target customer',
+  })
+  checkout(@CurrentUser() user: AuthUser, @Body() dto: AdminCheckoutDto) {
+    return this.checkoutService.checkoutAsAdmin(
+      user.id,
+      user.roles,
+      dto.buyerId,
+      {
+        items: dto.items,
+        shippingAddress: dto.shippingAddress,
+        paymentMethod: dto.paymentMethod,
+        note: dto.note,
+      },
+    );
+  }
+
+  @Post(':orderId/cancel')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.CANCEL_ORDER)
+  @ApiOperation({
+    summary:
+      'Admin/CS cancel order — release reserved stock; notify buyer (in-app + email)',
+  })
+  cancel(
+    @CurrentUser() user: AuthUser,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: CancelOrderDto,
+  ) {
+    return this.orderCancelService.cancelAsAdmin(
+      user.id,
+      user.roles,
+      orderId,
+      dto.reason,
+    );
+  }
+}

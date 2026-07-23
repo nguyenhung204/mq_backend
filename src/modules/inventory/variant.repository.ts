@@ -37,6 +37,11 @@ export class VariantRepository {
     return this.orm.findOne({ where: { id } });
   }
 
+  async findByIds(ids: string[]): Promise<Variant[]> {
+    if (ids.length === 0) return [];
+    return this.orm.find({ where: { id: In(ids) } });
+  }
+
   async findByShopAndSku(
     shopId: string,
     sku: string,
@@ -94,6 +99,16 @@ export class VariantRepository {
   ): Promise<Variant | null> {
     return manager.findOne(Variant, {
       where: { shopId, sku },
+      lock: { mode: 'pessimistic_write' },
+    });
+  }
+
+  async findByIdForUpdate(
+    id: string,
+    manager: EntityManager,
+  ): Promise<Variant | null> {
+    return manager.findOne(Variant, {
+      where: { id },
       lock: { mode: 'pessimistic_write' },
     });
   }

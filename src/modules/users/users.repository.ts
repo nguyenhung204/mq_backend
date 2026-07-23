@@ -108,6 +108,18 @@ export class UsersRepository {
       .getMany();
   }
 
+  async findActiveByShopAndRole(
+    shopId: string,
+    role: UserRole,
+  ): Promise<User[]> {
+    return this.orm
+      .createQueryBuilder('user')
+      .where(`:role = ANY(string_to_array(user.roles, ','))`, { role })
+      .andWhere('user.status = :status', { status: UserStatus.ACTIVE })
+      .andWhere('user.shopId = :shopId', { shopId })
+      .getMany();
+  }
+
   async listCustomers(
     filter: ListUsersFilter,
   ): Promise<PaginatedResult<User>> {

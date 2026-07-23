@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { Subject } from 'rxjs';
 import { NotificationNotFoundException } from '../../common/errors/domain.exceptions';
+import {
+  PaginationInput,
+  toPaginatedData,
+} from '../../common/pagination';
 import { Notification } from './entities/notification.entity';
 import { NotificationsRepository } from './notifications.repository';
 
@@ -37,16 +41,20 @@ export class NotificationsService {
     return saved;
   }
 
-  async listForUser(userId: string) {
-    const [items, unreadCount] = await Promise.all([
-      this.notificationsRepository.findRecentByUserId(userId),
+  async listForUser(userId: string, pagination: PaginationInput) {
+    const [result, unreadCount] = await Promise.all([
+      this.notificationsRepository.listByUserId(userId, pagination),
       this.notificationsRepository.countUnreadByUserId(userId),
     ]);
 
     return {
       message: 'Notifications retrieved successfully',
       data: {
-        items: items.map((item) => this.toView(item)),
+        ...toPaginatedData(
+          result.items.map((item) => this.toView(item)),
+          result.total,
+          { page: result.page, pageSize: result.pageSize },
+        ),
         unreadCount,
       },
     };

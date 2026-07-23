@@ -5,5 +5,8 @@ describe('ErrorCode', () => {
     expect(ErrorCode.INVALID_OTP).toBe('INVALID_OTP');
     expect(ErrorCode.EMAIL_ALREADY_IN_USE).toBe('EMAIL_ALREADY_IN_USE');
     expect(Object.values(ErrorCode)).toContain('UNAUTHORIZED');
+    expect(Object.values(ErrorCode)).toContain('IDEMPOTENCY_KEY_REQUIRED');
+    expect(Object.values(ErrorCode)).toContain('IDEMPOTENCY_KEY_REUSE_MISMATCH');
+    expect(Object.values(ErrorCode)).toContain('IDEMPOTENCY_REQUEST_IN_PROGRESS');
   });
 });

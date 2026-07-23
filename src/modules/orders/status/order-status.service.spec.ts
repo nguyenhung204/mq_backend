@@ -1,0 +1,162 @@
+import {
+  canTransitionOrderStatus,
+  OrderStatus,
+} from '../../../common/constants/order-status';
+import { UserRole } from '../../../common/constants/user-role';
+import {
+  OrderInvalidTransitionException,
+  OrderNotFoundException,
+} from '../../../common/errors/domain.exceptions';
+import { OrderStatusService } from './order-status.service';
+
+describe('OrderStatusService', () => {
+  const dataSource = {
+    transaction: jest.fn(async (fn: (m: unknown) => Promise<unknown>) => {
+      const manager = {
+        findOne: jest.fn(),
+      };
+      return fn(manager);
+    }),
+  };
+  const orderRepo = {
+    findById: jest.fn(),
+    save: jest.fn(async (o: unknown) => o),
+  };
+  const itemRepo = {
+    findByOrderId: jest.fn().mockResolvedValue([
+      { variantId: 'v1', quantity: 2 },
+    ]),
+  };
+  const historyRepo = {
+    insert: jest.fn(),
+    findByOrderId: jest.fn().mockResolvedValue([]),
+  };
+  const settlementRepo = { insert: jest.fn() };
+  const stock = { consumeReserved: jest.fn() };
+  const ordersService = {
+    toDetailView: jest.fn(async (o: { status: OrderStatus }) => o),
+  };
+  const access = {
+    requirePermission: jest.fn(),
+    assertResourceAccess: jest.fn().mockResolvedValue(undefined),
+  };
+  const orderNotify = {
+    toUser: jest.fn(),
+    toUsers: jest.fn(),
+    toShopOwner: jest.fn(),
+  };
+  const audit = { info: jest.fn() };
+
+  const service = new OrderStatusService(
+    dataSource as never,
+    orderRepo as never,
+    itemRepo as never,
+    historyRepo as never,
+    settlementRepo as never,
+    stock as never,
+    ordersService as never,
+    access as never,
+    orderNotify as never,
+    audit as never,
+  );
+
+  const baseOrder = {
+    id: 'order-1',
+    code: 'ORD-1',
+    buyerId: 'buyer-1',
+    shopId: 'shop-1',
+    status: OrderStatus.PAID,
+    subtotal: '29.99',
+    shippingFee: '5.00',
+    total: '34.99',
+    currency: 'USD',
+    deliveredAt: null as Date | null,
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    access.assertResourceAccess.mockResolvedValue(undefined);
+    itemRepo.findByOrderId.mockResolvedValue([
+      { variantId: 'v1', quantity: 2 },
+    ]);
+    historyRepo.findByOrderId.mockResolvedValue([]);
+    ordersService.toDetailView.mockImplementation(async (o: unknown) => o);
+  });
+
+  it('allows PAID → CONFIRMED', () => {
+    expect(
+      canTransitionOrderStatus(OrderStatus.PAID, OrderStatus.CONFIRMED),
+    ).toBe(true);
+  });
+
+  it('rejects skipping PACKED → DELIVERED', () => {
+    expect(
+      canTransitionOrderStatus(OrderStatus.PACKED, OrderStatus.DELIVERED),
+    ).toBe(false);
+  });
+
+  it('rejects invalid transition', async () => {
+    orderRepo.findById.mockResolvedValue({
+      ...baseOrder,
+      status: OrderStatus.PAID,
+    });
+
+    await expect(
+      service.updateStatus(
+        'seller-1',
+        [UserRole.SELLER],
+        'order-1',
+        OrderStatus.SHIPPED,
+      ),
+    ).rejects.toBeInstanceOf(OrderInvalidTransitionException);
+  });
+
+  it('rejects missing order', async () => {
+    orderRepo.findById.mockResolvedValue(null);
+
+    await expect(
+      service.updateStatus(
+        'seller-1',
+        [UserRole.SELLER],
+        'missing',
+        OrderStatus.CONFIRMED,
+      ),
+    ).rejects.toBeInstanceOf(OrderNotFoundException);
+  });
+
+  it('on DELIVERED consumes reserved and creates settlement', async () => {
+    const shipped = { ...baseOrder, status: OrderStatus.SHIPPED };
+    orderRepo.findById.mockResolvedValue(shipped);
+
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({ ...shipped }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const result = await service.updateStatus(
+      'seller-1',
+      [UserRole.SELLER],
+      'order-1',
+      OrderStatus.DELIVERED,
+    );
+
+    expect(stock.consumeReserved).toHaveBeenCalledWith(
+      [{ variantId: 'v1', quantity: 2 }],
+      expect.anything(),
+    );
+    expect(settlementRepo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        shopId: 'shop-1',
+        orderId: 'order-1',
+        amount: '29.99',
+      }),
+      expect.anything(),
+    );
+    expect(orderNotify.toUser).toHaveBeenCalled();
+    expect(result.data.status).toBe(OrderStatus.DELIVERED);
+  });
+});

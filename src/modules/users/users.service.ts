@@ -131,6 +131,13 @@ export class UsersService {
     return this.usersRepository.findActiveByRole(role);
   }
 
+  async findActiveByShopAndRole(
+    shopId: string,
+    role: UserRole,
+  ): Promise<User[]> {
+    return this.usersRepository.findActiveByShopAndRole(shopId, role);
+  }
+
   toProfile(user: User) {
     return {
       id: user.id,
