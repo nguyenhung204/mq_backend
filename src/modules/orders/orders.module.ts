@@ -9,6 +9,7 @@ import { ShopsModule } from '../shops/shops.module';
 import { UsersModule } from '../users/users.module';
 import { AdminOrdersController } from './admin-orders.controller';
 import { AdminRmaController } from './admin-rma.controller';
+import { AdminSettlementsController } from './admin-settlements.controller';
 import { CheckoutService } from './checkout.service';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderStatusHistory } from './entities/order-status-history.entity';
@@ -31,6 +32,8 @@ import { RmaEvidenceImageService } from './rma-evidence-image.service';
 import { RmaRepository } from './rma.repository';
 import { RmaService } from './rma.service';
 import { SellerSettlementRepository } from './seller-settlement.repository';
+import { SellerSettlementService } from './seller-settlement.service';
+import { SettlementsController } from './settlements.controller';
 import { ShippingQuoteService } from './shipping-quote.service';
 
 @Module({
@@ -55,12 +58,15 @@ import { ShippingQuoteService } from './shipping-quote.service';
     AdminOrdersController,
     RmaController,
     AdminRmaController,
+    SettlementsController,
+    AdminSettlementsController,
   ],
   providers: [
     OrderRepository,
     OrderItemRepository,
     OrderStatusHistoryRepository,
     SellerSettlementRepository,
+    SellerSettlementService,
     RmaRepository,
     OrderAccessService,
     ShippingQuoteService,
@@ -83,6 +89,7 @@ import { ShippingQuoteService } from './shipping-quote.service';
     OrderStatusService,
     OrderCancelService,
     RmaService,
+    SellerSettlementService,
   ],
 })
 export class OrdersModule {}

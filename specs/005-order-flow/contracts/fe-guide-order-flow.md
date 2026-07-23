@@ -227,6 +227,35 @@ PATCH /orders/:orderId/status
 
 **SellerSettlement (hiểu nhanh):** sổ “shop được bao nhiêu từ đơn này — chưa chi trả”. Không cộng ví ngay; module 007 dùng để đối soát / payout.
 
+### Doanh thu chờ đối soát (MVP)
+
+```
+GET /settlements?status=PENDING_RECONCILE&page=&pageSize=
+GET /admin/settlements?shopId=&status=&page=&pageSize=
+```
+
+- **Seller:** `VIEW_TRANSACT` SHOP — chỉ settlement của shop mình  
+- **Admin / Accountant:** `GET /admin/settlements` — ALL, optional `shopId`  
+- Default `status` = `PENDING_RECONCILE`  
+- Response: paginated `SettlementView` + `meta.pendingTotal` (tổng mọi trang cùng filter; nằm trong `meta` vì interceptor flatten `data` thành `items[]`)
+
+```ts
+// Wire envelope sau ResponseInterceptor:
+// { statusCode, message, data: SettlementView[], meta: { page, pageSize, total, totalPages, pendingTotal, status, currency } }
+interface SettlementView {
+  id: string;
+  shopId: string;
+  orderId: string;
+  orderCode: string | null;
+  amount: number;
+  currency: 'USD';
+  status: 'PENDING_RECONCILE';
+  createdAt: string;
+}
+```
+
+Chưa có API đánh dấu đã đối soát / payout — chỉ đọc cho inbox MVP.
+
 Chỉ cho phép **tiến tới** đúng transition (không nhảy cóc — matrix cứng trên BE).
 
 ---

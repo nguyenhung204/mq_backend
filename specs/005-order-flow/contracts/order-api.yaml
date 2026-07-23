@@ -305,6 +305,45 @@ paths:
         "200":
           description: Cancelled
 
+  /settlements:
+    get:
+      tags: [Settlements]
+      summary: Seller list shop settlements (pending reconcile by default)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/SettlementStatus"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated settlements; meta includes pendingTotal
+
+  /admin/settlements:
+    get:
+      tags: [SettlementAdmin]
+      summary: Admin/Accountant list settlements cross-shop
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/SettlementStatus"
+        - name: shopId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated settlements; meta includes pendingTotal
+
   /admin/rma:
     get:
       tags: [RmaAdmin]
@@ -432,6 +471,10 @@ components:
         - CANCELLED
         - REFUND_APPROVED
         - REFUNDED
+    SettlementStatus:
+      type: string
+      enum:
+        - PENDING_RECONCILE
 
     OrderStatusUpdate:
       type: string

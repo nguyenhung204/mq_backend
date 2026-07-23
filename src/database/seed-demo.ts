@@ -1192,6 +1192,7 @@ Admin inbox (login as admin@example.com):
   POST /admin/inventory/slips/:slipId/approve|reject
   GET  /admin/orders?status=PENDING
   GET  /admin/rma?status=PENDING
+  GET  /admin/settlements?status=PENDING_RECONCILE
   POST /admin/orders/checkout       → { buyerId, items, shippingAddress, paymentMethod }
 
 Order smoke (buyer@example.com / seller@example.com):
@@ -1200,6 +1201,7 @@ Order smoke (buyer@example.com / seller@example.com):
   ORD-SEED-SHIPPED   SHIPPED   — mark DELIVERED
   ORD-SEED-DELIVERED DELIVERED — sample RMA PENDING
   SKU SEED-MOUSE-001 @ Seed Electronics Store
+  GET /settlements                  — seller pending reconcile (ORD-SEED-DELIVERED)
 
 Edge case slip:
   PENDING ADJUST_OUT PN-SEED-003 SEED-KB-001 qty=50 while stock=0 → approve returns 422 INSUFFICIENT_STOCK
