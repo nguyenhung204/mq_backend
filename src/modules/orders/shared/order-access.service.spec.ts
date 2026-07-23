@@ -1,11 +1,11 @@
-import { Permission } from '../../common/constants/permissions';
-import { UserRole } from '../../common/constants/user-role';
+import { Permission } from '../../../common/constants/permissions';
+import { UserRole } from '../../../common/constants/user-role';
 import {
   ForbiddenActionException,
   OrderNotFoundException,
-} from '../../common/errors/domain.exceptions';
-import { RbacService } from '../../common/rbac/rbac.service';
-import { OrderListView } from './dto/list-orders-query.dto';
+} from '../../../common/errors/domain.exceptions';
+import { RbacService } from '../../../common/rbac/rbac.service';
+import { OrderListView } from '../dto/list-orders-query.dto';
 import { OrderAccessService } from './order-access.service';
 
 describe('OrderAccessService', () => {

@@ -19,17 +19,17 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { normalizePagination } from '../../common/pagination';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { CheckoutService } from './checkout.service';
+import { CheckoutService } from './checkout/checkout.service';
 import { CheckoutDto } from './dto/checkout.dto';
 import { CancelOrderDto } from './dto/cancel-order.dto';
 import { CreateRmaDto } from './dto/create-rma.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import { ShippingQuoteDto } from './dto/shipping-quote.dto';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
-import { OrderCancelService } from './order-cancel.service';
-import { OrderStatusService } from './order-status.service';
+import { OrderCancelService } from './cancel/order-cancel.service';
+import { OrderStatusService } from './status/order-status.service';
 import { OrdersService } from './orders.service';
-import { RmaService } from './rma.service';
+import { RmaService } from './rma/rma.service';
 
 @ApiTags('Orders')
 @ApiCookieAuth()

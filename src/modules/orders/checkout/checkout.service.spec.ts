@@ -1,15 +1,15 @@
-import { OrderStatus } from '../../common/constants/order-status';
-import { PermissionScope } from '../../common/constants/permissions';
-import { PaymentMethod } from '../../common/constants/payment-method';
-import { UserRole } from '../../common/constants/user-role';
-import { UserStatus } from '../../common/constants/user-status';
+import { OrderStatus } from '../../../common/constants/order-status';
+import { PermissionScope } from '../../../common/constants/permissions';
+import { PaymentMethod } from '../../../common/constants/payment-method';
+import { UserRole } from '../../../common/constants/user-role';
+import { UserStatus } from '../../../common/constants/user-status';
 import {
   ForbiddenActionException,
   OrderMultiShopException,
   OrderOwnShopForbiddenException,
   UserNotFoundException,
   VariantNotFoundException,
-} from '../../common/errors/domain.exceptions';
+} from '../../../common/errors/domain.exceptions';
 import { CheckoutService } from './checkout.service';
 
 describe('CheckoutService', () => {
@@ -38,7 +38,11 @@ describe('CheckoutService', () => {
     }),
   };
   const stock = { reserve: jest.fn() };
-  const notifications = { create: jest.fn() };
+  const orderNotify = {
+    toUser: jest.fn(),
+    toUsers: jest.fn(),
+    toShopOwner: jest.fn(),
+  };
   const mailService = { send: jest.fn() };
   const rbac = {
     can: jest.fn().mockReturnValue(true),
@@ -58,7 +62,7 @@ describe('CheckoutService', () => {
     shippingQuote as never,
     payment as never,
     stock as never,
-    notifications as never,
+    orderNotify as never,
     mailService as never,
     rbac as never,
     audit as never,
@@ -215,11 +219,12 @@ describe('CheckoutService', () => {
     );
     expect(result.data.shopId).toBe('shop-1');
     expect(result.message).toMatch(/placed/i);
-    expect(notifications.create).toHaveBeenCalledWith({
-      userId: 'owner-1',
-      title: 'New order',
-      body: expect.stringContaining('ORD-1'),
-    });
+    expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
+      'shop-1',
+      'New order',
+      expect.stringContaining('ORD-1'),
+      { skipUserId: 'buyer-1' },
+    );
   });
 
   it('quotes shipping without creating an order', async () => {
@@ -314,14 +319,16 @@ describe('CheckoutService', () => {
       expect.anything(),
     );
     expect(result.data.buyerId).toBe('buyer-99');
-    expect(notifications.create).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'buyer-99' }),
+    expect(orderNotify.toUser).toHaveBeenCalledWith(
+      'buyer-99',
+      expect.any(String),
+      expect.stringContaining('ORD-1'),
     );
-    expect(notifications.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: 'owner-1',
-        title: 'New order',
-      }),
+    expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
+      'shop-1',
+      'New order',
+      expect.stringContaining('ORD-1'),
+      { skipUserId: 'buyer-99' },
     );
     expect(mailService.send).toHaveBeenCalledWith(
       expect.objectContaining({

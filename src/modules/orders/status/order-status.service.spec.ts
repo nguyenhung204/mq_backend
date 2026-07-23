@@ -1,12 +1,12 @@
 import {
   canTransitionOrderStatus,
   OrderStatus,
-} from '../../common/constants/order-status';
-import { UserRole } from '../../common/constants/user-role';
+} from '../../../common/constants/order-status';
+import { UserRole } from '../../../common/constants/user-role';
 import {
   OrderInvalidTransitionException,
   OrderNotFoundException,
-} from '../../common/errors/domain.exceptions';
+} from '../../../common/errors/domain.exceptions';
 import { OrderStatusService } from './order-status.service';
 
 describe('OrderStatusService', () => {
@@ -40,7 +40,11 @@ describe('OrderStatusService', () => {
     requirePermission: jest.fn(),
     assertResourceAccess: jest.fn().mockResolvedValue(undefined),
   };
-  const notifications = { create: jest.fn() };
+  const orderNotify = {
+    toUser: jest.fn(),
+    toUsers: jest.fn(),
+    toShopOwner: jest.fn(),
+  };
   const audit = { info: jest.fn() };
 
   const service = new OrderStatusService(
@@ -52,7 +56,7 @@ describe('OrderStatusService', () => {
     stock as never,
     ordersService as never,
     access as never,
-    notifications as never,
+    orderNotify as never,
     audit as never,
   );
 
@@ -152,7 +156,7 @@ describe('OrderStatusService', () => {
       }),
       expect.anything(),
     );
-    expect(notifications.create).toHaveBeenCalled();
+    expect(orderNotify.toUser).toHaveBeenCalled();
     expect(result.data.status).toBe(OrderStatus.DELIVERED);
   });
 });

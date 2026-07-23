@@ -11,19 +11,19 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Permission } from '../../common/constants/permissions';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { normalizePagination } from '../../common/pagination';
-import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { ListRmaQueryDto } from './dto/list-rma-query.dto';
+import { Permission } from '../../../common/constants/permissions';
+import { CurrentUser } from '../../../common/decorators/current-user.decorator';
+import { RequirePermissions } from '../../../common/decorators/require-permissions.decorator';
+import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../../../common/guards/permissions.guard';
+import { normalizePagination } from '../../../common/pagination';
+import { AuthUser } from '../../auth/strategies/jwt.strategy';
+import { ListRmaQueryDto } from '../dto/list-rma-query.dto';
 import {
   ApproveRmaDto,
   MarkRefundedDto,
   RejectRmaDto,
-} from './dto/review-rma.dto';
+} from '../dto/review-rma.dto';
 import { RmaService } from './rma.service';
 
 @ApiTags('RmaAdmin')

@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { ORDER_PENDING_EXPIRE_DAYS } from '../../common/constants/order.constants';
+import { ORDER_PENDING_EXPIRE_DAYS } from '../../../common/constants/order.constants';
 import { OrderCancelService } from './order-cancel.service';
-import { OrderRepository } from './order.repository';
+import { OrderRepository } from '../shared/order.repository';
 
 @Injectable()
 export class OrderExpiryJob {

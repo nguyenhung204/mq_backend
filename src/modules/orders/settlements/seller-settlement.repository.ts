@@ -1,15 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository } from 'typeorm';
-import { ORDER_CURRENCY_USD } from '../../common/constants/order.constants';
-import { SettlementStatus } from '../../common/constants/settlement-status';
+import { ORDER_CURRENCY_USD } from '../../../common/constants/order.constants';
+import { SettlementStatus } from '../../../common/constants/settlement-status';
 import {
   getSkipTake,
   PaginatedResult,
   PaginationInput,
-} from '../../common/pagination';
-import { Order } from './entities/order.entity';
-import { SellerSettlement } from './entities/seller-settlement.entity';
+} from '../../../common/pagination';
+import { Order } from '../entities/order.entity';
+import { SellerSettlement } from '../entities/seller-settlement.entity';
 
 export interface ListSettlementsFilter extends PaginationInput {
   shopId?: string;

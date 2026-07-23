@@ -1,14 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, LessThan, Repository } from 'typeorm';
-import { OrderStatus } from '../../common/constants/order-status';
+import { OrderStatus } from '../../../common/constants/order-status';
 import {
   getSkipTake,
   PaginatedResult,
   PaginationInput,
-} from '../../common/pagination';
-import { Order, OrderShippingAddress } from './entities/order.entity';
-import { PaymentMethod } from '../../common/constants/payment-method';
+} from '../../../common/pagination';
+import { Order, OrderShippingAddress } from '../entities/order.entity';
+import { PaymentMethod } from '../../../common/constants/payment-method';
 
 export interface InsertOrderData {
   code: string;

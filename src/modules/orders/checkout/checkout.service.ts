@@ -1,40 +1,40 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { ORDER_CURRENCY_USD } from '../../common/constants/order.constants';
-import { OrderStatus } from '../../common/constants/order-status';
-import { Permission, PermissionScope } from '../../common/constants/permissions';
-import { PaymentMethod } from '../../common/constants/payment-method';
-import { UserRole } from '../../common/constants/user-role';
-import { UserStatus } from '../../common/constants/user-status';
+import { ORDER_CURRENCY_USD } from '../../../common/constants/order.constants';
+import { OrderStatus } from '../../../common/constants/order-status';
+import { Permission, PermissionScope } from '../../../common/constants/permissions';
+import { PaymentMethod } from '../../../common/constants/payment-method';
+import { UserRole } from '../../../common/constants/user-role';
+import { UserStatus } from '../../../common/constants/user-status';
 import {
   ForbiddenActionException,
   OrderMultiShopException,
   OrderOwnShopForbiddenException,
   UserNotFoundException,
   VariantNotFoundException,
-} from '../../common/errors/domain.exceptions';
-import { RbacService } from '../../common/rbac/rbac.service';
-import { AuditLogger } from '../../infra/logging/audit-logger';
-import { MailService } from '../../infra/mail/mail.service';
-import { VariantRepository } from '../inventory/variant.repository';
-import { NotificationsService } from '../notifications/notifications.service';
-import { ProductsRepository } from '../products/products.repository';
-import { ShopsRepository } from '../shops/shops.repository';
-import { UsersService } from '../users/users.service';
-import { Order } from './entities/order.entity';
-import { OrderShippingAddress } from './entities/order.entity';
-import { OrderItemRepository } from './order-item.repository';
-import { OrderPaymentService } from './order-payment.service';
-import { OrderStatusHistoryRepository } from './order-status-history.repository';
-import { OrderStockService } from './order-stock.service';
-import { toOrderView } from './order.mapper';
-import { OrderRepository } from './order.repository';
+} from '../../../common/errors/domain.exceptions';
+import { RbacService } from '../../../common/rbac/rbac.service';
+import { AuditLogger } from '../../../infra/logging/audit-logger';
+import { MailService } from '../../../infra/mail/mail.service';
+import { VariantRepository } from '../../inventory/variant.repository';
+import { ProductsRepository } from '../../products/products.repository';
+import { ShopsRepository } from '../../shops/shops.repository';
+import { UsersService } from '../../users/users.service';
+import { Order } from '../entities/order.entity';
+import { OrderShippingAddress } from '../entities/order.entity';
+import { OrderItemRepository } from '../shared/order-item.repository';
+import { OrderNotifyService } from '../shared/order-notify.service';
+import { OrderPaymentService } from '../shared/order-payment.service';
+import { OrderStatusHistoryRepository } from '../shared/order-status-history.repository';
+import { OrderStockService } from '../shared/order-stock.service';
+import { toOrderView } from '../shared/order.mapper';
+import { OrderRepository } from '../shared/order.repository';
 import {
   generateOrderCode,
   moneyAdd,
   moneyMul,
   toMoneyString,
-} from './order.util';
+} from '../shared/order.util';
 import { ShippingQuoteService } from './shipping-quote.service';
 
 export interface CheckoutInput {
@@ -63,7 +63,7 @@ export class CheckoutService {
     private readonly shippingQuote: ShippingQuoteService,
     private readonly payment: OrderPaymentService,
     private readonly stock: OrderStockService,
-    private readonly notifications: NotificationsService,
+    private readonly orderNotify: OrderNotifyService,
     private readonly mailService: MailService,
     private readonly rbac: RbacService,
     private readonly audit: AuditLogger,
@@ -287,15 +287,7 @@ export class CheckoutService {
       ? `Support created order ${order.code}. Please open the app to review and complete payment (total ${order.total} ${order.currency}).`
       : `Support created order ${order.code} for you (total ${order.total} ${order.currency}, status ${order.status}).`;
 
-    try {
-      await this.notifications.create({
-        userId: order.buyerId,
-        title,
-        body,
-      });
-    } catch {
-      // non-blocking
-    }
+    await this.orderNotify.toUser(order.buyerId, title, body);
 
     try {
       const buyer = await this.usersService.findById(order.buyerId);
@@ -328,18 +320,12 @@ export class CheckoutService {
 
   /** In-app only — shop owner when a new order lands on their shop. */
   private async notifySellerNewOrder(order: Order): Promise<void> {
-    try {
-      const shop = await this.shopsRepo.findById(order.shopId);
-      if (!shop?.ownerId || shop.ownerId === order.buyerId) return;
-
-      await this.notifications.create({
-        userId: shop.ownerId,
-        title: 'New order',
-        body: `Order ${order.code} placed (total ${order.total} ${order.currency}, status ${order.status}).`,
-      });
-    } catch {
-      // non-blocking
-    }
+    await this.orderNotify.toShopOwner(
+      order.shopId,
+      'New order',
+      `Order ${order.code} placed (total ${order.total} ${order.currency}, status ${order.status}).`,
+      { skipUserId: order.buyerId },
+    );
   }
 
   private requireCreateOrder(actorRoles: UserRole[]): void {

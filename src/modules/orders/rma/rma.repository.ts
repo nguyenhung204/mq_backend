@@ -1,13 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository } from 'typeorm';
-import { RmaStatus } from '../../common/constants/rma-status';
+import { RmaStatus } from '../../../common/constants/rma-status';
 import {
   getSkipTake,
   PaginatedResult,
   PaginationInput,
-} from '../../common/pagination';
-import { RmaBankInfo, RmaRequest } from './entities/rma-request.entity';
+} from '../../../common/pagination';
+import { RmaBankInfo, RmaRequest } from '../entities/rma-request.entity';
 
 export interface InsertRmaData {
   orderId: string;

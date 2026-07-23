@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { OrderStatus } from '../../common/constants/order-status';
-import { PaymentMethod } from '../../common/constants/payment-method';
+import { OrderStatus } from '../../../common/constants/order-status';
+import { PaymentMethod } from '../../../common/constants/payment-method';
 
 export interface PaymentStubResult {
   status: OrderStatus;

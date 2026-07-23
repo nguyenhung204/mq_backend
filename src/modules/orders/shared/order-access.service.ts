@@ -1,13 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import { Permission, PermissionScope } from '../../common/constants/permissions';
-import { UserRole } from '../../common/constants/user-role';
+import { Permission, PermissionScope } from '../../../common/constants/permissions';
+import { UserRole } from '../../../common/constants/user-role';
 import {
   ForbiddenActionException,
   OrderNotFoundException,
-} from '../../common/errors/domain.exceptions';
-import { RbacService } from '../../common/rbac/rbac.service';
-import { ShopsService } from '../shops/shops.service';
-import { OrderListView } from './dto/list-orders-query.dto';
+} from '../../../common/errors/domain.exceptions';
+import { RbacService } from '../../../common/rbac/rbac.service';
+import { ShopsService } from '../../shops/shops.service';
+import { OrderListView } from '../dto/list-orders-query.dto';
 
 export type OrderAccessDeniedAs = 'forbidden' | 'not_found';
 

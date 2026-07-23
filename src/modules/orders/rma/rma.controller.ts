@@ -11,13 +11,13 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Permission } from '../../common/constants/permissions';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { RemoveRmaEvidenceDto } from './dto/remove-rma-evidence.dto';
+import { Permission } from '../../../common/constants/permissions';
+import { CurrentUser } from '../../../common/decorators/current-user.decorator';
+import { RequirePermissions } from '../../../common/decorators/require-permissions.decorator';
+import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../../../common/guards/permissions.guard';
+import { AuthUser } from '../../auth/strategies/jwt.strategy';
+import { RemoveRmaEvidenceDto } from '../dto/remove-rma-evidence.dto';
 import { RmaEvidenceUpload } from './rma-evidence-upload.decorator';
 import { RmaService } from './rma.service';
 

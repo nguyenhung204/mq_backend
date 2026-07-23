@@ -18,14 +18,14 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { normalizePagination } from '../../common/pagination';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { CheckoutService } from './checkout.service';
+import { CheckoutService } from './checkout/checkout.service';
 import {
   AdminCheckoutDto,
   AdminShippingQuoteDto,
 } from './dto/admin-checkout.dto';
 import { AdminListOrdersQueryDto } from './dto/admin-list-orders-query.dto';
 import { CancelOrderDto } from './dto/cancel-order.dto';
-import { OrderCancelService } from './order-cancel.service';
+import { OrderCancelService } from './cancel/order-cancel.service';
 import { OrdersService } from './orders.service';
 
 @ApiTags('OrderAdmin')

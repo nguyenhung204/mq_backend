@@ -7,12 +7,12 @@ import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { Order } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderListView } from './dto/list-orders-query.dto';
-import { OrderAccessService } from './order-access.service';
-import { OrderItemRepository } from './order-item.repository';
-import { OrderStatusHistoryRepository } from './order-status-history.repository';
-import { toOrderView } from './order.mapper';
-import { OrderRepository } from './order.repository';
-import { RmaRepository } from './rma.repository';
+import { OrderAccessService } from './shared/order-access.service';
+import { OrderItemRepository } from './shared/order-item.repository';
+import { OrderStatusHistoryRepository } from './shared/order-status-history.repository';
+import { toOrderView } from './shared/order.mapper';
+import { OrderRepository } from './shared/order.repository';
+import { RmaRepository } from './rma/rma.repository';
 
 @Injectable()
 export class OrdersService {

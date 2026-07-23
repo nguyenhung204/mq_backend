@@ -1,10 +1,10 @@
-import { OrderStatus } from '../../common/constants/order-status';
-import { UserRole } from '../../common/constants/user-role';
+import { OrderStatus } from '../../../common/constants/order-status';
+import { UserRole } from '../../../common/constants/user-role';
 import {
   ForbiddenActionException,
   OrderNotCancellableException,
   OrderNotFoundException,
-} from '../../common/errors/domain.exceptions';
+} from '../../../common/errors/domain.exceptions';
 import { OrderCancelService } from './order-cancel.service';
 
 describe('OrderCancelService', () => {
@@ -31,16 +31,17 @@ describe('OrderCancelService', () => {
     requireReviewScope: jest.fn(),
     assertResourceAccess: jest.fn(),
   };
-  const shopsRepo = {
-    findById: jest.fn().mockResolvedValue({ id: 'shop-1', ownerId: 'owner-1' }),
-  };
   const usersService = {
     findById: jest.fn().mockResolvedValue({
       id: 'buyer-1',
       email: 'buyer@example.com',
     }),
   };
-  const notifications = { create: jest.fn() };
+  const orderNotify = {
+    toUser: jest.fn(),
+    toUsers: jest.fn(),
+    toShopOwner: jest.fn(),
+  };
   const mailService = { send: jest.fn() };
   const audit = { info: jest.fn(), error: jest.fn() };
 
@@ -52,9 +53,8 @@ describe('OrderCancelService', () => {
     stock as never,
     ordersService as never,
     access as never,
-    shopsRepo as never,
     usersService as never,
-    notifications as never,
+    orderNotify as never,
     mailService as never,
     audit as never,
   );
@@ -75,7 +75,6 @@ describe('OrderCancelService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     access.assertResourceAccess.mockResolvedValue(undefined);
-    shopsRepo.findById.mockResolvedValue({ id: 'shop-1', ownerId: 'owner-1' });
     itemRepo.findByOrderId.mockResolvedValue([
       { variantId: 'v1', quantity: 1 },
     ]);
@@ -106,18 +105,18 @@ describe('OrderCancelService', () => {
     );
 
     expect(stock.release).toHaveBeenCalled();
-    expect(notifications.create).toHaveBeenCalledWith({
-      userId: 'owner-1',
-      title: 'Order cancelled',
-      body: expect.stringContaining('ORD-1'),
-    });
-    expect(notifications.create).toHaveBeenCalledTimes(1);
+    expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
+      'shop-1',
+      'Order cancelled',
+      expect.stringContaining('ORD-1'),
+      { skipUserId: 'buyer-1' },
+    );
+    expect(orderNotify.toUser).not.toHaveBeenCalled();
     expect(mailService.send).not.toHaveBeenCalled();
   });
 
   it('seller cancel notifies buyer in-app and email, not self', async () => {
     orderRepo.findById.mockResolvedValue({ ...paidOrder });
-    shopsRepo.findById.mockResolvedValue({ id: 'shop-1', ownerId: 'seller-1' });
 
     await service.cancelAsActor(
       'seller-1',
@@ -126,11 +125,16 @@ describe('OrderCancelService', () => {
       'Out of stock',
     );
 
-    expect(notifications.create).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'buyer-1' }),
+    expect(orderNotify.toUser).toHaveBeenCalledWith(
+      'buyer-1',
+      'Order cancelled',
+      expect.stringContaining('ORD-1'),
     );
-    expect(notifications.create).not.toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'seller-1' }),
+    expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
+      'shop-1',
+      'Order cancelled',
+      expect.stringContaining('ORD-1'),
+      { skipUserId: 'seller-1' },
     );
     expect(mailService.send).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -173,11 +177,16 @@ describe('OrderCancelService', () => {
     );
 
     expect(access.requireReviewScope).toHaveBeenCalled();
-    expect(notifications.create).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'buyer-1' }),
+    expect(orderNotify.toUser).toHaveBeenCalledWith(
+      'buyer-1',
+      'Order cancelled',
+      expect.stringContaining('ORD-1'),
     );
-    expect(notifications.create).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'owner-1' }),
+    expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
+      'shop-1',
+      'Order cancelled',
+      expect.stringContaining('ORD-1'),
+      { skipUserId: 'admin-1' },
     );
     expect(mailService.send).toHaveBeenCalled();
     expect(stock.release).toHaveBeenCalled();
@@ -215,8 +224,11 @@ describe('OrderCancelService', () => {
       expect.objectContaining({ actorId: null }),
       expect.anything(),
     );
-    expect(notifications.create).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'owner-1' }),
+    expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
+      'shop-1',
+      'Order cancelled',
+      expect.stringContaining('ORD-1'),
+      { skipUserId: undefined },
     );
   });
 });

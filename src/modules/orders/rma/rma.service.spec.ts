@@ -1,12 +1,12 @@
-import { OrderStatus } from '../../common/constants/order-status';
-import { RmaStatus } from '../../common/constants/rma-status';
-import { UserRole } from '../../common/constants/user-role';
+import { OrderStatus } from '../../../common/constants/order-status';
+import { RmaStatus } from '../../../common/constants/rma-status';
+import { UserRole } from '../../../common/constants/user-role';
 import {
   ForbiddenActionException,
   RmaAlreadyExistsException,
   RmaNotAllowedException,
   RmaWindowExpiredException,
-} from '../../common/errors/domain.exceptions';
+} from '../../../common/errors/domain.exceptions';
 import { RmaService } from './rma.service';
 
 describe('RmaService', () => {
@@ -29,14 +29,15 @@ describe('RmaService', () => {
     uploadMany: jest.fn(),
     deleteUrls: jest.fn(),
   };
-  const shopsRepo = {
-    findById: jest.fn().mockResolvedValue({ id: 'shop-1', ownerId: 'seller-1' }),
-  };
   const usersService = {
     findActiveByShopAndRole: jest.fn().mockResolvedValue([{ id: 'cs-1' }]),
     findActiveByRole: jest.fn().mockResolvedValue([{ id: 'acc-1' }]),
   };
-  const notifications = { create: jest.fn() };
+  const orderNotify = {
+    toUser: jest.fn(),
+    toUsers: jest.fn(),
+    toShopOwner: jest.fn(),
+  };
   const access = {
     requirePermission: jest.fn(),
     requireReviewScope: jest.fn(),
@@ -49,9 +50,8 @@ describe('RmaService', () => {
     orderRepo as never,
     historyRepo as never,
     evidenceImages as never,
-    shopsRepo as never,
     usersService as never,
-    notifications as never,
+    orderNotify as never,
     access as never,
     audit as never,
   );
@@ -89,7 +89,6 @@ describe('RmaService', () => {
     jest.clearAllMocks();
     rmaRepo.findActiveByOrderId.mockResolvedValue(null);
     rmaRepo.insert.mockResolvedValue({ ...pendingRma });
-    notifications.create.mockResolvedValue({});
     orderRepo.findById.mockResolvedValue({ ...deliveredOrder });
     dataSource.transaction.mockImplementation(
       async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
@@ -113,12 +112,18 @@ describe('RmaService', () => {
     );
 
     expect(result.data.status).toBe(RmaStatus.PENDING);
-    expect(notifications.create).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'seller-1' }),
+    expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
+      'shop-1',
+      'New RMA request',
+      expect.stringContaining('ORD-1'),
     );
-    expect(notifications.create).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'cs-1' }),
+    expect(orderNotify.toUsers).toHaveBeenCalledWith(
+      expect.any(Set),
+      'New RMA request',
+      expect.stringContaining('ORD-1'),
     );
+    const csIds = orderNotify.toUsers.mock.calls[0][0] as Set<string>;
+    expect([...csIds]).toEqual(['cs-1']);
   });
 
   it('rejects create when order is not delivered', async () => {
@@ -228,8 +233,10 @@ describe('RmaService', () => {
       expect.anything(),
     );
     expect(historyRepo.insert).toHaveBeenCalled();
-    expect(notifications.create).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'buyer-1' }),
+    expect(orderNotify.toUser).toHaveBeenCalledWith(
+      'buyer-1',
+      'RMA approved',
+      expect.stringContaining('ORD-1'),
     );
   });
 
@@ -294,8 +301,10 @@ describe('RmaService', () => {
       expect.objectContaining({ toStatus: OrderStatus.REFUNDED }),
       expect.anything(),
     );
-    expect(notifications.create).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'buyer-1', title: 'Refund completed' }),
+    expect(orderNotify.toUser).toHaveBeenCalledWith(
+      'buyer-1',
+      'Refund completed',
+      expect.stringContaining('bank account'),
     );
   });
 

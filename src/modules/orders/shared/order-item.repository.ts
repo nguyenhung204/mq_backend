@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository } from 'typeorm';
-import { OrderItem } from './entities/order-item.entity';
+import { OrderItem } from '../entities/order-item.entity';
 
 export interface InsertOrderItemData {
   orderId: string;

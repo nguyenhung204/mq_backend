@@ -1,7 +1,7 @@
-import { PermissionScope } from '../../common/constants/permissions';
-import { SettlementStatus } from '../../common/constants/settlement-status';
-import { UserRole } from '../../common/constants/user-role';
-import { ForbiddenActionException } from '../../common/errors/domain.exceptions';
+import { PermissionScope } from '../../../common/constants/permissions';
+import { SettlementStatus } from '../../../common/constants/settlement-status';
+import { UserRole } from '../../../common/constants/user-role';
+import { ForbiddenActionException } from '../../../common/errors/domain.exceptions';
 import { SellerSettlementService } from './seller-settlement.service';
 
 describe('SellerSettlementService', () => {

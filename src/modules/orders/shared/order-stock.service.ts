@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
-import { InsufficientStockException } from '../../common/errors/domain.exceptions';
-import { VariantRepository } from '../inventory/variant.repository';
+import { InsufficientStockException } from '../../../common/errors/domain.exceptions';
+import { VariantRepository } from '../../inventory/variant.repository';
 
 export interface StockLine {
   variantId: string;

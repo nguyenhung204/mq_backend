@@ -1,8 +1,8 @@
-import { OrderItem } from './entities/order-item.entity';
-import { Order } from './entities/order.entity';
-import { OrderStatusHistory } from './entities/order-status-history.entity';
-import { RmaRequest } from './entities/rma-request.entity';
-import { toRmaView } from './rma.mapper';
+import { OrderItem } from '../entities/order-item.entity';
+import { Order } from '../entities/order.entity';
+import { OrderStatusHistory } from '../entities/order-status-history.entity';
+import { RmaRequest } from '../entities/rma-request.entity';
+import { toRmaView } from '../rma/rma.mapper';
 
 export function toOrderItemView(item: OrderItem) {
   return {

@@ -1,4 +1,4 @@
-import { RmaRequest } from './entities/rma-request.entity';
+import { RmaRequest } from '../entities/rma-request.entity';
 
 export function toRmaView(rma: RmaRequest) {
   return {

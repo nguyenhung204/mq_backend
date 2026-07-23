@@ -5,12 +5,12 @@ import {
   RMA_EVIDENCE_MAX_BYTES,
   RMA_EVIDENCE_MAX_COUNT,
   RMA_EVIDENCE_MAX_WIDTH,
-} from '../../common/constants/order.constants';
+} from '../../../common/constants/order.constants';
 import {
   InvalidRmaEvidenceException,
   RmaEvidenceTooLargeException,
-} from '../../common/errors/domain.exceptions';
-import { StorageService } from '../../infra/storage/storage.service';
+} from '../../../common/errors/domain.exceptions';
+import { StorageService } from '../../../infra/storage/storage.service';
 
 const ALLOWED_INPUT_MIME = new Set([
   'image/jpeg',

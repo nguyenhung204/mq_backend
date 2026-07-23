@@ -3,25 +3,24 @@ import { DataSource, EntityManager } from 'typeorm';
 import {
   CANCELLABLE_ORDER_STATUSES,
   OrderStatus,
-} from '../../common/constants/order-status';
-import { Permission } from '../../common/constants/permissions';
-import { UserRole } from '../../common/constants/user-role';
+} from '../../../common/constants/order-status';
+import { Permission } from '../../../common/constants/permissions';
+import { UserRole } from '../../../common/constants/user-role';
 import {
   OrderNotCancellableException,
   OrderNotFoundException,
-} from '../../common/errors/domain.exceptions';
-import { AuditLogger } from '../../infra/logging/audit-logger';
-import { MailService } from '../../infra/mail/mail.service';
-import { NotificationsService } from '../notifications/notifications.service';
-import { ShopsRepository } from '../shops/shops.repository';
-import { UsersService } from '../users/users.service';
-import { Order } from './entities/order.entity';
-import { OrderAccessService } from './order-access.service';
-import { OrderItemRepository } from './order-item.repository';
-import { OrderStatusHistoryRepository } from './order-status-history.repository';
-import { OrderStockService } from './order-stock.service';
-import { OrderRepository } from './order.repository';
-import { OrdersService } from './orders.service';
+} from '../../../common/errors/domain.exceptions';
+import { AuditLogger } from '../../../infra/logging/audit-logger';
+import { MailService } from '../../../infra/mail/mail.service';
+import { UsersService } from '../../users/users.service';
+import { Order } from '../entities/order.entity';
+import { OrderAccessService } from '../shared/order-access.service';
+import { OrderItemRepository } from '../shared/order-item.repository';
+import { OrderNotifyService } from '../shared/order-notify.service';
+import { OrderStatusHistoryRepository } from '../shared/order-status-history.repository';
+import { OrderStockService } from '../shared/order-stock.service';
+import { OrderRepository } from '../shared/order.repository';
+import { OrdersService } from '../orders.service';
 
 @Injectable()
 export class OrderCancelService {
@@ -33,9 +32,8 @@ export class OrderCancelService {
     private readonly stock: OrderStockService,
     private readonly ordersService: OrdersService,
     private readonly access: OrderAccessService,
-    private readonly shopsRepo: ShopsRepository,
     private readonly usersService: UsersService,
-    private readonly notifications: NotificationsService,
+    private readonly orderNotify: OrderNotifyService,
     private readonly mailService: MailService,
     private readonly audit: AuditLogger,
   ) {}
@@ -193,15 +191,11 @@ export class OrderCancelService {
     order: Order,
     reason: string,
   ): Promise<void> {
-    try {
-      await this.notifications.create({
-        userId: order.buyerId,
-        title: 'Order cancelled',
-        body: `Order ${order.code} was cancelled: ${reason}`,
-      });
-    } catch {
-      // non-blocking
-    }
+    await this.orderNotify.toUser(
+      order.buyerId,
+      'Order cancelled',
+      `Order ${order.code} was cancelled: ${reason}`,
+    );
 
     try {
       const buyer = await this.usersService.findById(order.buyerId);
@@ -233,18 +227,11 @@ export class OrderCancelService {
     reason: string,
     actorId?: string | null,
   ): Promise<void> {
-    try {
-      const shop = await this.shopsRepo.findById(order.shopId);
-      if (!shop?.ownerId) return;
-      if (actorId && shop.ownerId === actorId) return;
-
-      await this.notifications.create({
-        userId: shop.ownerId,
-        title: 'Order cancelled',
-        body: `Order ${order.code} was cancelled: ${reason}`,
-      });
-    } catch {
-      // non-blocking
-    }
+    await this.orderNotify.toShopOwner(
+      order.shopId,
+      'Order cancelled',
+      `Order ${order.code} was cancelled: ${reason}`,
+      { skipUserId: actorId },
+    );
   }
 }

@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
-import { OrderStatus } from '../../common/constants/order-status';
-import { OrderStatusHistory } from './entities/order-status-history.entity';
+import { OrderStatus } from '../../../common/constants/order-status';
+import { OrderStatusHistory } from '../entities/order-status-history.entity';
 
 @Injectable()
 export class OrderStatusHistoryRepository {

@@ -4,23 +4,23 @@ import {
   canTransitionOrderStatus,
   OrderStatus,
   SHIPPING_PROGRESS_STATUSES,
-} from '../../common/constants/order-status';
-import { Permission } from '../../common/constants/permissions';
-import { UserRole } from '../../common/constants/user-role';
+} from '../../../common/constants/order-status';
+import { Permission } from '../../../common/constants/permissions';
+import { UserRole } from '../../../common/constants/user-role';
 import {
   OrderInvalidTransitionException,
   OrderNotFoundException,
-} from '../../common/errors/domain.exceptions';
-import { AuditLogger } from '../../infra/logging/audit-logger';
-import { NotificationsService } from '../notifications/notifications.service';
-import { Order } from './entities/order.entity';
-import { OrderAccessService } from './order-access.service';
-import { OrderItemRepository } from './order-item.repository';
-import { OrderStatusHistoryRepository } from './order-status-history.repository';
-import { OrderStockService } from './order-stock.service';
-import { OrderRepository } from './order.repository';
-import { OrdersService } from './orders.service';
-import { SellerSettlementRepository } from './seller-settlement.repository';
+} from '../../../common/errors/domain.exceptions';
+import { AuditLogger } from '../../../infra/logging/audit-logger';
+import { Order } from '../entities/order.entity';
+import { OrderAccessService } from '../shared/order-access.service';
+import { OrderItemRepository } from '../shared/order-item.repository';
+import { OrderNotifyService } from '../shared/order-notify.service';
+import { OrderStatusHistoryRepository } from '../shared/order-status-history.repository';
+import { OrderStockService } from '../shared/order-stock.service';
+import { OrderRepository } from '../shared/order.repository';
+import { OrdersService } from '../orders.service';
+import { SellerSettlementRepository } from '../settlements/seller-settlement.repository';
 
 @Injectable()
 export class OrderStatusService {
@@ -33,7 +33,7 @@ export class OrderStatusService {
     private readonly stock: OrderStockService,
     private readonly ordersService: OrdersService,
     private readonly access: OrderAccessService,
-    private readonly notifications: NotificationsService,
+    private readonly orderNotify: OrderNotifyService,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -133,14 +133,10 @@ export class OrderStatusService {
   }
 
   private async notifyBuyer(order: Order): Promise<void> {
-    try {
-      await this.notifications.create({
-        userId: order.buyerId,
-        title: 'Order status updated',
-        body: `Order ${order.code} is now ${order.status}`,
-      });
-    } catch {
-      // non-blocking
-    }
+    await this.orderNotify.toUser(
+      order.buyerId,
+      'Order status updated',
+      `Order ${order.code} is now ${order.status}`,
+    );
   }
 }

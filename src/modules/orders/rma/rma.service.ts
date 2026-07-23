@@ -3,11 +3,11 @@ import { DataSource } from 'typeorm';
 import {
   RMA_EVIDENCE_MAX_COUNT,
   RMA_WINDOW_DAYS,
-} from '../../common/constants/order.constants';
-import { OrderStatus } from '../../common/constants/order-status';
-import { Permission } from '../../common/constants/permissions';
-import { RmaStatus } from '../../common/constants/rma-status';
-import { UserRole } from '../../common/constants/user-role';
+} from '../../../common/constants/order.constants';
+import { OrderStatus } from '../../../common/constants/order-status';
+import { Permission } from '../../../common/constants/permissions';
+import { RmaStatus } from '../../../common/constants/rma-status';
+import { UserRole } from '../../../common/constants/user-role';
 import {
   ForbiddenActionException,
   InvalidRmaEvidenceException,
@@ -18,17 +18,16 @@ import {
   RmaNotFoundException,
   RmaNotPendingException,
   RmaWindowExpiredException,
-} from '../../common/errors/domain.exceptions';
-import { PaginationInput, toPaginatedData } from '../../common/pagination';
-import { AuditLogger } from '../../infra/logging/audit-logger';
-import { NotificationsService } from '../notifications/notifications.service';
-import { ShopsRepository } from '../shops/shops.repository';
-import { UsersService } from '../users/users.service';
-import { Order } from './entities/order.entity';
-import { RmaBankInfo, RmaRequest } from './entities/rma-request.entity';
-import { OrderAccessService } from './order-access.service';
-import { OrderStatusHistoryRepository } from './order-status-history.repository';
-import { OrderRepository } from './order.repository';
+} from '../../../common/errors/domain.exceptions';
+import { PaginationInput, toPaginatedData } from '../../../common/pagination';
+import { AuditLogger } from '../../../infra/logging/audit-logger';
+import { UsersService } from '../../users/users.service';
+import { Order } from '../entities/order.entity';
+import { RmaBankInfo, RmaRequest } from '../entities/rma-request.entity';
+import { OrderAccessService } from '../shared/order-access.service';
+import { OrderNotifyService } from '../shared/order-notify.service';
+import { OrderStatusHistoryRepository } from '../shared/order-status-history.repository';
+import { OrderRepository } from '../shared/order.repository';
 import { RmaEvidenceImageService } from './rma-evidence-image.service';
 import { toRmaView } from './rma.mapper';
 import { RmaRepository } from './rma.repository';
@@ -41,9 +40,8 @@ export class RmaService {
     private readonly orderRepo: OrderRepository,
     private readonly historyRepo: OrderStatusHistoryRepository,
     private readonly evidenceImages: RmaEvidenceImageService,
-    private readonly shopsRepo: ShopsRepository,
     private readonly usersService: UsersService,
-    private readonly notifications: NotificationsService,
+    private readonly orderNotify: OrderNotifyService,
     private readonly access: OrderAccessService,
     private readonly audit: AuditLogger,
   ) {}
@@ -404,7 +402,7 @@ export class RmaService {
       return { rma: savedRma, order };
     });
 
-    await this.safeNotify(
+    await this.orderNotify.toUser(
       order.buyerId,
       'Refund completed',
       `Order ${order.code} has been marked refunded. Please check your bank account.`,
@@ -457,29 +455,16 @@ export class RmaService {
     return rma;
   }
 
-  private async safeNotify(
-    userId: string,
-    title: string,
-    body: string,
-  ): Promise<void> {
-    try {
-      await this.notifications.create({ userId, title, body });
-    } catch {
-      // non-blocking
-    }
-  }
-
   private async notifySellerAndCs(
     order: Order,
     rma: RmaRequest,
   ): Promise<void> {
+    const title = 'New RMA request';
+    const body = `Buyer opened RMA for order ${order.code}`;
+
+    await this.orderNotify.toShopOwner(order.shopId, title, body);
+
     const recipientIds = new Set<string>();
-    try {
-      const shop = await this.shopsRepo.findById(order.shopId);
-      if (shop?.ownerId) recipientIds.add(shop.ownerId);
-    } catch {
-      // non-blocking
-    }
     try {
       const csStaff = await this.usersService.findActiveByShopAndRole(
         order.shopId,
@@ -489,19 +474,14 @@ export class RmaService {
     } catch {
       // non-blocking
     }
-
-    const title = 'New RMA request';
-    const body = `Buyer opened RMA for order ${order.code}`;
-    await Promise.all(
-      [...recipientIds].map((userId) => this.safeNotify(userId, title, body)),
-    );
+    await this.orderNotify.toUsers(recipientIds, title, body);
 
     this.audit.info({
       action: 'rma.notify_create',
       outcome: 'success',
       resourceType: 'rma',
       resourceId: rma.id,
-      meta: { recipients: recipientIds.size },
+      meta: { csRecipients: recipientIds.size },
     });
   }
 
@@ -510,7 +490,7 @@ export class RmaService {
     order: Order,
     approved: boolean,
   ): Promise<void> {
-    await this.safeNotify(
+    await this.orderNotify.toUser(
       rma.buyerId,
       approved ? 'RMA approved' : 'RMA rejected',
       approved
@@ -527,14 +507,10 @@ export class RmaService {
       const accountants = await this.usersService.findActiveByRole(
         UserRole.ACCOUNTANT,
       );
-      await Promise.all(
-        accountants.map((u) =>
-          this.safeNotify(
-            u.id,
-            'RMA approved — external refund',
-            `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${rma.bankInfo.accountNumber}`,
-          ),
-        ),
+      await this.orderNotify.toUsers(
+        accountants.map((u) => u.id),
+        'RMA approved — external refund',
+        `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${rma.bankInfo.accountNumber}`,
       );
     } catch {
       // non-blocking
