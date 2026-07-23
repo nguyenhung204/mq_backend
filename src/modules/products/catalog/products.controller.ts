@@ -14,22 +14,22 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Permission } from '../../common/constants/permissions';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { normalizePagination } from '../../common/pagination';
-import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { AddProductVariantDto } from './dto/add-product-variant.dto';
-import { CreateProductDto } from './dto/create-product.dto';
-import { ListProductsQueryDto } from './dto/list-products-query.dto';
-import { RemoveProductImagesDto } from './dto/remove-product-images.dto';
-import { UpdateProductDto } from './dto/update-product.dto';
-import { UpdateProductVariantDto } from './dto/update-product-variant.dto';
-import { ProductGalleryService } from './product-gallery.service';
-import { ProductImageUpload } from './product-image-upload.decorator';
-import { ProductVariantService } from './product-variant.service';
+import { Permission } from '../../../common/constants/permissions';
+import { CurrentUser } from '../../../common/decorators/current-user.decorator';
+import { RequirePermissions } from '../../../common/decorators/require-permissions.decorator';
+import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../../../common/guards/permissions.guard';
+import { normalizePagination } from '../../../common/pagination';
+import { AuthUser } from '../../auth/strategies/jwt.strategy';
+import { AddProductVariantDto } from '../dto/add-product-variant.dto';
+import { CreateProductDto } from '../dto/create-product.dto';
+import { ListProductsQueryDto } from '../dto/list-products-query.dto';
+import { RemoveProductImagesDto } from '../dto/remove-product-images.dto';
+import { UpdateProductDto } from '../dto/update-product.dto';
+import { UpdateProductVariantDto } from '../dto/update-product-variant.dto';
+import { ProductGalleryService } from '../gallery/product-gallery.service';
+import { ProductImageUpload } from '../gallery/product-image-upload.decorator';
+import { ProductVariantService } from '../variants/product-variant.service';
 import { ProductsService } from './products.service';
 
 @ApiTags('Product')

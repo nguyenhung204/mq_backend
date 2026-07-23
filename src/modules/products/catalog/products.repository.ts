@@ -1,14 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository } from 'typeorm';
-import { ProductStatus } from '../../common/constants/product-status';
-import { ShopStatus } from '../../common/constants/shop-status';
+import { ProductStatus } from '../../../common/constants/product-status';
+import { ShopStatus } from '../../../common/constants/shop-status';
 import {
   getSkipTake,
   PaginatedResult,
   PaginationInput,
-} from '../../common/pagination';
-import { Product } from './entities/product.entity';
+} from '../../../common/pagination';
+import { Product } from '../entities/product.entity';
 
 export interface InsertProductData {
   shopId: string;

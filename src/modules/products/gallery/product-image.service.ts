@@ -4,8 +4,8 @@ import sharp from 'sharp';
 import {
   InvalidProductImageException,
   ProductImageTooLargeException,
-} from '../../common/errors/domain.exceptions';
-import { StorageService } from '../../infra/storage/storage.service';
+} from '../../../common/errors/domain.exceptions';
+import { StorageService } from '../../../infra/storage/storage.service';
 import {
   PRODUCT_IMAGE_MAX_BYTES,
   PRODUCT_IMAGE_MAX_COUNT,

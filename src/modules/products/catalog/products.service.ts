@@ -1,24 +1,24 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { ProductStatus } from '../../common/constants/product-status';
-import { UserRole } from '../../common/constants/user-role';
+import { ProductStatus } from '../../../common/constants/product-status';
+import { UserRole } from '../../../common/constants/user-role';
 import {
   ProductNotHiddenException,
   VariantSkuTakenException,
-} from '../../common/errors/domain.exceptions';
-import { toPaginatedData } from '../../common/pagination';
-import { AuditLogger } from '../../infra/logging/audit-logger';
-import { Variant } from '../inventory/entities/variant.entity';
-import { VariantRepository } from '../inventory/variant.repository';
-import { CategoriesService } from './categories.service';
-import { Product } from './entities/product.entity';
-import { ProductAccessService } from './product-access.service';
+} from '../../../common/errors/domain.exceptions';
+import { toPaginatedData } from '../../../common/pagination';
+import { AuditLogger } from '../../../infra/logging/audit-logger';
+import { Variant } from '../../inventory/entities/variant.entity';
+import { VariantRepository } from '../../inventory/variant.repository';
+import { CategoriesService } from '../categories/categories.service';
+import { Product } from '../entities/product.entity';
+import { ProductAccessService } from '../shared/product-access.service';
 import {
   groupVariantsByProductId,
   sameJson,
   toPriceString,
   toProductView,
-} from './product.mapper';
+} from '../shared/product.mapper';
 import { resubmitIfRejected } from './product-resubmit';
 import {
   ListProductsFilter,

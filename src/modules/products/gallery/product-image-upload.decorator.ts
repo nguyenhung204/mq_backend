@@ -1,4 +1,4 @@
-import { MultipartFilesUpload } from '../../common/decorators/multipart-files-upload.decorator';
+import { MultipartFilesUpload } from '../../../common/decorators/multipart-files-upload.decorator';
 import {
   PRODUCT_IMAGE_FIELD,
   PRODUCT_IMAGE_MAX_BYTES,

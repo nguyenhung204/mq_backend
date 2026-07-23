@@ -1,23 +1,23 @@
 import { Injectable } from '@nestjs/common';
-import { ProductStatus } from '../../common/constants/product-status';
+import { ProductStatus } from '../../../common/constants/product-status';
 import {
   ProductNotFoundException,
   ProductNotPendingException,
   ShopNotFoundException,
-} from '../../common/errors/domain.exceptions';
-import { toPaginatedData } from '../../common/pagination';
-import { AuditLogger } from '../../infra/logging/audit-logger';
-import { MailService } from '../../infra/mail/mail.service';
-import { MailTemplate } from '../../infra/mail/mail.types';
-import { NotificationsService } from '../notifications/notifications.service';
-import { ShopsRepository } from '../shops/shops.repository';
-import { UsersService } from '../users/users.service';
-import { Product } from './entities/product.entity';
+} from '../../../common/errors/domain.exceptions';
+import { toPaginatedData } from '../../../common/pagination';
+import { AuditLogger } from '../../../infra/logging/audit-logger';
+import { MailService } from '../../../infra/mail/mail.service';
+import { MailTemplate } from '../../../infra/mail/mail.types';
+import { NotificationsService } from '../../notifications/notifications.service';
+import { ShopsRepository } from '../../shops/shops.repository';
+import { UsersService } from '../../users/users.service';
+import { Product } from '../entities/product.entity';
 import {
   ListProductsFilter,
   ProductsRepository,
-} from './products.repository';
-import { ProductsService } from './products.service';
+} from '../catalog/products.repository';
+import { ProductsService } from '../catalog/products.service';
 
 @Injectable()
 export class AdminProductsService {

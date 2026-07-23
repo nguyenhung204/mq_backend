@@ -1,18 +1,18 @@
 import { Injectable } from '@nestjs/common';
-import { ProductNotFoundException } from '../../common/errors/domain.exceptions';
-import { toPaginatedData } from '../../common/pagination';
-import { VariantRepository } from '../inventory/variant.repository';
-import { Product } from './entities/product.entity';
+import { ProductNotFoundException } from '../../../common/errors/domain.exceptions';
+import { toPaginatedData } from '../../../common/pagination';
+import { VariantRepository } from '../../inventory/variant.repository';
+import { Product } from '../entities/product.entity';
 import {
   OUT_OF_STOCK_WATERMARK_TEXT,
   ProductDisplayMode,
 } from './listing.constants';
-import { toPublicProductDetail } from './product.mapper';
+import { toPublicProductDetail } from '../shared/product.mapper';
 import {
   ListPublicProductsFilter,
   ProductPriceRange,
   ProductsRepository,
-} from './products.repository';
+} from '../catalog/products.repository';
 
 @Injectable()
 export class ListingService {

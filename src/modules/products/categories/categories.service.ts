@@ -2,10 +2,10 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import {
   CategoryNotFoundException,
   CategorySlugTakenException,
-} from '../../common/errors/domain.exceptions';
-import { AuditLogger } from '../../infra/logging/audit-logger';
+} from '../../../common/errors/domain.exceptions';
+import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { CategoriesRepository } from './categories.repository';
-import { Category } from './entities/category.entity';
+import { Category } from '../entities/category.entity';
 
 const DEFAULT_CATEGORIES: Array<{
   slug: string;

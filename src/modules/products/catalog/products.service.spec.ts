@@ -1,15 +1,15 @@
-import { ProductStatus } from '../../common/constants/product-status';
-import { ShopStatus } from '../../common/constants/shop-status';
-import { UserRole } from '../../common/constants/user-role';
+import { ProductStatus } from '../../../common/constants/product-status';
+import { ShopStatus } from '../../../common/constants/shop-status';
+import { UserRole } from '../../../common/constants/user-role';
 import {
   CategoryNotFoundException,
   ShopNotEligibleException,
   VariantSkuTakenException,
-} from '../../common/errors/domain.exceptions';
-import { AuditLogger } from '../../infra/logging/audit-logger';
-import { VariantRepository } from '../inventory/variant.repository';
-import { CategoriesService } from './categories.service';
-import { ProductAccessService } from './product-access.service';
+} from '../../../common/errors/domain.exceptions';
+import { AuditLogger } from '../../../infra/logging/audit-logger';
+import { VariantRepository } from '../../inventory/variant.repository';
+import { CategoriesService } from '../categories/categories.service';
+import { ProductAccessService } from '../shared/product-access.service';
 import { ProductsRepository } from './products.repository';
 import { ProductsService } from './products.service';
 

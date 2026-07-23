@@ -1,5 +1,5 @@
-import { Variant } from '../inventory/entities/variant.entity';
-import { Product } from './entities/product.entity';
+import { Variant } from '../../inventory/entities/variant.entity';
+import { Product } from '../entities/product.entity';
 
 export function toPriceString(price: number): string {
   return price.toFixed(2);

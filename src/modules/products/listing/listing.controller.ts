@@ -1,7 +1,7 @@
 import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { normalizePagination } from '../../common/pagination';
-import { ListingQueryDto } from './dto/listing-query.dto';
+import { normalizePagination } from '../../../common/pagination';
+import { ListingQueryDto } from '../dto/listing-query.dto';
 import { ListingService } from './listing.service';
 
 @ApiTags('Listing')

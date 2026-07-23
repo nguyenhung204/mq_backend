@@ -1,12 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { UserRole } from '../../common/constants/user-role';
-import { VariantSkuTakenException } from '../../common/errors/domain.exceptions';
-import { AuditLogger } from '../../infra/logging/audit-logger';
-import { VariantRepository } from '../inventory/variant.repository';
-import { ProductAccessService } from './product-access.service';
-import { toPriceString, toVariantView } from './product.mapper';
-import { resubmitIfRejected } from './product-resubmit';
-import { ProductsRepository } from './products.repository';
+import { UserRole } from '../../../common/constants/user-role';
+import { VariantSkuTakenException } from '../../../common/errors/domain.exceptions';
+import { AuditLogger } from '../../../infra/logging/audit-logger';
+import { VariantRepository } from '../../inventory/variant.repository';
+import { ProductAccessService } from '../shared/product-access.service';
+import { toPriceString, toVariantView } from '../shared/product.mapper';
+import { resubmitIfRejected } from '../catalog/product-resubmit';
+import { ProductsRepository } from '../catalog/products.repository';
 
 export interface AddProductVariantInput {
   sku: string;

@@ -1,12 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { UserRole } from '../../common/constants/user-role';
-import { AuditLogger } from '../../infra/logging/audit-logger';
-import { VariantRepository } from '../inventory/variant.repository';
-import { ProductAccessService } from './product-access.service';
+import { UserRole } from '../../../common/constants/user-role';
+import { AuditLogger } from '../../../infra/logging/audit-logger';
+import { VariantRepository } from '../../inventory/variant.repository';
+import { ProductAccessService } from '../shared/product-access.service';
 import { ProductImageService } from './product-image.service';
-import { sameJson, toProductView, toVariantView } from './product.mapper';
-import { resubmitIfRejected } from './product-resubmit';
-import { ProductsRepository } from './products.repository';
+import { sameJson, toProductView, toVariantView } from '../shared/product.mapper';
+import { resubmitIfRejected } from '../catalog/product-resubmit';
+import { ProductsRepository } from '../catalog/products.repository';
 
 /**
  * Persists product/variant gallery URLs after MinIO upload (avatar-style flow).
