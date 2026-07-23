@@ -16,3 +16,12 @@ export class RejectRmaDto {
   @MaxLength(500)
   note: string;
 }
+
+/** Accountant confirms external bank refund completed. */
+export class MarkRefundedDto {
+  @ApiPropertyOptional({ maxLength: 500 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}

@@ -19,7 +19,11 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { normalizePagination } from '../../common/pagination';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { ListRmaQueryDto } from './dto/list-rma-query.dto';
-import { ApproveRmaDto, RejectRmaDto } from './dto/review-rma.dto';
+import {
+  ApproveRmaDto,
+  MarkRefundedDto,
+  RejectRmaDto,
+} from './dto/review-rma.dto';
 import { RmaService } from './rma.service';
 
 @ApiTags('RmaAdmin')
@@ -38,6 +42,18 @@ export class AdminRmaController {
       status: query.status,
       ...pagination,
     });
+  }
+
+  @Get(':rmaId')
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary: 'Admin/Accountant RMA detail (includes orderCode + orderStatus)',
+  })
+  getById(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+  ) {
+    return this.rmaService.getAdminById(user.roles, rmaId);
   }
 
   @Post(':rmaId/approve')
@@ -70,6 +86,26 @@ export class AdminRmaController {
     @Body() dto: RejectRmaDto,
   ) {
     return this.rmaService.reject(
+      user.id,
+      user.roles,
+      rmaId,
+      dto.note,
+    );
+  }
+
+  @Post(':rmaId/mark-refunded')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary:
+      'Accountant confirm external refund → order REFUNDED, RMA CLOSED',
+  })
+  markRefunded(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: MarkRefundedDto,
+  ) {
+    return this.rmaService.markRefunded(
       user.id,
       user.roles,
       rmaId,

@@ -186,6 +186,19 @@ describe('RmaService', () => {
     ).rejects.toBeInstanceOf(ForbiddenActionException);
   });
 
+  it('returns admin RMA detail with order fields', async () => {
+    rmaRepo.findById.mockResolvedValue({ ...pendingRma });
+    orderRepo.findById.mockResolvedValue({ ...deliveredOrder });
+
+    const result = await service.getAdminById([UserRole.ADMIN], 'rma-1');
+
+    expect(access.requireReviewScope).toHaveBeenCalled();
+    expect(result.data.id).toBe('rma-1');
+    expect(result.data.orderCode).toBe('ORD-1');
+    expect(result.data.orderStatus).toBe(OrderStatus.DELIVERED);
+    expect(result.data.bankInfo.bankName).toBe('VCB');
+  });
+
   it('approves RMA and sets order REFUND_APPROVED', async () => {
     rmaRepo.findById.mockResolvedValue({ ...pendingRma });
 
@@ -242,6 +255,48 @@ describe('RmaService', () => {
 
     expect(result.data.status).toBe(RmaStatus.REJECTED);
     expect(orderRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('marks approved RMA as refunded and closes it', async () => {
+    const approvedRma = { ...pendingRma, status: RmaStatus.APPROVED };
+    const refundApprovedOrder = {
+      ...deliveredOrder,
+      status: OrderStatus.REFUND_APPROVED,
+    };
+    rmaRepo.findById.mockResolvedValue(approvedRma);
+
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ ...approvedRma })
+            .mockResolvedValueOnce({ ...refundApprovedOrder }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const result = await service.markRefunded(
+      'acc-1',
+      [UserRole.ACCOUNTANT],
+      'rma-1',
+      'Transferred',
+    );
+
+    expect(result.data.status).toBe(RmaStatus.CLOSED);
+    expect(result.data.orderStatus).toBe(OrderStatus.REFUNDED);
+    expect(orderRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ status: OrderStatus.REFUNDED }),
+      expect.anything(),
+    );
+    expect(historyRepo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ toStatus: OrderStatus.REFUNDED }),
+      expect.anything(),
+    );
+    expect(notifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'buyer-1', title: 'Refund completed' }),
+    );
   });
 
   it('forbids approve without review scope', async () => {

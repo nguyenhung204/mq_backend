@@ -362,6 +362,20 @@ paths:
         "200":
           description: Paginated RMA
 
+  /admin/rma/{rmaId}:
+    get:
+      tags: [RmaAdmin]
+      summary: Admin/Accountant RMA detail
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RmaId"
+      responses:
+        "200":
+          description: RmaView plus orderCode and orderStatus
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /admin/rma/{rmaId}/approve:
     post:
       tags: [RmaAdmin]
@@ -405,6 +419,31 @@ paths:
       responses:
         "200":
           description: Rejected
+
+  /admin/rma/{rmaId}/mark-refunded:
+    post:
+      tags: [RmaAdmin]
+      summary: Accountant confirm external refund → order REFUNDED, RMA CLOSED
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/RmaId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: Order REFUNDED and RMA CLOSED
+        "400":
+          description: Order not REFUND_APPROVED
+        "409":
+          description: RMA not APPROVED
 
 components:
   securitySchemes:

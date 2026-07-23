@@ -438,10 +438,10 @@ export class OrderNotCancellableException extends DomainException {
 }
 
 export class OrderInvalidTransitionException extends DomainException {
-  constructor() {
+  constructor(message = 'Invalid order status transition') {
     super(
       ErrorCode.ORDER_INVALID_TRANSITION,
-      'Invalid order status transition',
+      message,
       HttpStatus.BAD_REQUEST,
     );
   }
@@ -484,12 +484,8 @@ export class RmaAlreadyExistsException extends DomainException {
 }
 
 export class RmaNotPendingException extends DomainException {
-  constructor() {
-    super(
-      ErrorCode.RMA_NOT_PENDING,
-      'RMA is not in PENDING status',
-      HttpStatus.CONFLICT,
-    );
+  constructor(message = 'RMA is not in PENDING status') {
+    super(ErrorCode.RMA_NOT_PENDING, message, HttpStatus.CONFLICT);
   }
 }
 

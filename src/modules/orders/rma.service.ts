@@ -11,6 +11,7 @@ import { UserRole } from '../../common/constants/user-role';
 import {
   ForbiddenActionException,
   InvalidRmaEvidenceException,
+  OrderInvalidTransitionException,
   OrderNotFoundException,
   RmaAlreadyExistsException,
   RmaNotAllowedException,
@@ -196,6 +197,24 @@ export class RmaService {
     };
   }
 
+  async getAdminById(actorRoles: UserRole[], rmaId: string) {
+    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
+
+    const rma = await this.rmaRepo.findById(rmaId);
+    if (!rma) throw new RmaNotFoundException();
+
+    const order = await this.orderRepo.findById(rma.orderId);
+
+    return {
+      message: 'RMA request retrieved successfully',
+      data: {
+        ...toRmaView(rma),
+        orderCode: order?.code ?? null,
+        orderStatus: order?.status ?? null,
+      },
+    };
+  }
+
   async approve(
     actorId: string,
     actorRoles: UserRole[],
@@ -318,6 +337,95 @@ export class RmaService {
     return {
       message: 'RMA rejected successfully',
       data: toRmaView(rma),
+    };
+  }
+
+  /**
+   * Accountant confirms external refund done:
+   * order REFUND_APPROVED → REFUNDED; RMA APPROVED → CLOSED.
+   */
+  async markRefunded(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    note?: string,
+  ) {
+    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
+
+    const existing = await this.rmaRepo.findById(rmaId);
+    if (!existing) throw new RmaNotFoundException();
+    if (existing.status !== RmaStatus.APPROVED) {
+      throw new RmaNotPendingException(
+        'Only APPROVED RMA can be marked refunded',
+      );
+    }
+
+    const { rma, order } = await this.dataSource.transaction(async (manager) => {
+      const rma = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!rma) throw new RmaNotFoundException();
+      if (rma.status !== RmaStatus.APPROVED) {
+        throw new RmaNotPendingException(
+          'Only APPROVED RMA can be marked refunded',
+        );
+      }
+
+      const order = await manager.findOne(Order, {
+        where: { id: rma.orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!order) throw new OrderNotFoundException();
+      if (order.status !== OrderStatus.REFUND_APPROVED) {
+        throw new OrderInvalidTransitionException(
+          'Order must be REFUND_APPROVED before marking REFUNDED',
+        );
+      }
+
+      const fromStatus = order.status;
+      order.status = OrderStatus.REFUNDED;
+      await this.orderRepo.save(order, manager);
+
+      await this.historyRepo.insert(
+        {
+          orderId: order.id,
+          fromStatus,
+          toStatus: OrderStatus.REFUNDED,
+          actorId,
+          note: note ?? 'External refund completed',
+        },
+        manager,
+      );
+
+      rma.status = RmaStatus.CLOSED;
+      rma.reviewNote = note ?? rma.reviewNote;
+      const savedRma = await this.rmaRepo.save(rma, manager);
+      return { rma: savedRma, order };
+    });
+
+    await this.safeNotify(
+      order.buyerId,
+      'Refund completed',
+      `Order ${order.code} has been marked refunded. Please check your bank account.`,
+    );
+
+    this.audit.info({
+      action: 'rma.mark_refunded',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+      meta: { orderId: order.id, orderStatus: order.status },
+    });
+
+    return {
+      message: 'Order marked as refunded successfully',
+      data: {
+        ...toRmaView(rma),
+        orderCode: order.code,
+        orderStatus: order.status,
+      },
     };
   }
 

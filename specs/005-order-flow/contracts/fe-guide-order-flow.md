@@ -324,12 +324,15 @@ Không bắt buộc upload — admin vẫn duyệt được RMA không ảnh.
 
 ```
 GET  /admin/rma?status=PENDING
-POST /admin/rma/:rmaId/approve   { "note?": "…" }
-POST /admin/rma/:rmaId/reject    { "note": "…" }
+GET  /admin/rma/:rmaId
+POST /admin/rma/:rmaId/approve        { "note?": "…" }
+POST /admin/rma/:rmaId/reject         { "note": "…" }
+POST /admin/rma/:rmaId/mark-refunded  { "note?": "…" }
 ```
 
 - **Approve:** RMA `APPROVED`, order `REFUND_APPROVED` — KT hoàn **ngoài** hệ thống theo `bankInfo`  
 - **Reject:** RMA `REJECTED`  
+- **Mark refunded (KT):** order `REFUNDED`, RMA `CLOSED`; notify buyer — sau khi đã chuyển tiền ngoài  
 - Seller nhập lại kho bằng **inventory slip** (004)
 
 ---
@@ -343,7 +346,9 @@ POST /admin/rma/:rmaId/reject    { "note": "…" }
 | Orders inbox | `GET` | `/admin/orders?status&shopId&page&pageSize` — cross-shop (`VIEW_ORDER` ALL) |
 | Force cancel | `POST` | `/admin/orders/:orderId/cancel` |
 | RMA inbox | `GET` | `/admin/rma?status=` |
+| RMA detail | `GET` | `/admin/rma/:rmaId` — `RmaView` + `orderCode` / `orderStatus` |
 | Approve / reject RMA | `POST` | `/admin/rma/:id/approve\|reject` |
+| Mark refunded | `POST` | `/admin/rma/:id/mark-refunded` — KT xác nhận đã chuyển ngoài → order `REFUNDED`, RMA `CLOSED` |
 
 ### Admin tạo đơn hộ khách
 
