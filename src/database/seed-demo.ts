@@ -135,16 +135,149 @@ function buildSeedUsers(): SeedUser[] {
   ];
 }
 
-const CATEGORIES: Array<{
+type SeedCategory = {
   slug: string;
   name: string;
   nameVi: string;
-}> = [
+  /** Parent category slug (omit for root). */
+  parentSlug?: string;
+};
+
+/**
+ * Root + child categories. Products should prefer leaf `cat-{slug}` ids.
+ * Order: parents first, then children (seed loop is sequential).
+ */
+const CATEGORIES: SeedCategory[] = [
+  // —— Electronics ——
   { slug: 'electronics', name: 'Electronics', nameVi: 'Điện tử' },
+  {
+    slug: 'phones-accessories',
+    name: 'Phones & Accessories',
+    nameVi: 'Điện thoại & phụ kiện',
+    parentSlug: 'electronics',
+  },
+  {
+    slug: 'computers-peripherals',
+    name: 'Computers & Peripherals',
+    nameVi: 'Máy tính & linh kiện',
+    parentSlug: 'electronics',
+  },
+  {
+    slug: 'audio',
+    name: 'Audio',
+    nameVi: 'Âm thanh',
+    parentSlug: 'electronics',
+  },
+  // —— Fashion ——
   { slug: 'fashion', name: 'Fashion', nameVi: 'Thời trang' },
+  {
+    slug: 'men-fashion',
+    name: 'Men',
+    nameVi: 'Nam',
+    parentSlug: 'fashion',
+  },
+  {
+    slug: 'women-fashion',
+    name: 'Women',
+    nameVi: 'Nữ',
+    parentSlug: 'fashion',
+  },
+  {
+    slug: 'footwear',
+    name: 'Footwear',
+    nameVi: 'Giày dép',
+    parentSlug: 'fashion',
+  },
+  // —— Home ——
   { slug: 'home-living', name: 'Home & Living', nameVi: 'Nhà cửa & đời sống' },
+  {
+    slug: 'furniture',
+    name: 'Furniture',
+    nameVi: 'Nội thất',
+    parentSlug: 'home-living',
+  },
+  {
+    slug: 'lighting',
+    name: 'Lighting',
+    nameVi: 'Đèn & chiếu sáng',
+    parentSlug: 'home-living',
+  },
+  {
+    slug: 'kitchen',
+    name: 'Kitchen',
+    nameVi: 'Nhà bếp',
+    parentSlug: 'home-living',
+  },
+  // —— Beauty ——
   { slug: 'beauty', name: 'Beauty', nameVi: 'Làm đẹp' },
+  {
+    slug: 'skincare',
+    name: 'Skincare',
+    nameVi: 'Chăm sóc da',
+    parentSlug: 'beauty',
+  },
+  {
+    slug: 'makeup',
+    name: 'Makeup',
+    nameVi: 'Trang điểm',
+    parentSlug: 'beauty',
+  },
+  // —— Toys ——
   { slug: 'toys', name: 'Toys', nameVi: 'Đồ chơi' },
+  {
+    slug: 'building-toys',
+    name: 'Building Sets',
+    nameVi: 'Lắp ráp',
+    parentSlug: 'toys',
+  },
+  {
+    slug: 'outdoor-toys',
+    name: 'Outdoor Toys',
+    nameVi: 'Ngoài trời',
+    parentSlug: 'toys',
+  },
+  // —— Sports ——
+  { slug: 'sports', name: 'Sports & Outdoors', nameVi: 'Thể thao & ngoài trời' },
+  {
+    slug: 'fitness',
+    name: 'Fitness',
+    nameVi: 'Thể hình',
+    parentSlug: 'sports',
+  },
+  {
+    slug: 'camping',
+    name: 'Camping',
+    nameVi: 'Cắm trại',
+    parentSlug: 'sports',
+  },
+  // —— Books ——
+  { slug: 'books', name: 'Books', nameVi: 'Sách' },
+  {
+    slug: 'fiction',
+    name: 'Fiction',
+    nameVi: 'Văn học',
+    parentSlug: 'books',
+  },
+  {
+    slug: 'education-books',
+    name: 'Education',
+    nameVi: 'Giáo dục',
+    parentSlug: 'books',
+  },
+  // —— Groceries ——
+  { slug: 'groceries', name: 'Groceries', nameVi: 'Thực phẩm' },
+  {
+    slug: 'snacks',
+    name: 'Snacks',
+    nameVi: 'Đồ ăn vặt',
+    parentSlug: 'groceries',
+  },
+  {
+    slug: 'beverages',
+    name: 'Beverages',
+    nameVi: 'Đồ uống',
+    parentSlug: 'groceries',
+  },
 ];
 
 const PLACEHOLDER_IMG = (label: string) =>
@@ -235,15 +368,16 @@ async function upsertShop(
 
 async function upsertCategory(
   repo: Repository<Category>,
-  item: { slug: string; name: string; nameVi: string },
+  item: SeedCategory,
 ): Promise<Category> {
   const id = `cat-${item.slug}`;
+  const parentId = item.parentSlug ? `cat-${item.parentSlug}` : null;
   const existing = await repo.findOne({ where: { id } });
   if (existing) {
     existing.slug = item.slug;
     existing.name = item.name;
     existing.nameVi = item.nameVi;
-    existing.parentId = null;
+    existing.parentId = parentId;
     return repo.save(existing);
   }
   return repo.save(
@@ -252,7 +386,7 @@ async function upsertCategory(
       slug: item.slug,
       name: item.name,
       nameVi: item.nameVi,
-      parentId: null,
+      parentId,
     }),
   );
 }
@@ -520,10 +654,13 @@ async function seed(): Promise<void> {
     );
   }
 
-  console.log('\n=== 2) Categories ===');
+  console.log('\n=== 2) Categories (tree) ===');
   for (const item of CATEGORIES) {
     const cat = await upsertCategory(categoriesRepo, item);
-    console.log(`  ${cat.id.padEnd(20)} ${cat.name}`);
+    const indent = item.parentSlug ? '  └ ' : '';
+    console.log(
+      `  ${indent}${cat.id.padEnd(28)} ${cat.name}${item.parentSlug ? ` ← ${item.parentSlug}` : ''}`,
+    );
   }
 
   const seller = usersByEmail.get('seller@example.com')!;
@@ -620,7 +757,7 @@ async function seed(): Promise<void> {
     {
       title: 'Wireless Mouse Pro',
       description: 'Ergonomic wireless mouse — ACTIVE',
-      categoryId: 'cat-electronics',
+      categoryId: 'cat-computers-peripherals',
       images: [PLACEHOLDER_IMG('mouse')],
       attributes: { brand: 'MQ' },
       status: ProductStatus.ACTIVE,
@@ -637,7 +774,7 @@ async function seed(): Promise<void> {
     {
       title: 'Mechanical Keyboard',
       description: 'RGB keyboard — ACTIVE out of stock',
-      categoryId: 'cat-electronics',
+      categoryId: 'cat-computers-peripherals',
       images: [PLACEHOLDER_IMG('keyboard')],
       attributes: { switches: 'blue' },
       status: ProductStatus.ACTIVE,
@@ -652,9 +789,58 @@ async function seed(): Promise<void> {
       ],
     },
     {
+      title: 'USB-C Hub 7-in-1',
+      description: 'Laptop dock — ACTIVE',
+      categoryId: 'cat-computers-peripherals',
+      images: [PLACEHOLDER_IMG('usb-hub')],
+      attributes: { ports: 7 },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-HUB-001',
+          sellingPrice: '49.90',
+          availableStock: 40,
+          costPrice: '28.00',
+        },
+      ],
+    },
+    {
+      title: 'Phone Case Clear',
+      description: 'Universal clear case — ACTIVE',
+      categoryId: 'cat-phones-accessories',
+      images: [PLACEHOLDER_IMG('phone-case')],
+      attributes: { material: 'TPU' },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-CASE-001',
+          sellingPrice: '12.00',
+          availableStock: 80,
+          options: { model: 'universal' },
+          costPrice: '4.50',
+        },
+      ],
+    },
+    {
+      title: 'Wireless Earbuds',
+      description: 'ANC earbuds — ACTIVE',
+      categoryId: 'cat-audio',
+      images: [PLACEHOLDER_IMG('earbuds')],
+      attributes: { anc: true },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-EAR-001',
+          sellingPrice: '59.00',
+          availableStock: 35,
+          costPrice: '32.00',
+        },
+      ],
+    },
+    {
       title: 'Cotton T-Shirt',
       description: 'Multi-variant tee — PENDING review',
-      categoryId: 'cat-fashion',
+      categoryId: 'cat-women-fashion',
       images: [PLACEHOLDER_IMG('tshirt')],
       attributes: { material: 'cotton' },
       status: ProductStatus.PENDING,
@@ -678,9 +864,50 @@ async function seed(): Promise<void> {
       ],
     },
     {
+      title: 'Men Oxford Shirt',
+      description: 'Classic oxford — ACTIVE',
+      categoryId: 'cat-men-fashion',
+      images: [PLACEHOLDER_IMG('oxford')],
+      attributes: { material: 'cotton' },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-OXFORD-M',
+          sellingPrice: '34.00',
+          availableStock: 25,
+          options: { size: 'M', color: 'blue' },
+          costPrice: '16.00',
+        },
+        {
+          sku: 'SEED-OXFORD-L',
+          sellingPrice: '34.00',
+          availableStock: 18,
+          options: { size: 'L', color: 'blue' },
+          costPrice: '16.00',
+        },
+      ],
+    },
+    {
+      title: 'Running Shoes Lite',
+      description: 'Lightweight runners — ACTIVE',
+      categoryId: 'cat-footwear',
+      images: [PLACEHOLDER_IMG('shoes')],
+      attributes: { sport: 'running' },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-SHOE-42',
+          sellingPrice: '72.00',
+          availableStock: 14,
+          options: { size: '42' },
+          costPrice: '38.00',
+        },
+      ],
+    },
+    {
       title: 'Face Serum',
       description: 'Rejected listing',
-      categoryId: 'cat-beauty',
+      categoryId: 'cat-skincare',
       images: [PLACEHOLDER_IMG('serum')],
       attributes: null,
       status: ProductStatus.REJECTED,
@@ -695,9 +922,42 @@ async function seed(): Promise<void> {
       ],
     },
     {
+      title: 'Hydrating Toner',
+      description: 'Daily toner — ACTIVE',
+      categoryId: 'cat-skincare',
+      images: [PLACEHOLDER_IMG('toner')],
+      attributes: { volumeMl: 200 },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-TONER-001',
+          sellingPrice: '18.50',
+          availableStock: 50,
+          costPrice: '9.00',
+        },
+      ],
+    },
+    {
+      title: 'Matte Lipstick',
+      description: 'Long-wear lip — ACTIVE',
+      categoryId: 'cat-makeup',
+      images: [PLACEHOLDER_IMG('lipstick')],
+      attributes: { finish: 'matte' },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-LIP-RED',
+          sellingPrice: '14.00',
+          availableStock: 60,
+          options: { shade: 'ruby' },
+          costPrice: '5.50',
+        },
+      ],
+    },
+    {
       title: 'Building Blocks Set',
       description: 'Hidden by seller',
-      categoryId: 'cat-toys',
+      categoryId: 'cat-building-toys',
       images: [PLACEHOLDER_IMG('blocks')],
       attributes: { pieces: 200 },
       status: ProductStatus.HIDDEN,
@@ -711,9 +971,25 @@ async function seed(): Promise<void> {
       ],
     },
     {
+      title: 'Bubble Wand Mega',
+      description: 'Outdoor bubbles — ACTIVE',
+      categoryId: 'cat-outdoor-toys',
+      images: [PLACEHOLDER_IMG('bubbles')],
+      attributes: null,
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-BUBBLE-001',
+          sellingPrice: '9.90',
+          availableStock: 70,
+          costPrice: '3.20',
+        },
+      ],
+    },
+    {
       title: 'Desk Lamp',
       description: 'Home living — ACTIVE',
-      categoryId: 'cat-home-living',
+      categoryId: 'cat-lighting',
       images: [PLACEHOLDER_IMG('lamp'), PLACEHOLDER_IMG('lamp-2')],
       attributes: { color: 'white' },
       status: ProductStatus.ACTIVE,
@@ -727,9 +1003,138 @@ async function seed(): Promise<void> {
       ],
     },
     {
+      title: 'Folding Chair',
+      description: 'Compact furniture — ACTIVE',
+      categoryId: 'cat-furniture',
+      images: [PLACEHOLDER_IMG('chair')],
+      attributes: { foldable: true },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-CHAIR-001',
+          sellingPrice: '55.00',
+          availableStock: 20,
+          costPrice: '28.00',
+        },
+      ],
+    },
+    {
+      title: 'Non-stick Pan 28cm',
+      description: 'Kitchen essential — ACTIVE',
+      categoryId: 'cat-kitchen',
+      images: [PLACEHOLDER_IMG('pan')],
+      attributes: { diameterCm: 28 },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-PAN-001',
+          sellingPrice: '32.00',
+          availableStock: 30,
+          costPrice: '15.00',
+        },
+      ],
+    },
+    {
+      title: 'Yoga Mat Pro',
+      description: 'Non-slip mat — ACTIVE',
+      categoryId: 'cat-fitness',
+      images: [PLACEHOLDER_IMG('yoga')],
+      attributes: { thicknessMm: 6 },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-YOGA-001',
+          sellingPrice: '28.00',
+          availableStock: 45,
+          options: { color: 'purple' },
+          costPrice: '12.00',
+        },
+      ],
+    },
+    {
+      title: 'Camping Tent 2P',
+      description: '2-person dome tent — ACTIVE',
+      categoryId: 'cat-camping',
+      images: [PLACEHOLDER_IMG('tent')],
+      attributes: { persons: 2 },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-TENT-001',
+          sellingPrice: '120.00',
+          availableStock: 10,
+          costPrice: '65.00',
+        },
+      ],
+    },
+    {
+      title: 'Mystery Novel Vol.1',
+      description: 'Paperback fiction — ACTIVE',
+      categoryId: 'cat-fiction',
+      images: [PLACEHOLDER_IMG('novel')],
+      attributes: { pages: 320, language: 'en' },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-BOOK-FIC-001',
+          sellingPrice: '11.99',
+          availableStock: 100,
+          costPrice: '4.00',
+        },
+      ],
+    },
+    {
+      title: 'English Grammar Workbook',
+      description: 'Education workbook — ACTIVE',
+      categoryId: 'cat-education-books',
+      images: [PLACEHOLDER_IMG('workbook')],
+      attributes: { level: 'B1' },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-BOOK-EDU-001',
+          sellingPrice: '16.50',
+          availableStock: 55,
+          costPrice: '6.00',
+        },
+      ],
+    },
+    {
+      title: 'Potato Chips Classic',
+      description: 'Snack pack — ACTIVE',
+      categoryId: 'cat-snacks',
+      images: [PLACEHOLDER_IMG('chips')],
+      attributes: { weightG: 150 },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-CHIPS-001',
+          sellingPrice: '2.50',
+          availableStock: 200,
+          costPrice: '1.10',
+        },
+      ],
+    },
+    {
+      title: 'Sparkling Water 6-pack',
+      description: 'Beverages multipack — ACTIVE',
+      categoryId: 'cat-beverages',
+      images: [PLACEHOLDER_IMG('water')],
+      attributes: { bottles: 6 },
+      status: ProductStatus.ACTIVE,
+      variants: [
+        {
+          sku: 'SEED-WATER-001',
+          sellingPrice: '6.90',
+          availableStock: 90,
+          costPrice: '3.40',
+        },
+      ],
+    },
+    {
       title: 'Gold Enrollment Package',
       description: 'MLM enrollment SKU',
-      categoryId: 'cat-electronics',
+      categoryId: 'cat-computers-peripherals',
       images: [PLACEHOLDER_IMG('pkg-gold')],
       attributes: { mlm: true },
       status: ProductStatus.ACTIVE,
