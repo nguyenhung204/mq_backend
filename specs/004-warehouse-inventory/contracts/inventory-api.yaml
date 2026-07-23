@@ -5,6 +5,7 @@ info:
   description: >
     Inventory slips (create PENDING), Seller/shop approve-reject, Admin approve-reject,
     and read-only stock ledger. Stock mutations occur only on APPROVE inside transactions.
+    Create slip + approve require Idempotency-Key header (Redis, 24h TTL).
 servers:
   - url: /api/v1
 tags:
@@ -159,6 +160,8 @@ paths:
       summary: Create inventory slip (PENDING, no stock change)
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -173,11 +176,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/InventorySlipResponse"
         "400":
-          description: Validation (quantity, type)
+          description: Validation (quantity, type) / missing Idempotency-Key
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
           description: Unknown SKU or warehouse code
+        "409":
+          description: Idempotency-Key already in progress
+        "422":
+          description: Idempotency-Key reused with a different body
   /inventory/slips/{slipId}:
     get:
       tags: [InventorySlip]
@@ -205,6 +212,7 @@ paths:
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/SlipId"
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: Approved; stock updated
@@ -212,10 +220,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/InventorySlipResponse"
+        "400":
+          description: Missing Idempotency-Key
         "409":
-          description: Already processed
+          description: Already processed / Idempotency-Key in progress
         "422":
-          description: Insufficient stock for ADJUST_OUT
+          description: Insufficient stock for ADJUST_OUT / Idempotency-Key body mismatch
         "403":
           $ref: "#/components/responses/Forbidden"
   /inventory/slips/{slipId}/reject:
@@ -298,13 +308,16 @@ paths:
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/SlipId"
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: Approved
+        "400":
+          description: Missing Idempotency-Key
         "409":
-          description: Already processed
+          description: Already processed / Idempotency-Key in progress
         "422":
-          description: Insufficient stock
+          description: Insufficient stock / Idempotency-Key body mismatch
         "403":
           $ref: "#/components/responses/Forbidden"
   /admin/inventory/slips/{slipId}/reject:
@@ -369,6 +382,18 @@ components:
       scheme: bearer
       bearerFormat: JWT
   parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >
+        Client UUID for this mutation. Retry with the same key (and body for create)
+        to replay the cached response. New slip or another approve → new key. TTL 24h.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._-]+$'
     SlipId:
       in: path
       name: slipId

@@ -73,6 +73,9 @@ All errors follow a consistent envelope:
 | `INSUFFICIENT_STOCK` | 422 | `ADJUST_OUT` slip: `quantity > availableStock` at approve time |
 | `SHOP_NOT_ELIGIBLE` | 403 | Shop not found, not approved, or suspended |
 | `FORBIDDEN` | 403 | Missing required permission for this endpoint |
+| `IDEMPOTENCY_KEY_REQUIRED` | 400 | Create/approve slip thiếu / invalid `Idempotency-Key` |
+| `IDEMPOTENCY_REQUEST_IN_PROGRESS` | 409 | Cùng key đang xử lý |
+| `IDEMPOTENCY_KEY_REUSE_MISMATCH` | 422 | Cùng key, body khác (create slip) |
 
 ---
 
@@ -269,9 +272,12 @@ A slip represents a **request** to change stock. It is `PENDING` until explicitl
 
 ```
 POST /inventory/slips
+Header: Idempotency-Key: <uuid-v4>
 ```
 
 **Permission:** `ADD_INVENTORY`
+
+**Idempotency (bắt buộc):** mỗi lần bấm Create Slip → UUID mới; retry cùng request giữ nguyên key + body; đổi items/type → key mới.
 
 > **Breaking:** 1 slip = **header + N items**. `sku` / `quantity` / `unitCost` live on `items[]`, not the header.
 
@@ -402,11 +408,12 @@ GET /inventory/slips/:slipId
 
 ```
 POST /inventory/slips/:slipId/approve
+Header: Idempotency-Key: <uuid-v4>
 ```
 
 **Permission:** `EDIT_INVENTORY` (SELLER, WAREHOUSE)
 
-No request body.
+No request body. **Idempotency bắt buộc** — mỗi lần bấm Approve → UUID mới; retry giữ nguyên key (path đã gồm `slipId`).
 
 **What happens server-side (atomic transaction — all-or-nothing):**
 1. Load all `inventory_slip_items` for the slip
@@ -437,6 +444,8 @@ No request body.
 |--------|------|------|
 | 404 | `INVENTORY_SLIP_NOT_FOUND` | Slip not found |
 | 409 | `INVENTORY_SLIP_ALREADY_PROCESSED` | Already approved or rejected |
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` | Missing / invalid `Idempotency-Key` |
+| 409 | `IDEMPOTENCY_REQUEST_IN_PROGRESS` | Same key still in progress |
 | 422 | `INSUFFICIENT_STOCK` | `ADJUST_OUT` — not enough stock |
 
 ---
@@ -583,11 +592,12 @@ GET /admin/inventory/slips/:slipId
 
 ```
 POST /admin/inventory/slips/:slipId/approve
+Header: Idempotency-Key: <uuid-v4>
 ```
 
 **Permission:** `EDIT_INVENTORY` (ADMIN / SUPER_ADMIN — `APPROVE` scope)
 
-No request body. Same atomic logic as seller approve.
+No request body. Same atomic logic as seller approve. **Idempotency bắt buộc** (giống seller approve).
 
 **Response `200`:** same shape as seller approve.
 
@@ -808,6 +818,7 @@ POST /inventory/slips/:slipId/approve
 - **Do not edit sell price via inventory slip** — use `PATCH /products/:id/variants/:variantId` `{ sellingPrice }`.
 - **Cost:** `variant.costPrice` = current cost on SKU; `items[].unitCost` = cost for that line. On approve `IN`/`ADJUST_IN` with `unitCost`, BE sets `variant.costPrice = unitCost` per line.
 - **Multi-SKU:** one slip header + N items; approve is **all-or-nothing**; ledger writes **one row per item**.
+- **Idempotency:** `POST /inventory/slips`, `POST …/approve`, `POST /admin/inventory/slips/:id/approve` require `Idempotency-Key`. New click → new UUID; network retry → same key.
 ---
 
 ## 12. Seed Data (local FE testing)
@@ -863,7 +874,7 @@ Admin: `admin@example.com` / `Admin123!` (or `SEED_ADMIN_*` env overrides)
 **Suggested FE smoke checklist**
 
 1. Login `seller@example.com` → list warehouses / variants / pending slips / ledger  
-2. Approve mouse `IN` 30 → variants stock becomes `130`, new ledger row  
+2. Approve mouse `IN` 30 với `Idempotency-Key` → variants stock becomes `130`, new ledger row  
 3. Try approve keyboard `ADJUST_OUT` 50 → show `INSUFFICIENT_STOCK` toast  
-4. Login `admin@example.com` → `GET /admin/inventory/slips?status=PENDING` → approve remaining  
+4. Login `admin@example.com` → `GET /admin/inventory/slips?status=PENDING` → approve remaining (+ `Idempotency-Key`)  
 5. Re-run `pnpm seed:demo` anytime to reset seed slips + stock snapshots  

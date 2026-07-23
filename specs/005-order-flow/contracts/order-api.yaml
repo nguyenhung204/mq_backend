@@ -6,6 +6,7 @@ info:
     Order checkout (single shop), shipping status updates, cancel, and RMA.
     MVP: payment + shipping are stubs; RMA approve sets REFUND_APPROVED without payment gateway.
     Stock: availableStock ↔ reservedStock; no stock_ledger rows for reserve/release.
+    Checkout requires Idempotency-Key header (Redis, 24h TTL).
 servers:
   - url: /api/v1
 tags:
@@ -42,6 +43,8 @@ paths:
       summary: Place order (single shop, reserve stock)
       security:
         - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -52,11 +55,15 @@ paths:
         "201":
           description: Order created (PENDING or PAID)
         "400":
-          description: Multi-shop / own-shop / validation / insufficient stock
+          description: Multi-shop / own-shop / validation / insufficient stock / missing Idempotency-Key
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           description: Forbidden — e.g. ORDER_OWN_SHOP_FORBIDDEN
+        "409":
+          description: Idempotency-Key already in progress
+        "422":
+          description: Idempotency-Key reused with a different body
 
   /orders:
     get:
@@ -249,6 +256,8 @@ paths:
       summary: Admin create order on behalf of a buyer
       security:
         - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -258,10 +267,16 @@ paths:
       responses:
         "201":
           description: Order created for target buyerId
+        "400":
+          description: Validation / missing Idempotency-Key
         "403":
           description: Not CREATE_ORDER ALL / buyer not ACTIVE
         "404":
           description: Buyer not found
+        "409":
+          description: Idempotency-Key already in progress
+        "422":
+          description: Idempotency-Key reused with a different body
 
   /admin/orders:
     get:
@@ -453,6 +468,18 @@ components:
       name: access_token
 
   parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >
+        Client UUID for this place-order attempt. Retry with the same key and body
+        to replay the cached response. Change cart/address → new key. TTL 24h.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._-]+$'
     OrderId:
       name: orderId
       in: path

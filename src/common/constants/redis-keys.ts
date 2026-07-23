@@ -4,4 +4,14 @@ export const RedisKeys = {
   emailChangeOtp: (userId: string) => `otp:email-change:${userId}`,
   refreshToken: (jti: string) => `refresh:${jti}`,
   userRefreshSet: (userId: string) => `refresh:user:${userId}`,
+  /**
+   * Scoped per actor + route so keys cannot be replayed across users/endpoints.
+   * `clientKey` is the raw Idempotency-Key header value.
+   */
+  idempotency: (
+    userId: string,
+    method: string,
+    path: string,
+    clientKey: string,
+  ) => `idempotency:${userId}:${method.toUpperCase()}:${path}:${clientKey}`,
 } as const;

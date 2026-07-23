@@ -25,6 +25,7 @@
 | Stock | Checkout: `available → reserved`; cancel/expire: hoàn lại; `DELIVERED`: trừ dứt `reserved` |
 | Restock after RMA | Seller tạo phiếu **004** (`IN` / `ADJUST_IN`) — không auto |
 | SellerSettlement | Bút toán chờ đối soát / payout khi `DELIVERED` (chưa chi tiền) |
+| Idempotency | **Bắt buộc** header `Idempotency-Key` trên `POST /orders/checkout` và `POST /admin/orders/checkout` (Redis TTL 24h) |
 
 ---
 
@@ -123,9 +124,19 @@ POST /orders/shipping-quote
 
 ```
 POST /orders/checkout
+Header: Idempotency-Key: <uuid-v4>
 ```
 
 **Permission:** `CREATE_ORDER` (BUYER)
+
+**Idempotency (bắt buộc):**
+
+- Mỗi lần user **bấm Place Order** (ý định đặt mới): FE tạo **một UUID mới** → gửi header `Idempotency-Key`.
+- **Retry** cùng request (timeout / mạng): giữ nguyên key + body → BE trả lại response đã lưu, **không** tạo đơn / reserve stock lần 2.
+- Đổi giỏ / địa chỉ / `paymentMethod`: **key mới**.
+- Cùng key + body khác → `422 IDEMPOTENCY_KEY_REUSE_MISMATCH`.
+- Request trùng đang chạy → `409 IDEMPOTENCY_REQUEST_IN_PROGRESS`.
+- Thiếu / key invalid → `400 IDEMPOTENCY_KEY_REQUIRED`.
 
 ```json
 {
@@ -194,6 +205,9 @@ POST /orders/checkout
 | 403 | `ORDER_OWN_SHOP_FORBIDDEN` | Buyer là owner / staff (`shopId`) của shop đó |
 | 400 | `INSUFFICIENT_STOCK` | Không đủ `availableStock` (**chỉ checkout**) |
 | 404 | `VARIANT_NOT_FOUND` | SKU không tồn tại |
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` | Thiếu / invalid `Idempotency-Key` (**chỉ checkout**) |
+| 409 | `IDEMPOTENCY_REQUEST_IN_PROGRESS` | Cùng key đang xử lý |
+| 422 | `IDEMPOTENCY_KEY_REUSE_MISMATCH` | Cùng key, body khác |
 
 ---
 
@@ -354,9 +368,12 @@ POST /admin/rma/:rmaId/mark-refunded  { "note?": "…" }
 
 ```
 POST /admin/orders/checkout
+Header: Idempotency-Key: <uuid-v4>
 ```
 
 **Permission:** `CREATE_ORDER` với scope **ALL** (Admin / Super Admin). Buyer thường gọi `/orders/checkout` — **không** gửi `buyerId`.
+
+Cùng rule idempotency như buyer checkout (key scoped theo admin actor).
 
 ```json
 {
@@ -550,6 +567,9 @@ interface RmaView {
 | `RMA_ALREADY_EXISTS` | 409 | Đã có RMA active |
 | `ORDER_NOT_FOUND` | 404 | |
 | `USER_NOT_FOUND` | 404 | Admin checkout — `buyerId` không tồn tại |
+| `IDEMPOTENCY_KEY_REQUIRED` | 400 | Checkout thiếu / invalid `Idempotency-Key` |
+| `IDEMPOTENCY_REQUEST_IN_PROGRESS` | 409 | Checkout — key đang xử lý |
+| `IDEMPOTENCY_KEY_REUSE_MISMATCH` | 422 | Checkout — cùng key, body khác |
 | `RMA_NOT_FOUND` | 404 | |
 
 ---
@@ -557,7 +577,7 @@ interface RmaView {
 ## 10. FE checklist
 
 - [ ] Checkout UI: gọi `POST /orders/shipping-quote` khi đổi địa chỉ / items (debounce); hiện `shippingFee` + tổng tạm
-- [ ] Đặt hàng: `POST /orders/checkout` — dùng `data.total` / `data.shippingFee` từ response (không tin preview cứng)
+- [ ] Đặt hàng: `POST /orders/checkout` + header `Idempotency-Key` (UUID mới mỗi lần bấm Place Order; retry giữ nguyên key) — dùng `data.total` / `data.shippingFee` từ response (không tin preview cứng)
 - [ ] Checkout: validate 1 shop trước khi gọi API (UX); vẫn handle `ORDER_MULTI_SHOP` / `ORDER_OWN_SHOP_FORBIDDEN`
 - [ ] Chọn `COD` vs `MOCK` (dev); currency hiển thị **USD**
 - [ ] Buyer order list + detail + cancel button theo status
@@ -598,7 +618,9 @@ curl -b cookies.txt -X PATCH "$API/orders/<ORD-SEED-PAID-id>/status" \
 
 # Admin inbox + on-behalf
 curl -b cookies.txt "$API/admin/orders?status=PENDING"
-curl -b cookies.txt -X POST "$API/admin/orders/checkout" -H 'Content-Type: application/json' \
+curl -b cookies.txt -X POST "$API/admin/orders/checkout" \
+  -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: $(uuidgen)" \
   -d '{"buyerId":"<buyer>","items":[...],"shippingAddress":{...},"paymentMethod":"COD"}'
 
 # Admin RMA

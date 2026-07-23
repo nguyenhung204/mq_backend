@@ -504,3 +504,33 @@ export class RmaEvidenceTooLargeException extends DomainException {
     );
   }
 }
+
+export class IdempotencyKeyRequiredException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.IDEMPOTENCY_KEY_REQUIRED,
+      'Idempotency-Key header is required',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class IdempotencyKeyReuseMismatchException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.IDEMPOTENCY_KEY_REUSE_MISMATCH,
+      'Idempotency-Key was already used with a different request body',
+      HttpStatus.UNPROCESSABLE_ENTITY,
+    );
+  }
+}
+
+export class IdempotencyRequestInProgressException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.IDEMPOTENCY_REQUEST_IN_PROGRESS,
+      'A request with this Idempotency-Key is already in progress',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
