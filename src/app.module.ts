@@ -41,6 +41,7 @@ import { RmaRequest } from './modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from './modules/orders/entities/seller-settlement.entity';
 import { MarketingModule } from './modules/marketing/marketing.module';
 import { Promotion } from './modules/marketing/entities/promotion.entity';
+import { Banner } from './modules/marketing/entities/banner.entity';
 
 @Module({
   imports: [
@@ -76,6 +77,7 @@ import { Promotion } from './modules/marketing/entities/promotion.entity';
           RmaRequest,
           SellerSettlement,
           Promotion,
+          Banner,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
