@@ -38,7 +38,15 @@ FE guide: `contracts/fe-guide-payment-finance.md`
 - Transaction report = aggregate Order + Payout (+ optional export file on MinIO)
 
 ## Permissions
-- `CONFIG_FEE` / `CONFIG_PAYMENT` — config
-- `PAYOUT_SELLER` — create/list seller payouts; Admin APPROVE scope to approve
-- `CALC_LAND_COST` — landing cost
-- `VIEW_TRANSACT` / `EXPORT_REPORT` — reports
+
+| Permission | Role note |
+|------------|-----------|
+| `CONFIG_FEE` | Super Admin `ALL` (submit); Accountant `APPROVE`; **Admin NONE** |
+| `CONFIG_PAYMENT` | Same pattern as fee (reserved) |
+| `PAYOUT_SELLER` | Accountant create; Admin/Acc approve |
+| `CALC_LAND_COST` | Seller / Acc / Admin / CS |
+| `VIEW_TRANSACT` / `EXPORT_REPORT` | Seller shop-scoped; Acc/Admin all |
+
+FE guide (full): [`contracts/fe-guide-payment-finance.md`](./contracts/fe-guide-payment-finance.md)  
+Hub: [`docs/frontend-integration.md`](../../docs/frontend-integration.md) §7
+
