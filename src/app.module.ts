@@ -42,6 +42,8 @@ import { SellerSettlement } from './modules/orders/entities/seller-settlement.en
 import { MarketingModule } from './modules/marketing/marketing.module';
 import { Promotion } from './modules/marketing/entities/promotion.entity';
 import { Banner } from './modules/marketing/entities/banner.entity';
+import { MarketingFolder } from './modules/marketing/entities/marketing-folder.entity';
+import { MarketingAsset } from './modules/marketing/entities/marketing-asset.entity';
 
 @Module({
   imports: [
@@ -78,6 +80,8 @@ import { Banner } from './modules/marketing/entities/banner.entity';
           SellerSettlement,
           Promotion,
           Banner,
+          MarketingFolder,
+          MarketingAsset,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
