@@ -15,6 +15,8 @@ import { AdminSellerPayoutsController } from './payout/admin-seller-payouts.cont
 import { PayoutGatewayStub } from './payout/payout-gateway.stub';
 import { SellerPayoutRepository } from './payout/seller-payout.repository';
 import { SellerPayoutService } from './payout/seller-payout.service';
+import { LandingCostController } from './landing-cost/landing-cost.controller';
+import { LandingCostService } from './landing-cost/landing-cost.service';
 import { FinanceCryptoService } from './shared/finance-crypto.service';
 
 @Module({
@@ -30,7 +32,11 @@ import { FinanceCryptoService } from './shared/finance-crypto.service';
     RbacModule,
     LoggingModule,
   ],
-  controllers: [AdminFinanceConfigController, AdminSellerPayoutsController],
+  controllers: [
+    AdminFinanceConfigController,
+    AdminSellerPayoutsController,
+    LandingCostController,
+  ],
   providers: [
     FinanceCryptoService,
     FinanceConfigRepository,
@@ -38,7 +44,8 @@ import { FinanceCryptoService } from './shared/finance-crypto.service';
     SellerPayoutRepository,
     SellerPayoutService,
     PayoutGatewayStub,
+    LandingCostService,
   ],
-  exports: [FinanceConfigService, SellerPayoutService],
+  exports: [FinanceConfigService, SellerPayoutService, LandingCostService],
 })
 export class FinanceModule {}
