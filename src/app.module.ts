@@ -46,6 +46,8 @@ import { MarketingFolder } from './modules/marketing/entities/marketing-folder.e
 import { MarketingAsset } from './modules/marketing/entities/marketing-asset.entity';
 import { FinanceModule } from './modules/finance/finance.module';
 import { FinanceConfig } from './modules/finance/entities/finance-config.entity';
+import { SellerPayout } from './modules/finance/entities/seller-payout.entity';
+import { SellerPayoutItem } from './modules/finance/entities/seller-payout-item.entity';
 
 @Module({
   imports: [
@@ -85,6 +87,8 @@ import { FinanceConfig } from './modules/finance/entities/finance-config.entity'
           MarketingFolder,
           MarketingAsset,
           FinanceConfig,
+          SellerPayout,
+          SellerPayoutItem,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],

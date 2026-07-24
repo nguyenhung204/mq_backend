@@ -92,6 +92,7 @@ import { ShippingQuoteService } from './checkout/shipping-quote.service';
     OrderCancelService,
     RmaService,
     SellerSettlementService,
+    SellerSettlementRepository,
   ],
 })
 export class OrdersModule {}
