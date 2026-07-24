@@ -44,6 +44,8 @@ import { Promotion } from './modules/marketing/entities/promotion.entity';
 import { Banner } from './modules/marketing/entities/banner.entity';
 import { MarketingFolder } from './modules/marketing/entities/marketing-folder.entity';
 import { MarketingAsset } from './modules/marketing/entities/marketing-asset.entity';
+import { FinanceModule } from './modules/finance/finance.module';
+import { FinanceConfig } from './modules/finance/entities/finance-config.entity';
 
 @Module({
   imports: [
@@ -82,6 +84,7 @@ import { MarketingAsset } from './modules/marketing/entities/marketing-asset.ent
           Banner,
           MarketingFolder,
           MarketingAsset,
+          FinanceConfig,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
@@ -109,6 +112,7 @@ import { MarketingAsset } from './modules/marketing/entities/marketing-asset.ent
     InventoryModule,
     OrdersModule,
     MarketingModule,
+    FinanceModule,
   ],
   providers: [
     {

@@ -662,3 +662,49 @@ export class MediaAssetTooLargeException extends DomainException {
     );
   }
 }
+
+export class FinanceConfigNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.FINANCE_CONFIG_NOT_FOUND,
+      'Finance config not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class FinanceConfigNotPendingException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.FINANCE_CONFIG_NOT_PENDING,
+      'Finance config is not pending approval',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class PayoutNotFoundException extends DomainException {
+  constructor() {
+    super(ErrorCode.PAYOUT_NOT_FOUND, 'Seller payout not found', HttpStatus.NOT_FOUND);
+  }
+}
+
+export class PayoutNotPendingException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PAYOUT_NOT_PENDING,
+      'Seller payout is not pending',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class PayoutNoSettlementsException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PAYOUT_NO_SETTLEMENTS,
+      'No pending settlements in the selected period for this shop',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
