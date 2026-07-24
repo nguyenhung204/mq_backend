@@ -99,6 +99,9 @@ export class OrderStatusService {
           },
           manager,
         );
+        // Hook (010 commission / 009 wallet): after DELIVERED + settlement,
+        // emit domain event so MLM commission can credit upline wallets.
+        // Not implemented in 007 — see specs/010-commission-calculation.
       }
 
       const saved = await this.orderRepo.save(order, manager);

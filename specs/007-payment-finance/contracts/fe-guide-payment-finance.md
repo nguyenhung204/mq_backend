@@ -54,9 +54,7 @@ type PayoutStatus = "PENDING" | "REJECTED" | "COMPLETED";
 type SettlementStatus = "PENDING_RECONCILE" | "INCLUDED_IN_PAYOUT" | "PAID_OUT";
 ```
 
-## Checklist
+## Hook notes (for later modules)
 
-- [ ] Admin finance config dual-control (create → accountant approve)
-- [ ] Accountant create payout by shop + period; admin approve/reject
-- [ ] Landing cost calculator UI
-- [ ] Transaction list + export download URL
+- **009 Wallet withdraw**: separate `PayoutRequest` entity — do not reuse `seller_payouts`.
+- **010 Commission**: on order `DELIVERED`, read ACTIVE `FinanceConfig.commissionPercent` and credit upline wallets; comment hook exists in `order-status.service.ts`.
