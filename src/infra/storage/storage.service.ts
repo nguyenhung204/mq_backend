@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   CreateBucketCommand,
   DeleteObjectCommand,
+  GetObjectCommand,
   HeadBucketCommand,
   PutBucketPolicyCommand,
   PutObjectCommand,
@@ -112,6 +113,29 @@ export class StorageService implements OnModuleInit {
       }),
     );
     return this.getPublicUrl(key);
+  }
+
+  async getObjectBuffer(key: string): Promise<Buffer> {
+    const result = await this.client.send(
+      new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+      }),
+    );
+    const body = result.Body;
+    if (!body) {
+      throw new Error(`Empty object body for key ${key}`);
+    }
+    const bytes = await body.transformToByteArray();
+    return Buffer.from(bytes);
+  }
+
+  async getObjectBufferByPublicUrl(url: string): Promise<Buffer | null> {
+    const key = this.extractKeyFromPublicUrl(url);
+    if (!key) {
+      return null;
+    }
+    return this.getObjectBuffer(key);
   }
 
   async deleteObject(key: string): Promise<void> {
