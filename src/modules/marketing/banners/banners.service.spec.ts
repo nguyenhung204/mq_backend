@@ -1,4 +1,4 @@
-import { BannerLang } from '../../../common/constants/banner-lang';
+import { BannerLang, BANNER_LANGS } from '../../../common/constants/banner-lang';
 import { RedisKeys } from '../../../common/constants/redis-keys';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { RedisService } from '../../../infra/redis/redis.service';
@@ -73,7 +73,7 @@ describe('BannersService', () => {
     );
   });
 
-  it('invalidates both lang caches on delete', async () => {
+  it('invalidates all lang caches on delete', async () => {
     bannersRepo.findById.mockResolvedValue({
       id: 'b1',
       imageUrl: 'https://cdn/x.webp',
@@ -83,8 +83,7 @@ describe('BannersService', () => {
     await service.remove('admin', 'b1');
 
     expect(redis.del).toHaveBeenCalledWith(
-      RedisKeys.publicBanners(BannerLang.VI),
-      RedisKeys.publicBanners(BannerLang.EN),
+      ...BANNER_LANGS.map((lang) => RedisKeys.publicBanners(lang)),
     );
     expect(storage.deleteByPublicUrl).toHaveBeenCalledWith(
       'https://cdn/x.webp',
