@@ -162,6 +162,18 @@ Base: `/admin/finance/configs` — cần `CONFIG_FEE`.
 
 ---
 
+## 3b. Shop picker cho payout
+
+FE dùng `GET /admin/shops?status=APPROVED&page=&pageSize=` khi Accountant chọn shop để tạo payout.
+
+| Role | `GET /admin/shops` | Approve/reject shop |
+|------|--------------------|---------------------|
+| Accountant | ✅ (PAYOUT_SELLER ALL) | ❌ |
+| Admin | ✅ (APPROVE_SELLER) | ✅ |
+| Seller | ❌ (PAYOUT_SELLER chỉ SHOP — không list all) | ❌ |
+
+---
+
 ## 4. Seller payouts
 
 Base: `/admin/payouts` — `PAYOUT_SELLER`.
@@ -314,7 +326,10 @@ Row:
   type: "ORDER" | "PAYOUT";
   id: string;
   shopId: string | null;
+  shopName: string | null;
+  shopOwnerName: string | null;
   buyerId: string | null;
+  buyerName: string | null;
   amount: string;
   currency: string;
   status: string;
@@ -352,8 +367,6 @@ Response:
   "rowCount": 42
 }
 ```
-
-> MVP: `format=XLSX` vẫn upload nội dung CSV (extension `.xlsx`) — stub cho đến khi gắn lib Excel.
 
 ---
 
@@ -422,7 +435,10 @@ type FinanceTransaction = {
   type: "ORDER" | "PAYOUT";
   id: string;
   shopId: string | null;
+  shopName: string | null;
+  shopOwnerName: string | null;
   buyerId: string | null;
+  buyerName: string | null;
   amount: string;
   currency: string;
   status: string;

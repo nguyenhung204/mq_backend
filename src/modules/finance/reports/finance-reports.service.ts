@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
+import ExcelJS from 'exceljs';
 import { Between, FindOptionsWhere, Repository } from 'typeorm';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
-import { UserRole } from '../../../common/constants/user-role';
 import { ForbiddenActionException } from '../../../common/errors/domain.exceptions';
 import {
   normalizePagination,
@@ -15,6 +15,7 @@ import { StorageService } from '../../../infra/storage/storage.service';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { Order } from '../../orders/entities/order.entity';
 import { ShopsRepository } from '../../shops/shops.repository';
+import { UsersRepository } from '../../users/users.repository';
 import { SellerPayout } from '../entities/seller-payout.entity';
 import {
   ExportFinanceReportDto,
@@ -25,13 +26,36 @@ type TxRow = {
   type: 'ORDER' | 'PAYOUT';
   id: string;
   shopId: string | null;
+  shopName: string | null;
+  shopOwnerName: string | null;
   buyerId: string | null;
+  buyerName: string | null;
   amount: string;
   currency: string;
   status: string;
   occurredAt: string;
   ref: string | null;
 };
+
+type TxRowRaw = Omit<
+  TxRow,
+  'shopName' | 'shopOwnerName' | 'buyerName'
+>;
+
+const TX_HEADERS = [
+  'type',
+  'id',
+  'shopId',
+  'shopName',
+  'shopOwnerName',
+  'buyerId',
+  'buyerName',
+  'amount',
+  'currency',
+  'status',
+  'occurredAt',
+  'ref',
+] as const;
 
 @Injectable()
 export class FinanceReportsService {
@@ -41,6 +65,7 @@ export class FinanceReportsService {
     @InjectRepository(SellerPayout)
     private readonly payouts: Repository<SellerPayout>,
     private readonly shopsRepo: ShopsRepository,
+    private readonly usersRepo: UsersRepository,
     private readonly storage: StorageService,
     private readonly audit: AuditLogger,
   ) {}
@@ -54,7 +79,7 @@ export class FinanceReportsService {
 
     const pagination = normalizePagination(query.page, query.pageSize);
     const start = (pagination.page - 1) * pagination.pageSize;
-    const pageItems = rows.slice(start, start + pagination.pageSize);
+    const pageItems = await this.enrich(rows.slice(start, start + pagination.pageSize));
 
     return {
       message: 'Finance transactions retrieved successfully',
@@ -69,21 +94,19 @@ export class FinanceReportsService {
     const format = dto.format ?? 'CSV';
     const rows = await this.collect(scope, dto.startDate, dto.endDate, type);
     rows.sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
+    const enriched = await this.enrich(rows);
 
-    const csv = this.toCsv(rows);
-    // XLSX requested → still emit CSV content with .xlsx name in MVP stub
-    // (real XLSX lib can replace later).
+    const body =
+      format === 'XLSX'
+        ? await this.toXlsxBuffer(enriched)
+        : Buffer.from(this.toCsv(enriched), 'utf8');
     const ext = format === 'XLSX' ? 'xlsx' : 'csv';
     const contentType =
       format === 'XLSX'
         ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         : 'text/csv; charset=utf-8';
     const key = `reports/finance/${actor.id}/${randomUUID()}.${ext}`;
-    const fileUrl = await this.storage.uploadObject(
-      key,
-      Buffer.from(csv, 'utf8'),
-      contentType,
-    );
+    const fileUrl = await this.storage.uploadObject(key, body, contentType);
 
     this.audit.info({
       action: 'finance.report.export',
@@ -91,12 +114,12 @@ export class FinanceReportsService {
       actorId: actor.id,
       resourceType: 'finance_report',
       resourceId: key,
-      meta: { format, type, count: rows.length },
+      meta: { format, type, count: enriched.length },
     });
 
     return {
       message: 'Finance report exported successfully',
-      data: { fileUrl, format, rowCount: rows.length },
+      data: { fileUrl, format, rowCount: enriched.length },
     };
   }
 
@@ -105,8 +128,8 @@ export class FinanceReportsService {
     startDate?: string,
     endDate?: string,
     type: 'ORDER' | 'PAYOUT' | 'ALL' = 'ALL',
-  ): Promise<TxRow[]> {
-    const rows: TxRow[] = [];
+  ): Promise<TxRowRaw[]> {
+    const rows: TxRowRaw[] = [];
     const start = startDate ? new Date(startDate) : undefined;
     const end = endDate ? new Date(endDate) : undefined;
 
@@ -162,6 +185,34 @@ export class FinanceReportsService {
     return rows;
   }
 
+  private async enrich(rows: TxRowRaw[]): Promise<TxRow[]> {
+    const shopIds = [
+      ...new Set(rows.map((r) => r.shopId).filter((id): id is string => !!id)),
+    ];
+    const shops = await this.shopsRepo.findByIds(shopIds);
+    const shopById = new Map(shops.map((s) => [s.id, s]));
+
+    const ownerIds = shops.map((s) => s.ownerId);
+    const buyerIds = rows
+      .map((r) => r.buyerId)
+      .filter((id): id is string => !!id);
+    const userIds = [...new Set([...ownerIds, ...buyerIds])];
+    const users = await this.usersRepo.findByIds(userIds);
+    const userById = new Map(users.map((u) => [u.id, u]));
+
+    return rows.map((r) => {
+      const shop = r.shopId ? shopById.get(r.shopId) : undefined;
+      const owner = shop ? userById.get(shop.ownerId) : undefined;
+      const buyer = r.buyerId ? userById.get(r.buyerId) : undefined;
+      return {
+        ...r,
+        shopName: shop?.name ?? null,
+        shopOwnerName: owner?.fullName ?? owner?.email ?? null,
+        buyerName: buyer?.fullName ?? buyer?.email ?? null,
+      };
+    });
+  }
+
   private async resolveScope(
     actor: AuthUser,
     shopId?: string,
@@ -202,36 +253,50 @@ export class FinanceReportsService {
     }
   }
 
-  private toCsv(rows: TxRow[]): string {
-    const header = [
-      'type',
-      'id',
-      'shopId',
-      'buyerId',
-      'amount',
-      'currency',
-      'status',
-      'occurredAt',
-      'ref',
+  private rowValues(r: TxRow): string[] {
+    return [
+      r.type,
+      r.id,
+      r.shopId ?? '',
+      r.shopName ?? '',
+      r.shopOwnerName ?? '',
+      r.buyerId ?? '',
+      r.buyerName ?? '',
+      r.amount,
+      r.currency,
+      r.status,
+      r.occurredAt,
+      r.ref ?? '',
     ];
-    const lines = [header.join(',')];
+  }
+
+  private toCsv(rows: TxRow[]): string {
+    const lines = [TX_HEADERS.join(',')];
     for (const r of rows) {
       lines.push(
-        [
-          r.type,
-          r.id,
-          r.shopId ?? '',
-          r.buyerId ?? '',
-          r.amount,
-          r.currency,
-          r.status,
-          r.occurredAt,
-          r.ref ?? '',
-        ]
+        this.rowValues(r)
           .map((v) => `"${String(v).replace(/"/g, '""')}"`)
           .join(','),
       );
     }
     return lines.join('\n');
+  }
+
+  private async toXlsxBuffer(rows: TxRow[]): Promise<Buffer> {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'mq_backend';
+    const sheet = workbook.addWorksheet('Transactions', {
+      views: [{ state: 'frozen', ySplit: 1 }],
+    });
+    sheet.addRow([...TX_HEADERS]);
+    sheet.getRow(1).font = { bold: true };
+    for (const r of rows) {
+      sheet.addRow(this.rowValues(r));
+    }
+    sheet.columns.forEach((col) => {
+      col.width = 18;
+    });
+    const arrayBuffer = await workbook.xlsx.writeBuffer();
+    return Buffer.from(arrayBuffer);
   }
 }

@@ -1,18 +1,25 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import {
+  Permission,
+  PermissionScope,
+} from '../../common/constants/permissions';
 import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import {
+  ForbiddenActionException,
   ShopNotApprovedException,
   ShopNotFoundException,
   ShopNotPendingException,
   UserNotFoundException,
 } from '../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../common/pagination';
+import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MailService } from '../../infra/mail/mail.service';
 import { MailTemplate } from '../../infra/mail/mail.types';
+import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { NotificationsService } from '../notifications/notifications.service';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
@@ -33,7 +40,33 @@ export class AdminShopsService {
     private readonly dataSource: DataSource,
   ) {}
 
-  async list(filter: ListShopsFilter) {
+  /**
+   * Read access for shop review (Admin) OR payout shop picker (Accountant).
+   * Seller SHOP-scoped PAYOUT_SELLER must not list all shops.
+   */
+  assertCanReadAdminShops(actor: AuthUser): void {
+    const reviewScope = resolvePermissionScope(
+      actor.roles,
+      Permission.APPROVE_SELLER,
+    );
+    if (reviewScope !== PermissionScope.NONE) {
+      return;
+    }
+    const payoutScope = resolvePermissionScope(
+      actor.roles,
+      Permission.PAYOUT_SELLER,
+    );
+    if (
+      payoutScope === PermissionScope.ALL ||
+      payoutScope === PermissionScope.APPROVE
+    ) {
+      return;
+    }
+    throw new ForbiddenActionException();
+  }
+
+  async list(actor: AuthUser, filter: ListShopsFilter) {
+    this.assertCanReadAdminShops(actor);
     const result = await this.shopsRepository.list(filter);
     return {
       message: 'Shops retrieved successfully',
@@ -45,7 +78,8 @@ export class AdminShopsService {
     };
   }
 
-  async getById(shopId: string) {
+  async getById(actor: AuthUser, shopId: string) {
+    this.assertCanReadAdminShops(actor);
     const shop = await this.findShopOrFail(shopId);
     return {
       message: 'Shop retrieved successfully',
