@@ -1,29 +1,30 @@
 import { Injectable } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
-import { CommissionType } from '../../common/constants/commission.constants';
+import { Repository } from 'typeorm';
+import {
+  CommissionType,
+  REFERRAL_MIN_ORDER_SUBTOTAL_USD,
+} from '../../common/constants/commission.constants';
 import {
   ORDER_DELIVERED_EVENT,
   OrderDeliveredPayload,
 } from '../../common/constants/order-events';
 import { AuditLogger } from '../../infra/logging/audit-logger';
-import { Variant } from '../inventory/entities/variant.entity';
-import { OrderItem } from '../orders/entities/order-item.entity';
 import { Order } from '../orders/entities/order.entity';
 import { UsersService } from '../users/users.service';
 import { CommissionLedgerService } from './commission-ledger.service';
 import { referralPercentForRank } from './differential.engine';
 
+/**
+ * PNG flow-01: DELIVERED + order subtotal >= 2000 → credit direct upline (F1).
+ * Does NOT require isEnrollmentPackage.
+ */
 @Injectable()
 export class ReferralCommissionListener {
   constructor(
     @InjectRepository(Order)
     private readonly orders: Repository<Order>,
-    @InjectRepository(OrderItem)
-    private readonly items: Repository<OrderItem>,
-    @InjectRepository(Variant)
-    private readonly variants: Repository<Variant>,
     private readonly users: UsersService,
     private readonly commissions: CommissionLedgerService,
     private readonly audit: AuditLogger,
@@ -48,15 +49,10 @@ export class ReferralCommissionListener {
     const order = await this.orders.findOne({ where: { id: payload.orderId } });
     if (!order) return;
 
-    const items = await this.items.find({ where: { orderId: order.id } });
-    if (items.length === 0) return;
-
-    const variantIds = items.map((i) => i.variantId);
-    const variants = await this.variants.find({
-      where: { id: In(variantIds) },
-    });
-    const enrollment = variants.some((v) => v.isEnrollmentPackage);
-    if (!enrollment) return;
+    const base = Number(order.subtotal);
+    if (!(base >= REFERRAL_MIN_ORDER_SUBTOTAL_USD)) {
+      return;
+    }
 
     const buyer = await this.users.findById(order.buyerId);
     if (!buyer?.referrerId) return;
@@ -65,8 +61,8 @@ export class ReferralCommissionListener {
     if (!referrer) return;
 
     const rate = referralPercentForRank(referrer.mlmRank);
-    const base = Number(order.subtotal);
     const payout = Number((base * rate).toFixed(2));
+    if (!(payout > 0)) return;
 
     await this.commissions.creditIdempotent({
       type: CommissionType.REFERRAL,
@@ -78,7 +74,10 @@ export class ReferralCommissionListener {
       idempotencyKey: `REFERRAL:${order.id}`,
       sourceOrderId: order.id,
       sourceBuyerId: buyer.id,
-      meta: { enrollment: true },
+      meta: {
+        minSubtotal: REFERRAL_MIN_ORDER_SUBTOTAL_USD,
+        gate: 'order_subtotal',
+      },
     });
 
     this.audit.info({
@@ -86,7 +85,7 @@ export class ReferralCommissionListener {
       outcome: 'success',
       resourceType: 'order',
       resourceId: order.id,
-      meta: { referrerId: referrer.id, payout },
+      meta: { referrerId: referrer.id, payout, base },
     });
   }
 }

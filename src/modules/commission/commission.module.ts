@@ -2,13 +2,11 @@ import { Module, OnModuleInit } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RbacModule } from '../../common/rbac/rbac.module';
 import { LoggingModule } from '../../infra/logging/logging.module';
-import { Variant } from '../inventory/entities/variant.entity';
-import { MlmModule } from '../mlm/mlm.module';
+import { AdminMlmController } from '../mlm/admin-mlm.controller';
 import { MlmClosure } from '../mlm/entities/mlm-closure.entity';
 import { MlmRankConfig } from '../mlm/entities/mlm-rank-config.entity';
+import { MlmModule } from '../mlm/mlm.module';
 import { MlmRankConfigService } from '../mlm/mlm-rank-config.service';
-import { AdminMlmController } from '../mlm/admin-mlm.controller';
-import { OrderItem } from '../orders/entities/order-item.entity';
 import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersModule } from '../users/users.module';
@@ -28,8 +26,6 @@ import { ReferralCommissionListener } from './referral-commission.listener';
       MlmRankConfig,
       MlmClosure,
       Order,
-      OrderItem,
-      Variant,
       User,
     ]),
     UsersModule,
@@ -45,7 +41,11 @@ import { ReferralCommissionListener } from './referral-commission.listener';
     MonthlyCommissionJob,
     MlmRankConfigService,
   ],
-  exports: [CommissionLedgerService, MonthlyCommissionJob, MlmRankConfigService],
+  exports: [
+    CommissionLedgerService,
+    MonthlyCommissionJob,
+    MlmRankConfigService,
+  ],
 })
 export class CommissionModule implements OnModuleInit {
   constructor(private readonly ranks: MlmRankConfigService) {}
