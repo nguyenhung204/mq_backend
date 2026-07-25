@@ -69,6 +69,13 @@ export class MlmClosureService {
     return count > 0;
   }
 
+  async hasSelfRow(userId: string): Promise<boolean> {
+    const count = await this.closure.count({
+      where: { ancestorId: userId, descendantId: userId, depth: 0 },
+    });
+    return count > 0;
+  }
+
   async listDownline(
     ancestorId: string,
     opts: { maxDepth: number; limit: number },

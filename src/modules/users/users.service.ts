@@ -54,6 +54,11 @@ export class UsersService {
     await this.usersRepository.updateWalletPinHash(userId, walletPinHash);
   }
 
+  async updateReferralCode(userId: string, referralCode: string): Promise<User> {
+    await this.usersRepository.updateReferralCode(userId, referralCode);
+    return this.findByIdOrFail(userId);
+  }
+
   async updateMlmRank(userId: string, mlmRank: number): Promise<User> {
     await this.usersRepository.updateMlmRank(userId, mlmRank);
     return this.findByIdOrFail(userId);
