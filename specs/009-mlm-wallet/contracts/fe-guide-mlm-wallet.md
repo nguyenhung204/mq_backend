@@ -18,21 +18,27 @@
 | Currency | USD 1:1 với order |
 | Bank withdraw | **Stub** giống seller payout — approve/process không chuyển tiền thật |
 | Đổi referrer | Không hỗ trợ sau register |
-| HTTP Idempotency-Key | **Không** — wallet/MLM routes **không** dùng `@Idempotent` (khác checkout/orders). FE **không** gửi `Idempotency-Key` cho các API dưới đây. Double-submit P2P/withdraw: BE trừ 2 lần nếu gọi 2 request thành công → FE phải disable nút / client-side debounce. |
+| HTTP Idempotency-Key | **Bắt buộc** trên P2P / withdraw / admin process (xem bảng dưới). Giống checkout. |
 
 ---
 
-## Idempotency (009 — FE cần biết)
+## Idempotency (009 — FE bắt buộc)
 
-| API | Header `Idempotency-Key`? | Ghi chú |
-|-----|---------------------------|---------|
-| `POST /wallet/pin/*` | Không | OTP + confirm; retry OTP OK |
-| `POST /wallet/transfer` | Không | **Không** safe retry cùng body — có thể double-charge |
-| `POST /wallet/withdraw` | Không | **Không** safe retry — có thể tạo 2 payout PENDING |
-| `POST /admin/wallet/payouts/:id/approve\|reject\|process` | Không | Status machine chặn bước sai (`MLM_USER_PAYOUT_INVALID_STATUS`); safe hơn nếu đã xong bước |
-| `GET` wallet / tree / referral-link | N/A | Read-only |
+Header: `Idempotency-Key: <uuid>` (max 128 ký tự).  
+Cùng key + cùng body → BE replay response. Đổi body với cùng key → `IDEMPOTENCY_KEY_REUSE_MISMATCH`. Thiếu header → `IDEMPOTENCY_KEY_REQUIRED`.
 
-So với module order (`POST /orders/checkout` có `@Idempotent`) — **009 chưa bật** interceptor idempotency.
+| API | `Idempotency-Key` | Rule FE |
+|-----|-------------------|---------|
+| `POST /wallet/transfer` | **Required** | Mỗi lần user Confirm P2P → **UUID mới**. Retry mạng (timeout) → **cùng key + cùng body**. |
+| `POST /wallet/withdraw` | **Required** | Mỗi lần tạo lệnh rút → UUID mới. Retry → cùng key+body. Đổi amount/bank → key mới. |
+| `POST /admin/wallet/payouts/:id/process` | **Required** | Mỗi lần bấm Process → UUID mới (hoặc cố định theo `payoutId` trong session). Retry → cùng key. |
+| `POST …/approve` · `…/reject` | Không | Status machine chặn bước lặp |
+| `POST /wallet/pin/*` · `transfer/preview` | Không | |
+| `GET` wallet / tree / referral-link | N/A | |
+
+Errors liên quan: `IDEMPOTENCY_KEY_REQUIRED` · `IDEMPOTENCY_KEY_REUSE_MISMATCH` · `IDEMPOTENCY_REQUEST_IN_PROGRESS`.
+
+Commission (010) vẫn dùng **ledger key** phía BE — FE không gửi header khi xem commissions.
 
 ---
 
@@ -340,6 +346,9 @@ type NetworkNode = {
 | `MLM_USER_PAYOUT_NOT_FOUND` | Payout id sai |
 | `MLM_USER_PAYOUT_INVALID_STATUS` | Sai bước approve/reject/process |
 | `INVALID_OTP` | OTP PIN hết hạn / sai |
+| `IDEMPOTENCY_KEY_REQUIRED` | Thiếu header trên transfer / withdraw / process |
+| `IDEMPOTENCY_KEY_REUSE_MISMATCH` | Cùng key nhưng body khác |
+| `IDEMPOTENCY_REQUEST_IN_PROGRESS` | Request cùng key đang chạy |
 
 ---
 
@@ -375,14 +384,14 @@ Smoke:
 - [ ] Set PIN (OTP → confirm)
 - [ ] Wallet available / frozen
 - [ ] TX list filter theo `reason` (optional FE)
-- [ ] P2P: preview → confirm PIN → success
-- [ ] Withdraw form + bankInfo + status tracking
+- [ ] P2P: preview → confirm PIN → gửi kèm `Idempotency-Key` (UUID mới mỗi Confirm)
+- [ ] Withdraw form + bankInfo + `Idempotency-Key` + status tracking
 
 ### Accountant / Admin
 
 - [ ] `/admin/wallet/payouts` queue (≠ seller `/admin/payouts`)
 - [ ] Approve / reject (+ reason)
-- [ ] Process (Accountant / SA)
+- [ ] Process + `Idempotency-Key` (Accountant / SA)
 - [ ] Network tree `?userId=` (optional ops)
 
 ---

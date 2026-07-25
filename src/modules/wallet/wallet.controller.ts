@@ -8,9 +8,10 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiCookieAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Permission } from '../../common/constants/permissions';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Idempotent } from '../../common/decorators/idempotent.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
@@ -86,16 +87,32 @@ export class WalletController {
 
   @Post('transfer')
   @HttpCode(HttpStatus.OK)
+  @Idempotent()
   @RequirePermissions(Permission.TRANSFER_P2P)
-  @ApiOperation({ summary: 'P2P transfer with wallet PIN' })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description:
+      'Client UUID for this P2P attempt. Retry same key+body → replay; new transfer → new key.',
+  })
+  @ApiOperation({ summary: 'P2P transfer with wallet PIN (idempotent)' })
   transfer(@CurrentUser() user: AuthUser, @Body() dto: TransferDto) {
     return this.wallet.transfer(user, dto);
   }
 
   @Post('withdraw')
   @HttpCode(HttpStatus.CREATED)
+  @Idempotent()
   @RequirePermissions(Permission.CREATE_PAYOUT)
-  @ApiOperation({ summary: 'Create personal wallet withdrawal request' })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description:
+      'Client UUID for this withdraw attempt. Retry same key+body → replay; new amount/bank → new key.',
+  })
+  @ApiOperation({
+    summary: 'Create personal wallet withdrawal request (idempotent)',
+  })
   withdraw(@CurrentUser() user: AuthUser, @Body() dto: WithdrawDto) {
     return this.payouts.create(user, dto);
   }
