@@ -12,9 +12,11 @@ import { ApiCookieAuth, ApiOperation, ApiProperty, ApiTags } from '@nestjs/swagg
 import { Type } from 'class-transformer';
 import { IsInt, Max, Min } from 'class-validator';
 import { Permission } from '../../common/constants/permissions';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { MlmRankConfigService } from './mlm-rank-config.service';
 
 class SetRankDto {
@@ -45,10 +47,11 @@ export class AdminMlmController {
   @RequirePermissions(Permission.CONFIG_MLM)
   @ApiOperation({ summary: 'Manually set user MLM rank (MVP)' })
   async setRank(
+    @CurrentUser() actor: AuthUser,
     @Param('userId', ParseUUIDPipe) userId: string,
     @Body() dto: SetRankDto,
   ) {
-    const data = await this.ranks.setUserRank(userId, dto.rank);
+    const data = await this.ranks.setUserRank(userId, dto.rank, actor);
     return { message: 'Rank updated', data };
   }
 }

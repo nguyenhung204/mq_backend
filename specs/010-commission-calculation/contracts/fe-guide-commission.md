@@ -230,12 +230,29 @@ Loyalty / team / global: chạy job tháng (BE cron) — FE chỉ đọc lịch 
 
 ---
 
+
+---
+
+## 8b. In-app notifications & audit (010)
+
+| Event | Ai nhận | Title |
+|-------|---------|--------|
+| Referral / Team / Global / Loyalty credit | Beneficiary | `* commission/bonus credited` |
+| Admin set rank | User | MLM rank updated |
+
+**Audit actions:** `commission.referral|team|global|loyalty.credit`, `admin.mlm.rank.set` (persist file khi mutating).
+
+Idempotent replay (cùng `idempotencyKey`) **không** gửi notify lần 2.
+
+FE: khi nhận toast commission → refresh `GET /mlm/commissions` + `GET /wallet`.
+
 ## 9. FE checklist
 
 ### Buyer / Seller
 
 - [ ] Màn “Thưởng / Commissions” filter `type`
-- [ ] Sau DELIVERED đơn ≥ 2000: refresh wallet + commissions
+- [ ] Sau DELIVERED đơn ≥ 2000: refresh wallet + commissions (hoặc theo toast commission)
+- [ ] Listen notifications commission / rank change
 - [ ] Hiển thị rank hiện tại từ profile (`mlmRank`)
 - [ ] Copy giải thích 4 trụ (referral realtime vs 3 trụ cron)
 

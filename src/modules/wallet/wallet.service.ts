@@ -14,11 +14,13 @@ import {
 } from '../../common/errors/domain.exceptions';
 import { PasswordService } from '../auth/password.service';
 import { OtpService } from '../auth/otp.service';
+import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MailService } from '../../infra/mail/mail.service';
 import { UsersService } from '../users/users.service';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { WalletTransaction } from './entities/wallet-transaction.entity';
 import { WalletLedgerService } from './wallet-ledger.service';
+import { WalletNotifyService } from './wallet-notify.service';
 import { Wallet } from './entities/wallet.entity';
 
 @Injectable()
@@ -29,6 +31,8 @@ export class WalletService {
     private readonly password: PasswordService,
     private readonly otp: OtpService,
     private readonly mail: MailService,
+    private readonly notify: WalletNotifyService,
+    private readonly audit: AuditLogger,
     @InjectRepository(WalletTransaction)
     private readonly txs: Repository<WalletTransaction>,
   ) {}
@@ -90,6 +94,19 @@ export class WalletService {
     const pinHash = await this.password.hash(input.pin);
     await this.users.updateWalletPinHash(user.id, pinHash);
     await this.otp.clearWalletPinOtp(user.id);
+    this.audit.info({
+      action: 'wallet.pin.set',
+      outcome: 'success',
+      actorId: user.id,
+      actorEmail: user.email,
+      resourceType: 'user',
+      resourceId: user.id,
+    });
+    await this.notify.toUser(
+      user.id,
+      'Wallet PIN updated',
+      'Your wallet PIN has been set successfully.',
+    );
     return {
       message: 'Wallet PIN updated',
       data: { pinSet: true },
@@ -134,17 +151,47 @@ export class WalletService {
     if (recipient.id === actor.id) {
       throw new WalletTransferSelfException();
     }
+    const amount = Number(input.amount).toFixed(2);
     const result = await this.ledger.transferP2P({
       fromUserId: actor.id,
       toUserId: recipient.id,
       amount: input.amount,
     });
+
+    this.audit.info({
+      action: 'wallet.transfer',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'wallet_transaction',
+      resourceId: result.outTx.id,
+      meta: {
+        toUserId: recipient.id,
+        amount,
+        inTxId: result.inTx.id,
+      },
+    });
+
+    const senderLabel = actor.email ?? actor.id;
+    await Promise.all([
+      this.notify.toUser(
+        actor.id,
+        'Transfer sent',
+        `You sent ${amount} USD to ${recipient.email}.`,
+      ),
+      this.notify.toUser(
+        recipient.id,
+        'Transfer received',
+        `You received ${amount} USD from ${senderLabel}.`,
+      ),
+    ]);
+
     return {
       message: 'Transfer successful',
       data: {
         outTxId: result.outTx.id,
         inTxId: result.inTx.id,
-        amount: Number(input.amount).toFixed(2),
+        amount,
         recipient: {
           userId: recipient.id,
           email: recipient.email,

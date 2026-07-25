@@ -77,6 +77,10 @@ describe('AuthService', () => {
     syncOnRegister: jest.fn().mockResolvedValue(undefined),
   };
 
+  const walletNotify = {
+    toUser: jest.fn().mockResolvedValue(undefined),
+  };
+
   let service: AuthService;
 
   beforeEach(() => {
@@ -91,6 +95,7 @@ describe('AuthService', () => {
       audit as unknown as AuditLogger,
       walletLedger as never,
       mlmClosure as never,
+      walletNotify as never,
     );
   });
 

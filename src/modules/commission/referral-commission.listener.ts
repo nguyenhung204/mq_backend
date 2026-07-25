@@ -36,7 +36,7 @@ export class ReferralCommissionListener {
       await this.processReferral(payload);
     } catch (err) {
       this.audit.error({
-        action: 'commission.referral',
+        action: 'commission.referral.credit',
         outcome: 'failure',
         resourceType: 'order',
         resourceId: payload.orderId,
@@ -78,14 +78,6 @@ export class ReferralCommissionListener {
         minSubtotal: REFERRAL_MIN_ORDER_SUBTOTAL_USD,
         gate: 'order_subtotal',
       },
-    });
-
-    this.audit.info({
-      action: 'commission.referral',
-      outcome: 'success',
-      resourceType: 'order',
-      resourceId: order.id,
-      meta: { referrerId: referrer.id, payout, base },
     });
   }
 }

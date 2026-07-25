@@ -7,7 +7,9 @@ import {
 } from '../../common/constants/commission.constants';
 import { WalletTxReason } from '../../common/constants/wallet.constants';
 import { CommissionAlreadyCreditedException } from '../../common/errors/domain.exceptions';
+import { AuditLogger } from '../../infra/logging/audit-logger';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
+import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 
 export interface CreateCommissionInput {
@@ -31,6 +33,8 @@ export class CommissionLedgerService {
     @InjectRepository(CommissionLedger)
     private readonly ledger: Repository<CommissionLedger>,
     private readonly walletLedger: WalletLedgerService,
+    private readonly notify: WalletNotifyService,
+    private readonly audit: AuditLogger,
   ) {}
 
   async creditIdempotent(input: CreateCommissionInput): Promise<CommissionLedger> {
@@ -66,7 +70,7 @@ export class CommissionLedgerService {
       return this.ledger.save(row);
     }
 
-    return this.ledger.manager.transaction(async (em) => {
+    const saved = await this.ledger.manager.transaction(async (em) => {
       const row = em.getRepository(CommissionLedger).create({
         type: input.type,
         beneficiaryUserId: input.beneficiaryUserId,
@@ -84,7 +88,7 @@ export class CommissionLedgerService {
         meta: input.meta ?? null,
         creditedAt: null,
       });
-      const saved = await em.getRepository(CommissionLedger).save(row);
+      const pending = await em.getRepository(CommissionLedger).save(row);
 
       const reason =
         input.type === CommissionType.REFERRAL
@@ -98,20 +102,58 @@ export class CommissionLedgerService {
       const tx = await this.walletLedger.credit(
         {
           userId: input.beneficiaryUserId,
-          amount: saved.payoutAmount,
+          amount: pending.payoutAmount,
           reason,
           refType: 'commission_ledger',
-          refId: saved.id,
+          refId: pending.id,
           meta: { type: input.type, idempotencyKey: input.idempotencyKey },
         },
         em,
       );
 
-      saved.status = CommissionLedgerStatus.CREDITED;
-      saved.walletTxId = tx.id;
-      saved.creditedAt = new Date();
-      return em.getRepository(CommissionLedger).save(saved);
+      pending.status = CommissionLedgerStatus.CREDITED;
+      pending.walletTxId = tx.id;
+      pending.creditedAt = new Date();
+      return em.getRepository(CommissionLedger).save(pending);
     });
+
+    this.audit.info({
+      action: `commission.${input.type.toLowerCase()}.credit`,
+      outcome: 'success',
+      resourceType: 'commission_ledger',
+      resourceId: saved.id,
+      meta: {
+        beneficiaryUserId: saved.beneficiaryUserId,
+        amount: saved.payoutAmount,
+        type: saved.type,
+        idempotencyKey: saved.idempotencyKey,
+        sourceOrderId: saved.sourceOrderId,
+        periodYearMonth: saved.periodYearMonth,
+      },
+    });
+
+    await this.notify.toUser(
+      saved.beneficiaryUserId,
+      this.titleFor(input.type),
+      `+${saved.payoutAmount} USD credited to your wallet (${input.type}).`,
+    );
+
+    return saved;
+  }
+
+  private titleFor(type: CommissionType): string {
+    switch (type) {
+      case CommissionType.REFERRAL:
+        return 'Referral commission credited';
+      case CommissionType.TEAM:
+        return 'Team commission credited';
+      case CommissionType.GLOBAL:
+        return 'Global bonus credited';
+      case CommissionType.LOYALTY:
+        return 'Loyalty bonus credited';
+      default:
+        return 'Commission credited';
+    }
   }
 
   async listForUser(

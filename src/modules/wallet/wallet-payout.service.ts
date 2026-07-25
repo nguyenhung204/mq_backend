@@ -14,12 +14,14 @@ import {
   PaginatedResult,
   PaginationInput,
 } from '../../common/pagination';
+import { AuditLogger } from '../../infra/logging/audit-logger';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import {
   PayoutBankInfo,
   PayoutRequest,
 } from './entities/payout-request.entity';
 import { WalletLedgerService } from './wallet-ledger.service';
+import { WalletNotifyService } from './wallet-notify.service';
 import { WalletService } from './wallet.service';
 
 @Injectable()
@@ -29,6 +31,8 @@ export class WalletPayoutService {
     private readonly payouts: Repository<PayoutRequest>,
     private readonly ledger: WalletLedgerService,
     private readonly walletService: WalletService,
+    private readonly notify: WalletNotifyService,
+    private readonly audit: AuditLogger,
   ) {}
 
   async create(
@@ -65,6 +69,30 @@ export class WalletPayoutService {
         },
         em,
       );
+
+      return saved;
+    }).then(async (saved) => {
+      this.audit.info({
+        action: 'wallet.withdraw.create',
+        outcome: 'success',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        resourceType: 'payout_request',
+        resourceId: saved.id,
+        meta: { amount: saved.amount },
+      });
+
+      await Promise.all([
+        this.notify.toUser(
+          actor.id,
+          'Withdrawal requested',
+          `Your withdrawal of ${saved.amount} USD is pending review.`,
+        ),
+        this.notify.toPayoutStaff(
+          'New wallet withdrawal',
+          `User ${actor.email ?? actor.id} requested ${saved.amount} USD (id ${saved.id}).`,
+        ),
+      ]);
 
       return {
         message: 'Withdrawal request created',
@@ -103,6 +131,22 @@ export class WalletPayoutService {
     payout.reviewedByUserId = actor.id;
     payout.reviewedAt = new Date();
     const saved = await this.payouts.save(payout);
+
+    this.audit.info({
+      action: 'admin.wallet.payout.approve',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'payout_request',
+      resourceId: saved.id,
+      meta: { userId: saved.userId, amount: saved.amount },
+    });
+    await this.notify.toUser(
+      saved.userId,
+      'Withdrawal approved',
+      `Your withdrawal of ${saved.amount} USD was approved and will be processed.`,
+    );
+
     return { message: 'Payout approved', data: this.toDto(saved) };
   }
 
@@ -136,6 +180,23 @@ export class WalletPayoutService {
           refId: locked.id,
         },
         em,
+      );
+      return locked;
+    }).then(async (locked) => {
+      this.audit.info({
+        action: 'admin.wallet.payout.reject',
+        outcome: 'success',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        resourceType: 'payout_request',
+        resourceId: locked.id,
+        reason,
+        meta: { userId: locked.userId, amount: locked.amount },
+      });
+      await this.notify.toUser(
+        locked.userId,
+        'Withdrawal rejected',
+        `Your withdrawal of ${locked.amount} USD was rejected. Reason: ${reason}. Funds were returned to available balance.`,
       );
       return { message: 'Payout rejected', data: this.toDto(locked) };
     });
@@ -179,6 +240,26 @@ export class WalletPayoutService {
           meta: { gatewayRef },
         },
         em,
+      );
+      return locked;
+    }).then(async (locked) => {
+      this.audit.info({
+        action: 'admin.wallet.payout.process',
+        outcome: 'success',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        resourceType: 'payout_request',
+        resourceId: locked.id,
+        meta: {
+          userId: locked.userId,
+          amount: locked.amount,
+          gatewayRef: locked.gatewayRef,
+        },
+      });
+      await this.notify.toUser(
+        locked.userId,
+        'Withdrawal completed',
+        `Your withdrawal of ${locked.amount} USD was paid out (ref ${locked.gatewayRef}).`,
       );
       return { message: 'Payout processed', data: this.toDto(locked) };
     });

@@ -377,6 +377,26 @@ Smoke:
 
 ---
 
+
+---
+
+## 11b. In-app notifications & audit (009)
+
+FE dùng API notifications sẵn có (`GET /notifications`, SSE `/notifications/stream`). BE **đã gắn** toast cho:
+
+| Event | Ai nhận | Title (gợi ý) |
+|-------|---------|----------------|
+| PIN set | User | Wallet PIN updated |
+| P2P gửi | Sender | Transfer sent |
+| P2P nhận | Recipient | Transfer received |
+| Withdraw tạo | User + Acc/Admin/SA | Withdrawal requested / New wallet withdrawal |
+| Withdraw approve/reject/process | User | Withdrawal approved / rejected / completed |
+| Register có `referrerCode` | Referrer | New downline joined |
+
+**Audit (file JSONL + admin audit view):** các action mutating `wallet.*`, `admin.wallet.*` (vd. `wallet.transfer`, `wallet.withdraw.create`, `admin.wallet.payout.approve|reject|process`, `wallet.pin.set`).
+
+FE **không** cần gọi API audit riêng cho wallet — chỉ poll/SSE notifications + refresh wallet khi toast money-in/out.
+
 ## 12. FE checklist
 
 ### Buyer / Seller
@@ -390,12 +410,14 @@ Smoke:
 - [ ] TX list filter theo `reason` (optional FE)
 - [ ] P2P: preview → confirm PIN → gửi kèm `Idempotency-Key` (UUID mới mỗi Confirm)
 - [ ] Withdraw form + bankInfo + `Idempotency-Key` + status tracking
+- [ ] SSE/list notifications: P2P, withdraw status, new downline
 
 ### Accountant / Admin
 
 - [ ] `/admin/wallet/payouts` queue (≠ seller `/admin/payouts`)
 - [ ] Approve / reject (+ reason)
 - [ ] Process + `Idempotency-Key` (Accountant / SA)
+- [ ] Toast/queue: new withdraw pending (Acc/Admin)
 - [ ] Network tree `?userId=` (optional ops)
 
 ---

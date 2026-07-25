@@ -2,7 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { MlmRankInvalidException } from '../../common/errors/domain.exceptions';
+import { AuditLogger } from '../../infra/logging/audit-logger';
+import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { UsersService } from '../users/users.service';
+import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { MlmRankConfig } from './entities/mlm-rank-config.entity';
 
 export const DEFAULT_RANK_CONFIGS: Array<{
@@ -30,6 +33,8 @@ export class MlmRankConfigService {
     @InjectRepository(MlmRankConfig)
     private readonly ranks: Repository<MlmRankConfig>,
     private readonly users: UsersService,
+    private readonly notify: WalletNotifyService,
+    private readonly audit: AuditLogger,
   ) {}
 
   async ensureSeeded(): Promise<void> {
@@ -54,7 +59,7 @@ export class MlmRankConfigService {
     return this.ranks.find({ order: { rank: 'ASC' } });
   }
 
-  async setUserRank(userId: string, rank: number) {
+  async setUserRank(userId: string, rank: number, actor?: AuthUser) {
     if (!Number.isInteger(rank) || rank < 1 || rank > 10) {
       throw new MlmRankInvalidException();
     }
@@ -62,6 +67,22 @@ export class MlmRankConfigService {
     const cfg = await this.ranks.findOne({ where: { rank } });
     if (!cfg?.isActive) throw new MlmRankInvalidException();
     const user = await this.users.updateMlmRank(userId, rank);
+
+    this.audit.info({
+      action: 'admin.mlm.rank.set',
+      outcome: 'success',
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      resourceType: 'user',
+      resourceId: user.id,
+      meta: { mlmRank: user.mlmRank, rankName: cfg.name },
+    });
+    await this.notify.toUser(
+      user.id,
+      'MLM rank updated',
+      `Your MLM rank is now ${cfg.name} (rank ${user.mlmRank}).`,
+    );
+
     return {
       userId: user.id,
       email: user.email,

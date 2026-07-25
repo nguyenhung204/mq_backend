@@ -8,6 +8,10 @@ describe('isMutatingAction', () => {
     expect(isMutatingAction('auth.logout')).toBe(true);
     expect(isMutatingAction('auth.forgot_password.reset')).toBe(true);
     expect(isMutatingAction('user.password.change')).toBe(true);
+    expect(isMutatingAction('wallet.transfer')).toBe(true);
+    expect(isMutatingAction('wallet.withdraw.create')).toBe(true);
+    expect(isMutatingAction('admin.wallet.payout.approve')).toBe(true);
+    expect(isMutatingAction('commission.referral.credit')).toBe(true);
   });
 
   it('excludes auth noise and mail notify failures', () => {
