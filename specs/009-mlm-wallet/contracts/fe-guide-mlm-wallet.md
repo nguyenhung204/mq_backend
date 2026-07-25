@@ -231,6 +231,8 @@ hoặc `{ "userId": "uuid" }`
 
 ### `POST /wallet/transfer`
 
+**Header bắt buộc:** `Idempotency-Key: <uuid>`
+
 ```json
 {
   "email": "buyer@example.com",
@@ -265,6 +267,8 @@ Số dư:
 
 ### `POST /wallet/withdraw` · `CREATE_PAYOUT`
 
+**Header bắt buộc:** `Idempotency-Key: <uuid>`
+
 ```json
 {
   "amount": 50,
@@ -284,7 +288,7 @@ Số dư:
 | GET | `/admin/wallet/payouts?status=&userId=&page=` | `APPROVE_PAYOUT` |
 | POST | `/admin/wallet/payouts/:id/approve` | `APPROVE_PAYOUT` |
 | POST | `/admin/wallet/payouts/:id/reject` | body `{ "reason": "…" }` |
-| POST | `/admin/wallet/payouts/:id/process` | `PROCESS_PAYOUT` → stub `gatewayRef` |
+| POST | `/admin/wallet/payouts/:id/process` | `PROCESS_PAYOUT` + **`Idempotency-Key`** → stub `gatewayRef` |
 
 ---
 
