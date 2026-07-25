@@ -5,6 +5,7 @@ import { AuthModule } from '../auth/auth.module';
 import { MailModule } from '../../infra/mail/mail.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { UsersModule } from '../users/users.module';
+import { MlmModule } from '../mlm/mlm.module';
 import { AdminWalletController } from './admin-wallet.controller';
 import { AdminWalletPayoutsController } from './admin-wallet-payouts.controller';
 import { PayoutRequest } from './entities/payout-request.entity';
@@ -23,6 +24,7 @@ import { WalletService } from './wallet.service';
     TypeOrmModule.forFeature([Wallet, WalletTransaction, PayoutRequest]),
     UsersModule,
     forwardRef(() => AuthModule),
+    forwardRef(() => MlmModule),
     MailModule,
     NotificationsModule,
     RbacModule,

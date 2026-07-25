@@ -765,6 +765,16 @@ export class WalletRecipientNotFoundException extends DomainException {
   }
 }
 
+export class WalletRecipientUseEmailException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WALLET_RECIPIENT_USE_EMAIL,
+      'userId lookup is only for downline; use email for recipients outside your network',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
 export class ReferrerNotFoundException extends DomainException {
   constructor() {
     super(

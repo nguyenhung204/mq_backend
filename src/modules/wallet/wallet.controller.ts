@@ -23,6 +23,7 @@ import { AuthUser } from '../auth/strategies/jwt.strategy';
 import {
   ConfirmWalletPinDto,
   ListMyWithdrawalsQueryDto,
+  ListTransferRecipientsQueryDto,
   ListWalletTxQueryDto,
   TransferDto,
   TransferPreviewDto,
@@ -80,12 +81,29 @@ export class WalletController {
   @Post('transfer/preview')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.TRANSFER_P2P)
-  @ApiOperation({ summary: 'Preview P2P recipient by email or userId' })
+  @ApiOperation({
+    summary:
+      'Preview P2P recipient: email = any ACTIVE user; userId = ACTIVE downline only',
+  })
   async preview(
     @CurrentUser() user: AuthUser,
     @Body() dto: TransferPreviewDto,
   ) {
     const data = await this.wallet.previewTransfer(user.id, dto);
+    return { message: 'OK', data };
+  }
+
+  @Get('transfer/recipients')
+  @RequirePermissions(Permission.TRANSFER_P2P)
+  @ApiOperation({
+    summary:
+      'List ACTIVE downline for P2P picker (no global user search). Outside network → use email.',
+  })
+  async listTransferRecipients(
+    @CurrentUser() user: AuthUser,
+    @Query() query: ListTransferRecipientsQueryDto,
+  ) {
+    const data = await this.wallet.listTransferRecipients(user.id, query);
     return { message: 'OK', data };
   }
 

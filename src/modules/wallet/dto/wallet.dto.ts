@@ -36,10 +36,35 @@ export class TransferPreviewDto {
   @IsEmail()
   email?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description: 'Only for ACTIVE downline (from GET /wallet/transfer/recipients)',
+  })
   @IsOptional()
   @IsUUID()
   userId?: string;
+}
+
+export class ListTransferRecipientsQueryDto {
+  @ApiPropertyOptional({ description: 'Filter by email / fullName (contains)' })
+  @IsOptional()
+  @IsString()
+  q?: string;
+
+  @ApiPropertyOptional({ default: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(20)
+  maxDepth?: number;
+
+  @ApiPropertyOptional({ default: 500 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(500)
+  limit?: number;
 }
 
 export class TransferDto {

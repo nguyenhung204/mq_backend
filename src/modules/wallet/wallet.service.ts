@@ -2,6 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
+  MLM_NETWORK_MAX_DEPTH,
+  MLM_NETWORK_MAX_NODES,
+} from '../../common/constants/wallet.constants';
+import { UserStatus } from '../../common/constants/user-status';
+import {
   getSkipTake,
   PaginatedResult,
   PaginationInput,
@@ -10,12 +15,14 @@ import {
   WalletPinInvalidException,
   WalletPinRequiredException,
   WalletRecipientNotFoundException,
+  WalletRecipientUseEmailException,
   WalletTransferSelfException,
 } from '../../common/errors/domain.exceptions';
 import { PasswordService } from '../auth/password.service';
 import { OtpService } from '../auth/otp.service';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MailService } from '../../infra/mail/mail.service';
+import { MlmClosureService } from '../mlm/mlm-closure.service';
 import { UsersService } from '../users/users.service';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { WalletTransaction } from './entities/wallet-transaction.entity';
@@ -33,6 +40,7 @@ export class WalletService {
     private readonly mail: MailService,
     private readonly notify: WalletNotifyService,
     private readonly audit: AuditLogger,
+    private readonly closure: MlmClosureService,
     @InjectRepository(WalletTransaction)
     private readonly txs: Repository<WalletTransaction>,
   ) {}
@@ -134,7 +142,7 @@ export class WalletService {
     actorId: string,
     input: { email?: string; userId?: string },
   ) {
-    const recipient = await this.resolveRecipient(input);
+    const recipient = await this.resolveRecipient(actorId, input);
     if (recipient.id === actorId) {
       throw new WalletTransferSelfException();
     }
@@ -142,6 +150,54 @@ export class WalletService {
       userId: recipient.id,
       email: recipient.email,
       fullName: recipient.fullName,
+      inNetwork: await this.closure.isDescendantOf(actorId, recipient.id),
+    };
+  }
+
+  /**
+   * Downline contacts for P2P picker (ACTIVE only).
+   * Outside network → FE uses email + preview, not this list.
+   */
+  async listTransferRecipients(
+    actorId: string,
+    query: { q?: string; maxDepth?: number; limit?: number },
+  ) {
+    const maxDepth = Math.min(
+      query.maxDepth ?? MLM_NETWORK_MAX_DEPTH,
+      MLM_NETWORK_MAX_DEPTH,
+    );
+    const limit = Math.min(
+      query.limit ?? MLM_NETWORK_MAX_NODES,
+      MLM_NETWORK_MAX_NODES,
+    );
+    const rows = await this.closure.listDownline(actorId, { maxDepth, limit });
+    const users = await this.users.findByIds(rows.map((r) => r.descendantId));
+    const byId = new Map(users.map((u) => [u.id, u]));
+    const q = query.q?.trim().toLowerCase() ?? '';
+
+    const items = rows
+      .map((r) => {
+        const u = byId.get(r.descendantId);
+        if (!u || u.status !== UserStatus.ACTIVE) return null;
+        if (u.id === actorId) return null;
+        if (q) {
+          const hay = `${u.email} ${u.fullName ?? ''}`.toLowerCase();
+          if (!hay.includes(q)) return null;
+        }
+        return {
+          userId: u.id,
+          email: u.email,
+          fullName: u.fullName,
+          mlmRank: u.mlmRank,
+          depth: r.depth,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    return {
+      maxDepth,
+      total: items.length,
+      items,
     };
   }
 
@@ -155,7 +211,7 @@ export class WalletService {
     },
   ) {
     await this.assertPin(actor.id, input.pin);
-    const recipient = await this.resolveRecipient(input);
+    const recipient = await this.resolveRecipient(actor.id, input);
     if (recipient.id === actor.id) {
       throw new WalletTransferSelfException();
     }
@@ -209,16 +265,32 @@ export class WalletService {
     };
   }
 
-  private async resolveRecipient(input: {
-    email?: string;
-    userId?: string;
-  }) {
+  /**
+   * - email → any ACTIVE user (out-of-network OK)
+   * - userId → ACTIVE downline only (picker); else WALLET_RECIPIENT_USE_EMAIL
+   */
+  private async resolveRecipient(
+    actorId: string,
+    input: { email?: string; userId?: string },
+  ) {
     if (input.userId) {
+      let user;
       try {
-        return await this.users.findByIdOrFail(input.userId);
+        user = await this.users.findByIdOrFail(input.userId);
       } catch {
         throw new WalletRecipientNotFoundException();
       }
+      if (user.status !== UserStatus.ACTIVE) {
+        throw new WalletRecipientNotFoundException();
+      }
+      if (user.id === actorId) {
+        throw new WalletTransferSelfException();
+      }
+      const inNetwork = await this.closure.isDescendantOf(actorId, user.id);
+      if (!inNetwork) {
+        throw new WalletRecipientUseEmailException();
+      }
+      return user;
     }
     if (input.email) {
       const user = await this.users.findActiveByEmail(input.email.toLowerCase());

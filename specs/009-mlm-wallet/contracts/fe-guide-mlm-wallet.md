@@ -220,14 +220,31 @@ Mỗi dòng: `direction` `IN|OUT`, `reason`, `amount`, `availableAfter`, `frozen
 
 ## 7. P2P transfer
 
+**Không** có API search toàn sàn. Rule:
+
+| Cách chọn người nhận | API |
+|----------------------|-----|
+| Trong mạng (downline ACTIVE) | `GET /wallet/transfer/recipients` → dùng `userId` |
+| Ngoài mạng | nhập **email** → preview |
+| Locked / deleted | không chuyển được |
+
+### `GET /wallet/transfer/recipients` · `TRANSFER_P2P`
+
+Query: `q` (email/name contains), `maxDepth`, `limit`.
+
+→ `{ items: [{ userId, email, fullName, mlmRank, depth }], total, maxDepth }`
+
 ### `POST /wallet/transfer/preview` · `TRANSFER_P2P`
 
 ```json
 { "email": "buyer@example.com" }
 ```
-hoặc `{ "userId": "uuid" }`
+hoặc `{ "userId": "uuid" }` (**chỉ downline**)
 
-→ `{ userId, email, fullName }` — màn confirm trước khi nhập PIN.
+→ `{ userId, email, fullName, inNetwork }`
+
+- `userId` ngoài tree → `WALLET_RECIPIENT_USE_EMAIL` (phải dùng email)
+- không ACTIVE → `WALLET_RECIPIENT_NOT_FOUND`
 
 ### `POST /wallet/transfer`
 
@@ -356,6 +373,7 @@ type NetworkNode = {
 | `WALLET_PIN_INVALID` | PIN / confirm sai |
 | `WALLET_INSUFFICIENT_BALANCE` | Available không đủ |
 | `WALLET_TRANSFER_SELF` | P2P chính mình |
+| `WALLET_RECIPIENT_USE_EMAIL` | `userId` ngoài downline — dùng email |
 | `WALLET_RECIPIENT_NOT_FOUND` | Email/userId không có |
 | `MLM_TREE_TOO_LARGE` | Tree vượt limit |
 | `MLM_USER_PAYOUT_NOT_FOUND` | Payout id sai |

@@ -48,6 +48,7 @@ import { CommissionLedger } from '../modules/commission/entities/commission-ledg
 import { MonthlyVolumeSnapshot } from '../modules/commission/entities/monthly-volume-snapshot.entity';
 import { DEFAULT_RANK_CONFIGS } from '../modules/mlm/mlm-rank-config.service';
 import { WALLET_CURRENCY_USD } from '../common/constants/wallet.constants';
+import { seedUcaseCommission } from './seed-ucase-commission';
 
 /** Marker on seed slips so re-runs replace them cleanly. */
 const SEED_NOTE = '[SEED]';
@@ -2186,6 +2187,14 @@ async function seed(): Promise<void> {
     }
   }
   console.log(`  seeded ${DEFAULT_RANK_CONFIGS.length} rank configs`);
+
+  await seedUcaseCommission({
+    dataSource,
+    hashPassword,
+    defaultPassword: resolveDefaultPassword(),
+    shopId: approvedShop.id,
+    variant: mouse,
+  });
 
   console.log('\n=== Credentials ===');
   console.log('Default password:', resolveDefaultPassword());
