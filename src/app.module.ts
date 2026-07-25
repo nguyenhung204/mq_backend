@@ -54,6 +54,10 @@ import { WalletTransaction } from './modules/wallet/entities/wallet-transaction.
 import { PayoutRequest } from './modules/wallet/entities/payout-request.entity';
 import { MlmModule } from './modules/mlm/mlm.module';
 import { MlmClosure } from './modules/mlm/entities/mlm-closure.entity';
+import { MlmRankConfig } from './modules/mlm/entities/mlm-rank-config.entity';
+import { CommissionModule } from './modules/commission/commission.module';
+import { CommissionLedger } from './modules/commission/entities/commission-ledger.entity';
+import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-volume-snapshot.entity';
 
 @Module({
   imports: [
@@ -99,6 +103,9 @@ import { MlmClosure } from './modules/mlm/entities/mlm-closure.entity';
           WalletTransaction,
           PayoutRequest,
           MlmClosure,
+          MlmRankConfig,
+          CommissionLedger,
+          MonthlyVolumeSnapshot,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
@@ -129,6 +136,7 @@ import { MlmClosure } from './modules/mlm/entities/mlm-closure.entity';
     FinanceModule,
     WalletModule,
     MlmModule,
+    CommissionModule,
   ],
   providers: [
     {

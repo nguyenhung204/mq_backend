@@ -1,0 +1,133 @@
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import {
+  CommissionLedgerStatus,
+  CommissionType,
+} from '../../common/constants/commission.constants';
+import { WalletTxReason } from '../../common/constants/wallet.constants';
+import { CommissionAlreadyCreditedException } from '../../common/errors/domain.exceptions';
+import { WalletLedgerService } from '../wallet/wallet-ledger.service';
+import { CommissionLedger } from './entities/commission-ledger.entity';
+
+export interface CreateCommissionInput {
+  type: CommissionType;
+  beneficiaryUserId: string;
+  beneficiaryRank: number;
+  payoutAmount: number | string;
+  baseAmount: number | string;
+  ratePercent: number | string;
+  idempotencyKey: string;
+  sourceOrderId?: string | null;
+  sourceBuyerId?: string | null;
+  branchRootUserId?: string | null;
+  periodYearMonth?: string | null;
+  meta?: Record<string, unknown> | null;
+}
+
+@Injectable()
+export class CommissionLedgerService {
+  constructor(
+    @InjectRepository(CommissionLedger)
+    private readonly ledger: Repository<CommissionLedger>,
+    private readonly walletLedger: WalletLedgerService,
+  ) {}
+
+  async creditIdempotent(input: CreateCommissionInput): Promise<CommissionLedger> {
+    const existing = await this.ledger.findOne({
+      where: { idempotencyKey: input.idempotencyKey },
+    });
+    if (existing) {
+      if (existing.status === CommissionLedgerStatus.CREDITED) {
+        return existing;
+      }
+      throw new CommissionAlreadyCreditedException();
+    }
+
+    const amount = Number(input.payoutAmount);
+    if (!(amount > 0)) {
+      const row = this.ledger.create({
+        type: input.type,
+        beneficiaryUserId: input.beneficiaryUserId,
+        beneficiaryRank: input.beneficiaryRank,
+        sourceOrderId: input.sourceOrderId ?? null,
+        sourceBuyerId: input.sourceBuyerId ?? null,
+        branchRootUserId: input.branchRootUserId ?? null,
+        periodYearMonth: input.periodYearMonth ?? null,
+        baseAmount: Number(input.baseAmount).toFixed(2),
+        ratePercent: Number(input.ratePercent).toFixed(4),
+        payoutAmount: '0.00',
+        status: CommissionLedgerStatus.VOID,
+        walletTxId: null,
+        idempotencyKey: input.idempotencyKey,
+        meta: input.meta ?? null,
+        creditedAt: null,
+      });
+      return this.ledger.save(row);
+    }
+
+    return this.ledger.manager.transaction(async (em) => {
+      const row = em.getRepository(CommissionLedger).create({
+        type: input.type,
+        beneficiaryUserId: input.beneficiaryUserId,
+        beneficiaryRank: input.beneficiaryRank,
+        sourceOrderId: input.sourceOrderId ?? null,
+        sourceBuyerId: input.sourceBuyerId ?? null,
+        branchRootUserId: input.branchRootUserId ?? null,
+        periodYearMonth: input.periodYearMonth ?? null,
+        baseAmount: Number(input.baseAmount).toFixed(2),
+        ratePercent: Number(input.ratePercent).toFixed(4),
+        payoutAmount: amount.toFixed(2),
+        status: CommissionLedgerStatus.PENDING,
+        walletTxId: null,
+        idempotencyKey: input.idempotencyKey,
+        meta: input.meta ?? null,
+        creditedAt: null,
+      });
+      const saved = await em.getRepository(CommissionLedger).save(row);
+
+      const reason =
+        input.type === CommissionType.REFERRAL
+          ? WalletTxReason.REFERRAL
+          : input.type === CommissionType.TEAM
+            ? WalletTxReason.TEAM
+            : input.type === CommissionType.GLOBAL
+              ? WalletTxReason.GLOBAL
+              : WalletTxReason.LOYALTY;
+
+      const tx = await this.walletLedger.credit(
+        {
+          userId: input.beneficiaryUserId,
+          amount: saved.payoutAmount,
+          reason,
+          refType: 'commission_ledger',
+          refId: saved.id,
+          meta: { type: input.type, idempotencyKey: input.idempotencyKey },
+        },
+        em,
+      );
+
+      saved.status = CommissionLedgerStatus.CREDITED;
+      saved.walletTxId = tx.id;
+      saved.creditedAt = new Date();
+      return em.getRepository(CommissionLedger).save(saved);
+    });
+  }
+
+  async listForUser(
+    userId: string,
+    opts: { page: number; pageSize: number; type?: CommissionType },
+  ) {
+    const qb = this.ledger
+      .createQueryBuilder('c')
+      .where('c.beneficiary_user_id = :userId', { userId });
+    if (opts.type) {
+      qb.andWhere('c.type = :type', { type: opts.type });
+    }
+    qb.orderBy('c.created_at', 'DESC')
+      .skip((opts.page - 1) * opts.pageSize)
+      .take(opts.pageSize);
+    const [items, total] = await qb.getManyAndCount();
+    return { items, total, page: opts.page, pageSize: opts.pageSize };
+  }
+}

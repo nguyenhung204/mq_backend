@@ -1,20 +1,17 @@
 # 010 — Commission · Frontend Integration Guide
 
-> Branch: `feat/012-commission-calculation`
+> Base: `/api/v1` · Branch: `feat/012-commission-calculation`
 
-## User
-
-| Method | Path | Permission |
-|--------|------|------------|
-| GET | `/mlm/commissions?type=&period=` | `VIEW_MLM_COMSN` |
-
-## Admin
+## Endpoints
 
 | Method | Path | Permission |
 |--------|------|------------|
-| PATCH | `/admin/mlm/users/:userId/rank` | `{ rank }` `CONFIG_MLM` |
-| GET | `/admin/mlm/rank-configs` | `CONFIG_MLM` / view |
+| GET | `/mlm/commissions?type=&page=` | `VIEW_MLM_COMSN` |
+| GET | `/admin/mlm/ranks` | `CONFIG_MLM` |
+| PATCH | `/admin/mlm/users/:userId/rank` | body `{ rank: 1–10 }` |
 
-## Rank table (referral cap 10% from rank 6)
+## Behaviour
 
-See seed `mlm_rank_configs`. Team % up to 13% at rank 10 (differential).
+- **Referral**: on `DELIVERED` when order has an enrollment SKU → credit F1 referrer (idempotent `REFERRAL:{orderId}`). Commission errors do not roll back delivery.
+- **Team / Loyalty / Global**: month-end cron (`0 2 1 * *` UTC) for the previous calendar month.
+- Referral % caps at **10%** for ranks 6–10; team differential goes to **13%** at rank 10.
