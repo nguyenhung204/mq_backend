@@ -41,6 +41,29 @@ export class User {
   @Column({ name: 'shop_id', type: 'uuid', nullable: true })
   shopId: string | null;
 
+  /** Direct MLM upline (F1 of this user). */
+  @Index()
+  @Column({ name: 'referrer_id', type: 'uuid', nullable: true })
+  referrerId: string | null;
+
+  @Index({ unique: true })
+  @Column({ name: 'referral_code', type: 'varchar', length: 16, nullable: true })
+  referralCode: string | null;
+
+  @Column({ name: 'wallet_pin_hash', type: 'varchar', length: 255, nullable: true })
+  walletPinHash: string | null;
+
+  /** MLM rank 1–10; rates come from mlm_rank_configs (012). */
+  @Column({ name: 'mlm_rank', type: 'smallint', default: 1 })
+  mlmRank: number;
+
+  @Column({
+    name: 'consecutive_qualifying_months',
+    type: 'int',
+    default: 0,
+  })
+  consecutiveQualifyingMonths: number;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

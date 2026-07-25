@@ -14,6 +14,7 @@ export interface PendingRegistration {
   passwordHash: string;
   otpHash: string;
   fullName: string | null;
+  referrerCode: string | null;
 }
 
 export interface PendingPasswordReset {
@@ -22,6 +23,10 @@ export interface PendingPasswordReset {
 
 export interface PendingEmailChange {
   newEmail: string;
+  otpHash: string;
+}
+
+export interface PendingWalletPin {
   otpHash: string;
 }
 
@@ -55,6 +60,7 @@ export class OtpService {
     passwordHash: string,
     otp: string,
     fullName?: string | null,
+    referrerCode?: string | null,
   ): Promise<void> {
     const otpHash = await this.passwordService.hash(otp);
     await this.redis.setJson(
@@ -63,6 +69,7 @@ export class OtpService {
         passwordHash,
         otpHash,
         fullName: fullName?.trim() || null,
+        referrerCode: referrerCode?.trim().toUpperCase() || null,
       } satisfies PendingRegistration,
       this.ttlSeconds,
     );
@@ -82,12 +89,15 @@ export class OtpService {
   async verifyRegistrationOtp(
     email: string,
     otp: string,
-  ): Promise<Pick<PendingRegistration, 'passwordHash' | 'fullName'>> {
+  ): Promise<
+    Pick<PendingRegistration, 'passwordHash' | 'fullName' | 'referrerCode'>
+  > {
     const pending = await this.getPendingRegistration(email);
     await this.assertOtp(pending.otpHash, otp);
     return {
       passwordHash: pending.passwordHash,
       fullName: pending.fullName ?? null,
+      referrerCode: pending.referrerCode ?? null,
     };
   }
 
@@ -150,6 +160,30 @@ export class OtpService {
 
   async clearEmailChangeOtp(userId: string): Promise<void> {
     await this.redis.del(RedisKeys.emailChangeOtp(userId));
+  }
+
+  async saveWalletPinOtp(userId: string, otp: string): Promise<void> {
+    const otpHash = await this.passwordService.hash(otp);
+    await this.redis.setJson(
+      RedisKeys.walletPinOtp(userId),
+      { otpHash } satisfies PendingWalletPin,
+      this.ttlSeconds,
+    );
+    this.logDevOtp(userId, otp, 'wallet-pin');
+  }
+
+  async verifyWalletPinOtp(userId: string, otp: string): Promise<void> {
+    const pending = await this.redis.getJson<PendingWalletPin>(
+      RedisKeys.walletPinOtp(userId),
+    );
+    if (!pending) {
+      throw new InvalidOtpException();
+    }
+    await this.assertOtp(pending.otpHash, otp);
+  }
+
+  async clearWalletPinOtp(userId: string): Promise<void> {
+    await this.redis.del(RedisKeys.walletPinOtp(userId));
   }
 
   private async assertOtp(otpHash: string, otp: string): Promise<void> {

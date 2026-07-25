@@ -24,6 +24,11 @@ const TEMPLATE_MAP: Record<MailTemplate, TemplateDefinition> = {
     title: 'Reset your password',
     subject: 'MQ Shopping password reset OTP',
   },
+  OTP_WALLET_PIN: {
+    file: 'otp-wallet-pin.html',
+    title: 'Verify wallet PIN change',
+    subject: 'MQ Shopping wallet PIN OTP',
+  },
   ACCOUNT_LOCKED: {
     file: 'account-locked.html',
     title: 'Your account has been locked',

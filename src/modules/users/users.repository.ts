@@ -18,6 +18,9 @@ export interface InsertUserData {
   avatarUrl?: string | null;
   status?: UserStatus;
   shopId?: string | null;
+  referrerId?: string | null;
+  referralCode?: string | null;
+  mlmRank?: number;
 }
 
 export interface ListUsersFilter extends PaginationInput {
@@ -78,8 +81,47 @@ export class UsersRepository {
       status: data.status ?? UserStatus.ACTIVE,
       roles: data.roles,
       shopId: data.shopId ?? null,
+      referrerId: data.referrerId ?? null,
+      referralCode: data.referralCode ?? null,
+      walletPinHash: null,
+      mlmRank: data.mlmRank ?? 1,
+      consecutiveQualifyingMonths: 0,
     });
     return this.orm.save(user);
+  }
+
+  async findByReferralCode(code: string): Promise<User | null> {
+    return this.orm.findOne({
+      where: { referralCode: code.toUpperCase() },
+    });
+  }
+
+  async updateWalletPinHash(
+    userId: string,
+    walletPinHash: string,
+  ): Promise<void> {
+    await this.orm.update({ id: userId }, { walletPinHash });
+  }
+
+  async updateMlmRank(userId: string, mlmRank: number): Promise<void> {
+    await this.orm.update({ id: userId }, { mlmRank });
+  }
+
+  async updateConsecutiveQualifyingMonths(
+    userId: string,
+    months: number,
+  ): Promise<void> {
+    await this.orm.update(
+      { id: userId },
+      { consecutiveQualifyingMonths: months },
+    );
+  }
+
+  async referralCodeExists(code: string): Promise<boolean> {
+    const count = await this.orm.count({
+      where: { referralCode: code.toUpperCase() },
+    });
+    return count > 0;
   }
 
   async save(user: User): Promise<User> {

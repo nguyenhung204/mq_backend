@@ -48,6 +48,12 @@ import { FinanceModule } from './modules/finance/finance.module';
 import { FinanceConfig } from './modules/finance/entities/finance-config.entity';
 import { SellerPayout } from './modules/finance/entities/seller-payout.entity';
 import { SellerPayoutItem } from './modules/finance/entities/seller-payout-item.entity';
+import { WalletModule } from './modules/wallet/wallet.module';
+import { Wallet } from './modules/wallet/entities/wallet.entity';
+import { WalletTransaction } from './modules/wallet/entities/wallet-transaction.entity';
+import { PayoutRequest } from './modules/wallet/entities/payout-request.entity';
+import { MlmModule } from './modules/mlm/mlm.module';
+import { MlmClosure } from './modules/mlm/entities/mlm-closure.entity';
 
 @Module({
   imports: [
@@ -89,6 +95,10 @@ import { SellerPayoutItem } from './modules/finance/entities/seller-payout-item.
           FinanceConfig,
           SellerPayout,
           SellerPayoutItem,
+          Wallet,
+          WalletTransaction,
+          PayoutRequest,
+          MlmClosure,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
@@ -117,6 +127,8 @@ import { SellerPayoutItem } from './modules/finance/entities/seller-payout-item.
     OrdersModule,
     MarketingModule,
     FinanceModule,
+    WalletModule,
+    MlmModule,
   ],
   providers: [
     {
