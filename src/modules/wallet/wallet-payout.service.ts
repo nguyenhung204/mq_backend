@@ -101,6 +101,13 @@ export class WalletPayoutService {
     });
   }
 
+  async listMine(
+    userId: string,
+    filter: PaginationInput & { status?: PayoutRequestStatus },
+  ): Promise<PaginatedResult<ReturnType<WalletPayoutService['toDto']>>> {
+    return this.listAdmin({ ...filter, userId });
+  }
+
   async listAdmin(
     filter: PaginationInput & { status?: PayoutRequestStatus; userId?: string },
   ): Promise<PaginatedResult<ReturnType<WalletPayoutService['toDto']>>> {
@@ -120,6 +127,20 @@ export class WalletPayoutService {
       page: filter.page,
       pageSize: filter.pageSize,
     };
+  }
+
+  /** Own request only — wrong owner looks like not found. */
+  async getMine(userId: string, payoutId: string) {
+    const payout = await this.payouts.findOne({
+      where: { id: payoutId, userId },
+    });
+    if (!payout) throw new MlmUserPayoutNotFoundException();
+    return this.toDto(payout);
+  }
+
+  async getAdmin(payoutId: string) {
+    const payout = await this.findOrFail(payoutId);
+    return this.toDto(payout);
   }
 
   async approve(actor: AuthUser, payoutId: string) {

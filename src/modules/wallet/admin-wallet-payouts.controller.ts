@@ -46,6 +46,14 @@ export class AdminWalletPayoutsController {
     return { message: 'OK', data };
   }
 
+  @Get(':payoutId')
+  @RequirePermissions(Permission.APPROVE_PAYOUT)
+  @ApiOperation({ summary: 'Get wallet payout request detail' })
+  async getOne(@Param('payoutId', ParseUUIDPipe) payoutId: string) {
+    const data = await this.payouts.getAdmin(payoutId);
+    return { message: 'OK', data };
+  }
+
   @Post(':payoutId/approve')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.APPROVE_PAYOUT)

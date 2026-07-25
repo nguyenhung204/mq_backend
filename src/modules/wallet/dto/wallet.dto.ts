@@ -104,6 +104,30 @@ export class RejectWalletPayoutDto {
   reason: string;
 }
 
+export class ListMyWithdrawalsQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+
+  @ApiPropertyOptional({
+    description: 'PENDING | APPROVED | COMPLETED | REJECTED | PAY_FAILED',
+  })
+  @IsOptional()
+  @IsString()
+  status?: string;
+}
+
 export class ListWalletPayoutsQueryDto {
   @ApiPropertyOptional()
   @IsOptional()

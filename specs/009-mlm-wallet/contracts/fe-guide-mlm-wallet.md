@@ -281,11 +281,21 @@ Số dư:
 }
 ```
 
+### User — list / detail · `VIEW_WALLET`
+
+| Method | Path | Ghi chú |
+|--------|------|---------|
+| GET | `/wallet/withdrawals?status=&page=&pageSize=` | Chỉ request của chính mình |
+| GET | `/wallet/withdrawals/:payoutId` | Chi tiết; id người khác → `MLM_USER_PAYOUT_NOT_FOUND` |
+
+Response `data` (detail) / `data.items[]` (list): `id`, `userId`, `amount`, `currency`, `bankInfo`, `status`, `rejectionReason`, `gatewayRef`, `reviewedAt`, `processedAt`, `createdAt`, …
+
 ### Admin
 
 | Method | Path | Permission |
 |--------|------|------------|
 | GET | `/admin/wallet/payouts?status=&userId=&page=` | `APPROVE_PAYOUT` |
+| GET | `/admin/wallet/payouts/:payoutId` | `APPROVE_PAYOUT` — chi tiết 1 request |
 | POST | `/admin/wallet/payouts/:id/approve` | `APPROVE_PAYOUT` |
 | POST | `/admin/wallet/payouts/:id/reject` | body `{ "reason": "…" }` |
 | POST | `/admin/wallet/payouts/:id/process` | `PROCESS_PAYOUT` + **`Idempotency-Key`** → stub `gatewayRef` |
@@ -410,6 +420,7 @@ FE **không** cần gọi API audit riêng cho wallet — chỉ poll/SSE notific
 - [ ] TX list filter theo `reason` (optional FE)
 - [ ] P2P: preview → confirm PIN → gửi kèm `Idempotency-Key` (UUID mới mỗi Confirm)
 - [ ] Withdraw form + bankInfo + `Idempotency-Key` + status tracking
+- [ ] List/detail: `GET /wallet/withdrawals` · `GET /wallet/withdrawals/:id` (không chỉ session local)
 - [ ] SSE/list notifications: P2P, withdraw status, new downline
 
 ### Accountant / Admin
