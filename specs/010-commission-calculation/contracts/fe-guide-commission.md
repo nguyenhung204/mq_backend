@@ -19,6 +19,34 @@
 | Global | Quỹ **2% GMV** theo tier rank ≥5 / ≥6 / ≥7 / ≥10; stack; empty → công ty giữ |
 | Rank upgrade | **Admin set tay** (`CONFIG_MLM`) — chưa auto-rank |
 | DELIVERED | Commission lỗi **không** rollback status đơn |
+| HTTP Idempotency-Key | **Không** trên API FE (`GET /mlm/commissions`, admin rank). Idempotency là **phía BE ledger** (xem dưới). |
+
+---
+
+## Idempotency (010 — FE cần biết)
+
+### API FE gọi
+
+| API | Header `Idempotency-Key`? |
+|-----|---------------------------|
+| `GET /mlm/commissions` | Không (read) |
+| `GET /admin/mlm/ranks` | Không (read) |
+| `PATCH /admin/mlm/users/:id/rank` | Không — set rank; gọi lại cùng rank = no-op thực tế, khác rank thì đổi lại |
+
+FE **không** cần gửi `Idempotency-Key` cho module commission.
+
+### BE nội bộ (không phải header FE)
+
+Credit ví qua `commission_ledger.idempotency_key` **unique** — chống double credit khi listener/cron chạy lại:
+
+| Key pattern | Khi nào |
+|-------------|---------|
+| `REFERRAL:{orderId}` | Order enrollment `DELIVERED` |
+| `TEAM:{yyyy-mm}:{userId}:{f1BranchId}` | Cron team |
+| `LOYALTY:{yyyy-mm}:{userId}` | Cron loyalty |
+| `GLOBAL:{yyyy-mm}:{tier}:{userId}` | Cron global fund |
+
+→ FE chỉ cần biết: refresh wallet/commissions sau DELIVERED là đủ; không tự “retry credit”.
 
 ---
 

@@ -18,6 +18,21 @@
 | Currency | USD 1:1 với order |
 | Bank withdraw | **Stub** giống seller payout — approve/process không chuyển tiền thật |
 | Đổi referrer | Không hỗ trợ sau register |
+| HTTP Idempotency-Key | **Không** — wallet/MLM routes **không** dùng `@Idempotent` (khác checkout/orders). FE **không** gửi `Idempotency-Key` cho các API dưới đây. Double-submit P2P/withdraw: BE trừ 2 lần nếu gọi 2 request thành công → FE phải disable nút / client-side debounce. |
+
+---
+
+## Idempotency (009 — FE cần biết)
+
+| API | Header `Idempotency-Key`? | Ghi chú |
+|-----|---------------------------|---------|
+| `POST /wallet/pin/*` | Không | OTP + confirm; retry OTP OK |
+| `POST /wallet/transfer` | Không | **Không** safe retry cùng body — có thể double-charge |
+| `POST /wallet/withdraw` | Không | **Không** safe retry — có thể tạo 2 payout PENDING |
+| `POST /admin/wallet/payouts/:id/approve\|reject\|process` | Không | Status machine chặn bước sai (`MLM_USER_PAYOUT_INVALID_STATUS`); safe hơn nếu đã xong bước |
+| `GET` wallet / tree / referral-link | N/A | Read-only |
+
+So với module order (`POST /orders/checkout` có `@Idempotent`) — **009 chưa bật** interceptor idempotency.
 
 ---
 
