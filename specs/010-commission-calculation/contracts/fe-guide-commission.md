@@ -233,6 +233,17 @@ Loyalty / team / global: chạy job tháng (BE cron) — FE chỉ đọc lịch 
 
 ---
 
+
+### Admin ops (CONFIG_MLM)
+
+| Method | Path | Body |
+|--------|------|------|
+| PATCH | `/admin/mlm/users/:userId/rank` | `{ rank: 1..10 }` |
+| PATCH | `/admin/mlm/users/:userId/referrer` | `{ referrerId: uuid | null }` — rebuild closure, chặn cycle |
+| PATCH | `/admin/mlm/users/:userId/referral-rate` | `{ ratePercent: 0..10 | null }` — override % (cap 10); null = rank default |
+
+Profile field: `referralRateOverride` (percent string hoặc null).
+
 ## 8b. In-app notifications & audit (010)
 
 | Event | Ai nhận | Title |

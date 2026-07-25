@@ -35,6 +35,26 @@ export function referralPercentForRank(rank: number): number {
   return table[rank] ?? 0;
 }
 
+/**
+ * Effective referral rate as fraction (0–1).
+ * `overridePercent` is percent points (7.5 → 7.5%), null uses rank table.
+ * Always capped at REFERRAL_RATE_CAP (10%).
+ */
+export function resolveReferralRate(
+  rank: number,
+  overridePercent: number | string | null | undefined,
+  cap = 0.1,
+): number {
+  let rate: number;
+  if (overridePercent === null || overridePercent === undefined || overridePercent === '') {
+    rate = referralPercentForRank(rank);
+  } else {
+    rate = Number(overridePercent) / 100;
+  }
+  if (!Number.isFinite(rate) || rate < 0) return 0;
+  return Math.min(rate, cap);
+}
+
 export interface DifferentialNodeResult {
   index: number;
   rank: number;

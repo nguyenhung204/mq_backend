@@ -74,6 +74,14 @@ export class WalletService {
         ttlMinutes: String(this.otp.getTtlMinutes()),
       },
     });
+    this.audit.info({
+      action: 'wallet.pin.request_otp',
+      outcome: 'success',
+      actorId: user.id,
+      actorEmail: user.email,
+      resourceType: 'user',
+      resourceId: user.id,
+    });
     return {
       message: 'OTP has been sent to your email',
       data: null,

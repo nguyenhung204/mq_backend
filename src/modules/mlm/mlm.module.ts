@@ -6,6 +6,7 @@ import { WalletModule } from '../wallet/wallet.module';
 import { MlmClosure } from './entities/mlm-closure.entity';
 import { MlmClosureService } from './mlm-closure.service';
 import { MlmController } from './mlm.controller';
+import { MlmOpsService } from './mlm-ops.service';
 import { MlmService } from './mlm.service';
 
 @Module({
@@ -16,7 +17,7 @@ import { MlmService } from './mlm.service';
     RbacModule,
   ],
   controllers: [MlmController],
-  providers: [MlmClosureService, MlmService],
-  exports: [MlmClosureService, MlmService],
+  providers: [MlmClosureService, MlmService, MlmOpsService],
+  exports: [MlmClosureService, MlmService, MlmOpsService],
 })
 export class MlmModule {}

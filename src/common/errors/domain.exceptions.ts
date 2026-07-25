@@ -821,6 +821,26 @@ export class MlmRankInvalidException extends DomainException {
   }
 }
 
+export class MlmReferralRateInvalidException extends DomainException {
+  constructor(message = 'Referral rate override must be between 0 and 10 (%)') {
+    super(
+      ErrorCode.MLM_REFERRAL_RATE_INVALID,
+      message,
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class WalletAdjustInvalidException extends DomainException {
+  constructor(message = 'Adjust amount must be non-zero') {
+    super(
+      ErrorCode.WALLET_ADJUST_INVALID,
+      message,
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
 export class CommissionAlreadyCreditedException extends DomainException {
   constructor() {
     super(

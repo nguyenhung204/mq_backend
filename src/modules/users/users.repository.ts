@@ -117,6 +117,20 @@ export class UsersRepository {
     await this.orm.update({ id: userId }, { mlmRank });
   }
 
+  async updateReferrerId(
+    userId: string,
+    referrerId: string | null,
+  ): Promise<void> {
+    await this.orm.update({ id: userId }, { referrerId });
+  }
+
+  async updateReferralRateOverride(
+    userId: string,
+    referralRateOverride: string | null,
+  ): Promise<void> {
+    await this.orm.update({ id: userId }, { referralRateOverride });
+  }
+
   async updateConsecutiveQualifyingMonths(
     userId: string,
     months: number,

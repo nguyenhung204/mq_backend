@@ -2,6 +2,7 @@ import {
   calcDifferential,
   calcTwoNodeTeamPay,
   referralPercentForRank,
+  resolveReferralRate,
   teamPercentForRank,
 } from './differential.engine';
 
@@ -20,6 +21,12 @@ describe('differential.engine', () => {
     expect(referralPercentForRank(10)).toBe(0.1);
   });
 
+  it('resolveReferralRate uses override then caps at 10%', () => {
+    expect(resolveReferralRate(1, null)).toBe(0.05);
+    expect(resolveReferralRate(1, 7.5)).toBe(0.075);
+    expect(resolveReferralRate(1, 15)).toBe(0.1);
+  });
+
   it('golden case 1: me=3 f1=1 → 2%', () => {
     expect(calcTwoNodeTeamPay(3, 1, VOLUME)).toBe(2_000_000);
   });
@@ -33,7 +40,6 @@ describe('differential.engine', () => {
   });
 
   it('calcDifferential bottom-up chain', () => {
-    // F1 rank1 (source), me rank3
     const r = calcDifferential([1, 3], VOLUME, { includeSelf: false });
     expect(r[0].pay).toBe(0);
     expect(r[1].pay).toBe(2_000_000);

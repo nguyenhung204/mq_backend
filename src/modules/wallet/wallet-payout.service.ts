@@ -22,6 +22,7 @@ import {
 } from './entities/payout-request.entity';
 import { WalletLedgerService } from './wallet-ledger.service';
 import { WalletNotifyService } from './wallet-notify.service';
+import { WalletPayoutGatewayStub } from './wallet-payout-gateway.stub';
 import { WalletService } from './wallet.service';
 
 @Injectable()
@@ -33,6 +34,7 @@ export class WalletPayoutService {
     private readonly walletService: WalletService,
     private readonly notify: WalletNotifyService,
     private readonly audit: AuditLogger,
+    private readonly gateway: WalletPayoutGatewayStub,
   ) {}
 
   async create(
@@ -167,6 +169,10 @@ export class WalletPayoutService {
       'Withdrawal approved',
       `Your withdrawal of ${saved.amount} USD was approved and will be processed.`,
     );
+    await this.notify.toPayoutStaff(
+      'Withdrawal approved',
+      `Payout ${saved.id} (${saved.amount} USD) approved by ${actor.email}.`,
+    );
 
     return { message: 'Payout approved', data: this.toDto(saved) };
   }
@@ -219,6 +225,10 @@ export class WalletPayoutService {
         'Withdrawal rejected',
         `Your withdrawal of ${locked.amount} USD was rejected. Reason: ${reason}. Funds were returned to available balance.`,
       );
+      await this.notify.toPayoutStaff(
+        'Withdrawal rejected',
+        `Payout ${locked.id} (${locked.amount} USD) rejected by ${actor.email}.`,
+      );
       return { message: 'Payout rejected', data: this.toDto(locked) };
     });
   }
@@ -230,6 +240,12 @@ export class WalletPayoutService {
         'Payout must be APPROVED before process',
       );
     }
+
+    const gatewayResult = await this.gateway.transfer({
+      payoutId: payout.id,
+      amount: payout.amount,
+      userId: payout.userId,
+    });
 
     return this.payouts.manager.transaction(async (em) => {
       const locked = await em
@@ -244,12 +260,31 @@ export class WalletPayoutService {
         );
       }
 
-      // Stub bank gateway — always succeeds
-      const gatewayRef = `STUB-WD-${locked.id.slice(0, 8).toUpperCase()}`;
+      if (!gatewayResult.success) {
+        locked.status = PayoutRequestStatus.PAY_FAILED;
+        locked.processedByUserId = actor.id;
+        locked.processedAt = new Date();
+        locked.rejectionReason = gatewayResult.error;
+        locked.gatewayRef = null;
+        await em.getRepository(PayoutRequest).save(locked);
+        await this.ledger.releaseFrozen(
+          {
+            userId: locked.userId,
+            amount: locked.amount,
+            reason: WalletTxReason.WITHDRAW_RELEASE,
+            refType: 'payout_request',
+            refId: locked.id,
+            meta: { payFailed: true, error: gatewayResult.error },
+          },
+          em,
+        );
+        return { kind: 'failed' as const, locked, error: gatewayResult.error };
+      }
+
       locked.status = PayoutRequestStatus.COMPLETED;
       locked.processedByUserId = actor.id;
       locked.processedAt = new Date();
-      locked.gatewayRef = gatewayRef;
+      locked.gatewayRef = gatewayResult.gatewayRef;
       await em.getRepository(PayoutRequest).save(locked);
       await this.ledger.completeFrozen(
         {
@@ -258,31 +293,69 @@ export class WalletPayoutService {
           reason: WalletTxReason.WITHDRAW_COMPLETE,
           refType: 'payout_request',
           refId: locked.id,
-          meta: { gatewayRef },
+          meta: { gatewayRef: gatewayResult.gatewayRef },
         },
         em,
       );
-      return locked;
-    }).then(async (locked) => {
+      return { kind: 'ok' as const, locked };
+    }).then(async (result) => {
+      if (result.kind === 'failed') {
+        this.audit.error({
+          action: 'admin.wallet.payout.process',
+          outcome: 'failure',
+          actorId: actor.id,
+          actorEmail: actor.email,
+          resourceType: 'payout_request',
+          resourceId: result.locked.id,
+          reason: result.error,
+          meta: {
+            userId: result.locked.userId,
+            amount: result.locked.amount,
+            status: PayoutRequestStatus.PAY_FAILED,
+          },
+        });
+        await Promise.all([
+          this.notify.toUser(
+            result.locked.userId,
+            'Withdrawal payment failed',
+            `Bank transfer failed for ${result.locked.amount} USD. Funds were returned to available balance.`,
+          ),
+          this.notify.toPayoutStaff(
+            'Withdrawal PAY_FAILED',
+            `Payout ${result.locked.id} failed: ${result.error}`,
+          ),
+        ]);
+        return {
+          message: 'Payout payment failed',
+          data: this.toDto(result.locked),
+        };
+      }
+
       this.audit.info({
         action: 'admin.wallet.payout.process',
         outcome: 'success',
         actorId: actor.id,
         actorEmail: actor.email,
         resourceType: 'payout_request',
-        resourceId: locked.id,
+        resourceId: result.locked.id,
         meta: {
-          userId: locked.userId,
-          amount: locked.amount,
-          gatewayRef: locked.gatewayRef,
+          userId: result.locked.userId,
+          amount: result.locked.amount,
+          gatewayRef: result.locked.gatewayRef,
         },
       });
-      await this.notify.toUser(
-        locked.userId,
-        'Withdrawal completed',
-        `Your withdrawal of ${locked.amount} USD was paid out (ref ${locked.gatewayRef}).`,
-      );
-      return { message: 'Payout processed', data: this.toDto(locked) };
+      await Promise.all([
+        this.notify.toUser(
+          result.locked.userId,
+          'Withdrawal completed',
+          `Your withdrawal of ${result.locked.amount} USD was paid out (ref ${result.locked.gatewayRef}).`,
+        ),
+        this.notify.toPayoutStaff(
+          'Withdrawal processed',
+          `Payout ${result.locked.id} completed (ref ${result.locked.gatewayRef}).`,
+        ),
+      ]);
+      return { message: 'Payout processed', data: this.toDto(result.locked) };
     });
   }
 

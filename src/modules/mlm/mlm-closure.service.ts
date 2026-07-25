@@ -102,4 +102,79 @@ export class MlmClosureService {
       .andWhere('c.depth <= :maxDepth', { maxDepth })
       .getCount();
   }
+
+  /**
+   * Move `userId` (and their entire downline subtree) under `newReferrerId`
+   * (or to root when null). Preserves internal subtree edges.
+   */
+  async reparent(
+    userId: string,
+    newReferrerId: string | null,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const repo = manager
+      ? manager.getRepository(MlmClosure)
+      : this.closure;
+
+    if (newReferrerId === userId) {
+      throw new Error('Cannot set self as referrer');
+    }
+    if (newReferrerId) {
+      const cycle = await repo.count({
+        where: { ancestorId: userId, descendantId: newReferrerId },
+      });
+      if (cycle > 0) {
+        throw new Error('Referrer is in user downline (cycle)');
+      }
+    }
+
+    const subtree = await repo.find({ where: { ancestorId: userId } });
+    if (subtree.length === 0) {
+      await this.syncOnRegister(userId, newReferrerId, manager);
+      return;
+    }
+    const subtreeIds = subtree.map((r) => r.descendantId);
+
+    await repo
+      .createQueryBuilder()
+      .delete()
+      .where('descendant_id IN (:...ids)', { ids: subtreeIds })
+      .andWhere('ancestor_id NOT IN (:...ids)', { ids: subtreeIds })
+      .execute();
+
+    if (!newReferrerId) return;
+
+    let parentAncestors = await repo.find({
+      where: { descendantId: newReferrerId },
+    });
+    if (parentAncestors.length === 0) {
+      await repo.save(
+        repo.create({
+          ancestorId: newReferrerId,
+          descendantId: newReferrerId,
+          depth: 0,
+        }),
+      );
+      parentAncestors = [
+        {
+          ancestorId: newReferrerId,
+          descendantId: newReferrerId,
+          depth: 0,
+        } as MlmClosure,
+      ];
+    }
+
+    const rows = subtree.flatMap((node) =>
+      parentAncestors.map((a) =>
+        repo.create({
+          ancestorId: a.ancestorId,
+          descendantId: node.descendantId,
+          depth: a.depth + 1 + node.depth,
+        }),
+      ),
+    );
+    if (rows.length > 0) {
+      await repo.save(rows);
+    }
+  }
 }

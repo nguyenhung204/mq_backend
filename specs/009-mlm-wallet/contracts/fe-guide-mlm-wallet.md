@@ -296,9 +296,10 @@ Response `data` (detail) / `data.items[]` (list): `id`, `userId`, `amount`, `cur
 |--------|------|------------|
 | GET | `/admin/wallet/payouts?status=&userId=&page=` | `APPROVE_PAYOUT` |
 | GET | `/admin/wallet/payouts/:payoutId` | `APPROVE_PAYOUT` — chi tiết 1 request |
+| POST | `/admin/wallet/adjust` | `ADJUST_POINTS` body `{ userId, amount, note? }` (+credit / −debit) |
 | POST | `/admin/wallet/payouts/:id/approve` | `APPROVE_PAYOUT` |
 | POST | `/admin/wallet/payouts/:id/reject` | body `{ "reason": "…" }` |
-| POST | `/admin/wallet/payouts/:id/process` | `PROCESS_PAYOUT` + **`Idempotency-Key`** → stub `gatewayRef` |
+| POST | `/admin/wallet/payouts/:id/process` | `PROCESS_PAYOUT` + **`Idempotency-Key`** → stub gateway; env `WALLET_PAYOUT_STUB_FAIL=true` → `PAY_FAILED` + release frozen |
 
 ---
 
@@ -403,7 +404,9 @@ FE dùng API notifications sẵn có (`GET /notifications`, SSE `/notifications/
 | Withdraw approve/reject/process | User | Withdrawal approved / rejected / completed |
 | Register có `referrerCode` | Referrer | New downline joined |
 
-**Audit (file JSONL + admin audit view):** các action mutating `wallet.*`, `admin.wallet.*` (vd. `wallet.transfer`, `wallet.withdraw.create`, `admin.wallet.payout.approve|reject|process`, `wallet.pin.set`).
+Thêm: monthly/referral fail → toast Acc/Admin/SA; approve/reject/process → staff + user; buyer toast khi referral credit; PIN OTP → audit `wallet.pin.request_otp`.
+
+**Audit (file JSONL + admin audit view):** các action mutating `wallet.*`, `admin.wallet.*` (vd. `wallet.transfer`, `wallet.withdraw.create`, `admin.wallet.payout.approve|reject|process`, `wallet.pin.set`, `wallet.pin.request_otp`, `admin.wallet.adjust`, `admin.wallet.payout.process` failure/`PAY_FAILED`).
 
 FE **không** cần gọi API audit riêng cho wallet — chỉ poll/SSE notifications + refresh wallet khi toast money-in/out.
 

@@ -64,6 +64,25 @@ export class UsersService {
     return this.findByIdOrFail(userId);
   }
 
+  async updateReferrerId(
+    userId: string,
+    referrerId: string | null,
+  ): Promise<User> {
+    await this.usersRepository.updateReferrerId(userId, referrerId);
+    return this.findByIdOrFail(userId);
+  }
+
+  async updateReferralRateOverride(
+    userId: string,
+    referralRateOverride: string | null,
+  ): Promise<User> {
+    await this.usersRepository.updateReferralRateOverride(
+      userId,
+      referralRateOverride,
+    );
+    return this.findByIdOrFail(userId);
+  }
+
   async updateConsecutiveQualifyingMonths(
     userId: string,
     months: number,
@@ -185,6 +204,7 @@ export class UsersService {
       referrerId: user.referrerId,
       referralCode: user.referralCode,
       mlmRank: user.mlmRank,
+      referralRateOverride: user.referralRateOverride,
       hasWalletPin: Boolean(user.walletPinHash),
     };
   }

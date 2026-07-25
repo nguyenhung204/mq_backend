@@ -15,6 +15,7 @@ import { MlmClosure } from '../mlm/entities/mlm-closure.entity';
 import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
+import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { CommissionLedgerService } from './commission-ledger.service';
 import { calcDifferential } from './differential.engine';
 import { MonthlyVolumeSnapshot } from './entities/monthly-volume-snapshot.entity';
@@ -47,6 +48,7 @@ export class MonthlyCommissionJob {
     private readonly usersService: UsersService,
     private readonly commissions: CommissionLedgerService,
     private readonly audit: AuditLogger,
+    private readonly notify: WalletNotifyService,
   ) {}
 
   /** 02:00 UTC on the 1st — process previous calendar month. */
@@ -75,13 +77,18 @@ export class MonthlyCommissionJob {
         resourceId: yearMonth,
       });
     } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
       this.audit.error({
         action: 'commission.monthly',
         outcome: 'failure',
         resourceType: 'period',
         resourceId: yearMonth,
-        reason: err instanceof Error ? err.message : String(err),
+        reason,
       });
+      await this.notify.toPayoutStaff(
+        'Monthly commission job failed',
+        `Period ${yearMonth}: ${reason}`,
+      );
       throw err;
     }
   }

@@ -138,6 +138,18 @@ export class CommissionLedgerService {
       `+${saved.payoutAmount} USD credited to your wallet (${input.type}).`,
     );
 
+    if (
+      input.type === CommissionType.REFERRAL &&
+      input.sourceBuyerId &&
+      input.sourceBuyerId !== input.beneficiaryUserId
+    ) {
+      await this.notify.toUser(
+        input.sourceBuyerId,
+        'Referral bonus triggered',
+        `Your delivered order credited ${saved.payoutAmount} USD referral commission to your upline.`,
+      );
+    }
+
     return saved;
   }
 
