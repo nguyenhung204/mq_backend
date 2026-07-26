@@ -35,3 +35,27 @@ export function toReviewView(
     ...(includeStatus ? { status: review.status, orderId: review.orderId } : {}),
   };
 }
+
+export function toFeaturedReviewView(
+  review: ProductReview,
+  buyer: ReviewBuyerView,
+  product: {
+    id: string;
+    title: string;
+    images: string[] | null;
+    ratingAvg: string | number | null;
+    reviewCount: number | null;
+  },
+  reply?: ProductReviewReply | null,
+) {
+  return {
+    ...toReviewView(review, buyer, reply),
+    product: {
+      id: product.id,
+      title: product.title,
+      thumbnailUrl: product.images?.[0] ?? null,
+      ratingAvg: Number(product.ratingAvg ?? 0),
+      reviewCount: product.reviewCount ?? 0,
+    },
+  };
+}

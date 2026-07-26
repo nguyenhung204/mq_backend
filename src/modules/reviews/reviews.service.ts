@@ -29,7 +29,7 @@ import {
   ProductReviewsRepository,
 } from './product-reviews.repository';
 import { ReviewImageService } from './review-image.service';
-import { toReviewView } from './reviews.mapper';
+import { toFeaturedReviewView, toReviewView } from './reviews.mapper';
 
 @Injectable()
 export class ReviewsService {
@@ -276,6 +276,41 @@ export class ReviewsService {
     };
   }
 
+  async listFeatured(input: { minRating: number; limit: number }) {
+    const reviews = await this.reviewsRepository.listFeatured(input);
+    const buyerIds = [...new Set(reviews.map((r) => r.buyerId))];
+    const productIds = [...new Set(reviews.map((r) => r.productId))];
+    const [buyers, products, replies] = await Promise.all([
+      this.usersService.findByIds(buyerIds),
+      this.productsRepository.findByIds(productIds),
+      this.repliesRepository.findByReviewIds(reviews.map((r) => r.id)),
+    ]);
+    const buyerMap = new Map(buyers.map((u) => [u.id, u]));
+    const productMap = new Map(products.map((p) => [p.id, p]));
+
+    return {
+      message: 'Featured reviews retrieved successfully',
+      data: reviews.map((review) => {
+        const product = productMap.get(review.productId);
+        return toFeaturedReviewView(
+          review,
+          {
+            id: review.buyerId,
+            fullName: buyerMap.get(review.buyerId)?.fullName ?? null,
+          },
+          {
+            id: product?.id ?? review.productId,
+            title: product?.title ?? 'Product',
+            images: product?.images ?? [],
+            ratingAvg: product?.ratingAvg ?? 0,
+            reviewCount: product?.reviewCount ?? 0,
+          },
+          replies.get(review.id),
+        );
+      }),
+    };
+  }
+
   async upsertReply(
     actor: AuthUser,
     productId: string,
@@ -435,16 +470,6 @@ export class ReviewsService {
       message: 'Review unhidden successfully',
       data: { id: review.id, status: review.status },
     };
-  }
-
-  /** Used by DSAR execute — soft-delete buyer reviews and drop seller replies. */
-  async anonymizeUserContent(userId: string): Promise<void> {
-    const productIds =
-      await this.reviewsRepository.softDeleteByBuyerId(userId);
-    await this.repliesRepository.deleteBySellerId(userId);
-    for (const productId of productIds) {
-      await this.reviewsRepository.recomputeProductAggregates(productId);
-    }
   }
 
   private async requireOwnedReview(

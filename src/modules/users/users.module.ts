@@ -2,7 +2,6 @@ import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
-import { ReviewsModule } from '../reviews/reviews.module';
 import { Shop } from '../shops/entities/shop.entity';
 import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { AdminDsarController } from './admin-dsar.controller';
@@ -26,7 +25,6 @@ import { UsersService } from './users.service';
     TypeOrmModule.forFeature([User, Shop, DsarRequest]),
     forwardRef(() => AuthModule),
     NotificationsModule,
-    forwardRef(() => ReviewsModule),
   ],
   controllers: [
     UsersController,

@@ -1,4 +1,4 @@
-import { Module, forwardRef } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { LoggingModule } from '../../infra/logging/logging.module';
 import { StorageModule } from '../../infra/storage/storage.module';
@@ -14,6 +14,7 @@ import { ProductReviewReply } from './entities/product-review-reply.entity';
 import { ProductReview } from './entities/product-review.entity';
 import { ProductReviewRepliesRepository } from './product-review-replies.repository';
 import { ProductReviewsRepository } from './product-reviews.repository';
+import { PublicReviewsController } from './public-reviews.controller';
 import { ReviewImageService } from './review-image.service';
 import { ReviewsController } from './reviews.controller';
 import { ReviewsService } from './reviews.service';
@@ -29,12 +30,12 @@ import { ReviewsService } from './reviews.service';
     ]),
     ProductsModule,
     ShopsModule,
-    forwardRef(() => UsersModule),
+    UsersModule,
     NotificationsModule,
     LoggingModule,
     StorageModule,
   ],
-  controllers: [ReviewsController, AdminReviewsController],
+  controllers: [ReviewsController, PublicReviewsController, AdminReviewsController],
   providers: [
     ProductReviewsRepository,
     ProductReviewRepliesRepository,

@@ -164,6 +164,22 @@ export class ProductReviewsRepository {
     return breakdown;
   }
 
+  async listFeatured(input: {
+    minRating: number;
+    limit: number;
+  }): Promise<ProductReview[]> {
+    return this.orm
+      .createQueryBuilder('r')
+      .where('r.status = :status', { status: ReviewStatus.VISIBLE })
+      .andWhere('r.rating >= :minRating', { minRating: input.minRating })
+      .andWhere('r.comment IS NOT NULL')
+      .andWhere("TRIM(r.comment) <> ''")
+      .orderBy('r.rating', 'DESC')
+      .addOrderBy('r.created_at', 'DESC')
+      .take(input.limit)
+      .getMany();
+  }
+
   async recomputeProductAggregates(productId: string): Promise<void> {
     const raw = await this.orm
       .createQueryBuilder('r')
