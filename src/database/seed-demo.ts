@@ -39,6 +39,17 @@ import { Category } from '../modules/products/entities/category.entity';
 import { Product } from '../modules/products/entities/product.entity';
 import { Shop } from '../modules/shops/entities/shop.entity';
 import { User } from '../modules/users/entities/user.entity';
+import {
+  DsarRequest,
+  DsarRequestSource,
+  DsarRequestStatus,
+} from '../modules/users/entities/dsar-request.entity';
+import { AuditLog } from '../infra/logging/audit-log.entity';
+import {
+  Backup,
+  BackupStatus,
+  BackupType,
+} from '../modules/backups/entities/backup.entity';
 import { Wallet } from '../modules/wallet/entities/wallet.entity';
 import { WalletTransaction } from '../modules/wallet/entities/wallet-transaction.entity';
 import { PayoutRequest } from '../modules/wallet/entities/payout-request.entity';
@@ -85,6 +96,7 @@ interface SeedUser {
   roles: UserRole[];
   status?: UserStatus;
   shopId?: string | null;
+  pendingRoles?: UserRole[] | null;
 }
 
 function resolveAdminPassword(): string {
@@ -180,6 +192,14 @@ function buildSeedUsers(): SeedUser[] {
       fullName: 'Locked Buyer',
       roles: [UserRole.BUYER],
       status: UserStatus.LOCKED,
+    },
+    {
+email: 'pending.admin@example.com',
+      password: defaultPassword,
+      fullName: 'Pending Platform Admin',
+      roles: [],
+      pendingRoles: [UserRole.ADMIN],
+      status: UserStatus.PENDING,
     },
     {
       email: 'mlm-root@example.com',
@@ -375,6 +395,7 @@ async function upsertUser(
     existing.fullName = item.fullName;
     existing.roles = item.roles;
     existing.status = status;
+    existing.pendingRoles = item.pendingRoles ?? null;
     if (item.shopId !== undefined) {
       existing.shopId = item.shopId;
     }
@@ -397,6 +418,7 @@ async function upsertUser(
       avatarUrl: null,
       status,
       roles: item.roles,
+      pendingRoles: item.pendingRoles ?? null,
       shopId: item.shopId ?? null,
       referrerId: null,
       referralCode: email
@@ -741,6 +763,9 @@ async function seed(): Promise<void> {
       OrderStatusHistory,
       SellerSettlement,
       RmaRequest,
+AuditLog,
+      Backup,
+      DsarRequest,
       Promotion,
       Banner,
       MarketingFolder,
@@ -1707,6 +1732,82 @@ async function seed(): Promise<void> {
     );
   }
 
+  console.log('\n=== 008 Compliance demo ===');
+  const auditRepo = dataSource.getRepository(AuditLog);
+  const dsarRepo = dataSource.getRepository(DsarRequest);
+  const backupRepo = dataSource.getRepository(Backup);
+  const dsarBuyer = usersByEmail.get('buyer@example.com')!;
+  const complianceAdmin = usersByEmail.get(
+    (process.env.SEED_ADMIN_EMAIL ?? 'admin@example.com').toLowerCase(),
+  )!;
+  const complianceSuperAdmin = usersByEmail.get('superadmin@example.com')!;
+
+  await auditRepo
+    .createQueryBuilder()
+    .delete()
+    .where("action LIKE 'admin.platform_staff.%'")
+    .orWhere("action LIKE 'admin.dsar.%'")
+    .orWhere("action LIKE 'admin.backup.%'")
+    .execute();
+  await auditRepo.save(
+    auditRepo.create({
+      level: 'info',
+      action: 'admin.platform_staff.create',
+      outcome: 'success',
+      actorId: complianceAdmin.id,
+      actorEmail: complianceAdmin.email,
+      actorIp: '127.0.0.1',
+      resourceType: 'user',
+      resourceId: usersByEmail.get('pending.admin@example.com')?.id ?? null,
+      beforeJson: null,
+      afterJson: { status: UserStatus.PENDING, pendingRoles: [UserRole.ADMIN] },
+      reason: null,
+      meta: { seed: true },
+    }),
+  );
+
+  await dsarRepo
+    .createQueryBuilder()
+    .delete()
+    .where('note LIKE :note', { note: `${SEED_NOTE}%` })
+    .execute();
+  await dsarRepo.save(
+    dsarRepo.create({
+      targetUserId: dsarBuyer.id,
+      status: DsarRequestStatus.APPROVED,
+      createdBy: dsarBuyer.id,
+      source: DsarRequestSource.BUYER_SELF,
+      approvedBy: complianceAdmin.id,
+      executedBy: null,
+      note: `${SEED_NOTE} demo DSAR awaiting Super Admin execute`,
+    }),
+  );
+
+  await backupRepo
+    .createQueryBuilder()
+    .delete()
+    .where('file_name LIKE :name', { name: 'mq-seed-backup%' })
+    .execute();
+  await backupRepo.save(
+    backupRepo.create({
+      backupType: BackupType.FULL,
+      status: BackupStatus.SUCCESS,
+      storageKey: 'backups/seed/mq-seed-backup.zip',
+      fileName: 'mq-seed-backup.zip',
+      fileSize: '1024',
+      checksum: '0'.repeat(64),
+      progress: 100,
+      postgresVersion: 'seed',
+      startedAt: new Date(),
+      finishedAt: new Date(),
+      createdBy: complianceSuperAdmin.id,
+      error: null,
+    }),
+  );
+  console.log('  pending.admin@example.com PENDING platform admin');
+  console.log('  DSAR APPROVED for buyer@example.com (await execute)');
+  console.log('  sample audit_logs + SUCCESS backup stub');
+
   // —— 7) Marketing (006) ——
   console.log('\n=== 7) Marketing promotions + banners + media ===');
   const promotionsRepo = dataSource.getRepository(Promotion);
@@ -2212,7 +2313,16 @@ Flow accounts:
   seller@example.com             SELLER — shop APPROVED + products + inventory
   seller-suspended@example.com   SELLER — shop suspended
   locked@example.com             LOCKED account
+  pending.admin@example.com      PENDING platform ADMIN (await Super Admin approve)
   admin@example.com              ADMIN review queues (products + inventory slips)
+  superadmin@example.com         SUPER_ADMIN — approve staff / DSAR / backups
+
+Compliance (008):
+  GET  /admin/platform-staff?status=PENDING
+  POST /admin/platform-staff/:id/approve
+  GET  /admin/audit-logs?ip=&actorEmail=
+  POST /admin/backups  (Idempotency-Key, SUPER_ADMIN)
+  POST /users/me/dsar  → POST /admin/dsar/:id/approve → execute
   warehouse@example.com          WAREHOUSE staff (shopId = Seed Electronics Store)
   cs@example.com                 CS (shopId bound for demos)
   accountant@example.com         ACCOUNTANT — finance approve / payouts

@@ -10,9 +10,13 @@ const MUTATING_EXACT = new Set([
 
 const MUTATING_PREFIXES = [
   'admin.user.',
+  'admin.staff.',
+  'admin.platform_staff.',
   'admin.shop.',
   'admin.product.',
   'admin.category.',
+  'admin.backup.',
+  'admin.dsar.',
   'admin.wallet.',
   'admin.mlm.',
   'product.',

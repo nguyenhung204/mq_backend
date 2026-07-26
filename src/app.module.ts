@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { BullModule } from '@nestjs/bullmq';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
@@ -9,6 +10,8 @@ import { LoggerModule } from 'nestjs-pino';
 import configuration from './config/configuration';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { IdempotencyInterceptor } from './common/interceptors/idempotency.interceptor';
+import { MaintenanceWritesInterceptor } from './common/interceptors/maintenance-writes.interceptor';
+import { RequestContextInterceptor } from './common/interceptors/request-context.interceptor';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 import { MailModule } from './infra/mail/mail.module';
 import { RedisModule } from './infra/redis/redis.module';
@@ -25,6 +28,7 @@ import { AuditModule } from './modules/audit/audit.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { User } from './modules/users/entities/user.entity';
+import { DsarRequest } from './modules/users/entities/dsar-request.entity';
 import { Notification } from './modules/notifications/entities/notification.entity';
 import { Shop } from './modules/shops/entities/shop.entity';
 import { Product } from './modules/products/entities/product.entity';
@@ -39,6 +43,9 @@ import { OrderItem } from './modules/orders/entities/order-item.entity';
 import { OrderStatusHistory } from './modules/orders/entities/order-status-history.entity';
 import { RmaRequest } from './modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from './modules/orders/entities/seller-settlement.entity';
+import { AuditLog } from './infra/logging/audit-log.entity';
+import { BackupsModule } from './modules/backups/backups.module';
+import { Backup } from './modules/backups/entities/backup.entity';
 import { MarketingModule } from './modules/marketing/marketing.module';
 import { Promotion } from './modules/marketing/entities/promotion.entity';
 import { Banner } from './modules/marketing/entities/banner.entity';
@@ -70,6 +77,13 @@ import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-vol
       inject: [ConfigService],
       useFactory: (config: ConfigService) => buildPinoParams(config),
     }),
+    BullModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        connection: { url: config.getOrThrow<string>('redisUrl') },
+      }),
+    }),
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
@@ -78,6 +92,7 @@ import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-vol
         url: config.getOrThrow<string>('databaseUrl'),
         entities: [
           User,
+          DsarRequest,
           Notification,
           Shop,
           Product,
@@ -92,6 +107,8 @@ import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-vol
           OrderStatusHistory,
           RmaRequest,
           SellerSettlement,
+          AuditLog,
+          Backup,
           Promotion,
           Banner,
           MarketingFolder,
@@ -132,6 +149,7 @@ import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-vol
     AuditModule,
     InventoryModule,
     OrdersModule,
+    BackupsModule,
     MarketingModule,
     FinanceModule,
     WalletModule,
@@ -144,9 +162,17 @@ import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-vol
       useClass: AllExceptionsFilter,
     },
     {
+      provide: APP_INTERCEPTOR,
+      useClass: RequestContextInterceptor,
+    },
+    {
       // Outer: cache final envelope after ResponseInterceptor on @Idempotent routes.
       provide: APP_INTERCEPTOR,
       useClass: IdempotencyInterceptor,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: MaintenanceWritesInterceptor,
     },
     {
       provide: APP_INTERCEPTOR,

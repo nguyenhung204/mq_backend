@@ -1,0 +1,15 @@
+-- BR_01: audit_logs is append-only for the application DB role.
+-- Run as a privileged DB user after creating the audit_logs table.
+--
+-- REVOKE UPDATE, DELETE ON TABLE audit_logs FROM mq_app;
+-- GRANT INSERT, SELECT ON TABLE audit_logs TO mq_app;
+--
+-- Optional defense-in-depth trigger:
+-- CREATE OR REPLACE FUNCTION deny_audit_logs_mutation() RETURNS trigger AS $$
+-- BEGIN
+--   RAISE EXCEPTION 'audit_logs is append-only';
+-- END;
+-- $$ LANGUAGE plpgsql;
+-- CREATE TRIGGER audit_logs_no_update
+--   BEFORE UPDATE OR DELETE ON audit_logs
+--   FOR EACH ROW EXECUTE FUNCTION deny_audit_logs_mutation();

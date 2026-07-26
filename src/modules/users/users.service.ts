@@ -12,6 +12,8 @@ export interface CreateUserInput {
   roles: UserRole[];
   fullName?: string | null;
   shopId?: string | null;
+  status?: UserStatus;
+  pendingRoles?: UserRole[] | null;
   referrerId?: string | null;
   referralCode?: string | null;
   mlmRank?: number;
@@ -127,8 +129,9 @@ export class UsersService {
       roles: input.roles,
       fullName: input.fullName ?? null,
       avatarUrl: null,
-      status: UserStatus.ACTIVE,
+      status: input.status ?? UserStatus.ACTIVE,
       shopId: input.shopId ?? null,
+      pendingRoles: input.pendingRoles ?? null,
     });
   }
 
@@ -143,6 +146,14 @@ export class UsersService {
     pageSize: number;
   }): Promise<PaginatedResult<User>> {
     return this.usersRepository.listStaff(filter);
+  }
+
+  async listPlatformStaff(filter: {
+    status?: UserStatus;
+    page: number;
+    pageSize: number;
+  }): Promise<PaginatedResult<User>> {
+    return this.usersRepository.listPlatformStaff(filter);
   }
 
   async updateProfile(userId: string, input: UpdateProfileInput): Promise<User> {
@@ -200,6 +211,7 @@ export class UsersService {
       avatarUrl: user.avatarUrl,
       status: user.status,
       roles: user.roles,
+      pendingRoles: user.pendingRoles ?? null,
       shopId: user.shopId,
       referrerId: user.referrerId,
       referralCode: user.referralCode,

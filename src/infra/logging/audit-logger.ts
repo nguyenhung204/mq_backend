@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { getRequestActorIp } from '../../common/request-context';
 import { isMutatingAction } from './audit-actions';
 import { AuditFileStore, AuditOutcome } from './audit-file.store';
+import { AuditLogRepository } from './audit-log.repository';
 
 export type { AuditOutcome } from './audit-file.store';
 
@@ -10,15 +12,18 @@ export interface AuditLogInput {
   outcome?: AuditOutcome;
   actorId?: string | null;
   actorEmail?: string | null;
+  actorIp?: string | null;
   resourceType?: string;
   resourceId?: string | null;
   reason?: string;
   meta?: Record<string, unknown>;
+  before?: Record<string, unknown> | null;
+  after?: Record<string, unknown> | null;
 }
 
 /**
  * Structured audit / business event logger.
- * Dual-write: Pino (ops) + JSONL file for mutating system actions (admin view).
+ * Dual-write: Pino (ops) + JSONL file + audit_logs DB for mutating actions.
  */
 @Injectable()
 export class AuditLogger {
@@ -26,6 +31,7 @@ export class AuditLogger {
     @InjectPinoLogger(AuditLogger.name)
     private readonly logger: PinoLogger,
     private readonly auditFileStore: AuditFileStore,
+    private readonly auditLogRepository: AuditLogRepository,
   ) {}
 
   info(input: AuditLogInput): void {
@@ -46,6 +52,10 @@ export class AuditLogger {
   ): void {
     const outcome = input.outcome ?? 'success';
     const message = this.formatMessage(input.action, outcome, input.reason);
+    const actorIp = input.actorIp ?? getRequestActorIp();
+    const meta = this.sanitizeMeta(input.meta);
+    const beforeJson = this.sanitizeMeta(input.before ?? undefined) ?? null;
+    const afterJson = this.sanitizeMeta(input.after ?? undefined) ?? null;
 
     const payload = {
       audit: true,
@@ -54,13 +64,16 @@ export class AuditLogger {
       actor: {
         id: input.actorId ?? null,
         email: input.actorEmail ?? null,
+        ip: actorIp,
       },
       resource: {
         type: input.resourceType ?? null,
         id: input.resourceId ?? null,
       },
       reason: input.reason ?? null,
-      meta: input.meta ?? undefined,
+      meta: meta ?? undefined,
+      before: beforeJson ?? undefined,
+      after: afterJson ?? undefined,
       err: input.err,
     };
 
@@ -77,16 +90,38 @@ export class AuditLogger {
         level,
         action: input.action,
         outcome,
-        actor: payload.actor,
+        actor: { id: payload.actor.id, email: payload.actor.email },
         resource: payload.resource,
         reason: payload.reason,
-        meta: this.sanitizeMeta(input.meta),
+        meta,
       });
+
+      void this.auditLogRepository
+        .insert({
+          level,
+          action: input.action,
+          outcome,
+          actorId: input.actorId ?? null,
+          actorEmail: input.actorEmail ?? null,
+          actorIp,
+          resourceType: input.resourceType ?? null,
+          resourceId: input.resourceId ?? null,
+          beforeJson,
+          afterJson,
+          reason: input.reason ?? null,
+          meta: meta ?? null,
+        })
+        .catch((err) => {
+          this.logger.error(
+            { err, action: input.action },
+            '[AuditLogger] Failed to persist audit_logs row',
+          );
+        });
     }
   }
 
   private sanitizeMeta(
-    meta?: Record<string, unknown>,
+    meta?: Record<string, unknown> | null,
   ): Record<string, unknown> | undefined {
     if (!meta) {
       return undefined;

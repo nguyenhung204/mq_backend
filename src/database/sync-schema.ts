@@ -1,0 +1,86 @@
+/**
+ * One-shot TypeORM synchronize for local/dev schema updates.
+ * Usage: TYPEORM_SYNC=true pnpm db:sync
+ *
+ * Creates/updates tables from entities (audit_logs, backups, dsar_requests,
+ * users.pending_roles, etc.) then exits. Prefer explicit SQL in production.
+ */
+import 'dotenv/config';
+import { DataSource } from 'typeorm';
+import { AuditLog } from '../infra/logging/audit-log.entity';
+import { Backup } from '../modules/backups/entities/backup.entity';
+import { InventorySlipItem } from '../modules/inventory/entities/inventory-slip-item.entity';
+import { InventorySlip } from '../modules/inventory/entities/inventory-slip.entity';
+import { StockLedger } from '../modules/inventory/entities/stock-ledger.entity';
+import { Variant } from '../modules/inventory/entities/variant.entity';
+import { Warehouse } from '../modules/inventory/entities/warehouse.entity';
+import { OrderItem } from '../modules/orders/entities/order-item.entity';
+import { OrderStatusHistory } from '../modules/orders/entities/order-status-history.entity';
+import { Order } from '../modules/orders/entities/order.entity';
+import { RmaRequest } from '../modules/orders/entities/rma-request.entity';
+import { SellerSettlement } from '../modules/orders/entities/seller-settlement.entity';
+import { Category } from '../modules/products/entities/category.entity';
+import { Product } from '../modules/products/entities/product.entity';
+import { Shop } from '../modules/shops/entities/shop.entity';
+import { DsarRequest } from '../modules/users/entities/dsar-request.entity';
+import { User } from '../modules/users/entities/user.entity';
+import { Notification } from '../modules/notifications/entities/notification.entity';
+
+async function main(): Promise<void> {
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) {
+    throw new Error('DATABASE_URL is required');
+  }
+  if (process.env.TYPEORM_SYNC !== 'true') {
+    throw new Error(
+      'Refusing to sync: set TYPEORM_SYNC=true (dev only). Example: TYPEORM_SYNC=true pnpm db:sync',
+    );
+  }
+
+  const dataSource = new DataSource({
+    type: 'postgres',
+    url: databaseUrl,
+    entities: [
+      User,
+      Notification,
+      Shop,
+      Product,
+      Category,
+      Warehouse,
+      Variant,
+      InventorySlip,
+      InventorySlipItem,
+      StockLedger,
+      Order,
+      OrderItem,
+      OrderStatusHistory,
+      RmaRequest,
+      SellerSettlement,
+      AuditLog,
+      Backup,
+      DsarRequest,
+    ],
+    synchronize: true,
+    logging: ['error', 'warn', 'schema'],
+  });
+
+  await dataSource.initialize();
+  console.log('Schema synchronized successfully.');
+
+  const checks = await dataSource.query(`
+    SELECT
+      (SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'audit_logs') AS audit_logs,
+      (SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'backups') AS backups,
+      (SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'dsar_requests') AS dsar_requests,
+      (SELECT COUNT(*) FROM information_schema.columns
+         WHERE table_name = 'users' AND column_name = 'pending_roles') AS pending_roles
+  `);
+  console.log('Verified:', checks[0]);
+
+  await dataSource.destroy();
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -1,0 +1,99 @@
+import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { ConfigService } from '@nestjs/config';
+import { Job } from 'bullmq';
+import * as archiver from 'archiver';
+import { createHash } from 'crypto';
+import { createWriteStream } from 'fs';
+import { mkdir, readFile, rm, stat } from 'fs/promises';
+import { basename, join } from 'path';
+import { promisify } from 'util';
+import { execFile } from 'child_process';
+import { RedisKeys } from '../../common/constants/redis-keys';
+import { RedisService } from '../../infra/redis/redis.service';
+import { StorageService } from '../../infra/storage/storage.service';
+import { DB_BACKUP_QUEUE, BackupsService } from './backups.service';
+import { BackupStatus } from './entities/backup.entity';
+
+const execFileAsync = promisify(execFile);
+
+@Processor(DB_BACKUP_QUEUE, { concurrency: 1 })
+export class BackupsProcessor extends WorkerHost {
+  constructor(
+    private readonly backups: BackupsService,
+    private readonly redis: RedisService,
+    private readonly storage: StorageService,
+    private readonly config: ConfigService,
+  ) {
+    super();
+  }
+
+  async process(job: Job<{ backupId: string }>): Promise<void> {
+    const { backupId } = job.data;
+    const tempDir = join('/tmp/mq-backup', backupId);
+
+    try {
+      await this.redis.raw.set(RedisKeys.maintenanceWrites, backupId);
+      const postgresVersion = await this.getPostgresVersion();
+      await this.backups.markRunning(backupId, postgresVersion);
+
+      await mkdir(tempDir, { recursive: true });
+      const dumpPath = join(tempDir, 'database.dump');
+      await execFileAsync('pg_dump', [
+        `--dbname=${this.config.getOrThrow<string>('databaseUrl')}`,
+        '--format=custom',
+        `--file=${dumpPath}`,
+      ]);
+      await this.backups.updateProgress(backupId, 40);
+
+      const archivePath = join(tempDir, 'backup.zip');
+      await this.createArchive(dumpPath, archivePath);
+      await this.backups.updateProgress(backupId, 70);
+
+      const archive = await readFile(archivePath);
+      const archiveStat = await stat(archivePath);
+      const checksum = createHash('sha256').update(archive).digest('hex');
+      const now = new Date();
+      const storageKey = `backups/${now.getUTCFullYear()}/${String(
+        now.getUTCMonth() + 1,
+      ).padStart(2, '0')}/${backupId}.zip`;
+      await this.backups.updateProgress(backupId, 90);
+      await this.storage.uploadObject(storageKey, archive, 'application/zip');
+
+      await this.backups.markSuccess(backupId, {
+        storageKey,
+        fileName: `backup-${backupId}.zip`,
+        fileSize: String(archiveStat.size),
+        checksum,
+      });
+    } catch (err) {
+      await this.backups.markFailed(backupId, err);
+      throw err;
+    } finally {
+      await this.redis.del(RedisKeys.maintenanceWrites);
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  }
+
+  private async getPostgresVersion(): Promise<string | null> {
+    try {
+      const { stdout } = await execFileAsync('pg_dump', ['--version']);
+      return stdout.trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private createArchive(source: string, destination: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const output = createWriteStream(destination);
+      const archive = new archiver.ZipArchive({ zlib: { level: 9 } });
+
+      output.on('close', resolve);
+      output.on('error', reject);
+      archive.on('error', reject);
+      archive.pipe(output);
+      archive.file(source, { name: basename(source) });
+      void archive.finalize();
+    });
+  }
+}

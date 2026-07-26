@@ -27,6 +27,8 @@ export class AdminAuditController {
       ...pagination,
       action: query.action,
       actorId: query.actorId,
+      actorEmail: query.actorEmail,
+      ip: query.ip,
       outcome: query.outcome,
       resourceType: query.resourceType,
       from: query.from,

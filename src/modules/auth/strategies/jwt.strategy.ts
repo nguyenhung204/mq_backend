@@ -8,6 +8,7 @@ import { UserRole } from '../../../common/constants/user-role';
 import { UserStatus } from '../../../common/constants/user-status';
 import {
   AccountLockedException,
+  AccountPendingException,
   InvalidCredentialsException,
 } from '../../../common/errors/domain.exceptions';
 import { UsersService } from '../../users/users.service';
@@ -53,6 +54,9 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     }
     if (user.status === UserStatus.LOCKED) {
       throw new AccountLockedException();
+    }
+    if (user.status === UserStatus.PENDING) {
+      throw new AccountPendingException();
     }
     return {
       id: user.id,

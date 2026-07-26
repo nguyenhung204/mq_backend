@@ -1,0 +1,298 @@
+import { Injectable } from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, In, Repository } from 'typeorm';
+import { UserRole } from '../../common/constants/user-role';
+import { UserStatus } from '../../common/constants/user-status';
+import {
+  DsarAlreadyOpenException,
+  DsarInvalidStatusException,
+  DsarNotFoundException,
+  DsarTargetForbiddenException,
+  ForbiddenActionException,
+  UserNotFoundException,
+} from '../../common/errors/domain.exceptions';
+import { getSkipTake, PaginatedResult } from '../../common/pagination';
+import { AuditLogger } from '../../infra/logging/audit-logger';
+import { NotificationsService } from '../notifications/notifications.service';
+import { TokenService } from '../auth/token.service';
+import { User } from './entities/user.entity';
+import {
+  DsarRequest,
+  DsarRequestSource,
+  DsarRequestStatus,
+} from './entities/dsar-request.entity';
+
+@Injectable()
+export class DsarService {
+  constructor(
+    @InjectRepository(DsarRequest)
+    private readonly dsarRequests: Repository<DsarRequest>,
+    @InjectRepository(User)
+    private readonly users: Repository<User>,
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
+    private readonly tokenService: TokenService,
+    private readonly notifications: NotificationsService,
+    private readonly audit: AuditLogger,
+  ) {}
+
+  async createBuyerRequest(actorId: string, note?: string): Promise<DsarRequest> {
+    const actor = await this.users.findOneBy({ id: actorId });
+    if (
+      !actor ||
+      actor.status !== UserStatus.ACTIVE ||
+      !actor.roles.includes(UserRole.BUYER)
+    ) {
+      throw new ForbiddenActionException(
+        'Only active buyer accounts can create data deletion requests',
+      );
+    }
+
+    const request = await this.createRequest(
+      actorId,
+      actorId,
+      DsarRequestSource.BUYER_SELF,
+      note,
+    );
+    await this.notifyAdmins(request);
+    return request;
+  }
+
+  async createAdminRequest(
+    actorId: string,
+    targetUserId: string,
+    note?: string,
+  ): Promise<DsarRequest> {
+    await this.assertTargetExists(targetUserId);
+    return this.createRequest(
+      actorId,
+      targetUserId,
+      DsarRequestSource.ADMIN_PROXY,
+      note,
+    );
+  }
+
+  async listForUser(userId: string): Promise<DsarRequest[]> {
+    return this.dsarRequests.find({
+      where: { targetUserId: userId },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  async list(
+    filter: {
+      page: number;
+      pageSize: number;
+      status?: DsarRequestStatus;
+      targetUserId?: string;
+    },
+  ): Promise<PaginatedResult<DsarRequest>> {
+    const where = {
+      ...(filter.status ? { status: filter.status } : {}),
+      ...(filter.targetUserId ? { targetUserId: filter.targetUserId } : {}),
+    };
+    const { skip, take } = getSkipTake(filter);
+    const [items, total] = await this.dsarRequests.findAndCount({
+      where,
+      order: { createdAt: 'DESC' },
+      skip,
+      take,
+    });
+    return { items, total, page: filter.page, pageSize: filter.pageSize };
+  }
+
+  async approve(actorId: string, id: string): Promise<DsarRequest> {
+    const request = await this.findOrFail(id);
+    if (request.status !== DsarRequestStatus.SUBMITTED) {
+      throw new DsarInvalidStatusException(
+        'Only submitted data deletion requests can be approved',
+      );
+    }
+    request.status = DsarRequestStatus.APPROVED;
+    request.approvedBy = actorId;
+    const saved = await this.dsarRequests.save(request);
+    this.audit.info({
+      action: 'admin.dsar.approve',
+      actorId,
+      resourceType: 'dsar_request',
+      resourceId: saved.id,
+      before: { status: DsarRequestStatus.SUBMITTED },
+      after: { status: saved.status, approvedBy: actorId },
+    });
+    return saved;
+  }
+
+  async reject(actorId: string, id: string): Promise<DsarRequest> {
+    const request = await this.findOrFail(id);
+    if (
+      request.status !== DsarRequestStatus.SUBMITTED &&
+      request.status !== DsarRequestStatus.APPROVED
+    ) {
+      throw new DsarInvalidStatusException(
+        'Only open data deletion requests can be rejected',
+      );
+    }
+    const previousStatus = request.status;
+    request.status = DsarRequestStatus.REJECTED;
+    const saved = await this.dsarRequests.save(request);
+    this.audit.info({
+      action: 'admin.dsar.reject',
+      actorId,
+      resourceType: 'dsar_request',
+      resourceId: saved.id,
+      before: { status: previousStatus },
+      after: { status: saved.status },
+    });
+    return saved;
+  }
+
+  async execute(actorId: string, id: string): Promise<DsarRequest> {
+    const { request, before, after } = await this.dataSource.transaction(
+      async (manager) => {
+        const request = await manager
+          .getRepository(DsarRequest)
+          .createQueryBuilder('dsar')
+          .setLock('pessimistic_write')
+          .where('dsar.id = :id', { id })
+          .getOne();
+        if (!request) {
+          throw new DsarNotFoundException();
+        }
+        if (request.status !== DsarRequestStatus.APPROVED) {
+          throw new DsarInvalidStatusException(
+            'Only approved data deletion requests can be executed',
+          );
+        }
+
+        const user = await manager
+          .getRepository(User)
+          .createQueryBuilder('user')
+          .setLock('pessimistic_write')
+          .where('user.id = :id', { id: request.targetUserId })
+          .getOne();
+        if (!user || user.status === UserStatus.DELETED) {
+          throw new UserNotFoundException();
+        }
+        if (user.roles.includes(UserRole.SUPER_ADMIN)) {
+          throw new DsarTargetForbiddenException();
+        }
+
+        const before = {
+          fullName: user.fullName,
+          email: user.email,
+          avatarUrl: user.avatarUrl,
+          status: user.status,
+        };
+        user.fullName = 'Deleted User';
+        user.email = `deleted_${user.id.replaceAll('-', '')}@hidden.local`;
+        user.avatarUrl = null;
+        user.status = UserStatus.DELETED;
+        await manager.getRepository(User).save(user);
+
+        request.status = DsarRequestStatus.EXECUTED;
+        request.executedBy = actorId;
+        const saved = await manager.getRepository(DsarRequest).save(request);
+        return {
+          request: saved,
+          before,
+          after: {
+            fullName: user.fullName,
+            email: user.email,
+            avatarUrl: user.avatarUrl,
+            status: user.status,
+          },
+        };
+      },
+    );
+
+    await this.tokenService.revokeAllUserRefreshTokens(request.targetUserId);
+    this.audit.info({
+      action: 'admin.dsar.execute',
+      actorId,
+      resourceType: 'dsar_request',
+      resourceId: request.id,
+      before,
+      after,
+      meta: { targetUserId: request.targetUserId },
+    });
+    return request;
+  }
+
+  private async createRequest(
+    actorId: string,
+    targetUserId: string,
+    source: DsarRequestSource,
+    note?: string,
+  ): Promise<DsarRequest> {
+    const open = await this.dsarRequests.exists({
+      where: {
+        targetUserId,
+        status: In([DsarRequestStatus.SUBMITTED, DsarRequestStatus.APPROVED]),
+      },
+    });
+    if (open) {
+      throw new DsarAlreadyOpenException();
+    }
+
+    const request = this.dsarRequests.create({
+      targetUserId,
+      createdBy: actorId,
+      source,
+      status: DsarRequestStatus.SUBMITTED,
+      note: note?.trim() || null,
+      approvedBy: null,
+      executedBy: null,
+    });
+    const saved = await this.dsarRequests.save(request);
+    this.audit.info({
+      action: 'admin.dsar.create',
+      actorId,
+      resourceType: 'dsar_request',
+      resourceId: saved.id,
+      after: {
+        targetUserId: saved.targetUserId,
+        source: saved.source,
+        status: saved.status,
+      },
+    });
+    return saved;
+  }
+
+  private async assertTargetExists(userId: string): Promise<void> {
+    const user = await this.users.findOneBy({ id: userId });
+    if (!user || user.status === UserStatus.DELETED) {
+      throw new UserNotFoundException();
+    }
+  }
+
+  private async findOrFail(id: string): Promise<DsarRequest> {
+    const request = await this.dsarRequests.findOneBy({ id });
+    if (!request) {
+      throw new DsarNotFoundException();
+    }
+    return request;
+  }
+
+  private async notifyAdmins(request: DsarRequest): Promise<void> {
+    const admins = await this.users
+      .createQueryBuilder('user')
+      .where(
+        `(:admin = ANY(string_to_array(user.roles, ',')) OR :superAdmin = ANY(string_to_array(user.roles, ',')))`,
+        {
+          admin: UserRole.ADMIN,
+          superAdmin: UserRole.SUPER_ADMIN,
+        },
+      )
+      .andWhere('user.status = :status', { status: UserStatus.ACTIVE })
+      .getMany();
+    await Promise.all(
+      admins.map((admin) =>
+        this.notifications.create({
+          userId: admin.id,
+          title: 'New data deletion request',
+          body: `DSAR request ${request.id} is awaiting review`,
+        }),
+      ),
+    );
+  }
+}

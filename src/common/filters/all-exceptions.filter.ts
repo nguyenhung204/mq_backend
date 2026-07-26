@@ -59,7 +59,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
       const body = exception.getResponse();
       const errorPayload =
         typeof body === 'object' && body !== null && 'error' in body
-          ? (body as { error: { code?: string; message?: string } }).error
+          ? (body as {
+              error: { code?: string; message?: string; details?: unknown };
+            }).error
           : null;
 
       const rawMessage =
@@ -95,7 +97,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
       response.status(statusCode).json({
         statusCode,
         message: normalizedMessage,
-        data: { code },
+        data: {
+          code,
+          ...(errorPayload?.details !== undefined
+            ? { details: errorPayload.details }
+            : {}),
+        },
       });
       return;
     }

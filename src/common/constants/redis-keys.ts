@@ -15,6 +15,7 @@ export const RedisKeys = {
     path: string,
     clientKey: string,
   ) => `idempotency:${userId}:${method.toUpperCase()}:${path}:${clientKey}`,
+  maintenanceWrites: 'maintenance:writes',
   /** Public banner list cache, keyed by language (VI/EN). */
   publicBanners: (lang: string) => `public:banners:${lang.toUpperCase()}`,
 } as const;

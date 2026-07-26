@@ -6,8 +6,9 @@ export class DomainException extends HttpException {
     public readonly code: ErrorCode,
     message: string,
     status: HttpStatus,
+    details?: unknown,
   ) {
-    super({ error: { code, message } }, status);
+    super({ error: { code, message, details } }, status);
   }
 }
 
@@ -66,6 +67,16 @@ export class UnauthorizedAccessException extends DomainException {
 export class AccountLockedException extends DomainException {
   constructor() {
     super(ErrorCode.ACCOUNT_LOCKED, 'Account is locked', HttpStatus.FORBIDDEN);
+  }
+}
+
+export class AccountPendingException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.ACCOUNT_PENDING,
+      'Account is pending approval',
+      HttpStatus.FORBIDDEN,
+    );
   }
 }
 
@@ -857,6 +868,79 @@ export class CommissionAlreadyCreditedException extends DomainException {
       ErrorCode.COMMISSION_ALREADY_CREDITED,
       'Commission already credited for this idempotency key',
       HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class BackupAlreadyInProgressException extends DomainException {
+  constructor(backup: unknown) {
+    super(
+      ErrorCode.BACKUP_ALREADY_IN_PROGRESS,
+      'A database backup is already queued or running',
+      HttpStatus.CONFLICT,
+      backup,
+    );
+  }
+}
+
+export class BackupPartialUnsupportedException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.BACKUP_PARTIAL_UNSUPPORTED,
+      'Partial backups are not supported',
+      HttpStatus.UNPROCESSABLE_ENTITY,
+    );
+  }
+}
+
+export class BackupNotFoundException extends DomainException {
+  constructor() {
+    super(ErrorCode.BACKUP_NOT_FOUND, 'Backup not found', HttpStatus.NOT_FOUND);
+  }
+}
+
+export class DsarAlreadyOpenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.DSAR_ALREADY_OPEN,
+      'An open data deletion request already exists for this user',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class DsarNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.DSAR_NOT_FOUND,
+      'Data deletion request not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class DsarInvalidStatusException extends DomainException {
+  constructor(message = 'Data deletion request is not in a valid status') {
+    super(ErrorCode.DSAR_INVALID_STATUS, message, HttpStatus.CONFLICT);
+  }
+}
+
+export class DsarTargetForbiddenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.DSAR_TARGET_FORBIDDEN,
+      'A Super Admin account cannot be anonymized',
+      HttpStatus.FORBIDDEN,
+    );
+  }
+}
+
+export class MaintenanceModeException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.MAINTENANCE_MODE,
+      'Writes are temporarily disabled while database maintenance is running',
+      HttpStatus.SERVICE_UNAVAILABLE,
     );
   }
 }

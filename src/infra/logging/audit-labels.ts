@@ -90,6 +90,36 @@ const ACTION_COPY: Record<string, AuditActionCopy> = {
     summary: 'Admin soft-deleted a shop staff account',
     category: 'Users',
   },
+  'admin.staff.approve': {
+    title: 'Staff approved',
+    summary: 'Super Admin approved pending shop staff roles',
+    category: 'Users',
+  },
+  'admin.staff.reject': {
+    title: 'Staff rejected',
+    summary: 'Super Admin rejected pending shop staff roles',
+    category: 'Users',
+  },
+  'admin.platform_staff.create': {
+    title: 'Platform staff created',
+    summary: 'Admin created a platform ADMIN account',
+    category: 'Users',
+  },
+  'admin.platform_staff.assign_roles': {
+    title: 'Platform staff roles assigned',
+    summary: 'Admin submitted or applied platform staff roles',
+    category: 'Users',
+  },
+  'admin.platform_staff.approve': {
+    title: 'Platform staff approved',
+    summary: 'Super Admin approved pending platform staff',
+    category: 'Users',
+  },
+  'admin.platform_staff.reject': {
+    title: 'Platform staff rejected',
+    summary: 'Super Admin rejected pending platform staff',
+    category: 'Users',
+  },
   'shop.apply': {
     title: 'Shop application submitted',
     summary: 'Buyer submitted or resubmitted a shop application',
@@ -179,6 +209,51 @@ const ACTION_COPY: Record<string, AuditActionCopy> = {
     title: 'Category updated',
     summary: 'Admin updated a platform category',
     category: 'Catalog',
+  },
+  'admin.backup.created': {
+    title: 'Database backup queued',
+    summary: 'Super Admin queued a full database backup',
+    category: 'Compliance',
+  },
+  'admin.backup.started': {
+    title: 'Database backup started',
+    summary: 'Database backup worker started the backup process',
+    category: 'Compliance',
+  },
+  'admin.backup.completed': {
+    title: 'Database backup completed',
+    summary: 'Database backup was uploaded to protected storage',
+    category: 'Compliance',
+  },
+  'admin.backup.failed': {
+    title: 'Database backup failed',
+    summary: 'Database backup failed before it could be completed',
+    category: 'Compliance',
+  },
+  'admin.backup.downloaded': {
+    title: 'Database backup downloaded',
+    summary: 'Super Admin downloaded a completed database backup',
+    category: 'Compliance',
+  },
+  'admin.dsar.create': {
+    title: 'Data deletion request created',
+    summary: 'A data deletion request was submitted for review',
+    category: 'Compliance',
+  },
+  'admin.dsar.approve': {
+    title: 'Data deletion request approved',
+    summary: 'An admin approved a data deletion request',
+    category: 'Compliance',
+  },
+  'admin.dsar.reject': {
+    title: 'Data deletion request rejected',
+    summary: 'An admin rejected a data deletion request',
+    category: 'Compliance',
+  },
+  'admin.dsar.execute': {
+    title: 'User anonymized',
+    summary: 'A Super Admin executed a data deletion request',
+    category: 'Compliance',
   },
   'inventory.warehouse.create': {
     title: 'Warehouse created',

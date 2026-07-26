@@ -25,8 +25,10 @@ import { VerifyOtpDto } from '../auth/dto/verify-otp.dto';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { AVATAR_FIELD, AVATAR_MAX_BYTES } from './avatar.constants';
 import { ChangePasswordDto } from './dto/change-password.dto';
+import { CreateDsarRequestDto } from './dto/create-dsar-request.dto';
 import { RequestEmailChangeDto } from './dto/request-email-change.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { DsarService } from './dsar.service';
 import { UsersProfileService } from './users-profile.service';
 
 @ApiTags('Users')
@@ -34,7 +36,10 @@ import { UsersProfileService } from './users-profile.service';
 @UseGuards(JwtAuthGuard)
 @Controller('users/me')
 export class UsersController {
-  constructor(private readonly usersProfileService: UsersProfileService) {}
+  constructor(
+    private readonly usersProfileService: UsersProfileService,
+    private readonly dsar: DsarService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'Get current user profile' })
@@ -114,5 +119,20 @@ export class UsersController {
       dto.currentPassword,
       dto.newPassword,
     );
+  }
+
+  @Post('dsar')
+  @ApiOperation({ summary: 'Request deletion and anonymization of my account' })
+  createDsar(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateDsarRequestDto,
+  ) {
+    return this.dsar.createBuyerRequest(user.id, dto.note);
+  }
+
+  @Get('dsar')
+  @ApiOperation({ summary: 'List my data deletion requests' })
+  listDsar(@CurrentUser() user: AuthUser) {
+    return this.dsar.listForUser(user.id);
   }
 }

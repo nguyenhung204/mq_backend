@@ -18,6 +18,7 @@ export interface InsertUserData {
   avatarUrl?: string | null;
   status?: UserStatus;
   shopId?: string | null;
+  pendingRoles?: UserRole[] | null;
   referrerId?: string | null;
   referralCode?: string | null;
   mlmRank?: number;
@@ -80,6 +81,7 @@ export class UsersRepository {
       avatarUrl: data.avatarUrl ?? null,
       status: data.status ?? UserStatus.ACTIVE,
       roles: data.roles,
+      pendingRoles: data.pendingRoles ?? null,
       shopId: data.shopId ?? null,
       referrerId: data.referrerId ?? null,
       referralCode: data.referralCode ?? null,
@@ -289,6 +291,43 @@ export class UsersRepository {
     const { skip, take } = getSkipTake(filter);
     qb.orderBy('user.createdAt', 'DESC').skip(skip).take(take);
 
+    const [items, total] = await qb.getManyAndCount();
+    return {
+      items,
+      total,
+      page: filter.page,
+      pageSize: filter.pageSize,
+    };
+  }
+
+  async listPlatformStaff(filter: {
+    status?: UserStatus;
+    page: number;
+    pageSize: number;
+  }): Promise<PaginatedResult<User>> {
+    const rolesCol = `string_to_array(user.roles, ',')`;
+    const pendingCol = `string_to_array(COALESCE(user.pending_roles, ''), ',')`;
+    const qb = this.orm
+      .createQueryBuilder('user')
+      .where('user.status != :deleted', { deleted: UserStatus.DELETED })
+      .andWhere('user.shop_id IS NULL')
+      .andWhere(
+        `(
+          :admin = ANY(${rolesCol})
+          OR :admin = ANY(${pendingCol})
+        )`,
+        { admin: UserRole.ADMIN },
+      )
+      .andWhere(`NOT (:superAdmin = ANY(${rolesCol}))`, {
+        superAdmin: UserRole.SUPER_ADMIN,
+      });
+
+    if (filter.status) {
+      qb.andWhere('user.status = :status', { status: filter.status });
+    }
+
+    const { skip, take } = getSkipTake(filter);
+    qb.orderBy('user.createdAt', 'DESC').skip(skip).take(take);
     const [items, total] = await qb.getManyAndCount();
     return {
       items,

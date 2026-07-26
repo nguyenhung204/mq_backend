@@ -1,6 +1,7 @@
 export { ErrorCode, ERROR_CODES } from './error-codes';
 export {
   AccountLockedException,
+  AccountPendingException,
   AvatarTooLargeException,
   DomainException,
   EmailAlreadyInUseException,
@@ -34,4 +35,12 @@ export {
   InventorySlipAlreadyProcessedException,
   InventorySlipDuplicateSkuException,
   InsufficientStockException,
+  BackupAlreadyInProgressException,
+  BackupPartialUnsupportedException,
+  BackupNotFoundException,
+  DsarAlreadyOpenException,
+  DsarNotFoundException,
+  DsarInvalidStatusException,
+  DsarTargetForbiddenException,
+  MaintenanceModeException,
 } from './domain.exceptions';
