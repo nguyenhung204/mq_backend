@@ -34,6 +34,17 @@ export class User {
   roles: UserRole[];
 
   /**
+   * Proposed roles while status is PENDING (dual-control role assignment).
+   * Cleared on approve/reject. Null when no pending change.
+   */
+  @Column({
+    name: 'pending_roles',
+    type: 'simple-array',
+    nullable: true,
+  })
+  pendingRoles: UserRole[] | null;
+
+  /**
    * Shop this staff member works for (WAREHOUSE / CS / ACCOUNTANT).
    * Null for buyers, sellers (owner via shops.owner_id), and platform admins.
    */

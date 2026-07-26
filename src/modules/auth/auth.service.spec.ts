@@ -10,6 +10,7 @@ import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import {
   AccountLockedException,
+  AccountPendingException,
   EmailAlreadyInUseException,
   InvalidCredentialsException,
 } from '../../common/errors/domain.exceptions';
@@ -186,6 +187,21 @@ describe('AuthService', () => {
       await expect(
         service.login('buyer@example.com', 'Password1'),
       ).rejects.toBeInstanceOf(AccountLockedException);
+    });
+
+    it('rejects pending account with 403', async () => {
+      usersService.findByEmail.mockResolvedValue({
+        id: 'user-1',
+        email: 'admin@example.com',
+        passwordHash: 'hash',
+        status: UserStatus.PENDING,
+        roles: [UserRole.ADMIN],
+        pendingRoles: [UserRole.ADMIN],
+      });
+
+      await expect(
+        service.login('admin@example.com', 'Password1'),
+      ).rejects.toBeInstanceOf(AccountPendingException);
     });
 
     it('rejects bad password with 401', async () => {

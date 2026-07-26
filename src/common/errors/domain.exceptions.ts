@@ -69,6 +69,16 @@ export class AccountLockedException extends DomainException {
   }
 }
 
+export class AccountPendingException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.ACCOUNT_PENDING,
+      'Account is pending approval',
+      HttpStatus.FORBIDDEN,
+    );
+  }
+}
+
 export class IncorrectPasswordException extends DomainException {
   constructor() {
     super(

@@ -18,6 +18,7 @@ export interface InsertUserData {
   avatarUrl?: string | null;
   status?: UserStatus;
   shopId?: string | null;
+  pendingRoles?: UserRole[] | null;
 }
 
 export interface ListUsersFilter extends PaginationInput {
@@ -72,6 +73,7 @@ export class UsersRepository {
       avatarUrl: data.avatarUrl ?? null,
       status: data.status ?? UserStatus.ACTIVE,
       roles: data.roles,
+      pendingRoles: data.pendingRoles ?? null,
       shopId: data.shopId ?? null,
     });
     return this.orm.save(user);

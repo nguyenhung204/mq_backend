@@ -1,6 +1,7 @@
 export { ErrorCode, ERROR_CODES } from './error-codes';
 export {
   AccountLockedException,
+  AccountPendingException,
   AvatarTooLargeException,
   DomainException,
   EmailAlreadyInUseException,

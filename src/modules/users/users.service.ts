@@ -146,6 +146,7 @@ export class UsersService {
       avatarUrl: user.avatarUrl,
       status: user.status,
       roles: user.roles,
+      pendingRoles: user.pendingRoles ?? null,
       shopId: user.shopId,
     };
   }

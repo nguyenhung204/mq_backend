@@ -4,6 +4,7 @@ import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import {
   AccountLockedException,
+  AccountPendingException,
   EmailAlreadyInUseException,
   InvalidCredentialsException,
   InvalidOtpException,
@@ -162,6 +163,16 @@ export class AuthService {
       });
       throw new AccountLockedException();
     }
+    if (user.status === UserStatus.PENDING) {
+      this.audit.warn({
+        action: 'auth.login',
+        outcome: 'denied',
+        actorEmail: normalizedEmail,
+        resourceId: user.id,
+        reason: 'Account pending approval',
+      });
+      throw new AccountPendingException();
+    }
 
     const ok = await this.passwordService.verify(user.passwordHash, password);
     if (!ok) {
@@ -177,6 +188,10 @@ export class AuthService {
     if (result.user.status === UserStatus.LOCKED) {
       await this.tokenService.revokeAllUserRefreshTokens(result.user.id);
       throw new AccountLockedException();
+    }
+    if (result.user.status === UserStatus.PENDING) {
+      await this.tokenService.revokeAllUserRefreshTokens(result.user.id);
+      throw new AccountPendingException();
     }
 
     this.audit.info({
