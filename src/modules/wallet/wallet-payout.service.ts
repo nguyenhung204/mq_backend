@@ -1,0 +1,212 @@
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import {
+  PayoutRequestStatus,
+  WalletTxReason,
+} from '../../common/constants/wallet.constants';
+import {
+  MlmUserPayoutInvalidStatusException,
+  MlmUserPayoutNotFoundException,
+} from '../../common/errors/domain.exceptions';
+import {
+  getSkipTake,
+  PaginatedResult,
+  PaginationInput,
+} from '../../common/pagination';
+import { AuthUser } from '../auth/strategies/jwt.strategy';
+import {
+  PayoutBankInfo,
+  PayoutRequest,
+} from './entities/payout-request.entity';
+import { WalletLedgerService } from './wallet-ledger.service';
+import { WalletService } from './wallet.service';
+
+@Injectable()
+export class WalletPayoutService {
+  constructor(
+    @InjectRepository(PayoutRequest)
+    private readonly payouts: Repository<PayoutRequest>,
+    private readonly ledger: WalletLedgerService,
+    private readonly walletService: WalletService,
+  ) {}
+
+  async create(
+    actor: AuthUser,
+    input: { amount: number; bankInfo: PayoutBankInfo; pin: string },
+  ) {
+    await this.walletService.assertPin(actor.id, input.pin);
+    await this.ledger.ensureWallet(actor.id);
+
+    return this.payouts.manager.transaction(async (em) => {
+      const request = em.getRepository(PayoutRequest).create({
+        userId: actor.id,
+        amount: Number(input.amount).toFixed(2),
+        bankInfo: input.bankInfo,
+        status: PayoutRequestStatus.PENDING,
+        createdByPinVerified: true,
+        rejectionReason: null,
+        reviewedByUserId: null,
+        reviewedAt: null,
+        processedByUserId: null,
+        processedAt: null,
+        gatewayRef: null,
+      });
+      const saved = await em.getRepository(PayoutRequest).save(request);
+
+      await this.ledger.debitAvailable(
+        {
+          userId: actor.id,
+          amount: saved.amount,
+          reason: WalletTxReason.WITHDRAW_FREEZE,
+          refType: 'payout_request',
+          refId: saved.id,
+          freeze: true,
+        },
+        em,
+      );
+
+      return {
+        message: 'Withdrawal request created',
+        data: this.toDto(saved),
+      };
+    });
+  }
+
+  async listAdmin(
+    filter: PaginationInput & { status?: PayoutRequestStatus; userId?: string },
+  ): Promise<PaginatedResult<ReturnType<WalletPayoutService['toDto']>>> {
+    const qb = this.payouts.createQueryBuilder('p');
+    if (filter.status) {
+      qb.andWhere('p.status = :status', { status: filter.status });
+    }
+    if (filter.userId) {
+      qb.andWhere('p.user_id = :userId', { userId: filter.userId });
+    }
+    const { skip, take } = getSkipTake(filter);
+    qb.orderBy('p.created_at', 'DESC').skip(skip).take(take);
+    const [items, total] = await qb.getManyAndCount();
+    return {
+      items: items.map((i) => this.toDto(i)),
+      total,
+      page: filter.page,
+      pageSize: filter.pageSize,
+    };
+  }
+
+  async approve(actor: AuthUser, payoutId: string) {
+    const payout = await this.findOrFail(payoutId);
+    if (payout.status !== PayoutRequestStatus.PENDING) {
+      throw new MlmUserPayoutInvalidStatusException();
+    }
+    payout.status = PayoutRequestStatus.APPROVED;
+    payout.reviewedByUserId = actor.id;
+    payout.reviewedAt = new Date();
+    const saved = await this.payouts.save(payout);
+    return { message: 'Payout approved', data: this.toDto(saved) };
+  }
+
+  async reject(actor: AuthUser, payoutId: string, reason: string) {
+    const payout = await this.findOrFail(payoutId);
+    if (payout.status !== PayoutRequestStatus.PENDING) {
+      throw new MlmUserPayoutInvalidStatusException();
+    }
+
+    return this.payouts.manager.transaction(async (em) => {
+      const locked = await em
+        .getRepository(PayoutRequest)
+        .createQueryBuilder('p')
+        .setLock('pessimistic_write')
+        .where('p.id = :id', { id: payoutId })
+        .getOne();
+      if (!locked || locked.status !== PayoutRequestStatus.PENDING) {
+        throw new MlmUserPayoutInvalidStatusException();
+      }
+      locked.status = PayoutRequestStatus.REJECTED;
+      locked.rejectionReason = reason;
+      locked.reviewedByUserId = actor.id;
+      locked.reviewedAt = new Date();
+      await em.getRepository(PayoutRequest).save(locked);
+      await this.ledger.releaseFrozen(
+        {
+          userId: locked.userId,
+          amount: locked.amount,
+          reason: WalletTxReason.WITHDRAW_RELEASE,
+          refType: 'payout_request',
+          refId: locked.id,
+        },
+        em,
+      );
+      return { message: 'Payout rejected', data: this.toDto(locked) };
+    });
+  }
+
+  async process(actor: AuthUser, payoutId: string) {
+    const payout = await this.findOrFail(payoutId);
+    if (payout.status !== PayoutRequestStatus.APPROVED) {
+      throw new MlmUserPayoutInvalidStatusException(
+        'Payout must be APPROVED before process',
+      );
+    }
+
+    return this.payouts.manager.transaction(async (em) => {
+      const locked = await em
+        .getRepository(PayoutRequest)
+        .createQueryBuilder('p')
+        .setLock('pessimistic_write')
+        .where('p.id = :id', { id: payoutId })
+        .getOne();
+      if (!locked || locked.status !== PayoutRequestStatus.APPROVED) {
+        throw new MlmUserPayoutInvalidStatusException(
+          'Payout must be APPROVED before process',
+        );
+      }
+
+      // Stub bank gateway — always succeeds
+      const gatewayRef = `STUB-WD-${locked.id.slice(0, 8).toUpperCase()}`;
+      locked.status = PayoutRequestStatus.COMPLETED;
+      locked.processedByUserId = actor.id;
+      locked.processedAt = new Date();
+      locked.gatewayRef = gatewayRef;
+      await em.getRepository(PayoutRequest).save(locked);
+      await this.ledger.completeFrozen(
+        {
+          userId: locked.userId,
+          amount: locked.amount,
+          reason: WalletTxReason.WITHDRAW_COMPLETE,
+          refType: 'payout_request',
+          refId: locked.id,
+          meta: { gatewayRef },
+        },
+        em,
+      );
+      return { message: 'Payout processed', data: this.toDto(locked) };
+    });
+  }
+
+  private async findOrFail(id: string): Promise<PayoutRequest> {
+    const payout = await this.payouts.findOne({ where: { id } });
+    if (!payout) throw new MlmUserPayoutNotFoundException();
+    return payout;
+  }
+
+  toDto(p: PayoutRequest) {
+    return {
+      id: p.id,
+      userId: p.userId,
+      amount: p.amount,
+      currency: p.currency,
+      bankInfo: p.bankInfo,
+      status: p.status,
+      rejectionReason: p.rejectionReason,
+      createdByPinVerified: p.createdByPinVerified,
+      reviewedByUserId: p.reviewedByUserId,
+      reviewedAt: p.reviewedAt,
+      processedByUserId: p.processedByUserId,
+      processedAt: p.processedAt,
+      gatewayRef: p.gatewayRef,
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+    };
+  }
+}

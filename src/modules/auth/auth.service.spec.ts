@@ -20,6 +20,7 @@ describe('AuthService', () => {
     createBuyer: jest.fn(),
     findByEmail: jest.fn(),
     findActiveByEmail: jest.fn(),
+    findByReferralCode: jest.fn(),
     updatePasswordHash: jest.fn(),
     toProfile: jest.fn((user) => ({
       id: user.id,
@@ -68,6 +69,14 @@ describe('AuthService', () => {
     error: jest.fn(),
   };
 
+  const walletLedger = {
+    ensureWallet: jest.fn().mockResolvedValue({ id: 'w1' }),
+  };
+
+  const mlmClosure = {
+    syncOnRegister: jest.fn().mockResolvedValue(undefined),
+  };
+
   let service: AuthService;
 
   beforeEach(() => {
@@ -80,6 +89,8 @@ describe('AuthService', () => {
       mailService as unknown as MailService,
       events as unknown as EventEmitter2,
       audit as unknown as AuditLogger,
+      walletLedger as never,
+      mlmClosure as never,
     );
   });
 
@@ -118,11 +129,14 @@ describe('AuthService', () => {
       otpService.verifyRegistrationOtp.mockResolvedValue({
         passwordHash: 'hashed-password',
         fullName: 'Alice Buyer',
+        referrerCode: null,
       });
       usersService.createBuyer.mockResolvedValue({
         ...user,
         fullName: 'Alice Buyer',
+        referralCode: 'ABCD1234',
       });
+      usersService.findByReferralCode.mockResolvedValue(null);
       tokenService.issueTokens.mockResolvedValue({
         accessToken: 'access',
         refreshToken: 'refresh',
@@ -134,12 +148,17 @@ describe('AuthService', () => {
         '123456',
       );
 
-      expect(usersService.createBuyer).toHaveBeenCalledWith({
-        email: 'buyer@example.com',
-        passwordHash: 'hashed-password',
-        roles: [UserRole.BUYER],
-        fullName: 'Alice Buyer',
-      });
+      expect(usersService.createBuyer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: 'buyer@example.com',
+          passwordHash: 'hashed-password',
+          roles: [UserRole.BUYER],
+          fullName: 'Alice Buyer',
+          referrerId: null,
+        }),
+      );
+      expect(walletLedger.ensureWallet).toHaveBeenCalled();
+      expect(mlmClosure.syncOnRegister).toHaveBeenCalled();
       expect(result.tokens.accessToken).toBe('access');
       expect(result.data.user.id).toBe('user-1');
       expect(result.message).toContain('Registration');

@@ -708,3 +708,125 @@ export class PayoutNoSettlementsException extends DomainException {
     );
   }
 }
+
+export class WalletNotFoundException extends DomainException {
+  constructor() {
+    super(ErrorCode.WALLET_NOT_FOUND, 'Wallet not found', HttpStatus.NOT_FOUND);
+  }
+}
+
+export class WalletPinRequiredException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WALLET_PIN_REQUIRED,
+      'Wallet PIN is required',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class WalletPinInvalidException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WALLET_PIN_INVALID,
+      'Wallet PIN is invalid',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class WalletInsufficientBalanceException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WALLET_INSUFFICIENT_BALANCE,
+      'Insufficient available wallet balance',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class WalletTransferSelfException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WALLET_TRANSFER_SELF,
+      'Cannot transfer to yourself',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class WalletRecipientNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WALLET_RECIPIENT_NOT_FOUND,
+      'Recipient not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class ReferrerNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.REFERRER_NOT_FOUND,
+      'Referrer code not found',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class ReferrerInvalidException extends DomainException {
+  constructor(message = 'Invalid referrer') {
+    super(ErrorCode.REFERRER_INVALID, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class MlmTreeTooLargeException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.MLM_TREE_TOO_LARGE,
+      'Network tree exceeds size limits',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class MlmUserPayoutNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.MLM_USER_PAYOUT_NOT_FOUND,
+      'Wallet payout request not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class MlmUserPayoutInvalidStatusException extends DomainException {
+  constructor(message = 'Payout request is in an invalid status for this action') {
+    super(
+      ErrorCode.MLM_USER_PAYOUT_INVALID_STATUS,
+      message,
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class MlmRankInvalidException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.MLM_RANK_INVALID,
+      'MLM rank must be between 1 and 10',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class CommissionAlreadyCreditedException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.COMMISSION_ALREADY_CREDITED,
+      'Commission already credited for this idempotency key',
+      HttpStatus.CONFLICT,
+    );
+  }
+}

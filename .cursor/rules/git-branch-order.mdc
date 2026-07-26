@@ -1,0 +1,43 @@
+---
+description: Number feature branches by merge order (001, 002, 003…)
+alwaysApply: true
+---
+
+# Git branch merge order
+
+When creating a new feature branch for this repo, **always prefix with a zero-padded sequence number** that reflects the intended merge order into `main`.
+
+## Format
+
+```
+feat/<NNN>-<short-kebab-name>
+```
+
+- `NNN` = next unused number (`001`, `002`, `003`, …)
+- Name should match the related `specs/<NNN>-...` folder when one exists
+
+## Current sequence
+
+| # | Branch | Spec |
+|---|---|---|
+| 001 | `feat/001-user-account` | `specs/001-user-account` |
+| 002 | `feat/002-shop-onboarding` | `specs/002-shop-onboarding` |
+| 003 | `feat/003-product-listing` | `specs/003-product-listing` |
+| 004 | `feat/004-warehouse-inventory` | `specs/004-warehouse-inventory` |
+| 005 | `feat/005-admin-staff-roles` | admin assign shop staff |
+| 006 | `feat/006-order-flow` | `specs/005-order-flow` |
+| 007 | `feat/007-products-layout` | products folder layout |
+| 008 | `feat/008-shop-storefront` | shop storefront + listing filters |
+| 009 | `feat/009-marketing-promotions` | `specs/006-marketing-promotions` |
+| 010 | `feat/010-payment-finance` | `specs/007-payment-finance` |
+| 011 | `feat/011-mlm-wallet` | `specs/009-mlm-wallet` |
+| 012 | `feat/012-commission-calculation` | `specs/010-commission-calculation` |
+| 013+ | next module / feature | matching `specs/00x-...` if present |
+
+## Rules
+
+1. Before creating a branch, check existing local/remote `feat/` branches and pick **max(NNN) + 1**.
+2. Do **not** reuse numbers after merge/delete.
+3. One logical feature/spec per numbered branch; do not dump unrelated modules onto an older number.
+4. Prefer stacking PRs in order: merge `001` before `002`, then `003`, unless the user says otherwise.
+5. When the user asks to create a branch/commit/push for a new module, use the next number automatically and confirm the branch name briefly.

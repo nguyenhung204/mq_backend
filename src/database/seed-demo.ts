@@ -39,6 +39,11 @@ import { Category } from '../modules/products/entities/category.entity';
 import { Product } from '../modules/products/entities/product.entity';
 import { Shop } from '../modules/shops/entities/shop.entity';
 import { User } from '../modules/users/entities/user.entity';
+import { Wallet } from '../modules/wallet/entities/wallet.entity';
+import { WalletTransaction } from '../modules/wallet/entities/wallet-transaction.entity';
+import { PayoutRequest } from '../modules/wallet/entities/payout-request.entity';
+import { MlmClosure } from '../modules/mlm/entities/mlm-closure.entity';
+import { WALLET_CURRENCY_USD } from '../common/constants/wallet.constants';
 
 /** Marker on seed slips so re-runs replace them cleanly. */
 const SEED_NOTE = '[SEED]';
@@ -170,6 +175,30 @@ function buildSeedUsers(): SeedUser[] {
       fullName: 'Locked Buyer',
       roles: [UserRole.BUYER],
       status: UserStatus.LOCKED,
+    },
+    {
+      email: 'mlm-root@example.com',
+      password: defaultPassword,
+      fullName: 'MLM Root (Rank 5)',
+      roles: [UserRole.BUYER],
+    },
+    {
+      email: 'mlm-f1a@example.com',
+      password: defaultPassword,
+      fullName: 'MLM F1 A',
+      roles: [UserRole.BUYER],
+    },
+    {
+      email: 'mlm-f1b@example.com',
+      password: defaultPassword,
+      fullName: 'MLM F1 B',
+      roles: [UserRole.BUYER],
+    },
+    {
+      email: 'mlm-f2@example.com',
+      password: defaultPassword,
+      fullName: 'MLM F2 under F1A',
+      roles: [UserRole.BUYER],
     },
   ];
 }
@@ -344,6 +373,14 @@ async function upsertUser(
     if (item.shopId !== undefined) {
       existing.shopId = item.shopId;
     }
+    if (!existing.referralCode) {
+      existing.referralCode = email
+        .split('@')[0]
+        .replace(/[^a-z0-9]/gi, '')
+        .slice(0, 8)
+        .toUpperCase()
+        .padEnd(8, '0');
+    }
     return repo.save(existing);
   }
 
@@ -356,6 +393,16 @@ async function upsertUser(
       status,
       roles: item.roles,
       shopId: item.shopId ?? null,
+      referrerId: null,
+      referralCode: email
+        .split('@')[0]
+        .replace(/[^a-z0-9]/gi, '')
+        .slice(0, 8)
+        .toUpperCase()
+        .padEnd(8, '0'),
+      walletPinHash: null,
+      mlmRank: 1,
+      consecutiveQualifyingMonths: 0,
     }),
   );
 }
@@ -696,6 +743,10 @@ async function seed(): Promise<void> {
       FinanceConfig,
       SellerPayout,
       SellerPayoutItem,
+      Wallet,
+      WalletTransaction,
+      PayoutRequest,
+      MlmClosure,
     ],
     synchronize: process.env.TYPEORM_SYNC === 'true',
   });
@@ -2007,6 +2058,106 @@ async function seed(): Promise<void> {
     `  settlements PENDING_RECONCILE remaining=${pendingReconcile} (ORD-SEED-DELIVERED ready for create payout)`,
   );
 
+  console.log('\n=== 9) MLM tree + wallets ===');
+  const walletsRepo = dataSource.getRepository(Wallet);
+  const closureRepo = dataSource.getRepository(MlmClosure);
+  const mlmRoot = usersByEmail.get('mlm-root@example.com')!;
+  const mlmF1a = usersByEmail.get('mlm-f1a@example.com')!;
+  const mlmF1b = usersByEmail.get('mlm-f1b@example.com')!;
+  const mlmF2 = usersByEmail.get('mlm-f2@example.com')!;
+  const seedBuyer = usersByEmail.get('buyer@example.com')!;
+
+  mlmRoot.mlmRank = 5;
+  mlmRoot.referralCode = 'MLMROOT1';
+  mlmRoot.walletPinHash = await hashPassword('123456');
+  await usersRepo.save(mlmRoot);
+
+  const attach = async (user: User, referrer: User | null, rank = 1) => {
+    user.referrerId = referrer?.id ?? null;
+    user.mlmRank = rank;
+    if (!user.referralCode) {
+      user.referralCode = user.email
+        .split('@')[0]
+        .replace(/[^a-z0-9]/gi, '')
+        .slice(0, 8)
+        .toUpperCase()
+        .padEnd(8, '0');
+    }
+    user.walletPinHash = await hashPassword('123456');
+    await usersRepo.save(user);
+  };
+
+  await attach(mlmF1a, mlmRoot, 3);
+  await attach(mlmF1b, mlmRoot, 1);
+  await attach(mlmF2, mlmF1a, 1);
+  await attach(seedBuyer, mlmRoot, 1);
+
+  await closureRepo.clear();
+  const insertClosure = async (userId: string, referrerId: string | null) => {
+    await closureRepo.save(
+      closureRepo.create({
+        ancestorId: userId,
+        descendantId: userId,
+        depth: 0,
+      }),
+    );
+    if (!referrerId) return;
+    const ancestors = await closureRepo.find({
+      where: { descendantId: referrerId },
+    });
+    if (ancestors.length === 0) {
+      await closureRepo.save(
+        closureRepo.create({
+          ancestorId: referrerId,
+          descendantId: userId,
+          depth: 1,
+        }),
+      );
+      return;
+    }
+    await closureRepo.save(
+      ancestors.map((a) =>
+        closureRepo.create({
+          ancestorId: a.ancestorId,
+          descendantId: userId,
+          depth: a.depth + 1,
+        }),
+      ),
+    );
+  };
+
+  // Build in order: root → f1 → f2 / buyer
+  for (const u of [mlmRoot, mlmF1a, mlmF1b, mlmF2, seedBuyer]) {
+    // rebuild self+ancestors; clear rows for this descendant first
+    await closureRepo.delete({ descendantId: u.id });
+  }
+  await insertClosure(mlmRoot.id, null);
+  await insertClosure(mlmF1a.id, mlmRoot.id);
+  await insertClosure(mlmF1b.id, mlmRoot.id);
+  await insertClosure(mlmF2.id, mlmF1a.id);
+  await insertClosure(seedBuyer.id, mlmRoot.id);
+
+  for (const u of [mlmRoot, mlmF1a, mlmF1b, mlmF2, seedBuyer]) {
+    let wallet = await walletsRepo.findOne({ where: { userId: u.id } });
+    if (!wallet) {
+      wallet = walletsRepo.create({
+        userId: u.id,
+        availableBalance: '0.00',
+        frozenBalance: '0.00',
+        currency: WALLET_CURRENCY_USD,
+      });
+    }
+    if (u.id === mlmRoot.id) {
+      wallet.availableBalance = '500.00';
+    } else if (u.id === seedBuyer.id) {
+      wallet.availableBalance = '100.00';
+    }
+    await walletsRepo.save(wallet);
+  }
+  console.log(
+    '  tree: MLMROOT1 → f1a/f1b/buyer; f1a → f2; PIN=123456; root wallet 500',
+  );
+
   console.log('\n=== Credentials ===');
   console.log('Default password:', resolveDefaultPassword());
   console.log(
@@ -2028,6 +2179,8 @@ Flow accounts:
   cs@example.com                 CS (shopId bound for demos)
   accountant@example.com         ACCOUNTANT — finance approve / payouts
   superadmin@example.com         SUPER_ADMIN — submit finance config
+  mlm-root@example.com           MLM root rank 5 code MLMROOT1 (wallet PIN 123456)
+  mlm-f1a / mlm-f1b / mlm-f2     MLM demo downline (PIN 123456)
 
 Inventory FE quick test (login as seller@example.com):
   POST /products                    → create with variants[] (no images in JSON)

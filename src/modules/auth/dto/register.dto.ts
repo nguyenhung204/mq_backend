@@ -23,4 +23,13 @@ export class RegisterDto {
   @MinLength(1)
   @MaxLength(200)
   fullName?: string;
+
+  @ApiPropertyOptional({
+    description: 'Referral / affiliate code of upline',
+    maxLength: 16,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  referrerCode?: string;
 }

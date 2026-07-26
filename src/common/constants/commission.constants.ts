@@ -1,0 +1,17 @@
+export enum CommissionType {
+  REFERRAL = 'REFERRAL',
+  TEAM = 'TEAM',
+  GLOBAL = 'GLOBAL',
+  LOYALTY = 'LOYALTY',
+}
+
+export enum CommissionLedgerStatus {
+  PENDING = 'PENDING',
+  CREDITED = 'CREDITED',
+  VOID = 'VOID',
+}
+
+export const LOYALTY_MONTHLY_THRESHOLD_USD = 2000;
+export const LOYALTY_MONTHS_REQUIRED = 12;
+export const LOYALTY_BONUS_USD = 28000;
+export const GLOBAL_FUND_PERCENT = 0.02;
