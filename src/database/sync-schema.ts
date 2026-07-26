@@ -21,6 +21,8 @@ import { RmaRequest } from '../modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from '../modules/orders/entities/seller-settlement.entity';
 import { Category } from '../modules/products/entities/category.entity';
 import { Product } from '../modules/products/entities/product.entity';
+import { ProductReview } from '../modules/reviews/entities/product-review.entity';
+import { ProductReviewReply } from '../modules/reviews/entities/product-review-reply.entity';
 import { Shop } from '../modules/shops/entities/shop.entity';
 import { DsarRequest } from '../modules/users/entities/dsar-request.entity';
 import { User } from '../modules/users/entities/user.entity';
@@ -59,6 +61,8 @@ async function main(): Promise<void> {
       AuditLog,
       Backup,
       DsarRequest,
+      ProductReview,
+      ProductReviewReply,
     ],
     synchronize: true,
     logging: ['error', 'warn', 'schema'],
@@ -72,6 +76,7 @@ async function main(): Promise<void> {
       (SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'audit_logs') AS audit_logs,
       (SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'backups') AS backups,
       (SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'dsar_requests') AS dsar_requests,
+      (SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'product_reviews') AS product_reviews,
       (SELECT COUNT(*) FROM information_schema.columns
          WHERE table_name = 'users' AND column_name = 'pending_roles') AS pending_roles
   `);

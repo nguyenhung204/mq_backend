@@ -67,6 +67,10 @@ export enum Permission {
   CONFIG_SECURE = 'CONFIG_SECURE',
   VIEW_CUST_DATA = 'VIEW_CUST_DATA',
   PROCESS_DSAR = 'PROCESS_DSAR',
+  CREATE_REVIEW = 'CREATE_REVIEW',
+  VIEW_REVIEW = 'VIEW_REVIEW',
+  REPLY_REVIEW = 'REPLY_REVIEW',
+  MODERATE_REVIEW = 'MODERATE_REVIEW',
 }
 
 export enum PermissionScope {
@@ -137,4 +141,8 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   [Permission.CONFIG_SECURE]: 'Configure security (WAF / anti-DDoS...)',
   [Permission.VIEW_CUST_DATA]: 'View customer personal data',
   [Permission.PROCESS_DSAR]: 'Process data access / deletion requests',
+  [Permission.CREATE_REVIEW]: 'Create / edit / delete own product reviews',
+  [Permission.VIEW_REVIEW]: 'View product reviews',
+  [Permission.REPLY_REVIEW]: 'Reply to product reviews (shop)',
+  [Permission.MODERATE_REVIEW]: 'Hide / unhide product reviews',
 };

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject, forwardRef } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
 import { UserRole } from '../../common/constants/user-role';
@@ -14,6 +14,7 @@ import {
 import { getSkipTake, PaginatedResult } from '../../common/pagination';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { NotificationsService } from '../notifications/notifications.service';
+import { ReviewsService } from '../reviews/reviews.service';
 import { TokenService } from '../auth/token.service';
 import { User } from './entities/user.entity';
 import {
@@ -34,6 +35,8 @@ export class DsarService {
     private readonly tokenService: TokenService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditLogger,
+    @Inject(forwardRef(() => ReviewsService))
+    private readonly reviewsService: ReviewsService,
   ) {}
 
   async createBuyerRequest(actorId: string, note?: string): Promise<DsarRequest> {
@@ -206,6 +209,7 @@ export class DsarService {
     );
 
     await this.tokenService.revokeAllUserRefreshTokens(request.targetUserId);
+    await this.reviewsService.anonymizeUserContent(request.targetUserId);
     this.audit.info({
       action: 'admin.dsar.execute',
       actorId,

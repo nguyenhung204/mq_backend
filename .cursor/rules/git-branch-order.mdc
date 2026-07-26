@@ -32,7 +32,9 @@ feat/<NNN>-<short-kebab-name>
 | 010 | `feat/010-payment-finance` | `specs/007-payment-finance` |
 | 011 | `feat/011-mlm-wallet` | `specs/009-mlm-wallet` |
 | 012 | `feat/012-commission-calculation` | `specs/010-commission-calculation` |
-| 013+ | next module / feature | matching `specs/00x-...` if present |
+| 013 | `feat/013-internal-admin-compliance` | `specs/008-internal-admin-compliance` |
+| 014 | `feat/014-product-reviews` | `specs/011-product-reviews` |
+| 015+ | next module / feature | matching `specs/00x-...` if present |
 
 ## Rules
 

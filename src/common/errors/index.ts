@@ -43,4 +43,11 @@ export {
   DsarInvalidStatusException,
   DsarTargetForbiddenException,
   MaintenanceModeException,
+  ReviewNotAllowedException,
+  ReviewAlreadyExistsException,
+  ReviewNotFoundException,
+  ReviewImageLimitException,
+  ReviewReplyForbiddenException,
+  InvalidReviewImageException,
+  ReviewImageTooLargeException,
 } from './domain.exceptions';

@@ -37,6 +37,9 @@ import { RmaRequest } from '../modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from '../modules/orders/entities/seller-settlement.entity';
 import { Category } from '../modules/products/entities/category.entity';
 import { Product } from '../modules/products/entities/product.entity';
+import { ProductReview } from '../modules/reviews/entities/product-review.entity';
+import { ProductReviewReply } from '../modules/reviews/entities/product-review-reply.entity';
+import { ReviewStatus } from '../common/constants/review-status';
 import { Shop } from '../modules/shops/entities/shop.entity';
 import { User } from '../modules/users/entities/user.entity';
 import {
@@ -780,6 +783,8 @@ AuditLog,
       MlmRankConfig,
       CommissionLedger,
       MonthlyVolumeSnapshot,
+      ProductReview,
+      ProductReviewReply,
     ],
     synchronize: process.env.TYPEORM_SYNC === 'true',
   });
@@ -1732,6 +1737,48 @@ AuditLog,
     );
   }
 
+  console.log('\n=== 011 Product reviews ===');
+  const reviewsRepo = dataSource.getRepository(ProductReview);
+  const reviewRepliesRepo = dataSource.getRepository(ProductReviewReply);
+  const deliveredOrder = await dataSource.getRepository(Order).findOne({
+    where: { code: 'ORD-SEED-DELIVERED' },
+  });
+  const reviewBuyer = usersByEmail.get('buyer@example.com')!;
+  const reviewSeller = usersByEmail.get('seller@example.com')!;
+  if (deliveredOrder && mouse.productId) {
+    await reviewsRepo.delete({
+      buyerId: reviewBuyer.id,
+      productId: mouse.productId,
+    });
+    const seededReview = await reviewsRepo.save(
+      reviewsRepo.create({
+        productId: mouse.productId,
+        shopId: approvedShop.id,
+        buyerId: reviewBuyer.id,
+        orderId: deliveredOrder.id,
+        rating: 5,
+        comment: `${SEED_NOTE} Great mouse — seed verified purchase review`,
+        images: [],
+        status: ReviewStatus.VISIBLE,
+      }),
+    );
+    await reviewRepliesRepo.delete({ reviewId: seededReview.id });
+    await reviewRepliesRepo.save(
+      reviewRepliesRepo.create({
+        reviewId: seededReview.id,
+        sellerId: reviewSeller.id,
+        body: `${SEED_NOTE} Thanks for your feedback!`,
+      }),
+    );
+    await productsRepo.update(
+      { id: mouse.productId },
+      { ratingAvg: '5.00', reviewCount: 1 },
+    );
+    console.log(
+      `  review ${seededReview.id.slice(0, 8)}… 5★ on mouse + seller reply`,
+    );
+  }
+
   console.log('\n=== 008 Compliance demo ===');
   const auditRepo = dataSource.getRepository(AuditLog);
   const dsarRepo = dataSource.getRepository(DsarRequest);
@@ -2355,6 +2402,8 @@ Order smoke (buyer@example.com / seller@example.com):
   ORD-SEED-PAYOUT-PEND / DONE  — finance payout demos
   SKU SEED-MOUSE-001 @ Seed Electronics Store
   GET /settlements                  — seller pending reconcile (ORD-SEED-DELIVERED)
+  GET /products/:id/reviews         — seed 5★ review + seller reply
+  POST /products/:id/reviews        — verified purchase only
 
 Marketing (006) smoke:
   GET  /admin/promotions            — ACTIVE / PENDING / REJECTED / EXPIRED

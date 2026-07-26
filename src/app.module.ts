@@ -65,6 +65,9 @@ import { MlmRankConfig } from './modules/mlm/entities/mlm-rank-config.entity';
 import { CommissionModule } from './modules/commission/commission.module';
 import { CommissionLedger } from './modules/commission/entities/commission-ledger.entity';
 import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-volume-snapshot.entity';
+import { ReviewsModule } from './modules/reviews/reviews.module';
+import { ProductReview } from './modules/reviews/entities/product-review.entity';
+import { ProductReviewReply } from './modules/reviews/entities/product-review-reply.entity';
 
 @Module({
   imports: [
@@ -123,6 +126,8 @@ import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-vol
           MlmRankConfig,
           CommissionLedger,
           MonthlyVolumeSnapshot,
+          ProductReview,
+          ProductReviewReply,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
@@ -155,6 +160,7 @@ import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-vol
     WalletModule,
     MlmModule,
     CommissionModule,
+    ReviewsModule,
   ],
   providers: [
     {
