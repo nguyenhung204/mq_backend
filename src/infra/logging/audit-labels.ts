@@ -210,6 +210,31 @@ const ACTION_COPY: Record<string, AuditActionCopy> = {
     summary: 'Admin updated a platform category',
     category: 'Catalog',
   },
+  'admin.backup.created': {
+    title: 'Database backup queued',
+    summary: 'Super Admin queued a full database backup',
+    category: 'Compliance',
+  },
+  'admin.backup.started': {
+    title: 'Database backup started',
+    summary: 'Database backup worker started the backup process',
+    category: 'Compliance',
+  },
+  'admin.backup.completed': {
+    title: 'Database backup completed',
+    summary: 'Database backup was uploaded to protected storage',
+    category: 'Compliance',
+  },
+  'admin.backup.failed': {
+    title: 'Database backup failed',
+    summary: 'Database backup failed before it could be completed',
+    category: 'Compliance',
+  },
+  'admin.backup.downloaded': {
+    title: 'Database backup downloaded',
+    summary: 'Super Admin downloaded a completed database backup',
+    category: 'Compliance',
+  },
   'inventory.warehouse.create': {
     title: 'Warehouse created',
     summary: 'Seller created a new warehouse location',

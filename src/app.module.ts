@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { BullModule } from '@nestjs/bullmq';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
@@ -9,6 +10,7 @@ import { LoggerModule } from 'nestjs-pino';
 import configuration from './config/configuration';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { IdempotencyInterceptor } from './common/interceptors/idempotency.interceptor';
+import { MaintenanceWritesInterceptor } from './common/interceptors/maintenance-writes.interceptor';
 import { RequestContextInterceptor } from './common/interceptors/request-context.interceptor';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 import { MailModule } from './infra/mail/mail.module';
@@ -41,6 +43,8 @@ import { OrderStatusHistory } from './modules/orders/entities/order-status-histo
 import { RmaRequest } from './modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from './modules/orders/entities/seller-settlement.entity';
 import { AuditLog } from './infra/logging/audit-log.entity';
+import { BackupsModule } from './modules/backups/backups.module';
+import { Backup } from './modules/backups/entities/backup.entity';
 
 @Module({
   imports: [
@@ -52,6 +56,13 @@ import { AuditLog } from './infra/logging/audit-log.entity';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => buildPinoParams(config),
+    }),
+    BullModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        connection: { url: config.getOrThrow<string>('redisUrl') },
+      }),
     }),
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
@@ -76,6 +87,7 @@ import { AuditLog } from './infra/logging/audit-log.entity';
           RmaRequest,
           SellerSettlement,
           AuditLog,
+          Backup,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
@@ -102,6 +114,7 @@ import { AuditLog } from './infra/logging/audit-log.entity';
     AuditModule,
     InventoryModule,
     OrdersModule,
+    BackupsModule,
   ],
   providers: [
     {
@@ -116,6 +129,10 @@ import { AuditLog } from './infra/logging/audit-log.entity';
       // Outer: cache final envelope after ResponseInterceptor on @Idempotent routes.
       provide: APP_INTERCEPTOR,
       useClass: IdempotencyInterceptor,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: MaintenanceWritesInterceptor,
     },
     {
       provide: APP_INTERCEPTOR,

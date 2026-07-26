@@ -3,12 +3,14 @@ import { ConfigService } from '@nestjs/config';
 import {
   CreateBucketCommand,
   DeleteObjectCommand,
+  GetObjectCommand,
   HeadBucketCommand,
   PutBucketPolicyCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { Readable } from 'stream';
 
 @Injectable()
 export class StorageService implements OnModuleInit {
@@ -112,6 +114,16 @@ export class StorageService implements OnModuleInit {
       }),
     );
     return this.getPublicUrl(key);
+  }
+
+  async getObjectStream(key: string): Promise<Readable> {
+    const response = await this.client.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+    if (!response.Body || !(response.Body instanceof Readable)) {
+      throw new Error(`Storage object "${key}" has no readable body`);
+    }
+    return response.Body;
   }
 
   async deleteObject(key: string): Promise<void> {

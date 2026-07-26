@@ -6,8 +6,9 @@ export class DomainException extends HttpException {
     public readonly code: ErrorCode,
     message: string,
     status: HttpStatus,
+    details?: unknown,
   ) {
-    super({ error: { code, message } }, status);
+    super({ error: { code, message, details } }, status);
   }
 }
 
@@ -541,6 +542,43 @@ export class IdempotencyRequestInProgressException extends DomainException {
       ErrorCode.IDEMPOTENCY_REQUEST_IN_PROGRESS,
       'A request with this Idempotency-Key is already in progress',
       HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class BackupAlreadyInProgressException extends DomainException {
+  constructor(backup: unknown) {
+    super(
+      ErrorCode.BACKUP_ALREADY_IN_PROGRESS,
+      'A database backup is already queued or running',
+      HttpStatus.CONFLICT,
+      backup,
+    );
+  }
+}
+
+export class BackupPartialUnsupportedException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.BACKUP_PARTIAL_UNSUPPORTED,
+      'Partial backups are not supported',
+      HttpStatus.UNPROCESSABLE_ENTITY,
+    );
+  }
+}
+
+export class BackupNotFoundException extends DomainException {
+  constructor() {
+    super(ErrorCode.BACKUP_NOT_FOUND, 'Backup not found', HttpStatus.NOT_FOUND);
+  }
+}
+
+export class MaintenanceModeException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.MAINTENANCE_MODE,
+      'Writes are temporarily disabled while database maintenance is running',
+      HttpStatus.SERVICE_UNAVAILABLE,
     );
   }
 }

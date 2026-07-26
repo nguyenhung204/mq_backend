@@ -14,4 +14,5 @@ export const RedisKeys = {
     path: string,
     clientKey: string,
   ) => `idempotency:${userId}:${method.toUpperCase()}:${path}:${clientKey}`,
+  maintenanceWrites: 'maintenance:writes',
 } as const;

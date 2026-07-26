@@ -35,4 +35,8 @@ export {
   InventorySlipAlreadyProcessedException,
   InventorySlipDuplicateSkuException,
   InsufficientStockException,
+  BackupAlreadyInProgressException,
+  BackupPartialUnsupportedException,
+  BackupNotFoundException,
+  MaintenanceModeException,
 } from './domain.exceptions';
