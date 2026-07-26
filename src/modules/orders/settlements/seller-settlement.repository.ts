@@ -53,6 +53,35 @@ export class SellerSettlementRepository {
     return this.orm.findOne({ where: { orderId } });
   }
 
+  async findPendingReconcileForShopInPeriod(
+    shopId: string,
+    periodStart: Date,
+    periodEnd: Date,
+  ): Promise<SellerSettlement[]> {
+    return this.orm
+      .createQueryBuilder('s')
+      .where('s.shopId = :shopId', { shopId })
+      .andWhere('s.status = :status', {
+        status: SettlementStatus.PENDING_RECONCILE,
+      })
+      .andWhere('s.createdAt >= :periodStart', { periodStart })
+      .andWhere('s.createdAt <= :periodEnd', { periodEnd })
+      .orderBy('s.createdAt', 'ASC')
+      .getMany();
+  }
+
+  async updateStatusByIds(
+    ids: string[],
+    status: SettlementStatus,
+    manager?: EntityManager,
+  ): Promise<void> {
+    if (ids.length === 0) return;
+    const repo = manager
+      ? manager.getRepository(SellerSettlement)
+      : this.orm;
+    await repo.update({ id: In(ids) }, { status });
+  }
+
   async list(
     filter: ListSettlementsFilter,
   ): Promise<PaginatedResult<SettlementListRow>> {

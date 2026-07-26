@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import {
@@ -33,6 +33,11 @@ export class UsersRepository {
 
   async findById(id: string): Promise<User | null> {
     return this.orm.findOne({ where: { id } });
+  }
+
+  async findByIds(ids: string[]): Promise<User[]> {
+    if (ids.length === 0) return [];
+    return this.orm.find({ where: { id: In(ids) } });
   }
 
   async findByEmail(email: string): Promise<User | null> {

@@ -39,6 +39,15 @@ import { OrderItem } from './modules/orders/entities/order-item.entity';
 import { OrderStatusHistory } from './modules/orders/entities/order-status-history.entity';
 import { RmaRequest } from './modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from './modules/orders/entities/seller-settlement.entity';
+import { MarketingModule } from './modules/marketing/marketing.module';
+import { Promotion } from './modules/marketing/entities/promotion.entity';
+import { Banner } from './modules/marketing/entities/banner.entity';
+import { MarketingFolder } from './modules/marketing/entities/marketing-folder.entity';
+import { MarketingAsset } from './modules/marketing/entities/marketing-asset.entity';
+import { FinanceModule } from './modules/finance/finance.module';
+import { FinanceConfig } from './modules/finance/entities/finance-config.entity';
+import { SellerPayout } from './modules/finance/entities/seller-payout.entity';
+import { SellerPayoutItem } from './modules/finance/entities/seller-payout-item.entity';
 
 @Module({
   imports: [
@@ -73,6 +82,13 @@ import { SellerSettlement } from './modules/orders/entities/seller-settlement.en
           OrderStatusHistory,
           RmaRequest,
           SellerSettlement,
+          Promotion,
+          Banner,
+          MarketingFolder,
+          MarketingAsset,
+          FinanceConfig,
+          SellerPayout,
+          SellerPayoutItem,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
@@ -99,6 +115,8 @@ import { SellerSettlement } from './modules/orders/entities/seller-settlement.en
     AuditModule,
     InventoryModule,
     OrdersModule,
+    MarketingModule,
+    FinanceModule,
   ],
   providers: [
     {

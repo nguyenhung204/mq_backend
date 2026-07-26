@@ -49,6 +49,19 @@ export class VariantRepository {
     return this.orm.findOne({ where: { shopId, sku } });
   }
 
+  async findByShopAndSkus(
+    shopId: string,
+    skus: string[],
+  ): Promise<Variant[]> {
+    if (skus.length === 0) return [];
+    return this.orm.find({ where: { shopId, sku: In(skus) } });
+  }
+
+  async findBySkus(skus: string[]): Promise<Variant[]> {
+    if (skus.length === 0) return [];
+    return this.orm.find({ where: { sku: In(skus) } });
+  }
+
   async findByProductId(productId: string): Promise<Variant[]> {
     return this.orm.find({
       where: { productId },

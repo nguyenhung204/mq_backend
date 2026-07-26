@@ -18,6 +18,14 @@ export class CategoriesRepository {
     return this.orm.findOne({ where: { id } });
   }
 
+  async findByIds(ids: string[]): Promise<Category[]> {
+    if (ids.length === 0) return [];
+    return this.orm
+      .createQueryBuilder('category')
+      .where('category.id IN (:...ids)', { ids })
+      .getMany();
+  }
+
   async findBySlug(slug: string): Promise<Category | null> {
     return this.orm.findOne({ where: { slug } });
   }

@@ -534,3 +534,177 @@ export class IdempotencyRequestInProgressException extends DomainException {
     );
   }
 }
+
+export class PromoNotFoundException extends DomainException {
+  constructor() {
+    super(ErrorCode.PROMO_NOT_FOUND, 'Promotion not found', HttpStatus.NOT_FOUND);
+  }
+}
+
+export class PromoNotPendingException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PROMO_NOT_PENDING,
+      'Promotion is not pending approval',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class PromoInvalidSkuException extends DomainException {
+  constructor(message = 'One or more SKUs are invalid for this shop') {
+    super(ErrorCode.PROMO_INVALID_SKU, message, HttpStatus.FORBIDDEN);
+  }
+}
+
+export class PromoInvalidScopeException extends DomainException {
+  constructor(
+    message = 'TARGETED scope requires at least one SKU or category',
+  ) {
+    super(ErrorCode.PROMO_INVALID_SCOPE, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class PromoInvalidWindowException extends DomainException {
+  constructor(message = 'endAt must be after startAt') {
+    super(ErrorCode.PROMO_INVALID_WINDOW, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class PromoCodeRequiredException extends DomainException {
+  constructor(message = 'Voucher promotions require a code') {
+    super(ErrorCode.PROMO_CODE_REQUIRED, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class PromoCodeTakenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PROMO_CODE_TAKEN,
+      'Promotion voucher code is already in use',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class PromoDiscountRequiredException extends DomainException {
+  constructor(
+    message = 'discountValue is required for this promotion type',
+  ) {
+    super(ErrorCode.PROMO_DISCOUNT_REQUIRED, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class BannerNotFoundException extends DomainException {
+  constructor() {
+    super(ErrorCode.BANNER_NOT_FOUND, 'Banner not found', HttpStatus.NOT_FOUND);
+  }
+}
+
+export class InvalidBannerImageException extends DomainException {
+  constructor(message = 'Invalid banner image') {
+    super(ErrorCode.INVALID_BANNER_IMAGE, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class BannerImageTooLargeException extends DomainException {
+  constructor(maxBytes: number) {
+    super(
+      ErrorCode.BANNER_IMAGE_TOO_LARGE,
+      `Banner image exceeds ${maxBytes} bytes`,
+      HttpStatus.PAYLOAD_TOO_LARGE,
+    );
+  }
+}
+
+export class MediaFolderNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.MEDIA_FOLDER_NOT_FOUND,
+      'Marketing media folder not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class MediaAssetNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.MEDIA_ASSET_NOT_FOUND,
+      'Marketing media asset not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class MediaFolderEmptyException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.MEDIA_FOLDER_EMPTY,
+      'Marketing media folder has no assets to download',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class InvalidMediaAssetException extends DomainException {
+  constructor(message = 'Invalid marketing media file') {
+    super(ErrorCode.INVALID_MEDIA_ASSET, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class MediaAssetTooLargeException extends DomainException {
+  constructor(maxBytes: number) {
+    super(
+      ErrorCode.MEDIA_ASSET_TOO_LARGE,
+      `Marketing media file exceeds ${maxBytes} bytes`,
+      HttpStatus.PAYLOAD_TOO_LARGE,
+    );
+  }
+}
+
+export class FinanceConfigNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.FINANCE_CONFIG_NOT_FOUND,
+      'Finance config not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class FinanceConfigNotPendingException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.FINANCE_CONFIG_NOT_PENDING,
+      'Finance config is not pending approval',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class PayoutNotFoundException extends DomainException {
+  constructor() {
+    super(ErrorCode.PAYOUT_NOT_FOUND, 'Seller payout not found', HttpStatus.NOT_FOUND);
+  }
+}
+
+export class PayoutNotPendingException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PAYOUT_NOT_PENDING,
+      'Seller payout is not pending',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class PayoutNoSettlementsException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PAYOUT_NO_SETTLEMENTS,
+      'No pending settlements in the selected period for this shop',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}

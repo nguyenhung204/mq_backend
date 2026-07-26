@@ -2,6 +2,7 @@ import { DataSource } from 'typeorm';
 import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import {
+  ForbiddenActionException,
   ShopNotApprovedException,
   ShopNotPendingException,
 } from '../../common/errors/domain.exceptions';
@@ -55,6 +56,51 @@ describe('AdminShopsService', () => {
     usersService.findByIdOrFail.mockResolvedValue({
       id: 'u1',
       email: 'owner@example.com',
+    });
+  });
+
+  describe('assertCanReadAdminShops', () => {
+    it('allows Accountant (PAYOUT_SELLER ALL) for payout shop picker', () => {
+      expect(() =>
+        service.assertCanReadAdminShops({
+          id: 'acc',
+          roles: [UserRole.ACCOUNTANT],
+        } as never),
+      ).not.toThrow();
+    });
+
+    it('allows Admin (APPROVE_SELLER)', () => {
+      expect(() =>
+        service.assertCanReadAdminShops({
+          id: 'admin',
+          roles: [UserRole.ADMIN],
+        } as never),
+      ).not.toThrow();
+    });
+
+    it('rejects Seller (PAYOUT_SELLER is SHOP-scoped only)', () => {
+      expect(() =>
+        service.assertCanReadAdminShops({
+          id: 'seller',
+          roles: [UserRole.SELLER],
+        } as never),
+      ).toThrow(ForbiddenActionException);
+    });
+  });
+
+  describe('list', () => {
+    it('returns shops when actor can read', async () => {
+      shopsRepository.list.mockResolvedValue({
+        items: [{ id: 's1', name: 'Seed Shop' }],
+        total: 1,
+        page: 1,
+        pageSize: 20,
+      });
+      const result = await service.list(
+        { id: 'acc', roles: [UserRole.ACCOUNTANT] } as never,
+        { page: 1, pageSize: 20 },
+      );
+      expect(result.data.items).toHaveLength(1);
     });
   });
 

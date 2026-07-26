@@ -8,5 +8,8 @@ describe('ErrorCode', () => {
     expect(Object.values(ErrorCode)).toContain('IDEMPOTENCY_KEY_REQUIRED');
     expect(Object.values(ErrorCode)).toContain('IDEMPOTENCY_KEY_REUSE_MISMATCH');
     expect(Object.values(ErrorCode)).toContain('IDEMPOTENCY_REQUEST_IN_PROGRESS');
+    expect(Object.values(ErrorCode)).toContain('PROMO_NOT_FOUND');
+    expect(Object.values(ErrorCode)).toContain('BANNER_NOT_FOUND');
+    expect(Object.values(ErrorCode)).toContain('MEDIA_FOLDER_NOT_FOUND');
   });
 });
