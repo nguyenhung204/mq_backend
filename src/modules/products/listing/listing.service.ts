@@ -119,6 +119,8 @@ export class ListingService {
       maxPrice,
       thumbnailUrl: product.images?.[0] ?? null,
       stock,
+      ratingAvg: Number(product.ratingAvg ?? 0),
+      reviewCount: product.reviewCount ?? 0,
       displayMode: outOfStock
         ? ProductDisplayMode.OUT_OF_STOCK_WATERMARK
         : ProductDisplayMode.NORMAL,

@@ -104,6 +104,8 @@ export function toPublicProductDetail(
     images: product.images ?? [],
     attributes: product.attributes,
     variants: variants.map((v) => toPublicVariantView(v)),
+    ratingAvg: Number(product.ratingAvg ?? 0),
+    reviewCount: product.reviewCount ?? 0,
     createdAt: product.createdAt,
     updatedAt: product.updatedAt,
   };

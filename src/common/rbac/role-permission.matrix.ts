@@ -95,6 +95,10 @@ export const ROLE_PERMISSION_MATRIX: Record<Permission, RoleScopeMap> = {
   [Permission.CONFIG_SECURE]: row(N, N, N, N, N, N, N, A),
   [Permission.VIEW_CUST_DATA]: row(N, N, H, N, A, A, A, A),
   [Permission.PROCESS_DSAR]: row(N, N, N, N, N, N, P, A),
+  [Permission.CREATE_REVIEW]: row(N, S, S, N, N, N, N, A),
+  [Permission.VIEW_REVIEW]: row(A, A, A, A, A, A, A, A),
+  [Permission.REPLY_REVIEW]: row(N, N, H, N, N, N, A, A),
+  [Permission.MODERATE_REVIEW]: row(N, N, N, N, N, N, A, A),
 };
 
 const SCOPE_RANK: Record<PermissionScope, number> = {

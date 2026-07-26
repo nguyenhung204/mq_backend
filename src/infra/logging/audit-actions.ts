@@ -19,6 +19,7 @@ const MUTATING_PREFIXES = [
   'admin.dsar.',
   'admin.wallet.',
   'admin.mlm.',
+  'admin.review.',
   'product.',
   'user.',
   'wallet.',

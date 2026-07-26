@@ -165,6 +165,46 @@ const ACTION_COPY: Record<string, AuditActionCopy> = {
     summary: 'Seller hid a product from public listing',
     category: 'Products',
   },
+  'product.review.create': {
+    title: 'Product review created',
+    summary: 'Buyer submitted a verified product review',
+    category: 'Reviews',
+  },
+  'product.review.update': {
+    title: 'Product review updated',
+    summary: 'Buyer updated their product review',
+    category: 'Reviews',
+  },
+  'product.review.delete': {
+    title: 'Product review deleted',
+    summary: 'Buyer soft-deleted their product review',
+    category: 'Reviews',
+  },
+  'product.review.images.upload': {
+    title: 'Review images uploaded',
+    summary: 'Buyer uploaded images for a product review',
+    category: 'Reviews',
+  },
+  'product.review.reply': {
+    title: 'Seller replied to review',
+    summary: 'Shop seller replied to a product review',
+    category: 'Reviews',
+  },
+  'product.review.reply.delete': {
+    title: 'Seller reply deleted',
+    summary: 'Shop seller deleted their review reply',
+    category: 'Reviews',
+  },
+  'admin.review.hide': {
+    title: 'Review hidden',
+    summary: 'Admin hid a product review from public listing',
+    category: 'Reviews',
+  },
+  'admin.review.unhide': {
+    title: 'Review unhidden',
+    summary: 'Admin restored a product review to public listing',
+    category: 'Reviews',
+  },
   'product.unhide': {
     title: 'Product unhidden by seller',
     summary: 'Seller unhid a product and resubmitted it for admin review',

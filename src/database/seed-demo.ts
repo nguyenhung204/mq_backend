@@ -37,6 +37,9 @@ import { RmaRequest } from '../modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from '../modules/orders/entities/seller-settlement.entity';
 import { Category } from '../modules/products/entities/category.entity';
 import { Product } from '../modules/products/entities/product.entity';
+import { ProductReview } from '../modules/reviews/entities/product-review.entity';
+import { ProductReviewReply } from '../modules/reviews/entities/product-review-reply.entity';
+import { ReviewStatus } from '../common/constants/review-status';
 import { Shop } from '../modules/shops/entities/shop.entity';
 import { User } from '../modules/users/entities/user.entity';
 import {
@@ -225,6 +228,36 @@ email: 'pending.admin@example.com',
       fullName: 'MLM F2 under F1A',
       roles: [UserRole.BUYER],
     },
+    {
+      email: 'reviewer-a@example.com',
+      password: defaultPassword,
+      fullName: 'Reviewer Anna',
+      roles: [UserRole.BUYER],
+    },
+    {
+      email: 'reviewer-b@example.com',
+      password: defaultPassword,
+      fullName: 'Reviewer Ben',
+      roles: [UserRole.BUYER],
+    },
+    {
+      email: 'reviewer-c@example.com',
+      password: defaultPassword,
+      fullName: 'Reviewer Chi',
+      roles: [UserRole.BUYER],
+    },
+    {
+      email: 'reviewer-d@example.com',
+      password: defaultPassword,
+      fullName: 'Reviewer Dana',
+      roles: [UserRole.BUYER],
+    },
+    {
+      email: 'reviewer-e@example.com',
+      password: defaultPassword,
+      fullName: 'Reviewer Evan',
+      roles: [UserRole.BUYER],
+    },
   ];
 }
 
@@ -381,6 +414,18 @@ function firstImage(images: string[] | null | undefined): string | null {
   return url ? url : null;
 }
 
+/** Unique-ish 8-char code from email local-part (prefer suffix so reviewer-a/b differ). */
+function seedReferralCodeFromEmail(email: string): string {
+  const local = email
+    .split('@')[0]
+    .replace(/[^a-z0-9]/gi, '')
+    .toUpperCase();
+  if (local.length <= 8) {
+    return local.padEnd(8, '0');
+  }
+  return local.slice(-8);
+}
+
 async function upsertUser(
   repo: Repository<User>,
   item: SeedUser,
@@ -400,12 +445,7 @@ async function upsertUser(
       existing.shopId = item.shopId;
     }
     if (!existing.referralCode) {
-      existing.referralCode = email
-        .split('@')[0]
-        .replace(/[^a-z0-9]/gi, '')
-        .slice(0, 8)
-        .toUpperCase()
-        .padEnd(8, '0');
+      existing.referralCode = seedReferralCodeFromEmail(email);
     }
     return repo.save(existing);
   }
@@ -421,12 +461,7 @@ async function upsertUser(
       pendingRoles: item.pendingRoles ?? null,
       shopId: item.shopId ?? null,
       referrerId: null,
-      referralCode: email
-        .split('@')[0]
-        .replace(/[^a-z0-9]/gi, '')
-        .slice(0, 8)
-        .toUpperCase()
-        .padEnd(8, '0'),
+      referralCode: seedReferralCodeFromEmail(email),
       walletPinHash: null,
       mlmRank: 1,
       consecutiveQualifyingMonths: 0,
@@ -780,6 +815,8 @@ AuditLog,
       MlmRankConfig,
       CommissionLedger,
       MonthlyVolumeSnapshot,
+      ProductReview,
+      ProductReviewReply,
     ],
     synchronize: process.env.TYPEORM_SYNC === 'true',
   });
@@ -1732,6 +1769,217 @@ AuditLog,
     );
   }
 
+  console.log('\n=== 011 Product reviews ===');
+  const reviewsRepo = dataSource.getRepository(ProductReview);
+  const reviewRepliesRepo = dataSource.getRepository(ProductReviewReply);
+  const reviewSeller = usersByEmail.get('seller@example.com')!;
+
+  await reviewsRepo
+    .createQueryBuilder()
+    .delete()
+    .where('comment LIKE :note', { note: `${SEED_NOTE}%` })
+    .execute();
+  await reviewRepliesRepo
+    .createQueryBuilder()
+    .delete()
+    .where('body LIKE :note', { note: `${SEED_NOTE}%` })
+    .execute();
+  const oldRevOrders = await ordersRepo
+    .createQueryBuilder('o')
+    .where('o.code LIKE :code', { code: 'ORD-SEED-REV-%' })
+    .getMany();
+  if (oldRevOrders.length > 0) {
+    const oldIds = oldRevOrders.map((o) => o.id);
+    await orderItemsRepo
+      .createQueryBuilder()
+      .delete()
+      .where('order_id IN (:...ids)', { ids: oldIds })
+      .execute();
+    await ordersRepo
+      .createQueryBuilder()
+      .delete()
+      .where('id IN (:...ids)', { ids: oldIds })
+      .execute();
+  }
+
+  const reviewSeedSpecs: Array<{
+    buyerEmail: string;
+    sku: string;
+    orderCode: string;
+    rating: number;
+    comment: string;
+    withReply?: boolean;
+  }> = [
+    {
+      buyerEmail: 'buyer@example.com',
+      sku: 'SEED-MOUSE-001',
+      orderCode: 'ORD-SEED-DELIVERED',
+      rating: 5,
+      comment: `${SEED_NOTE} Great mouse — seed verified purchase review`,
+      withReply: true,
+    },
+    {
+      buyerEmail: 'reviewer-a@example.com',
+      sku: 'SEED-HUB-001',
+      orderCode: 'ORD-SEED-REV-HUB-A',
+      rating: 5,
+      comment: `${SEED_NOTE} USB-C hub is rock solid — homepage featured`,
+      withReply: true,
+    },
+    {
+      buyerEmail: 'reviewer-b@example.com',
+      sku: 'SEED-CASE-001',
+      orderCode: 'ORD-SEED-REV-CASE-B',
+      rating: 5,
+      comment: `${SEED_NOTE} Crystal clear case, fits perfectly`,
+    },
+    {
+      buyerEmail: 'reviewer-c@example.com',
+      sku: 'SEED-MOUSE-001',
+      orderCode: 'ORD-SEED-REV-MOUSE-C',
+      rating: 4,
+      comment: `${SEED_NOTE} Comfortable grip, battery lasts days`,
+      withReply: true,
+    },
+    {
+      buyerEmail: 'reviewer-d@example.com',
+      sku: 'SEED-KB-001',
+      orderCode: 'ORD-SEED-REV-KB-D',
+      rating: 5,
+      comment: `${SEED_NOTE} Clicky blues — love the RGB`,
+    },
+    {
+      buyerEmail: 'reviewer-e@example.com',
+      sku: 'SEED-HUB-001',
+      orderCode: 'ORD-SEED-REV-HUB-E',
+      rating: 4,
+      comment: `${SEED_NOTE} Ports work well with my MacBook`,
+    },
+    {
+      buyerEmail: 'reviewer-a@example.com',
+      sku: 'SEED-CASE-001',
+      orderCode: 'ORD-SEED-REV-CASE-A',
+      rating: 5,
+      comment: `${SEED_NOTE} Thin and protective — recommend`,
+    },
+    {
+      buyerEmail: 'mlm-f1a@example.com',
+      sku: 'SEED-MOUSE-001',
+      orderCode: 'ORD-SEED-REV-MOUSE-MLM',
+      rating: 5,
+      comment: `${SEED_NOTE} Smooth tracking for daily work`,
+    },
+  ];
+
+  const productReviewCounts = new Map<
+    string,
+    { sum: number; count: number }
+  >();
+
+  for (const spec of reviewSeedSpecs) {
+    const reviewBuyer = usersByEmail.get(spec.buyerEmail);
+    const variant = await variantsRepo.findOne({
+      where: { shopId: approvedShop.id, sku: spec.sku },
+    });
+    if (!reviewBuyer || !variant) {
+      console.log(`  skip ${spec.orderCode} (missing buyer/sku)`);
+      continue;
+    }
+
+    let order = await ordersRepo.findOne({ where: { code: spec.orderCode } });
+    if (!order) {
+      const unit = Number(variant.sellingPrice);
+      const lineTotal = unit.toFixed(2);
+      order = await ordersRepo.save(
+        ordersRepo.create({
+          code: spec.orderCode,
+          buyerId: reviewBuyer.id,
+          shopId: approvedShop.id,
+          status: OrderStatus.DELIVERED,
+          subtotal: lineTotal,
+          shippingFee: '5.00',
+          total: (unit + 5).toFixed(2),
+          currency: 'USD',
+          paymentMethod: PaymentMethod.MOCK,
+          shippingAddress: seedAddress,
+          note: `${SEED_NOTE} review eligibility order`,
+          cancelReason: null,
+          paidAt: new Date(),
+          deliveredAt: new Date(),
+        }),
+      );
+      await orderItemsRepo.save(
+        orderItemsRepo.create({
+          orderId: order.id,
+          variantId: variant.id,
+          productId: variant.productId,
+          sku: variant.sku,
+          titleSnapshot: productBySku.get(spec.sku)?.title ?? spec.sku,
+          imageSnapshot:
+            firstImage(variant.images) ??
+            firstImage(productBySku.get(spec.sku)?.images) ??
+            null,
+          unitPrice: variant.sellingPrice,
+          quantity: 1,
+          lineTotal,
+        }),
+      );
+    }
+
+    await reviewsRepo.delete({
+      buyerId: reviewBuyer.id,
+      productId: variant.productId,
+    });
+    const seededReview = await reviewsRepo.save(
+      reviewsRepo.create({
+        productId: variant.productId,
+        shopId: approvedShop.id,
+        buyerId: reviewBuyer.id,
+        orderId: order.id,
+        rating: spec.rating,
+        comment: spec.comment,
+        images: [],
+        status: ReviewStatus.VISIBLE,
+      }),
+    );
+
+    if (spec.withReply) {
+      await reviewRepliesRepo.delete({ reviewId: seededReview.id });
+      await reviewRepliesRepo.save(
+        reviewRepliesRepo.create({
+          reviewId: seededReview.id,
+          sellerId: reviewSeller.id,
+          body: `${SEED_NOTE} Thanks for your feedback!`,
+        }),
+      );
+    }
+
+    const agg = productReviewCounts.get(variant.productId) ?? {
+      sum: 0,
+      count: 0,
+    };
+    agg.sum += spec.rating;
+    agg.count += 1;
+    productReviewCounts.set(variant.productId, agg);
+
+    console.log(
+      `  ${spec.rating}★ ${spec.sku.padEnd(16)} ${spec.buyerEmail}${spec.withReply ? ' +reply' : ''}`,
+    );
+  }
+
+  for (const [productId, agg] of productReviewCounts) {
+    await productsRepo.update(
+      { id: productId },
+      {
+        ratingAvg: (agg.sum / agg.count).toFixed(2),
+        reviewCount: agg.count,
+      },
+    );
+  }
+  console.log(
+    `  featured: GET /reviews/featured?minRating=4  (${[...productReviewCounts.values()].reduce((n, a) => n + a.count, 0)} seeded)`,
+  );
+
   console.log('\n=== 008 Compliance demo ===');
   const auditRepo = dataSource.getRepository(AuditLog);
   const dsarRepo = dataSource.getRepository(DsarRequest);
@@ -2185,12 +2433,7 @@ AuditLog,
     user.referrerId = referrer?.id ?? null;
     user.mlmRank = rank;
     if (!user.referralCode) {
-      user.referralCode = user.email
-        .split('@')[0]
-        .replace(/[^a-z0-9]/gi, '')
-        .slice(0, 8)
-        .toUpperCase()
-        .padEnd(8, '0');
+      user.referralCode = seedReferralCodeFromEmail(user.email);
     }
     user.walletPinHash = await hashPassword('123456');
     await usersRepo.save(user);
@@ -2355,6 +2598,9 @@ Order smoke (buyer@example.com / seller@example.com):
   ORD-SEED-PAYOUT-PEND / DONE  — finance payout demos
   SKU SEED-MOUSE-001 @ Seed Electronics Store
   GET /settlements                  — seller pending reconcile (ORD-SEED-DELIVERED)
+  GET /products/:id/reviews         — product reviews
+  GET /reviews/featured?minRating=4 — homepage high-rated reviews
+  POST /products/:id/reviews        — verified purchase only
 
 Marketing (006) smoke:
   GET  /admin/promotions            — ACTIVE / PENDING / REJECTED / EXPIRED

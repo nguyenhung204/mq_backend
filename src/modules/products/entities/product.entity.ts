@@ -46,6 +46,20 @@ export class Product {
   })
   rejectionReason: string | null;
 
+  /** Denormalized average of VISIBLE reviews only. */
+  @Column({
+    name: 'rating_avg',
+    type: 'numeric',
+    precision: 3,
+    scale: 2,
+    default: 0,
+  })
+  ratingAvg: string;
+
+  /** Count of VISIBLE reviews only. */
+  @Column({ name: 'review_count', type: 'int', default: 0 })
+  reviewCount: number;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

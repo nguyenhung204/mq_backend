@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
+import { ReviewStatus } from '../../common/constants/review-status';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import {
@@ -14,6 +15,9 @@ import {
 import { getSkipTake, PaginatedResult } from '../../common/pagination';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { NotificationsService } from '../notifications/notifications.service';
+import { Product } from '../products/entities/product.entity';
+import { ProductReviewReply } from '../reviews/entities/product-review-reply.entity';
+import { ProductReview } from '../reviews/entities/product-review.entity';
 import { TokenService } from '../auth/token.service';
 import { User } from './entities/user.entity';
 import {
@@ -188,6 +192,39 @@ export class DsarService {
         user.avatarUrl = null;
         user.status = UserStatus.DELETED;
         await manager.getRepository(User).save(user);
+
+        const reviewRepo = manager.getRepository(ProductReview);
+        const reviews = await reviewRepo.find({
+          where: { buyerId: user.id },
+          select: ['id', 'productId', 'status'],
+        });
+        const productIds = new Set<string>();
+        for (const review of reviews) {
+          if (review.status !== ReviewStatus.DELETED) {
+            review.status = ReviewStatus.DELETED;
+            await reviewRepo.save(review);
+            productIds.add(review.productId);
+          }
+        }
+        await manager.getRepository(ProductReviewReply).delete({
+          sellerId: user.id,
+        });
+        for (const productId of productIds) {
+          const raw = await reviewRepo
+            .createQueryBuilder('r')
+            .select('COALESCE(AVG(r.rating), 0)', 'avg')
+            .addSelect('COUNT(*)', 'count')
+            .where('r.product_id = :productId', { productId })
+            .andWhere('r.status = :status', { status: ReviewStatus.VISIBLE })
+            .getRawOne<{ avg: string; count: string }>();
+          await manager.getRepository(Product).update(
+            { id: productId },
+            {
+              ratingAvg: Number(raw?.avg ?? 0).toFixed(2),
+              reviewCount: Number(raw?.count ?? 0),
+            },
+          );
+        }
 
         request.status = DsarRequestStatus.EXECUTED;
         request.executedBy = actorId;

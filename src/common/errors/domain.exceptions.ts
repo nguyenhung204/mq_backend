@@ -944,3 +944,57 @@ export class MaintenanceModeException extends DomainException {
     );
   }
 }
+
+export class ReviewNotAllowedException extends DomainException {
+  constructor(
+    message = 'You can only review products from a delivered order',
+  ) {
+    super(ErrorCode.REVIEW_NOT_ALLOWED, message, HttpStatus.FORBIDDEN);
+  }
+}
+
+export class ReviewAlreadyExistsException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.REVIEW_ALREADY_EXISTS,
+      'You have already reviewed this product',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class ReviewNotFoundException extends DomainException {
+  constructor() {
+    super(ErrorCode.REVIEW_NOT_FOUND, 'Review not found', HttpStatus.NOT_FOUND);
+  }
+}
+
+export class ReviewImageLimitException extends DomainException {
+  constructor(message = 'Review image limit exceeded') {
+    super(ErrorCode.REVIEW_IMAGE_LIMIT, message, HttpStatus.UNPROCESSABLE_ENTITY);
+  }
+}
+
+export class ReviewReplyForbiddenException extends DomainException {
+  constructor(
+    message = 'Only the shop seller can reply to this review',
+  ) {
+    super(ErrorCode.REVIEW_REPLY_FORBIDDEN, message, HttpStatus.FORBIDDEN);
+  }
+}
+
+export class InvalidReviewImageException extends DomainException {
+  constructor(message = 'Invalid review image') {
+    super(ErrorCode.INVALID_REVIEW_IMAGE, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class ReviewImageTooLargeException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.REVIEW_IMAGE_TOO_LARGE,
+      'Review image exceeds the maximum allowed size',
+      HttpStatus.PAYLOAD_TOO_LARGE,
+    );
+  }
+}
