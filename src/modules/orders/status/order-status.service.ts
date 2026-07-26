@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DataSource } from 'typeorm';
 import {
   canTransitionOrderStatus,
@@ -12,6 +13,7 @@ import {
   OrderNotFoundException,
 } from '../../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
+import { ORDER_DELIVERED_EVENT } from '../../../common/constants/order-events';
 import { Order } from '../entities/order.entity';
 import { OrderAccessService } from '../shared/order-access.service';
 import { OrderItemRepository } from '../shared/order-item.repository';
@@ -35,6 +37,7 @@ export class OrderStatusService {
     private readonly access: OrderAccessService,
     private readonly orderNotify: OrderNotifyService,
     private readonly audit: AuditLogger,
+    private readonly events: EventEmitter2,
   ) {}
 
   async updateStatus(
@@ -99,9 +102,6 @@ export class OrderStatusService {
           },
           manager,
         );
-        // Hook (010 commission / 009 wallet): after DELIVERED + settlement,
-        // emit domain event so MLM commission can credit upline wallets.
-        // Not implemented in 007 — see specs/010-commission-calculation.
       }
 
       const saved = await this.orderRepo.save(order, manager);
@@ -117,6 +117,27 @@ export class OrderStatusService {
       );
       return saved;
     });
+
+    if (updated.status === OrderStatus.DELIVERED) {
+      // Fire-and-forget after commit — commission failures must not roll back DELIVERED
+      try {
+        this.events.emit(ORDER_DELIVERED_EVENT, {
+          orderId: updated.id,
+          buyerId: updated.buyerId,
+          shopId: updated.shopId,
+          subtotal: updated.subtotal,
+        });
+      } catch (err) {
+        this.audit.error({
+          action: 'order.delivered.emit',
+          outcome: 'failure',
+          actorId,
+          resourceType: 'order',
+          resourceId: updated.id,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
 
     await this.notifyBuyer(updated);
 

@@ -18,6 +18,7 @@ import { MlmClosureService } from '../mlm/mlm-closure.service';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
+import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { OtpService } from './otp.service';
 import { PasswordService } from './password.service';
 import { AuthTokens, TokenService } from './token.service';
@@ -42,6 +43,7 @@ export class AuthService {
     private readonly audit: AuditLogger,
     private readonly walletLedger: WalletLedgerService,
     private readonly mlmClosure: MlmClosureService,
+    private readonly walletNotify: WalletNotifyService,
   ) {}
 
   async startRegistration(
@@ -143,6 +145,14 @@ export class AuthService {
 
     await this.walletLedger.ensureWallet(user.id);
     await this.mlmClosure.syncOnRegister(user.id, referrerId);
+
+    if (referrerId) {
+      await this.walletNotify.toUser(
+        referrerId,
+        'New downline joined',
+        `${user.fullName ?? user.email} registered with your referral link.`,
+      );
+    }
 
     await this.otpService.clearRegistrationOtp(normalizedEmail);
     return this.buildSessionResult(

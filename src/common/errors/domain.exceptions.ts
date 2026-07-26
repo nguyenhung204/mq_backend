@@ -765,6 +765,16 @@ export class WalletRecipientNotFoundException extends DomainException {
   }
 }
 
+export class WalletRecipientUseEmailException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WALLET_RECIPIENT_USE_EMAIL,
+      'userId lookup is only for downline; use email for recipients outside your network',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
 export class ReferrerNotFoundException extends DomainException {
   constructor() {
     super(
@@ -816,6 +826,26 @@ export class MlmRankInvalidException extends DomainException {
     super(
       ErrorCode.MLM_RANK_INVALID,
       'MLM rank must be between 1 and 10',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class MlmReferralRateInvalidException extends DomainException {
+  constructor(message = 'Referral rate override must be between 0 and 10 (%)') {
+    super(
+      ErrorCode.MLM_REFERRAL_RATE_INVALID,
+      message,
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class WalletAdjustInvalidException extends DomainException {
+  constructor(message = 'Adjust amount must be non-zero') {
+    super(
+      ErrorCode.WALLET_ADJUST_INVALID,
+      message,
       HttpStatus.BAD_REQUEST,
     );
   }

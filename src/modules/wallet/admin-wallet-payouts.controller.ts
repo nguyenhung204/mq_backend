@@ -10,10 +10,11 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiCookieAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Permission } from '../../common/constants/permissions';
 import { PayoutRequestStatus } from '../../common/constants/wallet.constants';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Idempotent } from '../../common/decorators/idempotent.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
@@ -45,6 +46,14 @@ export class AdminWalletPayoutsController {
     return { message: 'OK', data };
   }
 
+  @Get(':payoutId')
+  @RequirePermissions(Permission.APPROVE_PAYOUT)
+  @ApiOperation({ summary: 'Get wallet payout request detail' })
+  async getOne(@Param('payoutId', ParseUUIDPipe) payoutId: string) {
+    const data = await this.payouts.getAdmin(payoutId);
+    return { message: 'OK', data };
+  }
+
   @Post(':payoutId/approve')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.APPROVE_PAYOUT)
@@ -70,8 +79,17 @@ export class AdminWalletPayoutsController {
 
   @Post(':payoutId/process')
   @HttpCode(HttpStatus.OK)
+  @Idempotent()
   @RequirePermissions(Permission.PROCESS_PAYOUT)
-  @ApiOperation({ summary: 'Process approved payout via bank stub' })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description:
+      'Client UUID for this process attempt. Retry same key → replay; different payout → new key.',
+  })
+  @ApiOperation({
+    summary: 'Process approved payout via bank stub (idempotent)',
+  })
   process(
     @CurrentUser() actor: AuthUser,
     @Param('payoutId', ParseUUIDPipe) payoutId: string,

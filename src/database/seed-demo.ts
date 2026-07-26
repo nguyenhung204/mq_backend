@@ -43,7 +43,12 @@ import { Wallet } from '../modules/wallet/entities/wallet.entity';
 import { WalletTransaction } from '../modules/wallet/entities/wallet-transaction.entity';
 import { PayoutRequest } from '../modules/wallet/entities/payout-request.entity';
 import { MlmClosure } from '../modules/mlm/entities/mlm-closure.entity';
+import { MlmRankConfig } from '../modules/mlm/entities/mlm-rank-config.entity';
+import { CommissionLedger } from '../modules/commission/entities/commission-ledger.entity';
+import { MonthlyVolumeSnapshot } from '../modules/commission/entities/monthly-volume-snapshot.entity';
+import { DEFAULT_RANK_CONFIGS } from '../modules/mlm/mlm-rank-config.service';
 import { WALLET_CURRENCY_USD } from '../common/constants/wallet.constants';
+import { seedUcaseCommission } from './seed-ucase-commission';
 
 /** Marker on seed slips so re-runs replace them cleanly. */
 const SEED_NOTE = '[SEED]';
@@ -747,6 +752,9 @@ async function seed(): Promise<void> {
       WalletTransaction,
       PayoutRequest,
       MlmClosure,
+      MlmRankConfig,
+      CommissionLedger,
+      MonthlyVolumeSnapshot,
     ],
     synchronize: process.env.TYPEORM_SYNC === 'true',
   });
@@ -2157,6 +2165,36 @@ async function seed(): Promise<void> {
   console.log(
     '  tree: MLMROOT1 → f1a/f1b/buyer; f1a → f2; PIN=123456; root wallet 500',
   );
+
+  console.log('\n=== 10) MLM rank configs ===');
+  const ranksRepo = dataSource.getRepository(MlmRankConfig);
+  for (const r of DEFAULT_RANK_CONFIGS) {
+    const existing = await ranksRepo.findOne({ where: { rank: r.rank } });
+    if (existing) {
+      existing.name = r.name;
+      existing.teamPercent = r.teamPercent;
+      existing.referralPercent = r.referralPercent;
+      existing.globalFundTier = r.globalFundTier;
+      existing.isActive = true;
+      await ranksRepo.save(existing);
+    } else {
+      await ranksRepo.save(
+        ranksRepo.create({
+          ...r,
+          isActive: true,
+        }),
+      );
+    }
+  }
+  console.log(`  seeded ${DEFAULT_RANK_CONFIGS.length} rank configs`);
+
+  await seedUcaseCommission({
+    dataSource,
+    hashPassword,
+    defaultPassword: resolveDefaultPassword(),
+    shopId: approvedShop.id,
+    variant: mouse,
+  });
 
   console.log('\n=== Credentials ===');
   console.log('Default password:', resolveDefaultPassword());

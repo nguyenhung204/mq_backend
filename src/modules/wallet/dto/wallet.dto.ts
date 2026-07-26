@@ -36,10 +36,35 @@ export class TransferPreviewDto {
   @IsEmail()
   email?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description: 'Only for ACTIVE downline (from GET /wallet/transfer/recipients)',
+  })
   @IsOptional()
   @IsUUID()
   userId?: string;
+}
+
+export class ListTransferRecipientsQueryDto {
+  @ApiPropertyOptional({ description: 'Filter by email / fullName (contains)' })
+  @IsOptional()
+  @IsString()
+  q?: string;
+
+  @ApiPropertyOptional({ default: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(20)
+  maxDepth?: number;
+
+  @ApiPropertyOptional({ default: 500 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(500)
+  limit?: number;
 }
 
 export class TransferDto {
@@ -102,6 +127,30 @@ export class RejectWalletPayoutDto {
   @IsString()
   @Length(1, 500)
   reason: string;
+}
+
+export class ListMyWithdrawalsQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+
+  @ApiPropertyOptional({
+    description: 'PENDING | APPROVED | COMPLETED | REJECTED | PAY_FAILED',
+  })
+  @IsOptional()
+  @IsString()
+  status?: string;
 }
 
 export class ListWalletPayoutsQueryDto {
