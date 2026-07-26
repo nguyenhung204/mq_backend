@@ -14,6 +14,9 @@ export interface CreateUserInput {
   shopId?: string | null;
   status?: UserStatus;
   pendingRoles?: UserRole[] | null;
+  referrerId?: string | null;
+  referralCode?: string | null;
+  mlmRank?: number;
 }
 
 export interface UpdateProfileInput {
@@ -41,6 +44,54 @@ export class UsersService {
     return this.usersRepository.findByEmail(email);
   }
 
+  async findByIds(ids: string[]): Promise<User[]> {
+    return this.usersRepository.findByIds(ids);
+  }
+
+  async findByReferralCode(code: string): Promise<User | null> {
+    return this.usersRepository.findByReferralCode(code);
+  }
+
+  async updateWalletPinHash(userId: string, walletPinHash: string): Promise<void> {
+    await this.usersRepository.updateWalletPinHash(userId, walletPinHash);
+  }
+
+  async updateReferralCode(userId: string, referralCode: string): Promise<User> {
+    await this.usersRepository.updateReferralCode(userId, referralCode);
+    return this.findByIdOrFail(userId);
+  }
+
+  async updateMlmRank(userId: string, mlmRank: number): Promise<User> {
+    await this.usersRepository.updateMlmRank(userId, mlmRank);
+    return this.findByIdOrFail(userId);
+  }
+
+  async updateReferrerId(
+    userId: string,
+    referrerId: string | null,
+  ): Promise<User> {
+    await this.usersRepository.updateReferrerId(userId, referrerId);
+    return this.findByIdOrFail(userId);
+  }
+
+  async updateReferralRateOverride(
+    userId: string,
+    referralRateOverride: string | null,
+  ): Promise<User> {
+    await this.usersRepository.updateReferralRateOverride(
+      userId,
+      referralRateOverride,
+    );
+    return this.findByIdOrFail(userId);
+  }
+
+  async updateConsecutiveQualifyingMonths(
+    userId: string,
+    months: number,
+  ): Promise<void> {
+    await this.usersRepository.updateConsecutiveQualifyingMonths(userId, months);
+  }
+
   async findActiveByEmail(email: string): Promise<User | null> {
     return this.usersRepository.findByEmailAndStatus(
       email,
@@ -65,6 +116,9 @@ export class UsersService {
       avatarUrl: null,
       status: UserStatus.ACTIVE,
       shopId: input.shopId ?? null,
+      referrerId: input.referrerId ?? null,
+      referralCode: input.referralCode ?? null,
+      mlmRank: input.mlmRank ?? 1,
     });
   }
 
@@ -159,6 +213,11 @@ export class UsersService {
       roles: user.roles,
       pendingRoles: user.pendingRoles ?? null,
       shopId: user.shopId,
+      referrerId: user.referrerId,
+      referralCode: user.referralCode,
+      mlmRank: user.mlmRank,
+      referralRateOverride: user.referralRateOverride,
+      hasWalletPin: Boolean(user.walletPinHash),
     };
   }
 }

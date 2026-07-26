@@ -31,21 +31,31 @@ export class AdminShopsController {
   constructor(private readonly adminShopsService: AdminShopsService) {}
 
   @Get()
-  @RequirePermissions(Permission.APPROVE_SELLER)
-  @ApiOperation({ summary: 'List shops for admin review (paginated)' })
-  list(@Query() query: AdminListShopsQueryDto) {
+  @ApiOperation({
+    summary:
+      'List shops (Admin review via APPROVE_SELLER; Accountant payout picker via PAYOUT_SELLER ALL/APPROVE)',
+  })
+  list(
+    @CurrentUser() actor: AuthUser,
+    @Query() query: AdminListShopsQueryDto,
+  ) {
     const pagination = normalizePagination(query.page, query.pageSize);
-    return this.adminShopsService.list({
+    return this.adminShopsService.list(actor, {
       status: query.status,
       ...pagination,
     });
   }
 
   @Get(':shopId')
-  @RequirePermissions(Permission.APPROVE_SELLER)
-  @ApiOperation({ summary: 'Shop application detail' })
-  getById(@Param('shopId', ParseUUIDPipe) shopId: string) {
-    return this.adminShopsService.getById(shopId);
+  @ApiOperation({
+    summary:
+      'Shop detail (Admin review or Accountant payout — same read gate as list)',
+  })
+  getById(
+    @CurrentUser() actor: AuthUser,
+    @Param('shopId', ParseUUIDPipe) shopId: string,
+  ) {
+    return this.adminShopsService.getById(actor, shopId);
   }
 
   @Post(':shopId/approve')

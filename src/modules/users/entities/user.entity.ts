@@ -52,6 +52,42 @@ export class User {
   @Column({ name: 'shop_id', type: 'uuid', nullable: true })
   shopId: string | null;
 
+  /** Direct MLM upline (F1 of this user). */
+  @Index()
+  @Column({ name: 'referrer_id', type: 'uuid', nullable: true })
+  referrerId: string | null;
+
+  @Index({ unique: true })
+  @Column({ name: 'referral_code', type: 'varchar', length: 16, nullable: true })
+  referralCode: string | null;
+
+  @Column({ name: 'wallet_pin_hash', type: 'varchar', length: 255, nullable: true })
+  walletPinHash: string | null;
+
+  /** MLM rank 1–10; rates come from mlm_rank_configs (012). */
+  @Column({ name: 'mlm_rank', type: 'smallint', default: 1 })
+  mlmRank: number;
+
+  /**
+   * Optional per-user referral rate override as percent (e.g. 7.5000 = 7.5%).
+   * Null → use rank default. Capped at 10% when applied.
+   */
+  @Column({
+    name: 'referral_rate_override',
+    type: 'decimal',
+    precision: 7,
+    scale: 4,
+    nullable: true,
+  })
+  referralRateOverride: string | null;
+
+  @Column({
+    name: 'consecutive_qualifying_months',
+    type: 'int',
+    default: 0,
+  })
+  consecutiveQualifyingMonths: number;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

@@ -17,8 +17,12 @@ const MUTATING_PREFIXES = [
   'admin.category.',
   'admin.backup.',
   'admin.dsar.',
+  'admin.wallet.',
+  'admin.mlm.',
   'product.',
   'user.',
+  'wallet.',
+  'commission.',
 ] as const;
 
 const MUTATING_DENY = new Set([

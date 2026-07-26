@@ -45,7 +45,8 @@ describe('OrderStatusService', () => {
     toUsers: jest.fn(),
     toShopOwner: jest.fn(),
   };
-  const audit = { info: jest.fn() };
+  const audit = { info: jest.fn(), error: jest.fn() };
+  const events = { emit: jest.fn() };
 
   const service = new OrderStatusService(
     dataSource as never,
@@ -58,6 +59,7 @@ describe('OrderStatusService', () => {
     access as never,
     orderNotify as never,
     audit as never,
+    events as never,
   );
 
   const baseOrder = {
@@ -80,7 +82,7 @@ describe('OrderStatusService', () => {
       { variantId: 'v1', quantity: 2 },
     ]);
     historyRepo.findByOrderId.mockResolvedValue([]);
-    ordersService.toDetailView.mockImplementation(async (o: unknown) => o);
+    ordersService.toDetailView.mockImplementation(async (o) => o);
   });
 
   it('allows PAID → CONFIRMED', () => {

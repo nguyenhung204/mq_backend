@@ -1,18 +1,25 @@
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { randomBytes } from 'crypto';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
+import { REFERRAL_CODE_LENGTH } from '../../common/constants/wallet.constants';
 import {
   AccountLockedException,
   AccountPendingException,
   EmailAlreadyInUseException,
   InvalidCredentialsException,
   InvalidOtpException,
+  ReferrerInvalidException,
+  ReferrerNotFoundException,
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MailService } from '../../infra/mail/mail.service';
+import { MlmClosureService } from '../mlm/mlm-closure.service';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
+import { WalletLedgerService } from '../wallet/wallet-ledger.service';
+import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { OtpService } from './otp.service';
 import { PasswordService } from './password.service';
 import { AuthTokens, TokenService } from './token.service';
@@ -35,12 +42,16 @@ export class AuthService {
     private readonly mailService: MailService,
     private readonly events: EventEmitter2,
     private readonly audit: AuditLogger,
+    private readonly walletLedger: WalletLedgerService,
+    private readonly mlmClosure: MlmClosureService,
+    private readonly walletNotify: WalletNotifyService,
   ) {}
 
   async startRegistration(
     email: string,
     password: string,
     fullName?: string,
+    referrerCode?: string,
   ) {
     const normalizedEmail = email.toLowerCase();
     const exists = await this.usersService.existsByEmail(normalizedEmail);
@@ -55,6 +66,15 @@ export class AuthService {
       throw new EmailAlreadyInUseException();
     }
 
+    if (referrerCode?.trim()) {
+      const referrer = await this.usersService.findByReferralCode(
+        referrerCode.trim(),
+      );
+      if (!referrer || referrer.status === UserStatus.DELETED) {
+        throw new ReferrerNotFoundException();
+      }
+    }
+
     const passwordHash = await this.passwordService.hash(password);
     const otp = this.otpService.generateCode();
     await this.otpService.saveRegistrationOtp(
@@ -62,6 +82,7 @@ export class AuthService {
       passwordHash,
       otp,
       fullName,
+      referrerCode,
     );
 
     await this.mailService.send({
@@ -97,12 +118,42 @@ export class AuthService {
       otp,
     );
 
+    let referrerId: string | null = null;
+    if (pending.referrerCode) {
+      const referrer = await this.usersService.findByReferralCode(
+        pending.referrerCode,
+      );
+      if (!referrer || referrer.status !== UserStatus.ACTIVE) {
+        throw new ReferrerNotFoundException();
+      }
+      referrerId = referrer.id;
+    }
+
+    const referralCode = await this.generateUniqueReferralCode();
+
     const user = await this.usersService.createBuyer({
       email: normalizedEmail,
       passwordHash: pending.passwordHash,
       roles: [UserRole.BUYER],
       fullName: pending.fullName,
+      referrerId,
+      referralCode,
     });
+
+    if (referrerId && referrerId === user.id) {
+      throw new ReferrerInvalidException('Cannot refer yourself');
+    }
+
+    await this.walletLedger.ensureWallet(user.id);
+    await this.mlmClosure.syncOnRegister(user.id, referrerId);
+
+    if (referrerId) {
+      await this.walletNotify.toUser(
+        referrerId,
+        'New downline joined',
+        `${user.fullName ?? user.email} registered with your referral link.`,
+      );
+    }
 
     await this.otpService.clearRegistrationOtp(normalizedEmail);
     return this.buildSessionResult(
@@ -110,6 +161,18 @@ export class AuthService {
       'Registration successful',
       'auth.register.complete',
     );
+  }
+
+  private async generateUniqueReferralCode(): Promise<string> {
+    for (let i = 0; i < 10; i++) {
+      const code = randomBytes(Math.ceil(REFERRAL_CODE_LENGTH / 2))
+        .toString('hex')
+        .slice(0, REFERRAL_CODE_LENGTH)
+        .toUpperCase();
+      const existing = await this.usersService.findByReferralCode(code);
+      if (!existing) return code;
+    }
+    throw new ReferrerInvalidException('Failed to allocate referral code');
   }
 
   async resendRegistrationOtp(email: string) {
@@ -122,6 +185,7 @@ export class AuthService {
       pending.passwordHash,
       otp,
       pending.fullName,
+      pending.referrerCode,
     );
 
     await this.mailService.send({

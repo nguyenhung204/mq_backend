@@ -1,0 +1,29 @@
+export enum WalletTxDirection {
+  IN = 'IN',
+  OUT = 'OUT',
+}
+
+export enum WalletTxReason {
+  P2P = 'P2P',
+  WITHDRAW_FREEZE = 'WITHDRAW_FREEZE',
+  WITHDRAW_RELEASE = 'WITHDRAW_RELEASE',
+  WITHDRAW_COMPLETE = 'WITHDRAW_COMPLETE',
+  REFERRAL = 'REFERRAL',
+  TEAM = 'TEAM',
+  GLOBAL = 'GLOBAL',
+  LOYALTY = 'LOYALTY',
+  ADJUST = 'ADJUST',
+}
+
+export enum PayoutRequestStatus {
+  PENDING = 'PENDING',
+  APPROVED = 'APPROVED',
+  COMPLETED = 'COMPLETED',
+  REJECTED = 'REJECTED',
+  PAY_FAILED = 'PAY_FAILED',
+}
+
+export const WALLET_CURRENCY_USD = 'USD';
+export const MLM_NETWORK_MAX_DEPTH = 20;
+export const MLM_NETWORK_MAX_NODES = 500;
+export const REFERRAL_CODE_LENGTH = 8;

@@ -1,0 +1,259 @@
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
+import { Permission, PermissionScope } from '../../../common/constants/permissions';
+import { PayoutStatus } from '../../../common/constants/payout-status';
+import { SettlementStatus } from '../../../common/constants/settlement-status';
+import {
+  ForbiddenActionException,
+  PayoutNoSettlementsException,
+  PayoutNotFoundException,
+  PayoutNotPendingException,
+  ShopNotFoundException,
+} from '../../../common/errors/domain.exceptions';
+import { toPaginatedData } from '../../../common/pagination';
+import { resolvePermissionScope } from '../../../common/rbac/role-permission.matrix';
+import { AuditLogger } from '../../../infra/logging/audit-logger';
+import { AuthUser } from '../../auth/strategies/jwt.strategy';
+import { Order } from '../../orders/entities/order.entity';
+import { SellerSettlementRepository } from '../../orders/settlements/seller-settlement.repository';
+import { ShopsRepository } from '../../shops/shops.repository';
+import { FinanceConfigService } from '../config/finance-config.service';
+import { CreateSellerPayoutDto } from '../dto/seller-payout.dto';
+import { SellerPayout } from '../entities/seller-payout.entity';
+import { PayoutGatewayStub } from './payout-gateway.stub';
+import {
+  ListPayoutsFilter,
+  SellerPayoutRepository,
+} from './seller-payout.repository';
+
+@Injectable()
+export class SellerPayoutService {
+  constructor(
+    private readonly payoutRepo: SellerPayoutRepository,
+    private readonly settlementRepo: SellerSettlementRepository,
+    private readonly financeConfig: FinanceConfigService,
+    private readonly shopsRepo: ShopsRepository,
+    private readonly gateway: PayoutGatewayStub,
+    private readonly audit: AuditLogger,
+    @InjectRepository(Order)
+    private readonly orders: Repository<Order>,
+  ) {}
+
+  async create(actor: AuthUser, dto: CreateSellerPayoutDto) {
+    this.assertCanCreate(actor);
+    const shop = await this.shopsRepo.findById(dto.shopId);
+    if (!shop) throw new ShopNotFoundException();
+
+    const periodStart = new Date(dto.periodStart);
+    const periodEnd = new Date(dto.periodEnd);
+    const settlements =
+      await this.settlementRepo.findPendingReconcileForShopInPeriod(
+        dto.shopId,
+        periodStart,
+        periodEnd,
+      );
+    if (settlements.length === 0) {
+      throw new PayoutNoSettlementsException();
+    }
+
+    const config = await this.financeConfig.requireActive();
+    const feePct = Number(config.platformFeePercent);
+    const gross = settlements.reduce((sum, s) => sum + Number(s.amount), 0);
+    const orderIds = settlements.map((s) => s.orderId);
+    const orderRows = await this.orders.find({
+      where: { id: In(orderIds) },
+      select: ['id', 'shippingFee'],
+    });
+    const shipping = orderRows.reduce(
+      (sum, o) => sum + Number(o.shippingFee),
+      0,
+    );
+    const platformFee = (gross * feePct) / 100;
+    const net = Math.max(0, gross - platformFee - shipping);
+
+    const payout = await this.payoutRepo.insertWithItems({
+      shopId: dto.shopId,
+      periodStart,
+      periodEnd,
+      grossRevenue: gross.toFixed(2),
+      platformFee: platformFee.toFixed(2),
+      shippingFee: shipping.toFixed(2),
+      netAmount: net.toFixed(2),
+      currency: settlements[0].currency,
+      createdByUserId: actor.id,
+      items: settlements.map((s) => ({
+        settlementId: s.id,
+        orderId: s.orderId,
+        amount: s.amount,
+      })),
+    });
+
+    await this.settlementRepo.updateStatusByIds(
+      settlements.map((s) => s.id),
+      SettlementStatus.INCLUDED_IN_PAYOUT,
+    );
+
+    this.audit.info({
+      action: 'admin.finance.payout.create',
+      outcome: 'success',
+      actorId: actor.id,
+      resourceType: 'seller_payout',
+      resourceId: payout.id,
+      meta: { shopId: dto.shopId, count: settlements.length },
+    });
+
+    return {
+      message: 'Seller payout created',
+      data: await this.toView(payout),
+    };
+  }
+
+  async list(filter: ListPayoutsFilter) {
+    const result = await this.payoutRepo.list(filter);
+    const views = await Promise.all(
+      result.items.map((p) => this.toView(p)),
+    );
+    return {
+      message: 'Seller payouts retrieved successfully',
+      data: toPaginatedData(views, result.total, {
+        page: result.page,
+        pageSize: result.pageSize,
+      }),
+    };
+  }
+
+  async get(payoutId: string) {
+    const payout = await this.findOrFail(payoutId);
+    return {
+      message: 'Seller payout retrieved successfully',
+      data: await this.toView(payout),
+    };
+  }
+
+  async approve(actor: AuthUser, payoutId: string) {
+    this.assertCanApprove(actor);
+    const payout = await this.findOrFail(payoutId);
+    if (payout.status !== PayoutStatus.PENDING) {
+      throw new PayoutNotPendingException();
+    }
+
+    const transfer = await this.gateway.transfer({
+      shopId: payout.shopId,
+      netAmount: payout.netAmount,
+      currency: payout.currency,
+      payoutId: payout.id,
+    });
+
+    payout.status = PayoutStatus.COMPLETED;
+    payout.approvedByUserId = actor.id;
+    payout.completedAt = new Date();
+    payout.gatewayRef = transfer.gatewayRef;
+    payout.rejectionReason = null;
+    const saved = await this.payoutRepo.save(payout);
+
+    const items = await this.payoutRepo.listItems(saved.id);
+    await this.settlementRepo.updateStatusByIds(
+      items.map((i) => i.settlementId),
+      SettlementStatus.PAID_OUT,
+    );
+
+    this.audit.info({
+      action: 'admin.finance.payout.approve',
+      outcome: 'success',
+      actorId: actor.id,
+      resourceType: 'seller_payout',
+      resourceId: saved.id,
+      meta: { gatewayRef: transfer.gatewayRef },
+    });
+
+    return {
+      message: 'Seller payout completed',
+      data: await this.toView(saved),
+    };
+  }
+
+  async reject(actor: AuthUser, payoutId: string, reason: string) {
+    this.assertCanApprove(actor);
+    const payout = await this.findOrFail(payoutId);
+    if (payout.status !== PayoutStatus.PENDING) {
+      throw new PayoutNotPendingException();
+    }
+
+    payout.status = PayoutStatus.REJECTED;
+    payout.rejectionReason = reason.trim();
+    payout.approvedByUserId = actor.id;
+    const saved = await this.payoutRepo.save(payout);
+
+    const items = await this.payoutRepo.listItems(saved.id);
+    await this.settlementRepo.updateStatusByIds(
+      items.map((i) => i.settlementId),
+      SettlementStatus.PENDING_RECONCILE,
+    );
+
+    this.audit.info({
+      action: 'admin.finance.payout.reject',
+      outcome: 'success',
+      actorId: actor.id,
+      resourceType: 'seller_payout',
+      resourceId: saved.id,
+    });
+
+    return {
+      message: 'Seller payout rejected',
+      data: await this.toView(saved),
+    };
+  }
+
+  private async toView(payout: SellerPayout) {
+    const items = await this.payoutRepo.listItems(payout.id);
+    return {
+      id: payout.id,
+      shopId: payout.shopId,
+      periodStart: payout.periodStart.toISOString(),
+      periodEnd: payout.periodEnd.toISOString(),
+      grossRevenue: payout.grossRevenue,
+      platformFee: payout.platformFee,
+      shippingFee: payout.shippingFee,
+      netAmount: payout.netAmount,
+      currency: payout.currency,
+      status: payout.status,
+      rejectionReason: payout.rejectionReason,
+      createdByUserId: payout.createdByUserId,
+      approvedByUserId: payout.approvedByUserId,
+      completedAt: payout.completedAt?.toISOString() ?? null,
+      gatewayRef: payout.gatewayRef,
+      items: items.map((i) => ({
+        id: i.id,
+        settlementId: i.settlementId,
+        orderId: i.orderId,
+        amount: i.amount,
+      })),
+      createdAt: payout.createdAt.toISOString(),
+      updatedAt: payout.updatedAt.toISOString(),
+    };
+  }
+
+  private async findOrFail(id: string): Promise<SellerPayout> {
+    const payout = await this.payoutRepo.findById(id);
+    if (!payout) throw new PayoutNotFoundException();
+    return payout;
+  }
+
+  private assertCanCreate(actor: AuthUser): void {
+    const scope = resolvePermissionScope(actor.roles, Permission.PAYOUT_SELLER);
+    if (scope === PermissionScope.NONE) {
+      throw new ForbiddenActionException();
+    }
+  }
+
+  private assertCanApprove(actor: AuthUser): void {
+    const scope = resolvePermissionScope(actor.roles, Permission.PAYOUT_SELLER);
+    if (
+      scope !== PermissionScope.ALL &&
+      scope !== PermissionScope.APPROVE
+    ) {
+      throw new ForbiddenActionException();
+    }
+  }
+}

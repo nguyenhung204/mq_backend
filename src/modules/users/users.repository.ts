@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import {
@@ -19,6 +19,9 @@ export interface InsertUserData {
   status?: UserStatus;
   shopId?: string | null;
   pendingRoles?: UserRole[] | null;
+  referrerId?: string | null;
+  referralCode?: string | null;
+  mlmRank?: number;
 }
 
 export interface ListUsersFilter extends PaginationInput {
@@ -34,6 +37,11 @@ export class UsersRepository {
 
   async findById(id: string): Promise<User | null> {
     return this.orm.findOne({ where: { id } });
+  }
+
+  async findByIds(ids: string[]): Promise<User[]> {
+    if (ids.length === 0) return [];
+    return this.orm.find({ where: { id: In(ids) } });
   }
 
   async findByEmail(email: string): Promise<User | null> {
@@ -75,8 +83,71 @@ export class UsersRepository {
       roles: data.roles,
       pendingRoles: data.pendingRoles ?? null,
       shopId: data.shopId ?? null,
+      referrerId: data.referrerId ?? null,
+      referralCode: data.referralCode ?? null,
+      walletPinHash: null,
+      mlmRank: data.mlmRank ?? 1,
+      consecutiveQualifyingMonths: 0,
     });
     return this.orm.save(user);
+  }
+
+  async findByReferralCode(code: string): Promise<User | null> {
+    return this.orm.findOne({
+      where: { referralCode: code.toUpperCase() },
+    });
+  }
+
+  async updateWalletPinHash(
+    userId: string,
+    walletPinHash: string,
+  ): Promise<void> {
+    await this.orm.update({ id: userId }, { walletPinHash });
+  }
+
+  async updateReferralCode(
+    userId: string,
+    referralCode: string,
+  ): Promise<void> {
+    await this.orm.update(
+      { id: userId },
+      { referralCode: referralCode.toUpperCase() },
+    );
+  }
+
+  async updateMlmRank(userId: string, mlmRank: number): Promise<void> {
+    await this.orm.update({ id: userId }, { mlmRank });
+  }
+
+  async updateReferrerId(
+    userId: string,
+    referrerId: string | null,
+  ): Promise<void> {
+    await this.orm.update({ id: userId }, { referrerId });
+  }
+
+  async updateReferralRateOverride(
+    userId: string,
+    referralRateOverride: string | null,
+  ): Promise<void> {
+    await this.orm.update({ id: userId }, { referralRateOverride });
+  }
+
+  async updateConsecutiveQualifyingMonths(
+    userId: string,
+    months: number,
+  ): Promise<void> {
+    await this.orm.update(
+      { id: userId },
+      { consecutiveQualifyingMonths: months },
+    );
+  }
+
+  async referralCodeExists(code: string): Promise<boolean> {
+    const count = await this.orm.count({
+      where: { referralCode: code.toUpperCase() },
+    });
+    return count > 0;
   }
 
   async save(user: User): Promise<User> {

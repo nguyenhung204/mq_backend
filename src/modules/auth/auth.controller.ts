@@ -42,6 +42,7 @@ export class AuthController {
       dto.email,
       dto.password,
       dto.fullName,
+      dto.referrerCode,
     );
   }
 

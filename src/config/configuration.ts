@@ -36,7 +36,15 @@ export default () => ({
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),
+  frontendUrl: process.env.FRONTEND_URL ?? 'http://localhost:3001',
   logLevel: process.env.LOG_LEVEL ?? 'info',
+  /**
+   * 32-byte key as hex (64 chars) for AES-256-GCM finance secrets.
+   * Dev fallback is insecure — set FINANCE_ENCRYPTION_KEY in production.
+   */
+  financeEncryptionKey:
+    process.env.FINANCE_ENCRYPTION_KEY ??
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
   audit: {
     dir: process.env.AUDIT_LOG_DIR ?? 'logs/audit',
     retentionDays: parseInt(process.env.AUDIT_RETENTION_DAYS ?? '30', 10),

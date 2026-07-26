@@ -1,21 +1,35 @@
 import 'dotenv/config';
 import * as argon2 from 'argon2';
+import { createCipheriv, randomBytes } from 'crypto';
 import { DataSource, Like, Repository } from 'typeorm';
+import { BannerLang } from '../common/constants/banner-lang';
+import { FinanceConfigStatus } from '../common/constants/finance-config-status';
 import { InventorySlipStatus } from '../common/constants/inventory-slip-status';
 import { InventorySlipType } from '../common/constants/inventory-slip-type';
 import { OrderStatus } from '../common/constants/order-status';
 import { PaymentMethod } from '../common/constants/payment-method';
+import { PayoutStatus } from '../common/constants/payout-status';
 import { ProductStatus } from '../common/constants/product-status';
+import { PromotionScope } from '../common/constants/promotion-scope';
+import { PromotionStatus } from '../common/constants/promotion-status';
+import { PromotionType } from '../common/constants/promotion-type';
 import { RmaStatus } from '../common/constants/rma-status';
 import { SettlementStatus } from '../common/constants/settlement-status';
 import { ShopStatus } from '../common/constants/shop-status';
 import { UserRole } from '../common/constants/user-role';
 import { UserStatus } from '../common/constants/user-status';
+import { FinanceConfig } from '../modules/finance/entities/finance-config.entity';
+import { SellerPayoutItem } from '../modules/finance/entities/seller-payout-item.entity';
+import { SellerPayout } from '../modules/finance/entities/seller-payout.entity';
 import { InventorySlipItem } from '../modules/inventory/entities/inventory-slip-item.entity';
 import { InventorySlip } from '../modules/inventory/entities/inventory-slip.entity';
 import { StockLedger } from '../modules/inventory/entities/stock-ledger.entity';
 import { Variant } from '../modules/inventory/entities/variant.entity';
 import { Warehouse } from '../modules/inventory/entities/warehouse.entity';
+import { Banner } from '../modules/marketing/entities/banner.entity';
+import { MarketingAsset } from '../modules/marketing/entities/marketing-asset.entity';
+import { MarketingFolder } from '../modules/marketing/entities/marketing-folder.entity';
+import { Promotion } from '../modules/marketing/entities/promotion.entity';
 import { OrderItem } from '../modules/orders/entities/order-item.entity';
 import { OrderStatusHistory } from '../modules/orders/entities/order-status-history.entity';
 import { Order } from '../modules/orders/entities/order.entity';
@@ -36,9 +50,44 @@ import {
   BackupStatus,
   BackupType,
 } from '../modules/backups/entities/backup.entity';
+import { Wallet } from '../modules/wallet/entities/wallet.entity';
+import { WalletTransaction } from '../modules/wallet/entities/wallet-transaction.entity';
+import { PayoutRequest } from '../modules/wallet/entities/payout-request.entity';
+import { MlmClosure } from '../modules/mlm/entities/mlm-closure.entity';
+import { MlmRankConfig } from '../modules/mlm/entities/mlm-rank-config.entity';
+import { CommissionLedger } from '../modules/commission/entities/commission-ledger.entity';
+import { MonthlyVolumeSnapshot } from '../modules/commission/entities/monthly-volume-snapshot.entity';
+import { DEFAULT_RANK_CONFIGS } from '../modules/mlm/mlm-rank-config.service';
+import { WALLET_CURRENCY_USD } from '../common/constants/wallet.constants';
+import { seedUcaseCommission } from './seed-ucase-commission';
 
 /** Marker on seed slips so re-runs replace them cleanly. */
 const SEED_NOTE = '[SEED]';
+
+/** AES-256-GCM — same format as FinanceCryptoService (iv.tag.ciphertext base64). */
+function encryptFinanceSecret(plain: string): string {
+  const hex =
+    process.env.FINANCE_ENCRYPTION_KEY ??
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  const key = Buffer.from(hex, 'hex');
+  if (key.length !== 32) {
+    throw new Error(
+      'FINANCE_ENCRYPTION_KEY must be 32 bytes (64 hex characters)',
+    );
+  }
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([
+    cipher.update(plain, 'utf8'),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+  return [
+    iv.toString('base64'),
+    tag.toString('base64'),
+    encrypted.toString('base64'),
+  ].join('.');
+}
 
 interface SeedUser {
   email: string;
@@ -145,12 +194,36 @@ function buildSeedUsers(): SeedUser[] {
       status: UserStatus.LOCKED,
     },
     {
-      email: 'pending.admin@example.com',
+email: 'pending.admin@example.com',
       password: defaultPassword,
       fullName: 'Pending Platform Admin',
       roles: [],
       pendingRoles: [UserRole.ADMIN],
       status: UserStatus.PENDING,
+    },
+    {
+      email: 'mlm-root@example.com',
+      password: defaultPassword,
+      fullName: 'MLM Root (Rank 5)',
+      roles: [UserRole.BUYER],
+    },
+    {
+      email: 'mlm-f1a@example.com',
+      password: defaultPassword,
+      fullName: 'MLM F1 A',
+      roles: [UserRole.BUYER],
+    },
+    {
+      email: 'mlm-f1b@example.com',
+      password: defaultPassword,
+      fullName: 'MLM F1 B',
+      roles: [UserRole.BUYER],
+    },
+    {
+      email: 'mlm-f2@example.com',
+      password: defaultPassword,
+      fullName: 'MLM F2 under F1A',
+      roles: [UserRole.BUYER],
     },
   ];
 }
@@ -326,6 +399,14 @@ async function upsertUser(
     if (item.shopId !== undefined) {
       existing.shopId = item.shopId;
     }
+    if (!existing.referralCode) {
+      existing.referralCode = email
+        .split('@')[0]
+        .replace(/[^a-z0-9]/gi, '')
+        .slice(0, 8)
+        .toUpperCase()
+        .padEnd(8, '0');
+    }
     return repo.save(existing);
   }
 
@@ -339,6 +420,16 @@ async function upsertUser(
       roles: item.roles,
       pendingRoles: item.pendingRoles ?? null,
       shopId: item.shopId ?? null,
+      referrerId: null,
+      referralCode: email
+        .split('@')[0]
+        .replace(/[^a-z0-9]/gi, '')
+        .slice(0, 8)
+        .toUpperCase()
+        .padEnd(8, '0'),
+      walletPinHash: null,
+      mlmRank: 1,
+      consecutiveQualifyingMonths: 0,
     }),
   );
 }
@@ -561,6 +652,27 @@ async function seed(): Promise<void> {
   await bootstrap.initialize();
   await bootstrap.query(`
     DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'seller_payout_items') THEN
+        TRUNCATE TABLE seller_payout_items RESTART IDENTITY CASCADE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'seller_payouts') THEN
+        TRUNCATE TABLE seller_payouts RESTART IDENTITY CASCADE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'finance_configs') THEN
+        TRUNCATE TABLE finance_configs RESTART IDENTITY CASCADE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'marketing_assets') THEN
+        TRUNCATE TABLE marketing_assets RESTART IDENTITY CASCADE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'marketing_folders') THEN
+        TRUNCATE TABLE marketing_folders RESTART IDENTITY CASCADE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'promotions') THEN
+        TRUNCATE TABLE promotions RESTART IDENTITY CASCADE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'banners') THEN
+        TRUNCATE TABLE banners RESTART IDENTITY CASCADE;
+      END IF;
       IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'rma_requests') THEN
         TRUNCATE TABLE rma_requests RESTART IDENTITY CASCADE;
       END IF;
@@ -651,9 +763,23 @@ async function seed(): Promise<void> {
       OrderStatusHistory,
       SellerSettlement,
       RmaRequest,
-      AuditLog,
+AuditLog,
       Backup,
       DsarRequest,
+      Promotion,
+      Banner,
+      MarketingFolder,
+      MarketingAsset,
+      FinanceConfig,
+      SellerPayout,
+      SellerPayoutItem,
+      Wallet,
+      WalletTransaction,
+      PayoutRequest,
+      MlmClosure,
+      MlmRankConfig,
+      CommissionLedger,
+      MonthlyVolumeSnapshot,
     ],
     synchronize: process.env.TYPEORM_SYNC === 'true',
   });
@@ -1444,6 +1570,24 @@ async function seed(): Promise<void> {
       delivered: true,
       withRma: true,
     },
+    {
+      code: 'ORD-SEED-PAYOUT-PEND',
+      status: OrderStatus.DELIVERED,
+      paymentMethod: PaymentMethod.MOCK,
+      qty: 2,
+      note: `${SEED_NOTE} delivered — settlement for PENDING payout`,
+      paid: true,
+      delivered: true,
+    },
+    {
+      code: 'ORD-SEED-PAYOUT-DONE',
+      status: OrderStatus.DELIVERED,
+      paymentMethod: PaymentMethod.MOCK,
+      qty: 1,
+      note: `${SEED_NOTE} delivered — settlement for COMPLETED payout`,
+      paid: true,
+      delivered: true,
+    },
   ];
 
   for (const spec of seedOrderSpecs) {
@@ -1664,6 +1808,495 @@ async function seed(): Promise<void> {
   console.log('  DSAR APPROVED for buyer@example.com (await execute)');
   console.log('  sample audit_logs + SUCCESS backup stub');
 
+  // —— 7) Marketing (006) ——
+  console.log('\n=== 7) Marketing promotions + banners + media ===');
+  const promotionsRepo = dataSource.getRepository(Promotion);
+  const bannersRepo = dataSource.getRepository(Banner);
+  const foldersRepo = dataSource.getRepository(MarketingFolder);
+  const assetsRepo = dataSource.getRepository(MarketingAsset);
+  const admin = usersByEmail.get(
+    (process.env.SEED_ADMIN_EMAIL ?? 'admin@example.com').toLowerCase(),
+  )!;
+  const superAdmin = usersByEmail.get('superadmin@example.com')!;
+  const accountant = usersByEmail.get('accountant@example.com')!;
+
+  const seedNow = new Date();
+  const days = (n: number) =>
+    new Date(seedNow.getTime() + n * 24 * 60 * 60 * 1000);
+
+  const promoSeeds: Array<Partial<Promotion> & { name: string }> = [
+    {
+      shopId: null,
+      createdByUserId: admin.id,
+      name: `${SEED_NOTE} Platform 10% Summer`,
+      type: PromotionType.PERCENT,
+      discountValue: '10.00',
+      code: null,
+      budget: '5000.00',
+      startAt: days(-7),
+      endAt: days(30),
+      scopeType: PromotionScope.PLATFORM,
+      skus: [],
+      categoryIds: [],
+      status: PromotionStatus.ACTIVE,
+      rejectionReason: null,
+    },
+    {
+      shopId: null,
+      createdByUserId: admin.id,
+      name: `${SEED_NOTE} Free Ship Nationwide`,
+      type: PromotionType.FREE_SHIP,
+      discountValue: '0.00',
+      code: null,
+      budget: null,
+      startAt: days(-3),
+      endAt: days(60),
+      scopeType: PromotionScope.PLATFORM,
+      skus: [],
+      categoryIds: [],
+      status: PromotionStatus.ACTIVE,
+      rejectionReason: null,
+    },
+    {
+      shopId: null,
+      createdByUserId: admin.id,
+      name: `${SEED_NOTE} Voucher SEED10OFF`,
+      type: PromotionType.VOUCHER,
+      discountValue: '10.00',
+      code: 'SEED10OFF',
+      budget: '1000.00',
+      startAt: days(-1),
+      endAt: days(45),
+      scopeType: PromotionScope.PLATFORM,
+      skus: [],
+      categoryIds: [],
+      status: PromotionStatus.ACTIVE,
+      rejectionReason: null,
+    },
+    {
+      shopId: null,
+      createdByUserId: admin.id,
+      name: `${SEED_NOTE} Mouse $5 off`,
+      type: PromotionType.FIXED,
+      discountValue: '5.00',
+      code: null,
+      budget: null,
+      startAt: days(-2),
+      endAt: days(20),
+      scopeType: PromotionScope.TARGETED,
+      skus: ['SEED-MOUSE-001'],
+      categoryIds: [],
+      status: PromotionStatus.ACTIVE,
+      rejectionReason: null,
+    },
+    {
+      shopId: approvedShop.id,
+      createdByUserId: seller.id,
+      name: `${SEED_NOTE} Seller audio category 15%`,
+      type: PromotionType.PERCENT,
+      discountValue: '15.00',
+      code: null,
+      budget: '500.00',
+      startAt: days(1),
+      endAt: days(40),
+      scopeType: PromotionScope.TARGETED,
+      skus: [],
+      categoryIds: ['cat-audio'],
+      status: PromotionStatus.PENDING,
+      rejectionReason: null,
+    },
+    {
+      shopId: approvedShop.id,
+      createdByUserId: seller.id,
+      name: `${SEED_NOTE} Rejected keyboard flash`,
+      type: PromotionType.PERCENT,
+      discountValue: '50.00',
+      code: null,
+      budget: null,
+      startAt: days(-10),
+      endAt: days(10),
+      scopeType: PromotionScope.TARGETED,
+      skus: ['SEED-KB-001'],
+      categoryIds: [],
+      status: PromotionStatus.REJECTED,
+      rejectionReason: 'Discount too aggressive for MVP review',
+    },
+    {
+      shopId: null,
+      createdByUserId: admin.id,
+      name: `${SEED_NOTE} Expired Lunar Sale`,
+      type: PromotionType.PERCENT,
+      discountValue: '20.00',
+      code: null,
+      budget: null,
+      startAt: days(-60),
+      endAt: days(-5),
+      scopeType: PromotionScope.PLATFORM,
+      skus: [],
+      categoryIds: [],
+      status: PromotionStatus.EXPIRED,
+      rejectionReason: null,
+    },
+  ];
+
+  for (const p of promoSeeds) {
+    const row = await promotionsRepo.save(promotionsRepo.create(p));
+    console.log(
+      `  promo ${row.status.padEnd(10)} ${row.type.padEnd(10)} ${row.name}`,
+    );
+  }
+
+  const bannerSeeds: Array<Partial<Banner> & { title: string }> = [
+    {
+      title: `${SEED_NOTE} Hero VI`,
+      imageUrl: PLACEHOLDER_IMG('banner-vi'),
+      linkUrl: 'https://example.com/vi/sale',
+      lang: BannerLang.VI,
+      sortOrder: 0,
+      isActive: true,
+    },
+    {
+      title: `${SEED_NOTE} Hero EN`,
+      imageUrl: PLACEHOLDER_IMG('banner-en'),
+      linkUrl: 'https://example.com/en/sale',
+      lang: BannerLang.EN,
+      sortOrder: 0,
+      isActive: true,
+    },
+    {
+      title: `${SEED_NOTE} Hero TW`,
+      imageUrl: PLACEHOLDER_IMG('banner-tw'),
+      linkUrl: 'https://example.com/tw/sale',
+      lang: BannerLang.TW,
+      sortOrder: 0,
+      isActive: true,
+    },
+    {
+      title: `${SEED_NOTE} Inactive VI secondary`,
+      imageUrl: PLACEHOLDER_IMG('banner-vi-off'),
+      linkUrl: null,
+      lang: BannerLang.VI,
+      sortOrder: 1,
+      isActive: false,
+    },
+  ];
+
+  for (const b of bannerSeeds) {
+    const row = await bannersRepo.save(bannersRepo.create(b));
+    console.log(
+      `  banner ${row.lang} active=${row.isActive} ${row.title}`,
+    );
+  }
+
+  const folder = await foldersRepo.save(
+    foldersRepo.create({
+      name: `${SEED_NOTE} Brand Kit 2026`,
+      description: 'Seed marketing assets for seller download demos',
+    }),
+  );
+  const assetSpecs = [
+    {
+      fileName: 'poster-summer.png',
+      fileUrl: PLACEHOLDER_IMG('mkt-poster'),
+      contentType: 'image/png',
+      sizeBytes: 102400,
+    },
+    {
+      fileName: 'guidelines.pdf',
+      fileUrl: 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 13264,
+    },
+  ];
+  for (const a of assetSpecs) {
+    await assetsRepo.save(
+      assetsRepo.create({
+        folderId: folder.id,
+        ...a,
+      }),
+    );
+  }
+  console.log(
+    `  folder ${folder.name} (${assetSpecs.length} assets)`,
+  );
+
+  // —— 8) Finance (007) ——
+  console.log('\n=== 8) Finance configs + payouts ===');
+  const financeConfigRepo = dataSource.getRepository(FinanceConfig);
+  const payoutsRepo = dataSource.getRepository(SellerPayout);
+  const payoutItemsRepo = dataSource.getRepository(SellerPayoutItem);
+
+  const activeConfig = await financeConfigRepo.save(
+    financeConfigRepo.create({
+      platformFeePercent: '5.0000',
+      commissionPercent: '2.0000',
+      gatewayName: 'SEED_STUB',
+      apiKeyEnc: encryptFinanceSecret('seed-api-key'),
+      secretKeyEnc: encryptFinanceSecret('seed-secret-key'),
+      status: FinanceConfigStatus.ACTIVE,
+      rejectionReason: null,
+      createdByUserId: superAdmin.id,
+      reviewedByUserId: accountant.id,
+      reviewedAt: days(-14),
+      activatedAt: days(-14),
+    }),
+  );
+  console.log(
+    `  config ACTIVE   fee=${activeConfig.platformFeePercent}% commission=${activeConfig.commissionPercent}%`,
+  );
+
+  await financeConfigRepo.save(
+    financeConfigRepo.create({
+      platformFeePercent: '6.5000',
+      commissionPercent: '3.0000',
+      gatewayName: 'SEED_STUB_V2',
+      apiKeyEnc: encryptFinanceSecret('pending-api-key'),
+      secretKeyEnc: encryptFinanceSecret('pending-secret-key'),
+      status: FinanceConfigStatus.PENDING_APPROVAL,
+      rejectionReason: null,
+      createdByUserId: superAdmin.id,
+      reviewedByUserId: null,
+      reviewedAt: null,
+      activatedAt: null,
+    }),
+  );
+  console.log('  config PENDING_APPROVAL (dual-control demo)');
+
+  await financeConfigRepo.save(
+    financeConfigRepo.create({
+      platformFeePercent: '8.0000',
+      commissionPercent: '1.0000',
+      gatewayName: 'SEED_REJECTED',
+      apiKeyEnc: null,
+      secretKeyEnc: null,
+      status: FinanceConfigStatus.REJECTED,
+      rejectionReason: 'Fee too high for current marketplace mix',
+      createdByUserId: superAdmin.id,
+      reviewedByUserId: accountant.id,
+      reviewedAt: days(-20),
+      activatedAt: null,
+    }),
+  );
+  console.log('  config REJECTED');
+
+  const feePct = Number(activeConfig.platformFeePercent);
+  const deliveredOrders = await ordersRepo.find({
+    where: { shopId: approvedShop.id },
+  });
+  const byCode = new Map(deliveredOrders.map((o) => [o.code, o]));
+
+  async function attachPayout(opts: {
+    orderCode: string;
+    settlementStatus: SettlementStatus;
+    payoutStatus: PayoutStatus;
+    gatewayRef?: string | null;
+  }) {
+    const order = byCode.get(opts.orderCode);
+    if (!order) {
+      throw new Error(`Missing order ${opts.orderCode} for finance seed`);
+    }
+    const settlement = await settlementsRepo.findOne({
+      where: { orderId: order.id },
+    });
+    if (!settlement) {
+      throw new Error(`Missing settlement for ${opts.orderCode}`);
+    }
+
+    const gross = Number(settlement.amount);
+    const shipping = Number(order.shippingFee);
+    const platformFee = (gross * feePct) / 100;
+    const net = Math.max(0, gross - platformFee - shipping);
+
+    const payout = await payoutsRepo.save(
+      payoutsRepo.create({
+        shopId: approvedShop.id,
+        periodStart: days(-30),
+        periodEnd: days(1),
+        grossRevenue: gross.toFixed(2),
+        platformFee: platformFee.toFixed(2),
+        shippingFee: shipping.toFixed(2),
+        netAmount: net.toFixed(2),
+        currency: 'USD',
+        status: opts.payoutStatus,
+        rejectionReason: null,
+        createdByUserId: accountant.id,
+        approvedByUserId:
+          opts.payoutStatus === PayoutStatus.COMPLETED ? admin.id : null,
+        completedAt:
+          opts.payoutStatus === PayoutStatus.COMPLETED ? days(-1) : null,
+        gatewayRef: opts.gatewayRef ?? null,
+      }),
+    );
+
+    await payoutItemsRepo.save(
+      payoutItemsRepo.create({
+        payoutId: payout.id,
+        settlementId: settlement.id,
+        orderId: order.id,
+        amount: settlement.amount,
+      }),
+    );
+
+    settlement.status = opts.settlementStatus;
+    await settlementsRepo.save(settlement);
+
+    console.log(
+      `  payout ${opts.payoutStatus.padEnd(10)} ${opts.orderCode} net=${payout.netAmount} settlement=${opts.settlementStatus}`,
+    );
+  }
+
+  await attachPayout({
+    orderCode: 'ORD-SEED-PAYOUT-PEND',
+    settlementStatus: SettlementStatus.INCLUDED_IN_PAYOUT,
+    payoutStatus: PayoutStatus.PENDING,
+  });
+  await attachPayout({
+    orderCode: 'ORD-SEED-PAYOUT-DONE',
+    settlementStatus: SettlementStatus.PAID_OUT,
+    payoutStatus: PayoutStatus.COMPLETED,
+    gatewayRef: 'STUB-SEED-PAYOUT-001',
+  });
+
+  const pendingReconcile = await settlementsRepo.count({
+    where: {
+      shopId: approvedShop.id,
+      status: SettlementStatus.PENDING_RECONCILE,
+    },
+  });
+  console.log(
+    `  settlements PENDING_RECONCILE remaining=${pendingReconcile} (ORD-SEED-DELIVERED ready for create payout)`,
+  );
+
+  console.log('\n=== 9) MLM tree + wallets ===');
+  const walletsRepo = dataSource.getRepository(Wallet);
+  const closureRepo = dataSource.getRepository(MlmClosure);
+  const mlmRoot = usersByEmail.get('mlm-root@example.com')!;
+  const mlmF1a = usersByEmail.get('mlm-f1a@example.com')!;
+  const mlmF1b = usersByEmail.get('mlm-f1b@example.com')!;
+  const mlmF2 = usersByEmail.get('mlm-f2@example.com')!;
+  const seedBuyer = usersByEmail.get('buyer@example.com')!;
+
+  mlmRoot.mlmRank = 5;
+  mlmRoot.referralCode = 'MLMROOT1';
+  mlmRoot.walletPinHash = await hashPassword('123456');
+  await usersRepo.save(mlmRoot);
+
+  const attach = async (user: User, referrer: User | null, rank = 1) => {
+    user.referrerId = referrer?.id ?? null;
+    user.mlmRank = rank;
+    if (!user.referralCode) {
+      user.referralCode = user.email
+        .split('@')[0]
+        .replace(/[^a-z0-9]/gi, '')
+        .slice(0, 8)
+        .toUpperCase()
+        .padEnd(8, '0');
+    }
+    user.walletPinHash = await hashPassword('123456');
+    await usersRepo.save(user);
+  };
+
+  await attach(mlmF1a, mlmRoot, 3);
+  await attach(mlmF1b, mlmRoot, 1);
+  await attach(mlmF2, mlmF1a, 1);
+  await attach(seedBuyer, mlmRoot, 1);
+
+  await closureRepo.clear();
+  const insertClosure = async (userId: string, referrerId: string | null) => {
+    await closureRepo.save(
+      closureRepo.create({
+        ancestorId: userId,
+        descendantId: userId,
+        depth: 0,
+      }),
+    );
+    if (!referrerId) return;
+    const ancestors = await closureRepo.find({
+      where: { descendantId: referrerId },
+    });
+    if (ancestors.length === 0) {
+      await closureRepo.save(
+        closureRepo.create({
+          ancestorId: referrerId,
+          descendantId: userId,
+          depth: 1,
+        }),
+      );
+      return;
+    }
+    await closureRepo.save(
+      ancestors.map((a) =>
+        closureRepo.create({
+          ancestorId: a.ancestorId,
+          descendantId: userId,
+          depth: a.depth + 1,
+        }),
+      ),
+    );
+  };
+
+  // Build in order: root → f1 → f2 / buyer
+  for (const u of [mlmRoot, mlmF1a, mlmF1b, mlmF2, seedBuyer]) {
+    // rebuild self+ancestors; clear rows for this descendant first
+    await closureRepo.delete({ descendantId: u.id });
+  }
+  await insertClosure(mlmRoot.id, null);
+  await insertClosure(mlmF1a.id, mlmRoot.id);
+  await insertClosure(mlmF1b.id, mlmRoot.id);
+  await insertClosure(mlmF2.id, mlmF1a.id);
+  await insertClosure(seedBuyer.id, mlmRoot.id);
+
+  for (const u of [mlmRoot, mlmF1a, mlmF1b, mlmF2, seedBuyer]) {
+    let wallet = await walletsRepo.findOne({ where: { userId: u.id } });
+    if (!wallet) {
+      wallet = walletsRepo.create({
+        userId: u.id,
+        availableBalance: '0.00',
+        frozenBalance: '0.00',
+        currency: WALLET_CURRENCY_USD,
+      });
+    }
+    if (u.id === mlmRoot.id) {
+      wallet.availableBalance = '500.00';
+    } else if (u.id === seedBuyer.id) {
+      wallet.availableBalance = '100.00';
+    }
+    await walletsRepo.save(wallet);
+  }
+  console.log(
+    '  tree: MLMROOT1 → f1a/f1b/buyer; f1a → f2; PIN=123456; root wallet 500',
+  );
+
+  console.log('\n=== 10) MLM rank configs ===');
+  const ranksRepo = dataSource.getRepository(MlmRankConfig);
+  for (const r of DEFAULT_RANK_CONFIGS) {
+    const existing = await ranksRepo.findOne({ where: { rank: r.rank } });
+    if (existing) {
+      existing.name = r.name;
+      existing.teamPercent = r.teamPercent;
+      existing.referralPercent = r.referralPercent;
+      existing.globalFundTier = r.globalFundTier;
+      existing.isActive = true;
+      await ranksRepo.save(existing);
+    } else {
+      await ranksRepo.save(
+        ranksRepo.create({
+          ...r,
+          isActive: true,
+        }),
+      );
+    }
+  }
+  console.log(`  seeded ${DEFAULT_RANK_CONFIGS.length} rank configs`);
+
+  await seedUcaseCommission({
+    dataSource,
+    hashPassword,
+    defaultPassword: resolveDefaultPassword(),
+    shopId: approvedShop.id,
+    variant: mouse,
+  });
+
   console.log('\n=== Credentials ===');
   console.log('Default password:', resolveDefaultPassword());
   console.log(
@@ -1692,6 +2325,10 @@ Compliance (008):
   POST /users/me/dsar  → POST /admin/dsar/:id/approve → execute
   warehouse@example.com          WAREHOUSE staff (shopId = Seed Electronics Store)
   cs@example.com                 CS (shopId bound for demos)
+  accountant@example.com         ACCOUNTANT — finance approve / payouts
+  superadmin@example.com         SUPER_ADMIN — submit finance config
+  mlm-root@example.com           MLM root rank 5 code MLMROOT1 (wallet PIN 123456)
+  mlm-f1a / mlm-f1b / mlm-f2     MLM demo downline (PIN 123456)
 
 Inventory FE quick test (login as seller@example.com):
   POST /products                    → create with variants[] (no images in JSON)
@@ -1714,9 +2351,23 @@ Order smoke (buyer@example.com / seller@example.com):
   ORD-SEED-PENDING   PENDING   — cancel / expiry
   ORD-SEED-PAID      PAID      — seller confirm → pack
   ORD-SEED-SHIPPED   SHIPPED   — mark DELIVERED
-  ORD-SEED-DELIVERED DELIVERED — sample RMA PENDING
+  ORD-SEED-DELIVERED DELIVERED — sample RMA PENDING + settlement PENDING_RECONCILE
+  ORD-SEED-PAYOUT-PEND / DONE  — finance payout demos
   SKU SEED-MOUSE-001 @ Seed Electronics Store
   GET /settlements                  — seller pending reconcile (ORD-SEED-DELIVERED)
+
+Marketing (006) smoke:
+  GET  /admin/promotions            — ACTIVE / PENDING / REJECTED / EXPIRED
+  GET  /public/banners?lang=VI|EN|TW
+  GET  /admin/marketing/folders     — Brand Kit + ZIP download
+  Voucher code SEED10OFF
+
+Finance (007) smoke:
+  GET  /admin/finance/configs       — ACTIVE + PENDING_APPROVAL + REJECTED
+  GET  /admin/payouts               — PENDING + COMPLETED
+  POST /admin/payouts               — use ORD-SEED-DELIVERED settlement
+  POST /finance/landing-cost
+  GET  /finance/transactions
 
 Edge case slip:
   PENDING ADJUST_OUT PN-SEED-003 SEED-KB-001 qty=50 while stock=0 → approve returns 422 INSUFFICIENT_STOCK

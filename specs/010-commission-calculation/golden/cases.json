@@ -1,0 +1,31 @@
+{
+  "description": "Golden cases for differential (B/C) and referral (D) — amounts assume volume 100000000 where applicable",
+  "teamTwoNode": [
+    { "id": 1, "me": 3, "f1": 1, "meRate": 0.02, "pay": 2000000 },
+    { "id": 13, "me": 3, "f1": 3, "meRate": 0, "pay": 0 },
+    { "id": 16, "me": 4, "f1": 5, "meRate": 0, "pay": 0 }
+  ],
+  "referral": [
+    { "id": 29, "rank": 1, "rate": 0.05 },
+    { "id": 31, "rank": 6, "rate": 0.1 },
+    { "id": 32, "rank": 10, "rate": 0.1 },
+    { "id": 33, "directOnly": true, "f2": 0 }
+  ],
+  "loyalty": {
+    "monthlyThresholdUsd": 2000,
+    "monthsRequired": 12,
+    "bonusUsd": 28000,
+    "sumOrdersInMonth": true,
+    "enrollmentOnly": false
+  },
+  "globalFunds": {
+    "tiers": [
+      { "minRank": 5, "percentOfGmv": 0.02 },
+      { "minRank": 6, "percentOfGmv": 0.02 },
+      { "minRank": 7, "percentOfGmv": 0.02 },
+      { "minRank": 10, "percentOfGmv": 0.02 }
+    ],
+    "stackLowerFunds": true,
+    "emptyFundKeptByCompany": true
+  }
+}

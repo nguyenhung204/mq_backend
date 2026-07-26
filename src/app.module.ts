@@ -46,6 +46,25 @@ import { SellerSettlement } from './modules/orders/entities/seller-settlement.en
 import { AuditLog } from './infra/logging/audit-log.entity';
 import { BackupsModule } from './modules/backups/backups.module';
 import { Backup } from './modules/backups/entities/backup.entity';
+import { MarketingModule } from './modules/marketing/marketing.module';
+import { Promotion } from './modules/marketing/entities/promotion.entity';
+import { Banner } from './modules/marketing/entities/banner.entity';
+import { MarketingFolder } from './modules/marketing/entities/marketing-folder.entity';
+import { MarketingAsset } from './modules/marketing/entities/marketing-asset.entity';
+import { FinanceModule } from './modules/finance/finance.module';
+import { FinanceConfig } from './modules/finance/entities/finance-config.entity';
+import { SellerPayout } from './modules/finance/entities/seller-payout.entity';
+import { SellerPayoutItem } from './modules/finance/entities/seller-payout-item.entity';
+import { WalletModule } from './modules/wallet/wallet.module';
+import { Wallet } from './modules/wallet/entities/wallet.entity';
+import { WalletTransaction } from './modules/wallet/entities/wallet-transaction.entity';
+import { PayoutRequest } from './modules/wallet/entities/payout-request.entity';
+import { MlmModule } from './modules/mlm/mlm.module';
+import { MlmClosure } from './modules/mlm/entities/mlm-closure.entity';
+import { MlmRankConfig } from './modules/mlm/entities/mlm-rank-config.entity';
+import { CommissionModule } from './modules/commission/commission.module';
+import { CommissionLedger } from './modules/commission/entities/commission-ledger.entity';
+import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-volume-snapshot.entity';
 
 @Module({
   imports: [
@@ -90,6 +109,20 @@ import { Backup } from './modules/backups/entities/backup.entity';
           SellerSettlement,
           AuditLog,
           Backup,
+          Promotion,
+          Banner,
+          MarketingFolder,
+          MarketingAsset,
+          FinanceConfig,
+          SellerPayout,
+          SellerPayoutItem,
+          Wallet,
+          WalletTransaction,
+          PayoutRequest,
+          MlmClosure,
+          MlmRankConfig,
+          CommissionLedger,
+          MonthlyVolumeSnapshot,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
@@ -117,6 +150,11 @@ import { Backup } from './modules/backups/entities/backup.entity';
     InventoryModule,
     OrdersModule,
     BackupsModule,
+    MarketingModule,
+    FinanceModule,
+    WalletModule,
+    MlmModule,
+    CommissionModule,
   ],
   providers: [
     {

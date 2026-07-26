@@ -1,0 +1,96 @@
+import { Injectable } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import {
+  CommissionType,
+  REFERRAL_MIN_ORDER_SUBTOTAL_USD,
+  REFERRAL_RATE_CAP,
+} from '../../common/constants/commission.constants';
+import {
+  ORDER_DELIVERED_EVENT,
+  OrderDeliveredPayload,
+} from '../../common/constants/order-events';
+import { AuditLogger } from '../../infra/logging/audit-logger';
+import { Order } from '../orders/entities/order.entity';
+import { UsersService } from '../users/users.service';
+import { WalletNotifyService } from '../wallet/wallet-notify.service';
+import { CommissionLedgerService } from './commission-ledger.service';
+import { resolveReferralRate } from './differential.engine';
+
+/**
+ * PNG flow-01: DELIVERED + order subtotal >= 2000 → credit direct upline (F1).
+ * Does NOT require isEnrollmentPackage.
+ */
+@Injectable()
+export class ReferralCommissionListener {
+  constructor(
+    @InjectRepository(Order)
+    private readonly orders: Repository<Order>,
+    private readonly users: UsersService,
+    private readonly commissions: CommissionLedgerService,
+    private readonly audit: AuditLogger,
+    private readonly notify: WalletNotifyService,
+  ) {}
+
+  @OnEvent(ORDER_DELIVERED_EVENT)
+  async handle(payload: OrderDeliveredPayload): Promise<void> {
+    try {
+      await this.processReferral(payload);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      this.audit.error({
+        action: 'commission.referral.credit',
+        outcome: 'failure',
+        resourceType: 'order',
+        resourceId: payload.orderId,
+        reason,
+      });
+      await this.notify.toPayoutStaff(
+        'Referral commission failed',
+        `Order ${payload.orderId}: ${reason}`,
+      );
+    }
+  }
+
+  private async processReferral(payload: OrderDeliveredPayload): Promise<void> {
+    const order = await this.orders.findOne({ where: { id: payload.orderId } });
+    if (!order) return;
+
+    const base = Number(order.subtotal);
+    if (!(base >= REFERRAL_MIN_ORDER_SUBTOTAL_USD)) {
+      return;
+    }
+
+    const buyer = await this.users.findById(order.buyerId);
+    if (!buyer?.referrerId) return;
+
+    const referrer = await this.users.findById(buyer.referrerId);
+    if (!referrer) return;
+
+    const rate = resolveReferralRate(
+      referrer.mlmRank,
+      referrer.referralRateOverride,
+      REFERRAL_RATE_CAP,
+    );
+    const payout = Number((base * rate).toFixed(2));
+    if (!(payout > 0)) return;
+
+    await this.commissions.creditIdempotent({
+      type: CommissionType.REFERRAL,
+      beneficiaryUserId: referrer.id,
+      beneficiaryRank: referrer.mlmRank,
+      payoutAmount: payout,
+      baseAmount: base,
+      ratePercent: rate * 100,
+      idempotencyKey: `REFERRAL:${order.id}`,
+      sourceOrderId: order.id,
+      sourceBuyerId: buyer.id,
+      meta: {
+        minSubtotal: REFERRAL_MIN_ORDER_SUBTOTAL_USD,
+        gate: 'order_subtotal',
+        rateOverride: referrer.referralRateOverride,
+      },
+    });
+  }
+}

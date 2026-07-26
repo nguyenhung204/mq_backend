@@ -1,0 +1,198 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  IsEmail,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+  Matches,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+
+export class ConfirmWalletPinDto {
+  @ApiProperty({ minLength: 6, maxLength: 6 })
+  @IsString()
+  @Length(6, 6)
+  otp: string;
+
+  @ApiProperty({ description: '6-digit PIN' })
+  @IsString()
+  @Matches(/^\d{6}$/)
+  pin: string;
+
+  @ApiProperty()
+  @IsString()
+  @Matches(/^\d{6}$/)
+  confirmPin: string;
+}
+
+export class TransferPreviewDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @ApiPropertyOptional({
+    description: 'Only for ACTIVE downline (from GET /wallet/transfer/recipients)',
+  })
+  @IsOptional()
+  @IsUUID()
+  userId?: string;
+}
+
+export class ListTransferRecipientsQueryDto {
+  @ApiPropertyOptional({ description: 'Filter by email / fullName (contains)' })
+  @IsOptional()
+  @IsString()
+  q?: string;
+
+  @ApiPropertyOptional({ default: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(20)
+  maxDepth?: number;
+
+  @ApiPropertyOptional({ default: 500 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(500)
+  limit?: number;
+}
+
+export class TransferDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  userId?: string;
+
+  @ApiProperty()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  amount: number;
+
+  @ApiProperty()
+  @IsString()
+  @Matches(/^\d{6}$/)
+  pin: string;
+}
+
+export class BankInfoDto {
+  @ApiProperty()
+  @IsString()
+  bankName: string;
+
+  @ApiProperty()
+  @IsString()
+  accountNumber: string;
+
+  @ApiProperty()
+  @IsString()
+  accountName: string;
+}
+
+export class WithdrawDto {
+  @ApiProperty()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  amount: number;
+
+  @ApiProperty({ type: BankInfoDto })
+  @ValidateNested()
+  @Type(() => BankInfoDto)
+  bankInfo: BankInfoDto;
+
+  @ApiProperty()
+  @IsString()
+  @Matches(/^\d{6}$/)
+  pin: string;
+}
+
+export class RejectWalletPayoutDto {
+  @ApiProperty()
+  @IsString()
+  @Length(1, 500)
+  reason: string;
+}
+
+export class ListMyWithdrawalsQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+
+  @ApiPropertyOptional({
+    description: 'PENDING | APPROVED | COMPLETED | REJECTED | PAY_FAILED',
+  })
+  @IsOptional()
+  @IsString()
+  status?: string;
+}
+
+export class ListWalletPayoutsQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  status?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  userId?: string;
+}
+
+export class ListWalletTxQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+}
