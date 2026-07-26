@@ -38,5 +38,9 @@ export {
   BackupAlreadyInProgressException,
   BackupPartialUnsupportedException,
   BackupNotFoundException,
+  DsarAlreadyOpenException,
+  DsarNotFoundException,
+  DsarInvalidStatusException,
+  DsarTargetForbiddenException,
   MaintenanceModeException,
 } from './domain.exceptions';

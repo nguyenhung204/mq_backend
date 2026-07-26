@@ -573,6 +573,42 @@ export class BackupNotFoundException extends DomainException {
   }
 }
 
+export class DsarAlreadyOpenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.DSAR_ALREADY_OPEN,
+      'An open data deletion request already exists for this user',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class DsarNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.DSAR_NOT_FOUND,
+      'Data deletion request not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+export class DsarInvalidStatusException extends DomainException {
+  constructor(message = 'Data deletion request is not in a valid status') {
+    super(ErrorCode.DSAR_INVALID_STATUS, message, HttpStatus.CONFLICT);
+  }
+}
+
+export class DsarTargetForbiddenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.DSAR_TARGET_FORBIDDEN,
+      'A Super Admin account cannot be anonymized',
+      HttpStatus.FORBIDDEN,
+    );
+  }
+}
+
 export class MaintenanceModeException extends DomainException {
   constructor() {
     super(

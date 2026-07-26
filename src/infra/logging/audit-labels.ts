@@ -235,6 +235,26 @@ const ACTION_COPY: Record<string, AuditActionCopy> = {
     summary: 'Super Admin downloaded a completed database backup',
     category: 'Compliance',
   },
+  'admin.dsar.create': {
+    title: 'Data deletion request created',
+    summary: 'A data deletion request was submitted for review',
+    category: 'Compliance',
+  },
+  'admin.dsar.approve': {
+    title: 'Data deletion request approved',
+    summary: 'An admin approved a data deletion request',
+    category: 'Compliance',
+  },
+  'admin.dsar.reject': {
+    title: 'Data deletion request rejected',
+    summary: 'An admin rejected a data deletion request',
+    category: 'Compliance',
+  },
+  'admin.dsar.execute': {
+    title: 'User anonymized',
+    summary: 'A Super Admin executed a data deletion request',
+    category: 'Compliance',
+  },
   'inventory.warehouse.create': {
     title: 'Warehouse created',
     summary: 'Seller created a new warehouse location',

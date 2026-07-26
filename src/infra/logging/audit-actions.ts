@@ -16,6 +16,7 @@ const MUTATING_PREFIXES = [
   'admin.product.',
   'admin.category.',
   'admin.backup.',
+  'admin.dsar.',
   'product.',
   'user.',
 ] as const;

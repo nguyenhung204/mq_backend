@@ -28,6 +28,7 @@ import { AuditModule } from './modules/audit/audit.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { User } from './modules/users/entities/user.entity';
+import { DsarRequest } from './modules/users/entities/dsar-request.entity';
 import { Notification } from './modules/notifications/entities/notification.entity';
 import { Shop } from './modules/shops/entities/shop.entity';
 import { Product } from './modules/products/entities/product.entity';
@@ -72,6 +73,7 @@ import { Backup } from './modules/backups/entities/backup.entity';
         url: config.getOrThrow<string>('databaseUrl'),
         entities: [
           User,
+          DsarRequest,
           Notification,
           Shop,
           Product,
