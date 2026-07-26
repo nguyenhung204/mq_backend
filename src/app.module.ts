@@ -9,6 +9,7 @@ import { LoggerModule } from 'nestjs-pino';
 import configuration from './config/configuration';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { IdempotencyInterceptor } from './common/interceptors/idempotency.interceptor';
+import { RequestContextInterceptor } from './common/interceptors/request-context.interceptor';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 import { MailModule } from './infra/mail/mail.module';
 import { RedisModule } from './infra/redis/redis.module';
@@ -39,6 +40,7 @@ import { OrderItem } from './modules/orders/entities/order-item.entity';
 import { OrderStatusHistory } from './modules/orders/entities/order-status-history.entity';
 import { RmaRequest } from './modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from './modules/orders/entities/seller-settlement.entity';
+import { AuditLog } from './infra/logging/audit-log.entity';
 
 @Module({
   imports: [
@@ -73,6 +75,7 @@ import { SellerSettlement } from './modules/orders/entities/seller-settlement.en
           OrderStatusHistory,
           RmaRequest,
           SellerSettlement,
+          AuditLog,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
@@ -104,6 +107,10 @@ import { SellerSettlement } from './modules/orders/entities/seller-settlement.en
     {
       provide: APP_FILTER,
       useClass: AllExceptionsFilter,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: RequestContextInterceptor,
     },
     {
       // Outer: cache final envelope after ResponseInterceptor on @Idempotent routes.
