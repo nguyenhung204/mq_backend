@@ -90,6 +90,36 @@ const ACTION_COPY: Record<string, AuditActionCopy> = {
     summary: 'Admin soft-deleted a shop staff account',
     category: 'Users',
   },
+  'admin.staff.approve': {
+    title: 'Staff approved',
+    summary: 'Super Admin approved pending shop staff roles',
+    category: 'Users',
+  },
+  'admin.staff.reject': {
+    title: 'Staff rejected',
+    summary: 'Super Admin rejected pending shop staff roles',
+    category: 'Users',
+  },
+  'admin.platform_staff.create': {
+    title: 'Platform staff created',
+    summary: 'Admin created a platform ADMIN account',
+    category: 'Users',
+  },
+  'admin.platform_staff.assign_roles': {
+    title: 'Platform staff roles assigned',
+    summary: 'Admin submitted or applied platform staff roles',
+    category: 'Users',
+  },
+  'admin.platform_staff.approve': {
+    title: 'Platform staff approved',
+    summary: 'Super Admin approved pending platform staff',
+    category: 'Users',
+  },
+  'admin.platform_staff.reject': {
+    title: 'Platform staff rejected',
+    summary: 'Super Admin rejected pending platform staff',
+    category: 'Users',
+  },
   'shop.apply': {
     title: 'Shop application submitted',
     summary: 'Buyer submitted or resubmitted a shop application',

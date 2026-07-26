@@ -71,6 +71,30 @@ export class AdminStaffController {
     return this.adminStaffService.updateRoles(actor.id, actor.roles, userId, dto);
   }
 
+  @Post(':userId/approve')
+  @RequirePermissions(Permission.ASSIGN_ROLES)
+  @ApiOperation({
+    summary: 'Super Admin approve pending shop staff roles (force logout)',
+  })
+  approve(
+    @CurrentUser() actor: AuthUser,
+    @Param('userId', ParseUUIDPipe) userId: string,
+  ) {
+    return this.adminStaffService.approveStaff(actor.id, actor.roles, userId);
+  }
+
+  @Post(':userId/reject')
+  @RequirePermissions(Permission.ASSIGN_ROLES)
+  @ApiOperation({
+    summary: 'Super Admin reject pending shop staff roles',
+  })
+  reject(
+    @CurrentUser() actor: AuthUser,
+    @Param('userId', ParseUUIDPipe) userId: string,
+  ) {
+    return this.adminStaffService.rejectStaff(actor.id, actor.roles, userId);
+  }
+
   @Post(':userId/lock')
   @RequirePermissions(Permission.MANAGE_STAFF)
   @ApiOperation({ summary: 'Lock shop staff account' })

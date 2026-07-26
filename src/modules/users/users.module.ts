@@ -9,6 +9,8 @@ import { AdminUsersController } from './admin-users.controller';
 import { AdminUsersService } from './admin-users.service';
 import { AvatarImageService } from './avatar-image.service';
 import { User } from './entities/user.entity';
+import { PlatformStaffController } from './platform-staff.controller';
+import { PlatformStaffService } from './platform-staff.service';
 import { UsersController } from './users.controller';
 import { UsersProfileService } from './users-profile.service';
 import { UsersRepository } from './users.repository';
@@ -20,13 +22,19 @@ import { UsersService } from './users.service';
     forwardRef(() => AuthModule),
     NotificationsModule,
   ],
-  controllers: [UsersController, AdminUsersController, AdminStaffController],
+  controllers: [
+    UsersController,
+    AdminUsersController,
+    AdminStaffController,
+    PlatformStaffController,
+  ],
   providers: [
     UsersRepository,
     UsersService,
     UsersProfileService,
     AdminUsersService,
     AdminStaffService,
+    PlatformStaffService,
     AvatarImageService,
   ],
   exports: [UsersService, UsersRepository],

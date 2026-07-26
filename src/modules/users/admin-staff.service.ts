@@ -27,6 +27,14 @@ import { TokenService } from '../auth/token.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { Shop } from '../shops/entities/shop.entity';
 import { User } from './entities/user.entity';
+import {
+  actorIsSuperAdmin,
+  applyPendingApproval,
+  applyRolesImmediately,
+  approvePendingRoles,
+  assertNoPrivilegeEscalation,
+  rejectPendingRoles,
+} from './staff-dual-control';
 import { UsersService } from './users.service';
 
 @Injectable()
@@ -56,6 +64,7 @@ export class AdminStaffService {
   ) {
     this.assertCan(actorRoles, Permission.MANAGE_STAFF);
     this.assertCanAssignStaffRoles(actorRoles, [input.role]);
+    assertNoPrivilegeEscalation(actorRoles, [input.role]);
 
     const shop = await this.assertAssignableShop(input.shopId);
     const email = input.email.toLowerCase();
@@ -65,20 +74,26 @@ export class AdminStaffService {
 
     const temporaryPassword = this.generateTempPassword();
     const passwordHash = await this.passwordService.hash(temporaryPassword);
+    const asSuperAdmin = actorIsSuperAdmin(actorRoles);
+
     const user = await this.usersService.createStaff({
       email,
       passwordHash,
-      roles: [input.role],
+      roles: asSuperAdmin ? [input.role] : [],
+      pendingRoles: asSuperAdmin ? null : [input.role],
+      status: asSuperAdmin ? UserStatus.ACTIVE : UserStatus.PENDING,
       fullName: input.fullName ?? null,
       shopId: shop.id,
     });
 
-    await this.notifyRoleAssignment({
-      user,
-      shopName: shop.name,
-      roles: user.roles,
-      temporaryPassword,
-    });
+    if (asSuperAdmin) {
+      await this.notifyRoleAssignment({
+        user,
+        shopName: shop.name,
+        roles: user.roles,
+        temporaryPassword,
+      });
+    }
 
     this.audit.info({
       action: 'admin.staff.create',
@@ -86,14 +101,21 @@ export class AdminStaffService {
       actorId,
       resourceType: 'user',
       resourceId: user.id,
-      meta: { shopId: shop.id, roles: user.roles },
+      meta: {
+        shopId: shop.id,
+        roles: user.roles,
+        pendingRoles: user.pendingRoles,
+        status: user.status,
+      },
     });
 
     return {
-      message: 'Staff account created successfully',
+      message: asSuperAdmin
+        ? 'Staff account created successfully'
+        : 'Staff account created and pending Super Admin approval',
       data: {
         user: this.usersService.toProfile(user),
-        temporaryPassword,
+        temporaryPassword: asSuperAdmin ? temporaryPassword : undefined,
       },
     };
   }
@@ -131,37 +153,120 @@ export class AdminStaffService {
   ) {
     this.assertCan(actorRoles, Permission.ASSIGN_ROLES);
     this.assertCanAssignStaffRoles(actorRoles, input.roles);
+    assertNoPrivilegeEscalation(actorRoles, input.roles);
 
-    const user = await this.usersService.findByIdOrFail(userId);
+    const user = await this.requireShopStaff(userId);
     if (!user.shopId && !input.shopId) {
       throw new ForbiddenActionException('shopId is required for shop staff');
     }
 
     const shopId = input.shopId ?? user.shopId!;
     const shop = await this.assertAssignableShop(shopId);
-
-    user.roles = [...new Set(input.roles)];
     user.shopId = shop.id;
+
+    const asSuperAdmin = actorIsSuperAdmin(actorRoles);
+    if (asSuperAdmin) {
+      applyRolesImmediately(user, input.roles);
+      const saved = await this.usersService.save(user);
+      await this.tokenService.revokeAllUserRefreshTokens(saved.id);
+      await this.notifyRoleAssignment({
+        user: saved,
+        shopName: shop.name,
+        roles: saved.roles,
+      });
+      this.audit.info({
+        action: 'admin.staff.assign_roles',
+        outcome: 'success',
+        actorId,
+        resourceType: 'user',
+        resourceId: saved.id,
+        meta: { shopId: shop.id, roles: saved.roles },
+      });
+      return {
+        message: 'Staff roles updated successfully',
+        data: this.usersService.toProfile(saved),
+      };
+    }
+
+    applyPendingApproval(user, input.roles);
     const saved = await this.usersService.save(user);
-
-    await this.notifyRoleAssignment({
-      user: saved,
-      shopName: shop.name,
-      roles: saved.roles,
-    });
-
+    await this.tokenService.revokeAllUserRefreshTokens(saved.id);
     this.audit.info({
       action: 'admin.staff.assign_roles',
       outcome: 'success',
       actorId,
       resourceType: 'user',
       resourceId: saved.id,
-      meta: { shopId: shop.id, roles: saved.roles },
+      meta: {
+        shopId: shop.id,
+        pendingRoles: saved.pendingRoles,
+        status: saved.status,
+      },
+    });
+    return {
+      message: 'Staff role change submitted for Super Admin approval',
+      data: this.usersService.toProfile(saved),
+    };
+  }
+
+  async approveStaff(actorId: string, actorRoles: UserRole[], userId: string) {
+    this.assertSuperAdmin(actorRoles);
+    const user = await this.requireShopStaff(userId);
+    if (!approvePendingRoles(user)) {
+      throw new ForbiddenActionException('No pending role change to approve');
+    }
+    const saved = await this.usersService.save(user);
+    await this.tokenService.revokeAllUserRefreshTokens(saved.id);
+
+    if (saved.shopId) {
+      const shop = await this.assertAssignableShop(saved.shopId);
+      await this.notifyRoleAssignment({
+        user: saved,
+        shopName: shop.name,
+        roles: saved.roles,
+      });
+    }
+
+    this.audit.info({
+      action: 'admin.staff.approve',
+      outcome: 'success',
+      actorId,
+      resourceType: 'user',
+      resourceId: saved.id,
+      meta: { roles: saved.roles },
     });
 
     return {
-      message: 'Staff roles updated successfully',
+      message: 'Staff role change approved',
       data: this.usersService.toProfile(saved),
+    };
+  }
+
+  async rejectStaff(actorId: string, actorRoles: UserRole[], userId: string) {
+    this.assertSuperAdmin(actorRoles);
+    const user = await this.requireShopStaff(userId);
+    if (!user.pendingRoles?.length && user.status !== UserStatus.PENDING) {
+      throw new ForbiddenActionException('No pending role change to reject');
+    }
+    const outcome = rejectPendingRoles(user);
+    const saved = await this.usersService.save(user);
+    await this.tokenService.revokeAllUserRefreshTokens(saved.id);
+
+    this.audit.info({
+      action: 'admin.staff.reject',
+      outcome: 'success',
+      actorId,
+      resourceType: 'user',
+      resourceId: saved.id,
+      meta: { outcome, status: saved.status },
+    });
+
+    return {
+      message:
+        outcome === 'delete'
+          ? 'Pending staff account rejected and deleted'
+          : 'Staff role change rejected',
+      data: outcome === 'delete' ? null : this.usersService.toProfile(saved),
     };
   }
 
@@ -276,7 +381,19 @@ export class AdminStaffService {
 
   private async requireShopStaff(userId: string): Promise<User> {
     const user = await this.usersService.findByIdOrFail(userId);
-    if (!user.shopId || !user.roles.some(isShopStaffRole)) {
+    const rolePool = [
+      ...user.roles,
+      ...(user.pendingRoles ?? []),
+    ];
+    if (!user.shopId || !rolePool.some(isShopStaffRole)) {
+      // Pending create may have empty roles but pendingRoles + shopId
+      if (
+        user.shopId &&
+        user.status === UserStatus.PENDING &&
+        (user.pendingRoles ?? []).some(isShopStaffRole)
+      ) {
+        return user;
+      }
       throw new UserNotFoundException();
     }
     return user;
@@ -397,6 +514,14 @@ export class AdminStaffService {
   private assertCan(roles: UserRole[], permission: Permission): void {
     if (!this.rbac.can(roles, permission)) {
       throw new ForbiddenActionException();
+    }
+  }
+
+  private assertSuperAdmin(roles: UserRole[]): void {
+    if (!actorIsSuperAdmin(roles)) {
+      throw new ForbiddenActionException(
+        'Only Super Admin can approve or reject staff role changes',
+      );
     }
   }
 }
