@@ -5,8 +5,8 @@ import {
   getSkipTake,
   PaginatedResult,
   PaginationInput,
-} from '../../../common/pagination';
-import { AuditLog, AuditLogLevel, AuditLogOutcome } from './entities/audit-log.entity';
+} from '../../common/pagination';
+import { AuditLog, AuditLogLevel, AuditLogOutcome } from './audit-log.entity';
 
 export interface InsertAuditLogData {
   level: AuditLogLevel;

@@ -25,6 +25,20 @@ export class ListAuditLogsQueryDto extends PaginationQueryDto {
   @IsUUID()
   actorId?: string;
 
+  @ApiPropertyOptional({
+    description: 'Substring match on actor email',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(320)
+  actorEmail?: string;
+
+  @ApiPropertyOptional({ description: 'Exact match on actor IP' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  ip?: string;
+
   @ApiPropertyOptional({ enum: ['success', 'failure', 'denied'] })
   @IsOptional()
   @IsEnum(['success', 'failure', 'denied'] as const)
