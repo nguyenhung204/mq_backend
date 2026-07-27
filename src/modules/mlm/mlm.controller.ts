@@ -7,6 +7,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { NetworkTreeQueryDto } from './dto/network-tree-query.dto';
+import { MlmRankPromotionService } from './mlm-rank-promotion.service';
 import { MlmService } from './mlm.service';
 
 @ApiTags('MLM')
@@ -14,7 +15,10 @@ import { MlmService } from './mlm.service';
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('mlm')
 export class MlmController {
-  constructor(private readonly mlm: MlmService) {}
+  constructor(
+    private readonly mlm: MlmService,
+    private readonly rankPromotion: MlmRankPromotionService,
+  ) {}
 
   @Get('referral-link')
   @RequirePermissions(Permission.GET_REF_LINK)
@@ -32,6 +36,17 @@ export class MlmController {
     @Query() query: NetworkTreeQueryDto,
   ) {
     const data = await this.mlm.getNetworkTree(user, query);
+    return { message: 'OK', data };
+  }
+
+  @Get('rank-progress')
+  @RequirePermissions(Permission.VIEW_MLM_TREE)
+  @ApiOperation({
+    summary:
+      'Current MLM rank and progress toward the next auto-promotion step',
+  })
+  async rankProgress(@CurrentUser() user: AuthUser) {
+    const data = await this.rankPromotion.getProgress(user.id);
     return { message: 'OK', data };
   }
 }
