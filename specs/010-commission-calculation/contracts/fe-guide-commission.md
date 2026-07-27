@@ -280,6 +280,7 @@ Profile field: `referralRateOverride` (percent string hoặc null).
 | Referral / Team / Global / Loyalty credit | Beneficiary | `* commission/bonus credited` |
 | Admin set rank | User | MLM rank updated |
 | Auto promote | User | MLM rank upgraded |
+| Referral skip (referrer chưa Seller) | Referrer | Referral commission not credited — cần mở shop |
 
 **Audit actions:** `commission.referral|team|global|loyalty.credit`, `commission.referral.skip` (not seller), `admin.mlm.rank.set`, `mlm.rank.auto_promote`.
 

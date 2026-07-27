@@ -81,6 +81,11 @@ export class ReferralCommissionListener {
           referrerId: referrer.id,
         },
       });
+      await this.notify.toUser(
+        referrer.id,
+        'Referral commission not credited',
+        'A referred buyer completed an eligible order, but referral commission requires an approved shop (Seller role). Open a shop to earn referral rewards on future orders.',
+      );
       return;
     }
 
