@@ -21,6 +21,8 @@ export function teamPercentForRank(rank: number): number {
 
 export function referralPercentForRank(rank: number): number {
   const table: Record<number, number> = {
+    // Seller not yet NPP — same referral % as NPP until promoted
+    0: 0.05,
     1: 0.05,
     2: 0.05,
     3: 0.07,

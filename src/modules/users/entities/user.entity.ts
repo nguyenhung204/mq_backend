@@ -64,8 +64,8 @@ export class User {
   @Column({ name: 'wallet_pin_hash', type: 'varchar', length: 255, nullable: true })
   walletPinHash: string | null;
 
-  /** MLM rank 1–10; rates come from mlm_rank_configs (012). */
-  @Column({ name: 'mlm_rank', type: 'smallint', default: 1 })
+  /** MLM rank 0 = Seller/Buyer chưa NPP; 1–10 theo mlm_rank_configs. */
+  @Column({ name: 'mlm_rank', type: 'smallint', default: 0 })
   mlmRank: number;
 
   /**

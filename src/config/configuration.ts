@@ -38,6 +38,8 @@ export default () => ({
     .filter(Boolean),
   frontendUrl: process.env.FRONTEND_URL ?? 'http://localhost:3001',
   logLevel: process.env.LOG_LEVEL ?? 'info',
+  /** Order status that counts an F1 toward Seller → Nhà phân phối (default DELIVERED). */
+  mlmRankQualifyOrderStatus: process.env.MLM_RANK_QUALIFY_ORDER_STATUS ?? 'DELIVERED',
   /**
    * 32-byte key as hex (64 chars) for AES-256-GCM finance secrets.
    * Dev fallback is insecure — set FINANCE_ENCRYPTION_KEY in production.
