@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import sharp from 'sharp';
-import { BannerLang, BANNER_LANGS } from '../../../common/constants/banner-lang';
+import { BannerLang, PUBLIC_BANNER_LANGS } from '../../../common/constants/banner-lang';
 import { RedisKeys } from '../../../common/constants/redis-keys';
 import {
   BannerImageTooLargeException,
@@ -197,7 +197,10 @@ export class BannersService {
   }
 
   private async invalidatePublicCache(): Promise<void> {
-    await this.redis.del(...BANNER_LANGS.map((lang) => RedisKeys.publicBanners(lang)));
+    // Public cache keys are only VI/EN/TW (each payload already merges ALL).
+    await this.redis.del(
+      ...PUBLIC_BANNER_LANGS.map((lang) => RedisKeys.publicBanners(lang)),
+    );
   }
 
   private async uploadImage(

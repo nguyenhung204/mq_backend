@@ -3,6 +3,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -11,7 +12,10 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
-import { BannerLang } from '../../../common/constants/banner-lang';
+import {
+  BannerLang,
+  PUBLIC_BANNER_LANGS,
+} from '../../../common/constants/banner-lang';
 
 function toOptionalBoolean(value: unknown): boolean | undefined {
   if (value === undefined || value === null || value === '') return undefined;
@@ -34,7 +38,12 @@ export class CreateBannerDto {
   @MaxLength(2048)
   linkUrl?: string;
 
-  @ApiProperty({ enum: BannerLang, default: BannerLang.VI })
+  @ApiProperty({
+    enum: BannerLang,
+    default: BannerLang.VI,
+    description:
+      'VI / EN / TW = locale-specific. ALL = global (shown for every public lang).',
+  })
   @IsEnum(BannerLang)
   lang: BannerLang;
 
@@ -66,7 +75,11 @@ export class UpdateBannerDto {
   @MaxLength(2048)
   linkUrl?: string | null;
 
-  @ApiPropertyOptional({ enum: BannerLang })
+  @ApiPropertyOptional({
+    enum: BannerLang,
+    description:
+      'VI / EN / TW = locale-specific. ALL = global (shown for every public lang).',
+  })
   @IsOptional()
   @IsEnum(BannerLang)
   lang?: BannerLang;
@@ -103,8 +116,13 @@ export class ListBannersQueryDto {
 }
 
 export class PublicBannersQueryDto {
-  @ApiPropertyOptional({ enum: BannerLang, default: BannerLang.VI })
+  @ApiPropertyOptional({
+    enum: PUBLIC_BANNER_LANGS,
+    default: BannerLang.VI,
+    description:
+      'Public locale only (VI / EN / TW). Global ALL banners are always included in the response.',
+  })
   @IsOptional()
-  @IsEnum(BannerLang)
-  lang?: BannerLang;
+  @IsIn(PUBLIC_BANNER_LANGS)
+  lang?: BannerLang.VI | BannerLang.EN | BannerLang.TW;
 }

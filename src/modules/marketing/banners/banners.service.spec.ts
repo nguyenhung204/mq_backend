@@ -1,4 +1,7 @@
-import { BannerLang, BANNER_LANGS } from '../../../common/constants/banner-lang';
+import {
+  BannerLang,
+  PUBLIC_BANNER_LANGS,
+} from '../../../common/constants/banner-lang';
 import { RedisKeys } from '../../../common/constants/redis-keys';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { RedisService } from '../../../infra/redis/redis.service';
@@ -47,7 +50,7 @@ describe('BannersService', () => {
     expect(bannersRepo.listActiveByLang).not.toHaveBeenCalled();
   });
 
-  it('loads DB and caches when Redis miss', async () => {
+  it('loads DB and caches when Redis miss (locale + ALL)', async () => {
     redis.getJson.mockResolvedValue(null);
     bannersRepo.listActiveByLang.mockResolvedValue([
       {
@@ -61,11 +64,26 @@ describe('BannersService', () => {
         createdAt: new Date('2026-07-01T00:00:00.000Z'),
         updatedAt: new Date('2026-07-01T00:00:00.000Z'),
       },
+      {
+        id: 'b-all',
+        title: 'Global',
+        imageUrl: 'https://cdn/g.webp',
+        linkUrl: null,
+        lang: BannerLang.ALL,
+        sortOrder: 1,
+        isActive: true,
+        createdAt: new Date('2026-07-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-07-01T00:00:00.000Z'),
+      },
     ]);
 
     const result = await service.listPublic(BannerLang.VI);
 
-    expect(result.data).toHaveLength(1);
+    expect(result.data).toHaveLength(2);
+    expect(result.data.map((b) => b.lang)).toEqual([
+      BannerLang.VI,
+      BannerLang.ALL,
+    ]);
     expect(redis.setJson).toHaveBeenCalledWith(
       RedisKeys.publicBanners(BannerLang.VI),
       expect.any(Array),
@@ -73,7 +91,7 @@ describe('BannersService', () => {
     );
   });
 
-  it('invalidates all lang caches on delete', async () => {
+  it('invalidates public locale caches on delete', async () => {
     bannersRepo.findById.mockResolvedValue({
       id: 'b1',
       imageUrl: 'https://cdn/x.webp',
@@ -83,7 +101,7 @@ describe('BannersService', () => {
     await service.remove('admin', 'b1');
 
     expect(redis.del).toHaveBeenCalledWith(
-      ...BANNER_LANGS.map((lang) => RedisKeys.publicBanners(lang)),
+      ...PUBLIC_BANNER_LANGS.map((lang) => RedisKeys.publicBanners(lang)),
     );
     expect(storage.deleteByPublicUrl).toHaveBeenCalledWith(
       'https://cdn/x.webp',
