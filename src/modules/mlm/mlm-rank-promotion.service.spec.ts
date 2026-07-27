@@ -5,6 +5,8 @@ import { MlmRankPromotionService } from './mlm-rank-promotion.service';
 describe('MlmRankPromotionService', () => {
   const usersRepo = {
     count: jest.fn(),
+    createQueryBuilder: jest.fn(),
+    find: jest.fn(),
   };
   const orders = {
     createQueryBuilder: jest.fn(),
@@ -99,46 +101,143 @@ describe('MlmRankPromotionService', () => {
     });
   });
 
-  describe('onRankChanged cascade', () => {
-    it('walks upline while promotions succeed and stops when F2-only would not help', async () => {
-      // B changed rank → check A → promote A → check root (no referrer)
+  describe('promoteWhileEligible / onRankChanged', () => {
+    it('multi-steps the same sponsor before climbing upline', async () => {
+      users.findById.mockResolvedValue(
+        seller({ id: 'B', mlmRank: 1, referrerId: 'A' }),
+      );
+
+      const promoteWhile = jest
+        .spyOn(service, 'promoteWhileEligible')
+        .mockResolvedValue({
+          userId: 'A',
+          fromRank: 5,
+          toRank: 7,
+          promoted: true,
+        });
+
+      // After promote, climb — A has no referrer
       users.findById
         .mockResolvedValueOnce(
           seller({ id: 'B', mlmRank: 1, referrerId: 'A' }),
         )
-        .mockResolvedValueOnce(seller({ id: 'A', mlmRank: 1, referrerId: null }));
-
-      const tryPromote = jest
-        .spyOn(service, 'tryPromote')
-        .mockResolvedValueOnce(true)
-        .mockResolvedValueOnce(false);
+        .mockResolvedValueOnce(
+          seller({ id: 'A', mlmRank: 7, referrerId: null }),
+        );
 
       await service.onRankChanged('B');
 
-      expect(tryPromote).toHaveBeenCalledWith('A');
-      expect(tryPromote).toHaveBeenCalledTimes(1);
+      expect(promoteWhile).toHaveBeenCalledWith('A');
+      expect(promoteWhile).toHaveBeenCalledTimes(1);
     });
 
-    it('cascades A then root when both qualify', async () => {
+    it('cascades B then A when both promote', async () => {
       users.findById
         .mockResolvedValueOnce(
           seller({ id: 'C', mlmRank: 1, referrerId: 'B' }),
         )
         .mockResolvedValueOnce(
-          seller({ id: 'B', mlmRank: 2, referrerId: 'A' }),
+          seller({ id: 'B', mlmRank: 3, referrerId: 'A' }),
         )
         .mockResolvedValueOnce(
-          seller({ id: 'A', mlmRank: 3, referrerId: null }),
+          seller({ id: 'A', mlmRank: 4, referrerId: null }),
         );
 
-      const tryPromote = jest
-        .spyOn(service, 'tryPromote')
-        .mockResolvedValueOnce(true)
-        .mockResolvedValueOnce(true);
+      const promoteWhile = jest
+        .spyOn(service, 'promoteWhileEligible')
+        .mockResolvedValueOnce({
+          userId: 'B',
+          fromRank: 2,
+          toRank: 3,
+          promoted: true,
+        })
+        .mockResolvedValueOnce({
+          userId: 'A',
+          fromRank: 3,
+          toRank: 4,
+          promoted: true,
+        });
 
       await service.onRankChanged('C');
 
-      expect(tryPromote.mock.calls.map((c) => c[0])).toEqual(['B', 'A']);
+      expect(promoteWhile.mock.calls.map((c) => c[0])).toEqual(['B', 'A']);
+    });
+
+    it('stops climbing when sponsor does not promote', async () => {
+      users.findById.mockResolvedValue(
+        seller({ id: 'B', mlmRank: 1, referrerId: 'A' }),
+      );
+      jest.spyOn(service, 'promoteWhileEligible').mockResolvedValue({
+        userId: 'A',
+        fromRank: 1,
+        toRank: 1,
+        promoted: false,
+      });
+
+      await service.onRankChanged('B');
+      expect(service.promoteWhileEligible).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('reconcileUser', () => {
+    it('promotes self then cascades upline', async () => {
+      const self = jest.spyOn(service, 'promoteWhileEligible').mockResolvedValue({
+        userId: 'A',
+        fromRank: 5,
+        toRank: 7,
+        promoted: true,
+      });
+      const cascade = jest
+        .spyOn(service, 'onRankChanged')
+        .mockResolvedValue(undefined);
+
+      const result = await service.reconcileUser('A');
+
+      expect(self).toHaveBeenCalledWith('A');
+      expect(cascade).toHaveBeenCalledWith('A');
+      expect(result).toEqual({
+        userId: 'A',
+        fromRank: 5,
+        toRank: 7,
+        promoted: true,
+      });
+    });
+  });
+
+  describe('reconcileBatch', () => {
+    it('respects limit and only returns promoted users', async () => {
+      usersRepo.createQueryBuilder.mockReturnValue({
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue([
+          seller({ id: 's1', mlmRank: 5 }),
+          seller({ id: 's2', mlmRank: 4 }),
+        ]),
+      });
+      usersRepo.find.mockResolvedValue([]);
+
+      jest
+        .spyOn(service, 'reconcileUser')
+        .mockResolvedValueOnce({
+          userId: 's1',
+          fromRank: 5,
+          toRank: 7,
+          promoted: true,
+        })
+        .mockResolvedValueOnce({
+          userId: 's2',
+          fromRank: 4,
+          toRank: 4,
+          promoted: false,
+        });
+
+      const result = await service.reconcileBatch({ limit: 2 });
+      expect(result.checked).toBe(2);
+      expect(result.promotedUsers).toEqual([
+        { userId: 's1', fromRank: 5, toRank: 7, promoted: true },
+      ]);
     });
   });
 

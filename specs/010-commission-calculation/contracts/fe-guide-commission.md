@@ -191,7 +191,7 @@ Sai rank → `MLM_RANK_INVALID`.
 | Trụ | Trigger | Wallet `reason` | FE cần poll? |
 |-----|---------|-----------------|--------------|
 | Referral | Order → `DELIVERED` + `subtotal >= 2000` + referrer có `SELLER` | `REFERRAL` | Optional refresh wallet/commissions sau khi buyer nhận hàng |
-| Auto rank | F1 đạt mốc đơn / F1 đổi rank / admin set rank | — (notify rank) | Refresh `GET /mlm/rank-progress` + profile `mlmRank` |
+| Auto rank | F1 đạt mốc đơn / F1 đổi rank / admin set rank / shop APPROVED (Seller) / cron hourly reconcile / `POST …/ranks/reconcile` | — (notify rank) | Refresh `GET /mlm/rank-progress` + profile `mlmRank` |
 | Team | Cron `0 2 1 * *` UTC (tháng trước) | `TEAM` | Không realtime |
 | Loyalty | Cùng cron; đủ 12 tháng ≥ 2000 USD | `LOYALTY` | Không realtime |
 | Global | Cùng cron; chia quỹ 2% GMV | `GLOBAL` | Không realtime |
@@ -301,10 +301,15 @@ Response run-monthly: `{ yearMonth }` sau khi job xong (đồng bộ). Idempoten
 | Method | Path | Body |
 |--------|------|------|
 | PATCH | `/admin/mlm/users/:userId/rank` | `{ rank: 0..10 }` |
+| POST | `/admin/mlm/ranks/reconcile` | `{ userId?: uuid, limit?: 1..500 }` — wake Rank Engine (self multi-step + upline). Omit `userId` → batch (default limit 100) |
 | PATCH | `/admin/mlm/users/:userId/referrer` | `{ referrerId: uuid | null }` — rebuild closure, chặn cycle |
 | PATCH | `/admin/mlm/users/:userId/referral-rate` | `{ ratePercent: 0..10 | null }` — override % (cap 10); null = rank default |
 
 Profile field: `referralRateOverride` (percent string hoặc null).
+
+Cron: hourly `MlmRankReconcileJob` batch limit 200 (ACTIVE, `mlmRank < 10`).
+
+Shop approve → emit `user.seller_granted` → reconcile owner (Seller→NPP nếu đã đủ 2 F1 đơn mốc).
 
 ## 8b. In-app notifications & audit (010)
 
@@ -315,7 +320,7 @@ Profile field: `referralRateOverride` (percent string hoặc null).
 | Auto promote | User | MLM rank upgraded |
 | Referral skip (referrer chưa Seller) | Referrer | Referral commission not credited — cần mở shop |
 
-**Audit actions:** `commission.referral|team|global|loyalty.credit`, `commission.referral.skip` (not seller), `admin.mlm.rank.set`, `mlm.rank.auto_promote`.
+**Audit actions:** `commission.referral|team|global|loyalty.credit`, `commission.referral.skip` (not seller), `admin.mlm.rank.set`, `mlm.rank.auto_promote`, `mlm.rank.reconcile` (+ `.cron`).
 
 Idempotent replay (cùng `idempotencyKey`) **không** gửi notify lần 2.
 
@@ -338,6 +343,7 @@ FE: khi nhận toast commission → refresh `GET /mlm/commissions` + `GET /walle
 - [ ] Bảng rank configs
 - [ ] Form set rank user (ops MVP)
 - [ ] Nút **Monthly overview** → `GET /admin/mlm/commissions/monthly-overview` rồi **Run monthly** theo `yearMonth`
+- [ ] Nút / tool reconcile rank khi user “đủ điều kiện mà chưa lên” (`POST /admin/mlm/ranks/reconcile`)
 - [ ] Không nhầm với finance `commissionPercent` trên finance config (default MLM khác bảng rank)
 
 ---

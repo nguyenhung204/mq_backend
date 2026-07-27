@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import {
@@ -6,6 +7,7 @@ import {
   PermissionScope,
 } from '../../common/constants/permissions';
 import { ShopStatus } from '../../common/constants/shop-status';
+import { USER_SELLER_GRANTED_EVENT } from '../../common/constants/user-events';
 import { UserRole } from '../../common/constants/user-role';
 import {
   ForbiddenActionException,
@@ -36,6 +38,7 @@ export class AdminShopsService {
     private readonly notificationsService: NotificationsService,
     private readonly mailService: MailService,
     private readonly audit: AuditLogger,
+    private readonly events: EventEmitter2,
     @InjectDataSource()
     private readonly dataSource: DataSource,
   ) {}
@@ -130,6 +133,15 @@ export class AdminShopsService {
       resourceId: approved.id,
       meta: { ownerId: approved.ownerId },
     });
+
+    try {
+      this.events.emit(USER_SELLER_GRANTED_EVENT, {
+        userId: approved.ownerId,
+        shopId: approved.id,
+      });
+    } catch {
+      // Rank reconcile must not fail shop approve
+    }
 
     return {
       message: 'Shop approved successfully',

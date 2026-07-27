@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
-import { MoreThanOrEqual, Repository } from 'typeorm';
+import { LessThan, MoreThanOrEqual, Repository } from 'typeorm';
 import {
   getRankQualifyOrderStatus,
   promotionRuleForRank,
@@ -11,6 +11,10 @@ import {
   ORDER_RANK_QUALIFY_EVENT,
   OrderRankQualifyPayload,
 } from '../../common/constants/order-events';
+import {
+  USER_SELLER_GRANTED_EVENT,
+  UserSellerGrantedPayload,
+} from '../../common/constants/user-events';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import { AuditLogger } from '../../infra/logging/audit-logger';
@@ -31,6 +35,18 @@ const RANK_DISPLAY_NAMES: Record<number, string> = {
   8: 'Hoàng quan 1 sao',
   9: 'Hoàng quan 2 sao',
   10: 'Hoàng quan 3 sao',
+};
+
+export type RankReconcileResult = {
+  userId: string;
+  fromRank: number;
+  toRank: number;
+  promoted: boolean;
+};
+
+export type RankReconcileBatchResult = {
+  checked: number;
+  promotedUsers: RankReconcileResult[];
 };
 
 @Injectable()
@@ -128,8 +144,32 @@ export class MlmRankPromotionService {
   }
 
   /**
+   * Promote one user as far as rules allow (multi-step), without climbing upline.
+   * Returns starting and ending rank.
+   */
+  async promoteWhileEligible(userId: string): Promise<RankReconcileResult> {
+    const before = await this.users.findById(userId);
+    const fromRank = before?.mlmRank ?? 0;
+    let promoted = false;
+    // Safety cap: max 10 steps (rank 0→10).
+    for (let i = 0; i < 10; i++) {
+      const step = await this.tryPromote(userId);
+      if (!step) break;
+      promoted = true;
+    }
+    const after = await this.users.findById(userId);
+    return {
+      userId,
+      fromRank,
+      toRank: after?.mlmRank ?? fromRank,
+      promoted,
+    };
+  }
+
+  /**
    * After user `changedUserId` changes rank (or qualifies via order),
-   * walk up the sponsor chain and promote while rules are satisfied.
+   * walk up the sponsor chain. Each sponsor is multi-step promoted before
+   * climbing to their referrer.
    */
   async onRankChanged(changedUserId: string): Promise<void> {
     const user = await this.users.findById(changedUserId);
@@ -139,11 +179,70 @@ export class MlmRankPromotionService {
     const seen = new Set<string>();
     while (sponsorId && !seen.has(sponsorId)) {
       seen.add(sponsorId);
-      const promoted = await this.tryPromote(sponsorId);
-      if (!promoted) break;
+      const result = await this.promoteWhileEligible(sponsorId);
+      if (!result.promoted) break;
       const sponsor = await this.users.findById(sponsorId);
       sponsorId = sponsor?.referrerId ?? null;
     }
+  }
+
+  /**
+   * Reconcile one user: promote self fully, then cascade upline.
+   */
+  async reconcileUser(userId: string): Promise<RankReconcileResult> {
+    const self = await this.promoteWhileEligible(userId);
+    await this.onRankChanged(userId);
+    return self;
+  }
+
+  /**
+   * Batch reconcile ACTIVE users below max rank (ops / cron wake-up).
+   * Prefers sellers; falls back to any active under rank 10.
+   */
+  async reconcileBatch(options?: {
+    limit?: number;
+  }): Promise<RankReconcileBatchResult> {
+    const limit = Math.min(Math.max(options?.limit ?? 100, 1), 500);
+
+    const sellers = await this.usersRepo
+      .createQueryBuilder('user')
+      .where('user.status = :status', { status: UserStatus.ACTIVE })
+      .andWhere('user.mlm_rank < :maxRank', { maxRank: 10 })
+      .andWhere(`:seller = ANY(string_to_array(user.roles, ','))`, {
+        seller: UserRole.SELLER,
+      })
+      .orderBy('user.updated_at', 'DESC')
+      .take(limit)
+      .getMany();
+
+    let candidates = sellers;
+    if (candidates.length < limit) {
+      const extra = await this.usersRepo.find({
+        where: {
+          status: UserStatus.ACTIVE,
+          mlmRank: LessThan(10),
+        },
+        order: { updatedAt: 'DESC' },
+        take: limit,
+      });
+      const seen = new Set(candidates.map((u) => u.id));
+      for (const u of extra) {
+        if (seen.has(u.id)) continue;
+        candidates.push(u);
+        seen.add(u.id);
+        if (candidates.length >= limit) break;
+      }
+    } else {
+      candidates = candidates.slice(0, limit);
+    }
+
+    const promotedUsers: RankReconcileResult[] = [];
+    for (const user of candidates.slice(0, limit)) {
+      const result = await this.reconcileUser(user.id);
+      if (result.promoted) promotedUsers.push(result);
+    }
+
+    return { checked: Math.min(candidates.length, limit), promotedUsers };
   }
 
   async onQualifyOrder(buyerId: string): Promise<void> {
@@ -160,6 +259,21 @@ export class MlmRankPromotionService {
         outcome: 'failure',
         resourceType: 'order',
         resourceId: payload.orderId,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  @OnEvent(USER_SELLER_GRANTED_EVENT)
+  async handleSellerGranted(payload: UserSellerGrantedPayload): Promise<void> {
+    try {
+      await this.reconcileUser(payload.userId);
+    } catch (err) {
+      this.audit.error({
+        action: 'mlm.rank.seller_granted',
+        outcome: 'failure',
+        resourceType: 'user',
+        resourceId: payload.userId,
         reason: err instanceof Error ? err.message : String(err),
       });
     }

@@ -30,6 +30,7 @@ describe('AdminShopsService', () => {
   const notificationsService = { create: jest.fn() };
   const mailService = { send: jest.fn() };
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  const events = { emit: jest.fn() };
 
   const manager = {
     findOne: jest.fn(),
@@ -48,6 +49,7 @@ describe('AdminShopsService', () => {
     notificationsService as unknown as NotificationsService,
     mailService as unknown as MailService,
     audit as unknown as AuditLogger,
+    events as never,
     dataSource as unknown as DataSource,
   );
 
@@ -147,6 +149,10 @@ describe('AdminShopsService', () => {
         variables: expect.objectContaining({ shopName: 'My Shop' }),
       });
       expect(result.data.status).toBe(ShopStatus.APPROVED);
+      expect(events.emit).toHaveBeenCalledWith(
+        'user.seller_granted',
+        expect.objectContaining({ userId: 'u1', shopId: 's1' }),
+      );
     });
   });
 

@@ -41,6 +41,7 @@ import { MonthlyCommissionJob } from '../commission/monthly-commission.job';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { MlmOpsService } from './mlm-ops.service';
 import { MlmRankConfigService } from './mlm-rank-config.service';
+import { MlmRankPromotionService } from './mlm-rank-promotion.service';
 
 function previousYearMonth(d = new Date()): string {
   const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
@@ -48,10 +49,10 @@ function previousYearMonth(d = new Date()): string {
 }
 
 class SetRankDto {
-  @ApiProperty({ minimum: 1, maximum: 10 })
+  @ApiProperty({ minimum: 0, maximum: 10 })
   @Type(() => Number)
   @IsInt()
-  @Min(1)
+  @Min(0)
   @Max(10)
   rank: number;
 }
@@ -110,6 +111,28 @@ class MonthlyOverviewQueryDto {
   monthsBack?: number;
 }
 
+class ReconcileRanksDto {
+  @ApiPropertyOptional({
+    description: 'Reconcile a single user; omit to run a batch',
+  })
+  @IsOptional()
+  @IsUUID()
+  userId?: string;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 500,
+    default: 100,
+    description: 'Batch size when userId is omitted',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  limit?: number;
+}
+
 @ApiTags('AdminMLM')
 @ApiCookieAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -119,6 +142,7 @@ export class AdminMlmController {
     private readonly ranks: MlmRankConfigService,
     private readonly ops: MlmOpsService,
     private readonly monthlyJob: MonthlyCommissionJob,
+    private readonly promotion: MlmRankPromotionService,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -168,6 +192,51 @@ export class AdminMlmController {
       userId,
       dto.ratePercent ?? null,
     );
+  }
+
+  @Post('ranks/reconcile')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.CONFIG_MLM)
+  @ApiOperation({
+    summary:
+      'Wake Rank Engine: promote eligible users (self + upline cascade)',
+    description:
+      'Use when ranks are stuck after seed/admin edits. Pass userId for one user, or omit for a batch (default limit 100).',
+  })
+  async reconcileRanks(
+    @CurrentUser() actor: AuthUser,
+    @Body() dto: ReconcileRanksDto,
+  ) {
+    if (dto.userId) {
+      const data = await this.promotion.reconcileUser(dto.userId);
+      this.audit.info({
+        action: 'mlm.rank.reconcile',
+        outcome: 'success',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        resourceType: 'user',
+        resourceId: dto.userId,
+        meta: data,
+      });
+      return { message: 'Rank reconcile completed', data };
+    }
+
+    const data = await this.promotion.reconcileBatch({
+      limit: dto.limit ?? 100,
+    });
+    this.audit.info({
+      action: 'mlm.rank.reconcile',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'mlm_rank',
+      meta: {
+        checked: data.checked,
+        promotedCount: data.promotedUsers.length,
+        promotedUsers: data.promotedUsers,
+      },
+    });
+    return { message: 'Rank reconcile batch completed', data };
   }
 
   @Get('commissions/monthly-overview')
