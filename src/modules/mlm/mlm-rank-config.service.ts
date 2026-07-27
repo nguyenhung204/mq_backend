@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { forwardRef, Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { MlmRankInvalidException } from '../../common/errors/domain.exceptions';
@@ -7,6 +7,7 @@ import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { UsersService } from '../users/users.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { MlmRankConfig } from './entities/mlm-rank-config.entity';
+import { MlmRankPromotionService } from './mlm-rank-promotion.service';
 
 export const DEFAULT_RANK_CONFIGS: Array<{
   rank: number;
@@ -95,6 +96,8 @@ export class MlmRankConfigService {
     private readonly users: UsersService,
     private readonly notify: WalletNotifyService,
     private readonly audit: AuditLogger,
+    @Inject(forwardRef(() => MlmRankPromotionService))
+    private readonly promotion: MlmRankPromotionService,
   ) {}
 
   async ensureSeeded(): Promise<void> {
@@ -134,6 +137,21 @@ export class MlmRankConfigService {
     }
     if (rank === 0) {
       const user = await this.users.updateMlmRank(userId, 0);
+      this.audit.info({
+        action: 'admin.mlm.rank.set',
+        outcome: 'success',
+        actorId: actor?.id,
+        actorEmail: actor?.email,
+        resourceType: 'user',
+        resourceId: user.id,
+        meta: { mlmRank: 0, rankName: 'Seller' },
+      });
+      await this.notify.toUser(
+        user.id,
+        'MLM rank updated',
+        'Your MLM rank is now Seller (rank 0).',
+      );
+      await this.promotion.onRankChanged(user.id);
       return {
         userId: user.id,
         email: user.email,
@@ -161,6 +179,8 @@ export class MlmRankConfigService {
       'MLM rank updated',
       `Your MLM rank is now ${cfg.name} (rank ${user.mlmRank}).`,
     );
+
+    await this.promotion.onRankChanged(user.id);
 
     return {
       userId: user.id,

@@ -13,7 +13,11 @@ import {
   OrderNotFoundException,
 } from '../../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
-import { ORDER_DELIVERED_EVENT } from '../../../common/constants/order-events';
+import { getRankQualifyOrderStatus } from '../../../common/constants/mlm-rank-promotion.constants';
+import {
+  ORDER_DELIVERED_EVENT,
+  ORDER_RANK_QUALIFY_EVENT,
+} from '../../../common/constants/order-events';
 import { Order } from '../entities/order.entity';
 import { OrderAccessService } from '../shared/order-access.service';
 import { OrderItemRepository } from '../shared/order-item.repository';
@@ -130,6 +134,25 @@ export class OrderStatusService {
       } catch (err) {
         this.audit.error({
           action: 'order.delivered.emit',
+          outcome: 'failure',
+          actorId,
+          resourceType: 'order',
+          resourceId: updated.id,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    if (updated.status === getRankQualifyOrderStatus()) {
+      try {
+        this.events.emit(ORDER_RANK_QUALIFY_EVENT, {
+          orderId: updated.id,
+          buyerId: updated.buyerId,
+          status: updated.status,
+        });
+      } catch (err) {
+        this.audit.error({
+          action: 'order.rank_qualify.emit',
           outcome: 'failure',
           actorId,
           resourceType: 'order',

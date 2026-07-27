@@ -39,13 +39,8 @@ import { ReferralCommissionListener } from './referral-commission.listener';
     CommissionLedgerService,
     ReferralCommissionListener,
     MonthlyCommissionJob,
-    MlmRankConfigService,
   ],
-  exports: [
-    CommissionLedgerService,
-    MonthlyCommissionJob,
-    MlmRankConfigService,
-  ],
+  exports: [CommissionLedgerService, MonthlyCommissionJob, MlmRankConfigService],
 })
 export class CommissionModule implements OnModuleInit {
   constructor(private readonly ranks: MlmRankConfigService) {}

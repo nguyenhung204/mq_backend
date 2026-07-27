@@ -86,7 +86,7 @@ export class UsersRepository {
       referrerId: data.referrerId ?? null,
       referralCode: data.referralCode ?? null,
       walletPinHash: null,
-      mlmRank: data.mlmRank ?? 1,
+      mlmRank: data.mlmRank ?? 0,
       consecutiveQualifyingMonths: 0,
     });
     return this.orm.save(user);
