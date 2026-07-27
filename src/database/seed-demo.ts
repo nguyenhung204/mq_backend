@@ -2196,11 +2196,19 @@ AuditLog,
 
   const bannerSeeds: Array<Partial<Banner> & { title: string }> = [
     {
+      title: `${SEED_NOTE} Hero ALL (global)`,
+      imageUrl: PLACEHOLDER_IMG('banner-all'),
+      linkUrl: 'https://example.com/global/sale',
+      lang: BannerLang.ALL,
+      sortOrder: 0,
+      isActive: true,
+    },
+    {
       title: `${SEED_NOTE} Hero VI`,
       imageUrl: PLACEHOLDER_IMG('banner-vi'),
       linkUrl: 'https://example.com/vi/sale',
       lang: BannerLang.VI,
-      sortOrder: 0,
+      sortOrder: 1,
       isActive: true,
     },
     {
@@ -2208,7 +2216,7 @@ AuditLog,
       imageUrl: PLACEHOLDER_IMG('banner-en'),
       linkUrl: 'https://example.com/en/sale',
       lang: BannerLang.EN,
-      sortOrder: 0,
+      sortOrder: 1,
       isActive: true,
     },
     {
@@ -2216,7 +2224,7 @@ AuditLog,
       imageUrl: PLACEHOLDER_IMG('banner-tw'),
       linkUrl: 'https://example.com/tw/sale',
       lang: BannerLang.TW,
-      sortOrder: 0,
+      sortOrder: 1,
       isActive: true,
     },
     {
@@ -2224,7 +2232,7 @@ AuditLog,
       imageUrl: PLACEHOLDER_IMG('banner-vi-off'),
       linkUrl: null,
       lang: BannerLang.VI,
-      sortOrder: 1,
+      sortOrder: 2,
       isActive: false,
     },
   ];
@@ -2604,7 +2612,7 @@ Order smoke (buyer@example.com / seller@example.com):
 
 Marketing (006) smoke:
   GET  /admin/promotions            — ACTIVE / PENDING / REJECTED / EXPIRED
-  GET  /public/banners?lang=VI|EN|TW
+  GET  /banners?lang=VI|EN|TW  — includes lang=ALL global banners
   GET  /admin/marketing/folders     — Brand Kit + ZIP download
   Voucher code SEED10OFF
 
