@@ -2,9 +2,13 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Patch,
+  Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -19,7 +23,10 @@ import {
   Allow,
   IsInt,
   IsNumber,
+  IsOptional,
+  IsString,
   IsUUID,
+  Matches,
   Max,
   Min,
   ValidateIf,
@@ -29,9 +36,16 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { AuditLogger } from '../../infra/logging/audit-logger';
+import { MonthlyCommissionJob } from '../commission/monthly-commission.job';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { MlmOpsService } from './mlm-ops.service';
 import { MlmRankConfigService } from './mlm-rank-config.service';
+
+function previousYearMonth(d = new Date()): string {
+  const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
+  return `${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, '0')}`;
+}
 
 class SetRankDto {
   @ApiProperty({ minimum: 1, maximum: 10 })
@@ -67,6 +81,35 @@ class SetReferralRateDto {
   ratePercent: number | null;
 }
 
+class RunMonthlyCommissionDto {
+  @ApiPropertyOptional({
+    example: '2026-06',
+    description:
+      'UTC calendar month `yyyy-mm` to settle (TEAM / LOYALTY / GLOBAL). Defaults to previous UTC month.',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, {
+    message: 'yearMonth must be yyyy-mm',
+  })
+  yearMonth?: string;
+}
+
+class MonthlyOverviewQueryDto {
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 36,
+    default: 12,
+    description: 'How many recent UTC months with DELIVERED volume to return',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(36)
+  monthsBack?: number;
+}
+
 @ApiTags('AdminMLM')
 @ApiCookieAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -75,6 +118,8 @@ export class AdminMlmController {
   constructor(
     private readonly ranks: MlmRankConfigService,
     private readonly ops: MlmOpsService,
+    private readonly monthlyJob: MonthlyCommissionJob,
+    private readonly audit: AuditLogger,
   ) {}
 
   @Get('ranks')
@@ -123,5 +168,49 @@ export class AdminMlmController {
       userId,
       dto.ratePercent ?? null,
     );
+  }
+
+  @Get('commissions/monthly-overview')
+  @RequirePermissions(Permission.CONFIG_MLM)
+  @ApiOperation({
+    summary:
+      'Monthly DELIVERED GMV + global fund paid vs company-kept by tier',
+    description:
+      'Groups DELIVERED subtotals by UTC month. `globalFund.tiers` shows who was paid (rank ≥5/6/7/10) vs company-kept empty tiers. Use `suggestedAction=RUN` months for demo trigger.',
+  })
+  async monthlyOverview(@Query() query: MonthlyOverviewQueryDto) {
+    const data = await this.monthlyJob.listMonthlyOverview(
+      query.monthsBack ?? 12,
+    );
+    return { message: 'OK', data: { months: data } };
+  }
+
+  @Post('commissions/run-monthly')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.CONFIG_MLM)
+  @ApiOperation({
+    summary:
+      'Manually run monthly TEAM / LOYALTY / GLOBAL settlement (demo + ops)',
+    description:
+      'Same work as cron `0 2 1 * *` UTC. Idempotent per ledger key — safe to re-run the same yearMonth.',
+  })
+  async runMonthly(
+    @CurrentUser() actor: AuthUser,
+    @Body() dto: RunMonthlyCommissionDto,
+  ) {
+    const yearMonth = dto.yearMonth ?? previousYearMonth();
+    await this.monthlyJob.runForMonth(yearMonth);
+    this.audit.info({
+      action: 'admin.mlm.commissions.run_monthly',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'period',
+      resourceId: yearMonth,
+    });
+    return {
+      message: 'Monthly commission job completed',
+      data: { yearMonth },
+    };
   }
 }
