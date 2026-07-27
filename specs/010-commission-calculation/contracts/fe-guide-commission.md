@@ -13,11 +13,11 @@
 |-------|----------|
 | Referral trigger | Đơn `DELIVERED` và **`subtotal >= 2000` USD** → F1 upline (PNG). **Không** bắt buộc `isEnrollmentPackage` |
 | Referral receiver | Chỉ **F1** (`buyer.referrerId`) — F2 = 0. Referrer **phải có role `SELLER`** (mở shop); Buyer thuần refer → **0** |
-| Referral % | Theo rank **referrer** (rank **0** Seller = 5% như NPP); cap **10%** từ cấp 6–10 |
+| Referral % | Theo rank **referrer** (rank **0** Seller = 5% như Distributor); cap **10%** từ cấp 6–10 |
 | Team bonus | Differential “ăn chênh lệch”; **không** gồm tự mua; cron cuối tháng |
 | Loyalty | Tổng mua cá nhân tháng (mọi SKU DELIVERED) ≥ **2000 USD** × 12 tháng → **28000 USD** |
 | Global | Quỹ **2% GMV** theo tier rank ≥5 / ≥6 / ≥7 / ≥10; stack; empty → công ty giữ |
-| Rank upgrade | **Auto Rank Engine** + admin `PATCH` (`CONFIG_MLM`). Seller→NPP: 2 F1 có đơn mốc (`MLM_RANK_QUALIFY_ORDER_STATUS`, mặc định `DELIVERED`). Bậc sau: N F1 đang giữ `mlmRank >= required` (chỉ F1) |
+| Rank upgrade | **Auto Rank Engine** + admin `PATCH` (`CONFIG_MLM`). Seller→Distributor: 2 F1 có đơn mốc (`MLM_RANK_QUALIFY_ORDER_STATUS`, mặc định `DELIVERED`). Bậc sau: N F1 đang giữ `mlmRank >= required` (chỉ F1) |
 | DELIVERED | Commission lỗi **không** rollback status đơn |
 | HTTP Idempotency-Key | **Không** trên API FE (`GET /mlm/commissions`, admin rank). Idempotency là **phía BE ledger** (xem dưới). |
 
@@ -87,21 +87,21 @@ Credit ví qua `commission_ledger.idempotency_key` **unique** — chống double
 
 ## 2. Rank table (UI copy)
 
-| Rank | Nhãn | Team % | Referral % | Global tier |
-|------|------|--------|------------|-------------|
-| 0 | Seller (chưa NPP) | — | 5 | — |
-| 1 | Nhà phân phối | 0 | 5 | — |
-| 2 | Nhà phân phối khu vực | 0 | 5 | — |
-| 3 | Đại lý | 2 | 7 | — |
-| 4 | Đại lý khu vực | 4 | 8 | — |
-| 5 | Giám đốc | 6 | 9 | ≥5 |
-| 6 | Tổng tài | 8 | **10** | ≥6 |
-| 7 | Hoàng quan | 10 | **10** | ≥7 |
-| 8 | Hoàng quan 1 sao | 11 | **10** | ≥7 |
-| 9 | Hoàng quan 2 sao | 12 | **10** | ≥7 |
-| 10 | Hoàng quan 3 sao | **13** | **10** | ≥10 |
+| Rank | Label | Team % | Referral % | Global tier |
+|------|-------|--------|------------|-------------|
+| 0 | Seller (pre-Distributor) | — | 5 | — |
+| 1 | Distributor | 0 | 5 | — |
+| 2 | Regional Distributor | 0 | 5 | — |
+| 3 | Agency | 2 | 7 | — |
+| 4 | Regional Agency | 4 | 8 | — |
+| 5 | Director | 6 | 9 | ≥5 |
+| 6 | President | 8 | **10** | ≥6 |
+| 7 | Crown | 10 | **10** | ≥7 |
+| 8 | Crown 1-Star | 11 | **10** | ≥7 |
+| 9 | Crown 2-Star | 12 | **10** | ≥7 |
+| 10 | Crown 3-Star | **13** | **10** | ≥10 |
 
-**Auto promote (chỉ F1 trực tiếp):** 2 F1 có đơn mốc → rank 1; rồi 2×≥1 → 2; 2×≥2 → 3; …; 3×≥7 → 8; 3×≥8 → 9; 2×≥9 → 10.
+**Auto promote (direct F1 only):** 2 F1 with qualify-status order → rank 1; then 2×≥1 → 2; 2×≥2 → 3; …; 3×≥7 → 8; 3×≥8 → 9; 2×≥9 → 10.
 
 - **Referral** cap 10% từ rank 6+ (không lấy team %).
 - **Team** differential có thể tới 13% ở rank 10.
@@ -146,13 +146,25 @@ Trả tiến độ bước thăng cấp tiếp theo của **chính user**:
 |-------|------|
 | `mlmRank` / `rankName` | Rank hiện tại |
 | `nextRank` / `nextRankName` | Bước kế; `null` nếu đã max (10) |
-| `mode` | `qualify_orders` (Seller→NPP) hoặc `f1_rank` |
+| `mode` | `qualify_orders` (Seller→Distributor) hoặc `f1_rank` |
 | `requiredCount` / `currentCount` | Ngưỡng / số F1 đủ điều kiện |
 | `requiredF1Rank` | Chỉ `f1_rank` — đếm F1 có `mlmRank >=` |
 | `qualifyOrderStatus` | Mốc đơn (env, mặc định `DELIVERED`) |
-| `eligibleAsSeller` | Seller→NPP cần role `SELLER` |
+| `eligibleAsSeller` | Seller→Distributor cần role `SELLER` |
 
 FE: progress bar `currentCount / requiredCount`; refresh sau đơn F1 đạt mốc / khi nhận notify rank upgrade.
+
+### Khi nào rank được cập nhật (FE cần biết)
+
+| Trigger | Timing | Ghi chú |
+|---------|--------|---------|
+| F1 đơn → status mốc (`qualifyOrderStatus`, mặc định **`DELIVERED`**) | **Realtime** — ngay sau khi API đổi status đơn thành công (event `order.rank_qualify`) | Seller→Distributor: đếm F1 có ≥1 đơn mốc. Bậc cao hơn: vẫn re-check rule F1-rank của sponsor |
+| F1 / user đổi `mlmRank` (auto hoặc admin `PATCH`) | **Realtime** — cascade upline | Mỗi người đủ điều kiện có thể lên nhiều bậc liền |
+| Shop **APPROVED** → owner có `SELLER` | **Realtime** — event `user.seller_granted` | Bắt case đã đủ 2 F1 đơn mốc trước khi mở shop |
+| Cron hourly | **Mỗi giờ** — batch tối đa 200 user | “Đánh thức” user đủ điều kiện mà chưa có event (seed / lệch) |
+| `POST /admin/mlm/ranks/reconcile` | On-demand | Ops wake 1 user hoặc batch |
+
+FE **không** poll theo giờ cho rank. Sau toast `MLM rank upgraded` / `MLM rank updated` → refresh `GET /mlm/rank-progress` + profile `mlmRank`. Sau F1 DELIVERED (nếu user đang xem progress của mình là sponsor) → optional refresh progress.
 
 ---
 
@@ -178,7 +190,7 @@ Response:
   "email": "…",
   "fullName": "…",
   "mlmRank": 5,
-  "rankName": "Giám đốc"
+  "rankName": "Director"
 }
 ```
 
@@ -253,7 +265,7 @@ Referral fail phía BE chỉ audit — **không** trả lỗi cho API đổi sta
 2. `GET /mlm/commissions` (có thể trống trước khi có đơn DELIVERED ≥ 2000)
 3. SA: `GET /admin/mlm/ranks` · `PATCH /admin/mlm/users/:id/rank`
 4. Buyer có `referrerId` (referrer = Seller) checkout đơn `subtotal >= 2000` → ship → `DELIVERED` → referrer có dòng `REFERRAL` + `availableBalance` tăng
-5. Seller rank 0: 2 F1 mỗi người ≥1 đơn mốc → Seller lên NPP; `GET /mlm/rank-progress`
+5. Seller rank 0: 2 F1 mỗi người ≥1 đơn mốc → Seller lên Distributor; `GET /mlm/rank-progress`
 
 Loyalty / team / global: chạy job tháng (BE cron) — FE chỉ đọc lịch sử + wallet.
 
@@ -309,7 +321,7 @@ Profile field: `referralRateOverride` (percent string hoặc null).
 
 Cron: hourly `MlmRankReconcileJob` batch limit 200 (ACTIVE, `mlmRank < 10`).
 
-Shop approve → emit `user.seller_granted` → reconcile owner (Seller→NPP nếu đã đủ 2 F1 đơn mốc).
+Shop approve → emit `user.seller_granted` → reconcile owner (Seller→Distributor nếu đã đủ 2 F1 đơn mốc).
 
 ## 8b. In-app notifications & audit (010)
 

@@ -25,16 +25,16 @@ import { WalletNotifyService } from '../wallet/wallet-notify.service';
 
 const RANK_DISPLAY_NAMES: Record<number, string> = {
   0: 'Seller',
-  1: 'Nhà phân phối',
-  2: 'Nhà phân phối khu vực',
-  3: 'Đại lý',
-  4: 'Đại lý khu vực',
-  5: 'Giám đốc',
-  6: 'Tổng tài',
-  7: 'Hoàng quan',
-  8: 'Hoàng quan 1 sao',
-  9: 'Hoàng quan 2 sao',
-  10: 'Hoàng quan 3 sao',
+  1: 'Distributor',
+  2: 'Regional Distributor',
+  3: 'Agency',
+  4: 'Regional Agency',
+  5: 'Director',
+  6: 'President',
+  7: 'Crown',
+  8: 'Crown 1-Star',
+  9: 'Crown 2-Star',
+  10: 'Crown 3-Star',
 };
 
 export type RankReconcileResult = {
