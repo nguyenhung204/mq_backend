@@ -257,6 +257,39 @@ Referral fail phía BE chỉ audit — **không** trả lỗi cho API đổi sta
 
 Loyalty / team / global: chạy job tháng (BE cron) — FE chỉ đọc lịch sử + wallet.
 
+### Demo / ops: chạy job tay
+
+```http
+GET  /admin/mlm/commissions/monthly-overview?monthsBack=12
+POST /admin/mlm/commissions/run-monthly
+Permission: CONFIG_MLM (Super Admin)
+Body (optional): { "yearMonth": "2026-06" }   // mặc định = tháng UTC trước
+```
+
+**Overview** trả từng tháng có đơn `DELIVERED`:
+
+| Field | Ý nghĩa |
+|-------|---------|
+| `yearMonth` | `yyyy-mm` (UTC) |
+| `gmv` | Tổng `subtotal` đơn giao trong tháng |
+| `deliveredOrderCount` | Số đơn |
+| `globalFund.poolPerTier` | Quỹ 2% GMV (mỗi tier dùng chung mức này, stack) |
+| `globalFund.tiers[]` | Từng tier ≥5/≥6/≥7/≥10: `PAID` + `beneficiaries[]`, hoặc `COMPANY_KEPT` / `PENDING` |
+| `globalFund.totalPaidToUsers` | Tổng đã trả user (mọi tier + unscoped) |
+| `globalFund.totalCompanyKept` | Tổng công ty giữ (tier không có ai đủ rank) |
+| `globalFund.unscopedPaid` | Credit GLOBAL không gắn tier (seed demo) |
+| `credited.*` | Tổng TEAM/GLOBAL/LOYALTY đã credit |
+| `suggestedAction` | `RUN` / `RE_RUN_IDEMPOTENT` / `NO_VOLUME` |
+
+Response run-monthly: `{ yearMonth }` sau khi job xong (đồng bộ). Idempotent theo ledger key — gọi lại cùng tháng không double-credit.
+
+**UI demo TEAM / GLOBAL / LOYALTY**
+
+1. `pnpm seed:demo` (có đơn DELIVERED tháng trước từ USER_CASE).
+2. Login Super Admin → **Monthly overview** → chọn tháng `suggestedAction=RUN` (hoặc có `gmv > 0`).
+3. **Run monthly commission** với `yearMonth` đó.
+4. Login `ucase-b01-me@example.com` / `tuanhungvip12@gmail.com` / `tuanhung12.work@gmail.com` → filter `TEAM` \| `GLOBAL` \| `LOYALTY` + Wallet.
+
 ---
 
 
@@ -304,6 +337,7 @@ FE: khi nhận toast commission → refresh `GET /mlm/commissions` + `GET /walle
 
 - [ ] Bảng rank configs
 - [ ] Form set rank user (ops MVP)
+- [ ] Nút **Monthly overview** → `GET /admin/mlm/commissions/monthly-overview` rồi **Run monthly** theo `yearMonth`
 - [ ] Không nhầm với finance `commissionPercent` trên finance config (default MLM khác bảng rank)
 
 ---
