@@ -5,6 +5,7 @@ import {
   Permission,
   PermissionScope,
 } from '../../common/constants/permissions';
+import { NotificationType } from '../../common/constants/notification-type';
 import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import {
@@ -120,6 +121,7 @@ export class AdminShopsService {
       body: `Your shop "${approved.name}" has been approved. You are now a seller`,
       template: 'SHOP_APPROVED',
       message,
+      type: NotificationType.SHOP_APPROVED,
     });
 
     this.audit.info({
@@ -152,6 +154,7 @@ export class AdminShopsService {
       body: `Your shop application was rejected: ${reason}`,
       template: 'SHOP_REJECTED',
       message: reason,
+      type: NotificationType.SHOP_REJECTED,
     });
 
     this.audit.info({
@@ -186,6 +189,7 @@ export class AdminShopsService {
       body: 'Your shop has been suspended due to a policy violation. Please contact the administrator',
       template: 'SHOP_SUSPENDED',
       message: saved.rejectionReason ?? 'Policy violation',
+      type: NotificationType.SHOP_SUSPENDED,
     });
 
     this.audit.warn({
@@ -218,6 +222,7 @@ export class AdminShopsService {
       body: string;
       template: MailTemplate;
       message: string;
+      type: NotificationType;
     },
   ): Promise<void> {
     const owner = await this.usersService.findByIdOrFail(shop.ownerId);
@@ -226,6 +231,8 @@ export class AdminShopsService {
       userId: shop.ownerId,
       title: input.title,
       body: input.body,
+      type: input.type,
+      meta: { shopId: shop.id },
     });
 
     try {

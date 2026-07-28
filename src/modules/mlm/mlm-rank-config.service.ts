@@ -1,6 +1,7 @@
 import { forwardRef, Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { NotificationType } from '../../common/constants/notification-type';
 import { MlmRankInvalidException } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
@@ -150,6 +151,8 @@ export class MlmRankConfigService {
         user.id,
         'MLM rank updated',
         'Your MLM rank is now Seller (rank 0).',
+        NotificationType.MLM_RANK_UPDATED,
+        { mlmRank: '0' },
       );
       await this.promotion.onRankChanged(user.id);
       return {
@@ -178,6 +181,8 @@ export class MlmRankConfigService {
       user.id,
       'MLM rank updated',
       `Your MLM rank is now ${cfg.name} (rank ${user.mlmRank}).`,
+      NotificationType.MLM_RANK_UPDATED,
+      { mlmRank: String(user.mlmRank) },
     );
 
     await this.promotion.onRankChanged(user.id);

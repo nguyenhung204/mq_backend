@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ORDER_CURRENCY_USD } from '../../../common/constants/order.constants';
 import { OrderStatus } from '../../../common/constants/order-status';
+import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
 import { PaymentMethod } from '../../../common/constants/payment-method';
 import { UserRole } from '../../../common/constants/user-role';
@@ -287,7 +288,15 @@ export class CheckoutService {
       ? `Support created order ${order.code}. Please open the app to review and complete payment (total ${order.total} ${order.currency}).`
       : `Support created order ${order.code} for you (total ${order.total} ${order.currency}, status ${order.status}).`;
 
-    await this.orderNotify.toUser(order.buyerId, title, body);
+    await this.orderNotify.toUser(
+      order.buyerId,
+      title,
+      body,
+      needsPayment
+        ? NotificationType.ORDER_CREATED_PAYMENT_NEEDED
+        : NotificationType.ORDER_CREATED_BY_ADMIN,
+      { orderId: order.id, shopId: order.shopId },
+    );
 
     try {
       const buyer = await this.usersService.findById(order.buyerId);
@@ -324,6 +333,8 @@ export class CheckoutService {
       order.shopId,
       'New order',
       `Order ${order.code} placed (total ${order.total} ${order.currency}, status ${order.status}).`,
+      NotificationType.ORDER_NEW,
+      { orderId: order.id, shopId: order.shopId },
       { skipUserId: order.buyerId },
     );
   }

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { NotificationType } from '../../common/constants/notification-type';
 import { UserRole } from '../../common/constants/user-role';
 import { ShopStatus } from '../../common/constants/shop-status';
 import {
@@ -290,6 +291,8 @@ export class ShopsService {
           userId: admin.id,
           title: 'New shop application',
           body: `Shop "${shop.name}" is pending review`,
+          type: NotificationType.SHOP_APPLICATION_NEW,
+          meta: { shopId: shop.id },
         }),
       ),
     );

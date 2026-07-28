@@ -1,4 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import {
+  NotificationMeta,
+  NotificationType,
+} from '../../../common/constants/notification-type';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { ShopsRepository } from '../../shops/shops.repository';
 
@@ -13,9 +17,21 @@ export class OrderNotifyService {
     private readonly shopsRepo: ShopsRepository,
   ) {}
 
-  async toUser(userId: string, title: string, body: string): Promise<void> {
+  async toUser(
+    userId: string,
+    title: string,
+    body: string,
+    type: NotificationType,
+    meta?: NotificationMeta | null,
+  ): Promise<void> {
     try {
-      await this.notifications.create({ userId, title, body });
+      await this.notifications.create({
+        userId,
+        title,
+        body,
+        type,
+        meta,
+      });
     } catch {
       // non-blocking
     }
@@ -25,22 +41,28 @@ export class OrderNotifyService {
     userIds: Iterable<string>,
     title: string,
     body: string,
+    type: NotificationType,
+    meta?: NotificationMeta | null,
   ): Promise<void> {
-    const unique = [...new Set(userIds)];
-    await Promise.all(unique.map((id) => this.toUser(id, title, body)));
+    const unique = [...new Set([...userIds].filter(Boolean))];
+    await Promise.all(
+      unique.map((id) => this.toUser(id, title, body, type, meta)),
+    );
   }
 
   async toShopOwner(
     shopId: string,
     title: string,
     body: string,
+    type: NotificationType,
+    meta?: NotificationMeta | null,
     opts?: { skipUserId?: string | null },
   ): Promise<void> {
     try {
       const shop = await this.shopsRepo.findById(shopId);
       if (!shop?.ownerId) return;
       if (opts?.skipUserId && shop.ownerId === opts.skipUserId) return;
-      await this.toUser(shop.ownerId, title, body);
+      await this.toUser(shop.ownerId, title, body, type, meta);
     } catch {
       // non-blocking
     }

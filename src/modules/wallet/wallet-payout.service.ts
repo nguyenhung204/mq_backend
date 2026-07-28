@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { NotificationType } from '../../common/constants/notification-type';
 import {
   PayoutRequestStatus,
   WalletTxReason,
@@ -89,10 +90,14 @@ export class WalletPayoutService {
           actor.id,
           'Withdrawal requested',
           `Your withdrawal of ${saved.amount} USD is pending review.`,
+          NotificationType.WALLET_WITHDRAW_REQUESTED,
+          { payoutId: saved.id, userId: actor.id },
         ),
         this.notify.toPayoutStaff(
           'New wallet withdrawal',
           `User ${actor.email ?? actor.id} requested ${saved.amount} USD (id ${saved.id}).`,
+          NotificationType.WALLET_WITHDRAW_NEW,
+          { payoutId: saved.id, userId: actor.id },
         ),
       ]);
 
@@ -168,10 +173,14 @@ export class WalletPayoutService {
       saved.userId,
       'Withdrawal approved',
       `Your withdrawal of ${saved.amount} USD was approved and will be processed.`,
+      NotificationType.WALLET_WITHDRAW_APPROVED,
+      { payoutId: saved.id, userId: saved.userId },
     );
     await this.notify.toPayoutStaff(
       'Withdrawal approved',
       `Payout ${saved.id} (${saved.amount} USD) approved by ${actor.email}.`,
+      NotificationType.WALLET_WITHDRAW_STAFF_APPROVED,
+      { payoutId: saved.id, userId: saved.userId },
     );
 
     return { message: 'Payout approved', data: this.toDto(saved) };
@@ -224,10 +233,14 @@ export class WalletPayoutService {
         locked.userId,
         'Withdrawal rejected',
         `Your withdrawal of ${locked.amount} USD was rejected. Reason: ${reason}. Funds were returned to available balance.`,
+        NotificationType.WALLET_WITHDRAW_REJECTED,
+        { payoutId: locked.id, userId: locked.userId },
       );
       await this.notify.toPayoutStaff(
         'Withdrawal rejected',
         `Payout ${locked.id} (${locked.amount} USD) rejected by ${actor.email}.`,
+        NotificationType.WALLET_WITHDRAW_STAFF_REJECTED,
+        { payoutId: locked.id, userId: locked.userId },
       );
       return { message: 'Payout rejected', data: this.toDto(locked) };
     });
@@ -319,10 +332,14 @@ export class WalletPayoutService {
             result.locked.userId,
             'Withdrawal payment failed',
             `Bank transfer failed for ${result.locked.amount} USD. Funds were returned to available balance.`,
+            NotificationType.WALLET_WITHDRAW_PAY_FAILED,
+            { payoutId: result.locked.id, userId: result.locked.userId },
           ),
           this.notify.toPayoutStaff(
             'Withdrawal PAY_FAILED',
             `Payout ${result.locked.id} failed: ${result.error}`,
+            NotificationType.WALLET_WITHDRAW_STAFF_PAY_FAILED,
+            { payoutId: result.locked.id, userId: result.locked.userId },
           ),
         ]);
         return {
@@ -349,10 +366,14 @@ export class WalletPayoutService {
           result.locked.userId,
           'Withdrawal completed',
           `Your withdrawal of ${result.locked.amount} USD was paid out (ref ${result.locked.gatewayRef}).`,
+          NotificationType.WALLET_WITHDRAW_COMPLETED,
+          { payoutId: result.locked.id, userId: result.locked.userId },
         ),
         this.notify.toPayoutStaff(
           'Withdrawal processed',
           `Payout ${result.locked.id} completed (ref ${result.locked.gatewayRef}).`,
+          NotificationType.WALLET_WITHDRAW_STAFF_PROCESSED,
+          { payoutId: result.locked.id, userId: result.locked.userId },
         ),
       ]);
       return { message: 'Payout processed', data: this.toDto(result.locked) };

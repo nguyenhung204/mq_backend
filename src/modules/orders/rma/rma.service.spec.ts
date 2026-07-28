@@ -116,14 +116,23 @@ describe('RmaService', () => {
       'shop-1',
       'New RMA request',
       expect.stringContaining('ORD-1'),
+      'RMA_NEW',
+      expect.objectContaining({
+        orderId: 'order-1',
+        shopId: 'shop-1',
+        rmaId: expect.any(String),
+      }),
     );
     expect(orderNotify.toUsers).toHaveBeenCalledWith(
-      expect.any(Set),
+      ['cs-1'],
       'New RMA request',
       expect.stringContaining('ORD-1'),
+      'RMA_NEW',
+      expect.objectContaining({
+        orderId: 'order-1',
+        shopId: 'shop-1',
+      }),
     );
-    const csIds = orderNotify.toUsers.mock.calls[0][0] as Set<string>;
-    expect([...csIds]).toEqual(['cs-1']);
   });
 
   it('rejects create when order is not delivered', async () => {
@@ -237,6 +246,12 @@ describe('RmaService', () => {
       'buyer-1',
       'RMA approved',
       expect.stringContaining('ORD-1'),
+      'RMA_APPROVED',
+      expect.objectContaining({
+        orderId: 'order-1',
+        shopId: 'shop-1',
+        rmaId: 'rma-1',
+      }),
     );
   });
 
@@ -305,6 +320,12 @@ describe('RmaService', () => {
       'buyer-1',
       'Refund completed',
       expect.stringContaining('bank account'),
+      'RMA_REFUND_COMPLETED',
+      expect.objectContaining({
+        orderId: 'order-1',
+        shopId: 'shop-1',
+        rmaId: 'rma-1',
+      }),
     );
   });
 

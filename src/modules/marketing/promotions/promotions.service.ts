@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
 import { PromotionScope } from '../../../common/constants/promotion-scope';
 import { PromotionStatus } from '../../../common/constants/promotion-status';
@@ -272,6 +273,7 @@ export class PromotionsService {
     await this.notifySeller(saved, {
       title: 'Promotion approved',
       body: `Your promotion "${saved.name}" has been approved and is now active`,
+      type: NotificationType.PROMOTION_APPROVED,
     });
 
     this.audit.info({
@@ -302,6 +304,7 @@ export class PromotionsService {
     await this.notifySeller(saved, {
       title: 'Promotion rejected',
       body: `Your promotion "${saved.name}" was rejected: ${saved.rejectionReason}`,
+      type: NotificationType.PROMOTION_REJECTED,
     });
 
     this.audit.info({
@@ -560,7 +563,7 @@ export class PromotionsService {
 
   private async notifySeller(
     promo: Promotion,
-    content: { title: string; body: string },
+    content: { title: string; body: string; type: NotificationType },
   ) {
     if (!promo.shopId) return;
     const shop = await this.shopsRepo.findById(promo.shopId);
@@ -569,6 +572,8 @@ export class PromotionsService {
       userId: shop.ownerId,
       title: content.title,
       body: content.body,
+      type: content.type,
+      meta: { promotionId: promo.id, shopId: promo.shopId },
     });
   }
 }

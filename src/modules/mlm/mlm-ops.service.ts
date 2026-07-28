@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { NotificationType } from '../../common/constants/notification-type';
 import {
   MlmReferralRateInvalidException,
   ReferrerInvalidException,
@@ -64,12 +65,16 @@ export class MlmOpsService {
       referrerId
         ? 'Your MLM upline (referrer) was updated by an admin.'
         : 'Your MLM referrer was cleared by an admin.',
+      NotificationType.MLM_REFERRER_UPDATED,
+      { userId, referrerId: referrerId ?? '' },
     );
     if (referrerId) {
       await this.notify.toUser(
         referrerId,
         'New downline assigned',
         `${updated.email} was attached under your referral network.`,
+        NotificationType.MLM_DOWNLINE_ASSIGNED,
+        { downlineUserId: updated.id },
       );
     }
 
@@ -119,6 +124,8 @@ export class MlmOpsService {
       stored === null
         ? 'Your personal referral rate override was cleared (rank default applies).'
         : `Your personal referral rate is now ${stored}% (capped at 10%).`,
+      NotificationType.MLM_REFERRAL_RATE_UPDATED,
+      { referralRate: stored ?? '' },
     );
 
     return {

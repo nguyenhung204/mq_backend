@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { NotificationType } from '../../../common/constants/notification-type';
 import { ProductStatus } from '../../../common/constants/product-status';
 import {
   ProductNotFoundException,
@@ -60,6 +61,7 @@ export class AdminProductsService {
       body: `Your product "${saved.title}" has been approved and is now live`,
       template: 'PRODUCT_APPROVED',
       message: 'Your product is now visible in the public listing.',
+      type: NotificationType.PRODUCT_APPROVED,
     });
 
     this.audit.info({
@@ -92,6 +94,7 @@ export class AdminProductsService {
       body: `Your product "${saved.title}" was rejected: ${reason}`,
       template: 'PRODUCT_REJECTED',
       message: reason,
+      type: NotificationType.PRODUCT_REJECTED,
     });
 
     this.audit.info({
@@ -121,6 +124,7 @@ export class AdminProductsService {
       body: `Your product "${saved.title}" has been hidden by an administrator`,
       template: 'PRODUCT_HIDDEN',
       message: 'Your product is no longer visible in the public listing.',
+      type: NotificationType.PRODUCT_HIDDEN,
     });
 
     this.audit.info({
@@ -153,6 +157,7 @@ export class AdminProductsService {
       body: string;
       template: MailTemplate;
       message: string;
+      type: NotificationType;
     },
   ): Promise<void> {
     const shop = await this.shopsRepository.findById(product.shopId);
@@ -166,6 +171,8 @@ export class AdminProductsService {
       userId: shop.ownerId,
       title: input.title,
       body: input.body,
+      type: input.type,
+      meta: { productId: product.id, shopId: product.shopId },
     });
 
     try {

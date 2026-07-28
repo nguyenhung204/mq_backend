@@ -223,6 +223,8 @@ describe('CheckoutService', () => {
       'shop-1',
       'New order',
       expect.stringContaining('ORD-1'),
+      'ORDER_NEW',
+      expect.objectContaining({ orderId: expect.any(String), shopId: 'shop-1' }),
       { skipUserId: 'buyer-1' },
     );
   });
@@ -323,11 +325,15 @@ describe('CheckoutService', () => {
       'buyer-99',
       expect.any(String),
       expect.stringContaining('ORD-1'),
+      expect.stringMatching(/^ORDER_CREATED_/),
+      expect.objectContaining({ shopId: 'shop-1' }),
     );
     expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
       'shop-1',
       'New order',
       expect.stringContaining('ORD-1'),
+      'ORDER_NEW',
+      expect.objectContaining({ orderId: expect.any(String), shopId: 'shop-1' }),
       { skipUserId: 'buyer-99' },
     );
     expect(mailService.send).toHaveBeenCalledWith(

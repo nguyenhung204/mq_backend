@@ -139,7 +139,12 @@ describe('AdminShopsService', () => {
         expect.objectContaining({ roles: [UserRole.BUYER, UserRole.SELLER] }),
       );
       expect(notificationsService.create).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: 'u1', title: 'Shop approved' }),
+        expect.objectContaining({
+          userId: 'u1',
+          title: 'Shop approved',
+          type: 'SHOP_APPROVED',
+          meta: { shopId: 's1' },
+        }),
       );
       expect(mailService.send).toHaveBeenCalledWith({
         template: 'SHOP_APPROVED',

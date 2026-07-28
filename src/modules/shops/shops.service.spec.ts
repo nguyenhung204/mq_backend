@@ -140,7 +140,11 @@ describe('ShopsService', () => {
       UserRole.SUPER_ADMIN,
     );
     expect(notificationsService.create).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'admin-1' }),
+      expect.objectContaining({
+        userId: 'admin-1',
+        type: 'SHOP_APPLICATION_NEW',
+        meta: expect.objectContaining({ shopId: expect.any(String) }),
+      }),
     );
     expect(result.data.status).toBe(ShopStatus.PENDING);
   });

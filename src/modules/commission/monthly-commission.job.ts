@@ -10,6 +10,7 @@ import {
   LOYALTY_MONTHLY_THRESHOLD_USD,
   LOYALTY_MONTHS_REQUIRED,
 } from '../../common/constants/commission.constants';
+import { NotificationType } from '../../common/constants/notification-type';
 import { OrderStatus } from '../../common/constants/order-status';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MlmClosure } from '../mlm/entities/mlm-closure.entity';
@@ -432,6 +433,8 @@ export class MonthlyCommissionJob {
       await this.notify.toPayoutStaff(
         'Monthly commission job failed',
         `Period ${yearMonth}: ${reason}`,
+        NotificationType.COMMISSION_JOB_FAILED,
+        { yearMonth },
       );
       throw err;
     }

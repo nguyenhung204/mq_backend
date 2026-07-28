@@ -1,4 +1,5 @@
 import { NotificationNotFoundException } from '../../common/errors/domain.exceptions';
+import { NotificationType } from '../../common/constants/notification-type';
 import { Notification } from './entities/notification.entity';
 import { NotificationsRepository } from './notifications.repository';
 import { NotificationsService } from './notifications.service';
@@ -21,12 +22,59 @@ describe('NotificationsService', () => {
     jest.clearAllMocks();
   });
 
-  it('lists paginated items with unreadCount', async () => {
+  it('creates notification with type and meta and emits view', async () => {
+    const saved = {
+      id: 'n1',
+      userId: 'u1',
+      title: 'Shop approved',
+      body: 'Your shop is live',
+      type: NotificationType.SHOP_APPROVED,
+      meta: { shopId: 's1' },
+      readAt: null,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    } as Notification;
+    repository.insert.mockResolvedValue(saved);
+
+    const events: unknown[] = [];
+    const sub = service.events$.subscribe((e) => events.push(e));
+
+    const result = await service.create({
+      userId: 'u1',
+      title: 'Shop approved',
+      body: 'Your shop is live',
+      type: NotificationType.SHOP_APPROVED,
+      meta: { shopId: 's1' },
+    });
+
+    expect(repository.insert).toHaveBeenCalledWith({
+      userId: 'u1',
+      title: 'Shop approved',
+      body: 'Your shop is live',
+      type: NotificationType.SHOP_APPROVED,
+      meta: { shopId: 's1' },
+    });
+    expect(result).toBe(saved);
+    expect(events[0]).toEqual({
+      userId: 'u1',
+      notification: service.toView(saved),
+    });
+    expect(service.toView(saved)).toEqual(
+      expect.objectContaining({
+        type: NotificationType.SHOP_APPROVED,
+        meta: { shopId: 's1' },
+      }),
+    );
+    sub.unsubscribe();
+  });
+
+  it('lists paginated items with unreadCount including type/meta', async () => {
     const item = {
       id: 'n1',
       userId: 'u1',
       title: 'New shop application',
       body: 'Shop "A" is pending review',
+      type: NotificationType.SHOP_APPLICATION_NEW,
+      meta: { shopId: 's1' },
       readAt: null,
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
     } as Notification;
@@ -46,7 +94,13 @@ describe('NotificationsService', () => {
     });
     expect(result.data.unreadCount).toBe(1);
     expect(result.data.items).toHaveLength(1);
-    expect(result.data.items[0].title).toBe('New shop application');
+    expect(result.data.items[0]).toEqual(
+      expect.objectContaining({
+        title: 'New shop application',
+        type: NotificationType.SHOP_APPLICATION_NEW,
+        meta: { shopId: 's1' },
+      }),
+    );
     expect(result.data.meta).toEqual({
       page: 1,
       pageSize: 20,
@@ -61,6 +115,8 @@ describe('NotificationsService', () => {
       userId: 'u1',
       title: 't',
       body: 'b',
+      type: NotificationType.GENERIC,
+      meta: null,
       readAt: null,
       createdAt: new Date(),
     } as Notification;
@@ -70,6 +126,7 @@ describe('NotificationsService', () => {
     const result = await service.markRead('u1', 'n1');
 
     expect(result.data.readAt).toBeInstanceOf(Date);
+    expect(result.data.type).toBe(NotificationType.GENERIC);
     expect(repository.save).toHaveBeenCalled();
   });
 

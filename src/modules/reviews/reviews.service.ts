@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { NotificationType } from '../../common/constants/notification-type';
 import { Permission, PermissionScope } from '../../common/constants/permissions';
 import { ReviewStatus } from '../../common/constants/review-status';
 import { REVIEW_IMAGE_MAX_COUNT } from '../../common/constants/review.constants';
@@ -105,6 +106,12 @@ export class ReviewsService {
         userId: shop.ownerId,
         title: 'New product review',
         body: `${review.rating}★ on "${product.title}"`,
+        type: NotificationType.REVIEW_NEW,
+        meta: {
+          productId: product.id,
+          shopId: product.shopId,
+          reviewId: review.id,
+        },
       });
     }
 
@@ -345,6 +352,12 @@ export class ReviewsService {
       body: product?.title
         ? `Seller replied on "${product.title}"`
         : 'Seller replied to your review',
+      type: NotificationType.REVIEW_SELLER_REPLIED,
+      meta: {
+        productId: review.productId,
+        shopId: review.shopId,
+        reviewId: review.id,
+      },
     });
 
     return {
@@ -430,6 +443,12 @@ export class ReviewsService {
       userId: review.buyerId,
       title: 'Your review was hidden',
       body: reason?.trim() || 'Your review was hidden by an administrator',
+      type: NotificationType.REVIEW_HIDDEN,
+      meta: {
+        productId: review.productId,
+        shopId: review.shopId,
+        reviewId: review.id,
+      },
     });
 
     return {
@@ -464,6 +483,12 @@ export class ReviewsService {
       userId: review.buyerId,
       title: 'Your review is visible again',
       body: 'An administrator made your review visible again',
+      type: NotificationType.REVIEW_UNHIDDEN,
+      meta: {
+        productId: review.productId,
+        shopId: review.shopId,
+        reviewId: review.id,
+      },
     });
 
     return {

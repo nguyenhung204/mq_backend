@@ -6,6 +6,7 @@ import {
   OrderStatus,
   SHIPPING_PROGRESS_STATUSES,
 } from '../../../common/constants/order-status';
+import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission } from '../../../common/constants/permissions';
 import { UserRole } from '../../../common/constants/user-role';
 import {
@@ -184,6 +185,8 @@ export class OrderStatusService {
       order.buyerId,
       'Order status updated',
       `Order ${order.code} is now ${order.status}`,
+      NotificationType.ORDER_STATUS_UPDATED,
+      { orderId: order.id, shopId: order.shopId, status: order.status },
     );
   }
 }

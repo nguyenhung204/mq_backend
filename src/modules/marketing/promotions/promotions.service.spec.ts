@@ -246,7 +246,14 @@ describe('PromotionsService', () => {
 
       expect(result.data.status).toBe(PromotionStatus.ACTIVE);
       expect(notifications.create).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: seller.id }),
+        expect.objectContaining({
+          userId: seller.id,
+          type: 'PROMOTION_APPROVED',
+          meta: expect.objectContaining({
+            promotionId: pending.id,
+            shopId: 'shop-1',
+          }),
+        }),
       );
     });
 

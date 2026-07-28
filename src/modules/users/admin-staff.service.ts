@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Repository } from 'typeorm';
+import { NotificationType } from '../../common/constants/notification-type';
 import { Permission } from '../../common/constants/permissions';
 import { ShopStatus } from '../../common/constants/shop-status';
 import {
@@ -283,6 +284,8 @@ export class AdminStaffService {
       userId: user.id,
       title: 'Account locked',
       body: 'Your staff account has been locked by an administrator',
+      type: NotificationType.ACCOUNT_LOCKED,
+      meta: { shopId: user.shopId!, userId: user.id },
     });
     await this.sendMailSafe({
       action: 'admin.staff.lock_mail',
@@ -318,6 +321,8 @@ export class AdminStaffService {
       userId: user.id,
       title: 'Account unlocked',
       body: 'Your staff account has been unlocked',
+      type: NotificationType.ACCOUNT_UNLOCKED,
+      meta: { shopId: user.shopId!, userId: user.id },
     });
     await this.sendMailSafe({
       action: 'admin.staff.unlock_mail',
@@ -353,6 +358,8 @@ export class AdminStaffService {
       userId: user.id,
       title: 'Account deleted',
       body: 'Your staff account has been removed from the system',
+      type: NotificationType.ACCOUNT_DELETED,
+      meta: { shopId: user.shopId!, userId: user.id },
     });
     await this.sendMailSafe({
       action: 'admin.staff.delete_mail',
@@ -463,6 +470,8 @@ export class AdminStaffService {
       userId: input.user.id,
       title: 'Gán vai trò nhân viên shop',
       body: `Bạn đang làm việc cho shop ${input.shopName} với vai trò ${roleLabel}.`,
+      type: NotificationType.STAFF_ROLE_ASSIGNED,
+      meta: { shopId: input.user.shopId!, userId: input.user.id },
     });
 
     await this.sendMailSafe({
