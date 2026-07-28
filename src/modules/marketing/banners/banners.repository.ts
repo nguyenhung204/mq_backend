@@ -70,9 +70,22 @@ export class BannersRepository {
   }
 
   async listActiveByLang(lang: BannerLang): Promise<Banner[]> {
-    return this.orm.find({
-      where: { lang, isActive: true },
-      order: { sortOrder: 'ASC', createdAt: 'DESC' },
-    });
+    // Public locale: include language-specific + global (ALL) banners.
+    if (lang === BannerLang.ALL) {
+      return this.orm.find({
+        where: { lang: BannerLang.ALL, isActive: true },
+        order: { sortOrder: 'ASC', createdAt: 'DESC' },
+      });
+    }
+
+    return this.orm
+      .createQueryBuilder('banner')
+      .where('banner.isActive = :active', { active: true })
+      .andWhere('banner.lang IN (:...langs)', {
+        langs: [lang, BannerLang.ALL],
+      })
+      .orderBy('banner.sortOrder', 'ASC')
+      .addOrderBy('banner.createdAt', 'DESC')
+      .getMany();
   }
 }
