@@ -2,6 +2,8 @@
 
 Base path: `/api/v1`. Cookie auth (`access_token`).
 
+**Admin launcher / overview:** [fe-guide-admin-dashboard.md](./fe-guide-admin-dashboard.md) — `GET /admin/dashboard` (queues + snapshot).
+
 ## 1. Dual-control staff roles
 
 ### Platform ADMIN — `/admin/platform-staff`

@@ -109,6 +109,8 @@ describe('OrderCancelService', () => {
       'shop-1',
       'Order cancelled',
       expect.stringContaining('ORD-1'),
+      'ORDER_CANCELLED',
+      expect.objectContaining({ orderId: 'order-1', shopId: 'shop-1' }),
       { skipUserId: 'buyer-1' },
     );
     expect(orderNotify.toUser).not.toHaveBeenCalled();
@@ -129,11 +131,15 @@ describe('OrderCancelService', () => {
       'buyer-1',
       'Order cancelled',
       expect.stringContaining('ORD-1'),
+      'ORDER_CANCELLED',
+      expect.objectContaining({ orderId: 'order-1', shopId: 'shop-1' }),
     );
     expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
       'shop-1',
       'Order cancelled',
       expect.stringContaining('ORD-1'),
+      'ORDER_CANCELLED',
+      expect.objectContaining({ orderId: 'order-1', shopId: 'shop-1' }),
       { skipUserId: 'seller-1' },
     );
     expect(mailService.send).toHaveBeenCalledWith(
@@ -181,11 +187,15 @@ describe('OrderCancelService', () => {
       'buyer-1',
       'Order cancelled',
       expect.stringContaining('ORD-1'),
+      'ORDER_CANCELLED',
+      expect.objectContaining({ orderId: 'order-1', shopId: 'shop-1' }),
     );
     expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
       'shop-1',
       'Order cancelled',
       expect.stringContaining('ORD-1'),
+      'ORDER_CANCELLED',
+      expect.objectContaining({ orderId: 'order-1', shopId: 'shop-1' }),
       { skipUserId: 'admin-1' },
     );
     expect(mailService.send).toHaveBeenCalled();
@@ -228,6 +238,8 @@ describe('OrderCancelService', () => {
       'shop-1',
       'Order cancelled',
       expect.stringContaining('ORD-1'),
+      'ORDER_CANCELLED',
+      expect.objectContaining({ orderId: 'order-1', shopId: 'shop-1' }),
       { skipUserId: undefined },
     );
   });

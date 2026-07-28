@@ -7,6 +7,7 @@ import {
   REFERRAL_MIN_ORDER_SUBTOTAL_USD,
   REFERRAL_RATE_CAP,
 } from '../../common/constants/commission.constants';
+import { NotificationType } from '../../common/constants/notification-type';
 import {
   ORDER_DELIVERED_EVENT,
   OrderDeliveredPayload,
@@ -51,6 +52,8 @@ export class ReferralCommissionListener {
       await this.notify.toPayoutStaff(
         'Referral commission failed',
         `Order ${payload.orderId}: ${reason}`,
+        NotificationType.COMMISSION_JOB_FAILED,
+        { orderId: payload.orderId },
       );
     }
   }
@@ -85,6 +88,8 @@ export class ReferralCommissionListener {
         referrer.id,
         'Referral commission not credited',
         'A referred buyer completed an eligible order, but referral commission requires an approved shop (Seller role). Open a shop to earn referral rewards on future orders.',
+        NotificationType.COMMISSION_REFERRAL_SKIPPED_NOT_SELLER,
+        { orderId: order.id },
       );
       return;
     }

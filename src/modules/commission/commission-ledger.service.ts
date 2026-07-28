@@ -5,6 +5,7 @@ import {
   CommissionLedgerStatus,
   CommissionType,
 } from '../../common/constants/commission.constants';
+import { NotificationType } from '../../common/constants/notification-type';
 import { WalletTxReason } from '../../common/constants/wallet.constants';
 import { CommissionAlreadyCreditedException } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
@@ -136,6 +137,8 @@ export class CommissionLedgerService {
       saved.beneficiaryUserId,
       this.titleFor(input.type),
       `+${saved.payoutAmount} USD credited to your wallet (${input.type}).`,
+      this.notificationTypeFor(input.type),
+      { ledgerId: saved.id, amount: saved.payoutAmount },
     );
 
     if (
@@ -147,6 +150,8 @@ export class CommissionLedgerService {
         input.sourceBuyerId,
         'Referral bonus triggered',
         `Your delivered order credited ${saved.payoutAmount} USD referral commission to your upline.`,
+        NotificationType.COMMISSION_REFERRAL_TRIGGERED,
+        { ledgerId: saved.id, amount: saved.payoutAmount },
       );
     }
 
@@ -165,6 +170,19 @@ export class CommissionLedgerService {
         return 'Loyalty bonus credited';
       default:
         return 'Commission credited';
+    }
+  }
+
+  private notificationTypeFor(type: CommissionType): NotificationType {
+    switch (type) {
+      case CommissionType.REFERRAL:
+        return NotificationType.COMMISSION_REFERRAL_CREDITED;
+      case CommissionType.TEAM:
+        return NotificationType.COMMISSION_TEAM_CREDITED;
+      case CommissionType.GLOBAL:
+        return NotificationType.COMMISSION_GLOBAL_CREDITED;
+      case CommissionType.LOYALTY:
+        return NotificationType.COMMISSION_LOYALTY_CREDITED;
     }
   }
 

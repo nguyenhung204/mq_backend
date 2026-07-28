@@ -5,6 +5,7 @@ import {
   Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { NotificationType } from '../../../common/constants/notification-type';
 
 @Entity({ name: 'notifications' })
 export class Notification {
@@ -20,6 +21,18 @@ export class Notification {
 
   @Column({ type: 'text' })
   body: string;
+
+  @Index()
+  @Column({
+    type: 'varchar',
+    length: 64,
+    default: NotificationType.GENERIC,
+  })
+  type: NotificationType;
+
+  /** Deep-link payload for FE (ids only). */
+  @Column({ type: 'simple-json', nullable: true })
+  meta: Record<string, string> | null;
 
   @Column({ name: 'read_at', type: 'timestamptz', nullable: true })
   readAt: Date | null;

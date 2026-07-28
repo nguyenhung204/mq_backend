@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { NotificationType } from '../../common/constants/notification-type';
 import { Permission } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
@@ -66,6 +67,8 @@ export class AdminUsersService {
       userId: user.id,
       title: 'Account locked',
       body: 'Your account has been locked by an administrator',
+      type: NotificationType.ACCOUNT_LOCKED,
+      meta: { userId: user.id },
     });
 
     this.events.emit('user.locked', {
@@ -109,6 +112,8 @@ export class AdminUsersService {
       userId: user.id,
       title: 'Account unlocked',
       body: 'Your account has been unlocked',
+      type: NotificationType.ACCOUNT_UNLOCKED,
+      meta: { userId: user.id },
     });
 
     this.events.emit('user.unlocked', {
@@ -151,6 +156,8 @@ export class AdminUsersService {
       userId: user.id,
       title: 'Account deleted',
       body: 'Your account has been removed from the system',
+      type: NotificationType.ACCOUNT_DELETED,
+      meta: { userId: user.id },
     });
 
     this.events.emit('user.deleted', {

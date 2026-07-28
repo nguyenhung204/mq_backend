@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { Subject } from 'rxjs';
+import {
+  NotificationMeta,
+  NotificationType,
+} from '../../common/constants/notification-type';
 import { NotificationNotFoundException } from '../../common/errors/domain.exceptions';
 import {
   PaginationInput,
@@ -12,11 +16,24 @@ export interface CreateNotificationInput {
   userId: string;
   title: string;
   body: string;
+  type: NotificationType;
+  meta?: NotificationMeta | null;
 }
+
+export type NotificationView = {
+  id: string;
+  userId: string;
+  title: string;
+  body: string;
+  type: NotificationType;
+  meta: NotificationMeta | null;
+  readAt: Date | null;
+  createdAt: Date;
+};
 
 export interface NotificationEvent {
   userId: string;
-  notification: Notification;
+  notification: NotificationView;
 }
 
 @Injectable()
@@ -36,8 +53,13 @@ export class NotificationsService {
       userId: input.userId,
       title: input.title,
       body: input.body,
+      type: input.type,
+      meta: input.meta ?? null,
     });
-    this.stream$.next({ userId: input.userId, notification: saved });
+    this.stream$.next({
+      userId: input.userId,
+      notification: this.toView(saved),
+    });
     return saved;
   }
 
@@ -90,12 +112,14 @@ export class NotificationsService {
     };
   }
 
-  private toView(notification: Notification) {
+  toView(notification: Notification): NotificationView {
     return {
       id: notification.id,
       userId: notification.userId,
       title: notification.title,
       body: notification.body,
+      type: notification.type ?? NotificationType.GENERIC,
+      meta: notification.meta ?? null,
       readAt: notification.readAt,
       createdAt: notification.createdAt,
     };

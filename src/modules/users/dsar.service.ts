@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
+import { NotificationType } from '../../common/constants/notification-type';
 import { ReviewStatus } from '../../common/constants/review-status';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
@@ -328,6 +329,8 @@ export class DsarService {
           userId: admin.id,
           title: 'New data deletion request',
           body: `DSAR request ${request.id} is awaiting review`,
+          type: NotificationType.DSAR_REQUEST_NEW,
+          meta: { dsarRequestId: request.id },
         }),
       ),
     );

@@ -2,6 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import {
+  NotificationMeta,
+  NotificationType,
+} from '../../common/constants/notification-type';
+import {
   getSkipTake,
   PaginatedResult,
   PaginationInput,
@@ -12,6 +16,8 @@ export interface InsertNotificationData {
   userId: string;
   title: string;
   body: string;
+  type: NotificationType;
+  meta?: NotificationMeta | null;
 }
 
 @Injectable()
@@ -26,6 +32,8 @@ export class NotificationsRepository {
       userId: data.userId,
       title: data.title,
       body: data.body,
+      type: data.type,
+      meta: data.meta ?? null,
       readAt: null,
     });
     return this.orm.save(notification);

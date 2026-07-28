@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { NotificationType } from '../../common/constants/notification-type';
 import {
   MlmReferralRateInvalidException,
   ReferrerInvalidException,
@@ -72,6 +73,8 @@ export class WalletAdjustService {
       amount > 0
         ? `Admin credited +${abs} USD to your wallet.${input.note ? ` Note: ${input.note}` : ''}`
         : `Admin debited −${abs} USD from your wallet.${input.note ? ` Note: ${input.note}` : ''}`,
+      NotificationType.WALLET_ADJUSTED,
+      { amount: amount.toFixed(2), walletTransactionId: tx.id },
     );
 
     const wallet = await this.ledger.getWalletOrFail(input.userId);

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThanOrEqual, Repository } from 'typeorm';
+import { NotificationType } from '../../common/constants/notification-type';
 import {
   getRankQualifyOrderStatus,
   promotionRuleForRank,
@@ -122,6 +123,8 @@ export class MlmRankPromotionService {
       sponsorId,
       'MLM rank upgraded',
       `Your MLM rank is now ${this.rankName(rule.toRank)} (rank ${rule.toRank}).`,
+      NotificationType.MLM_RANK_UPGRADED,
+      { mlmRank: String(rule.toRank), previousRank: String(fromRank) },
     );
 
     return true;

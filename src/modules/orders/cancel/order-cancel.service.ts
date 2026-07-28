@@ -4,6 +4,7 @@ import {
   CANCELLABLE_ORDER_STATUSES,
   OrderStatus,
 } from '../../../common/constants/order-status';
+import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission } from '../../../common/constants/permissions';
 import { UserRole } from '../../../common/constants/user-role';
 import {
@@ -195,6 +196,8 @@ export class OrderCancelService {
       order.buyerId,
       'Order cancelled',
       `Order ${order.code} was cancelled: ${reason}`,
+      NotificationType.ORDER_CANCELLED,
+      { orderId: order.id, shopId: order.shopId },
     );
 
     try {
@@ -231,6 +234,8 @@ export class OrderCancelService {
       order.shopId,
       'Order cancelled',
       `Order ${order.code} was cancelled: ${reason}`,
+      NotificationType.ORDER_CANCELLED,
+      { orderId: order.id, shopId: order.shopId },
       { skipUserId: actorId },
     );
   }

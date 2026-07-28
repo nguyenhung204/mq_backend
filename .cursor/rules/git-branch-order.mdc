@@ -38,7 +38,10 @@ feat/<NNN>-<short-kebab-name>
 | 016 | `feat/016-mlm-auto-rank` | MLM Rank Engine auto-promote |
 | 017 | `feat/017-mlm-rank-reconcile` | rank reconcile admin/cron + seller grant |
 | 018 | `feat/018-banner-global-lang` | banner lang=ALL for all locales |
-| 019+ | next module / feature | matching `specs/00x-...` if present |
+| 019 | `feat/019-shop-violation-unlock` | admin unlock suspended shop |
+| 020 | `feat/020-notification-type-meta` | notification type + meta deep link |
+| 021 | `feat/021-admin-dashboard` | GET /admin/dashboard queues + snapshot |
+| 022+ | next module / feature | matching `specs/00x-...` if present |
 
 ## Rules
 

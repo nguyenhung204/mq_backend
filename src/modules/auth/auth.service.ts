@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { randomBytes } from 'crypto';
+import { NotificationType } from '../../common/constants/notification-type';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import { REFERRAL_CODE_LENGTH } from '../../common/constants/wallet.constants';
@@ -152,6 +153,8 @@ export class AuthService {
         referrerId,
         'New downline joined',
         `${user.fullName ?? user.email} registered with your referral link.`,
+        NotificationType.REFERRAL_DOWNLINE_JOINED,
+        { downlineUserId: user.id },
       );
     }
 

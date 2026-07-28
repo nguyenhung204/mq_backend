@@ -158,7 +158,17 @@ describe('OrderStatusService', () => {
       }),
       expect.anything(),
     );
-    expect(orderNotify.toUser).toHaveBeenCalled();
+    expect(orderNotify.toUser).toHaveBeenCalledWith(
+      expect.any(String),
+      'Order status updated',
+      expect.stringContaining('DELIVERED'),
+      'ORDER_STATUS_UPDATED',
+      expect.objectContaining({
+        orderId: 'order-1',
+        shopId: 'shop-1',
+        status: 'DELIVERED',
+      }),
+    );
     expect(result.data.status).toBe(OrderStatus.DELIVERED);
   });
 });

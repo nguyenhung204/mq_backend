@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { NotificationType } from '../../common/constants/notification-type';
 import {
   MLM_NETWORK_MAX_DEPTH,
   MLM_NETWORK_MAX_NODES,
@@ -122,6 +123,7 @@ export class WalletService {
       user.id,
       'Wallet PIN updated',
       'Your wallet PIN has been set successfully.',
+      NotificationType.WALLET_PIN_UPDATED,
     );
     return {
       message: 'Wallet PIN updated',
@@ -242,11 +244,15 @@ export class WalletService {
         actor.id,
         'Transfer sent',
         `You sent ${amount} USD to ${recipient.email}.`,
+        NotificationType.WALLET_TRANSFER_SENT,
+        { amount, counterpartUserId: recipient.id },
       ),
       this.notify.toUser(
         recipient.id,
         'Transfer received',
         `You received ${amount} USD from ${senderLabel}.`,
+        NotificationType.WALLET_TRANSFER_RECEIVED,
+        { amount, counterpartUserId: actor.id },
       ),
     ]);
 

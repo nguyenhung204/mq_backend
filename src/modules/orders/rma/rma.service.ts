@@ -5,6 +5,7 @@ import {
   RMA_WINDOW_DAYS,
 } from '../../../common/constants/order.constants';
 import { OrderStatus } from '../../../common/constants/order-status';
+import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission } from '../../../common/constants/permissions';
 import { RmaStatus } from '../../../common/constants/rma-status';
 import { UserRole } from '../../../common/constants/user-role';
@@ -406,6 +407,8 @@ export class RmaService {
       order.buyerId,
       'Refund completed',
       `Order ${order.code} has been marked refunded. Please check your bank account.`,
+      NotificationType.RMA_REFUND_COMPLETED,
+      { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
     );
 
     this.audit.info({
@@ -462,7 +465,13 @@ export class RmaService {
     const title = 'New RMA request';
     const body = `Buyer opened RMA for order ${order.code}`;
 
-    await this.orderNotify.toShopOwner(order.shopId, title, body);
+    await this.orderNotify.toShopOwner(
+      order.shopId,
+      title,
+      body,
+      NotificationType.RMA_NEW,
+      { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+    );
 
     const recipientIds = new Set<string>();
     try {
@@ -474,7 +483,13 @@ export class RmaService {
     } catch {
       // non-blocking
     }
-    await this.orderNotify.toUsers(recipientIds, title, body);
+    await this.orderNotify.toUsers(
+      [...recipientIds],
+      title,
+      body,
+      NotificationType.RMA_NEW,
+      { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+    );
 
     this.audit.info({
       action: 'rma.notify_create',
@@ -496,6 +511,8 @@ export class RmaService {
       approved
         ? `RMA for order ${order.code} was approved. Refund will be processed externally.`
         : `RMA for order ${order.code} was rejected${rma.reviewNote ? `: ${rma.reviewNote}` : ''}`,
+      approved ? NotificationType.RMA_APPROVED : NotificationType.RMA_REJECTED,
+      { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
     );
   }
 
@@ -511,6 +528,8 @@ export class RmaService {
         accountants.map((u) => u.id),
         'RMA approved — external refund',
         `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${rma.bankInfo.accountNumber}`,
+        NotificationType.RMA_APPROVED_EXTERNAL_REFUND,
+        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
       );
     } catch {
       // non-blocking

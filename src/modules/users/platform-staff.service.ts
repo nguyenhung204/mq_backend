@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { randomBytes } from 'crypto';
+import { NotificationType } from '../../common/constants/notification-type';
 import { Permission } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
@@ -241,6 +242,8 @@ export class PlatformStaffService {
       userId: user.id,
       title: 'Platform admin account',
       body: 'Your platform admin account is active',
+      type: NotificationType.PLATFORM_ADMIN_ACCOUNT,
+      meta: { userId: user.id },
     });
     try {
       await this.mailService.send({
