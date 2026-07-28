@@ -16,6 +16,7 @@ describe('differential.engine', () => {
   });
 
   it('referral caps at 10% from rank 6+', () => {
+    expect(referralPercentForRank(0)).toBe(0.05);
     expect(referralPercentForRank(1)).toBe(0.05);
     expect(referralPercentForRank(6)).toBe(0.1);
     expect(referralPercentForRank(10)).toBe(0.1);

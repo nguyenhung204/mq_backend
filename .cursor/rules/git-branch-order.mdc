@@ -34,7 +34,7 @@ feat/<NNN>-<short-kebab-name>
 | 012 | `feat/012-commission-calculation` | `specs/010-commission-calculation` |
 | 013 | `feat/013-internal-admin-compliance` | `specs/008-internal-admin-compliance` |
 | 014 | `feat/014-product-reviews` | `specs/011-product-reviews` |
-| 015 | `feat/015-commission-monthly-trigger` | admin run TEAM/LOYALTY/GLOBAL job |
+| 015 | `feat/015-commission-monthly-trigger` | admin run TEAM/LOYALTY/GLOBAL |
 | 016 | `feat/016-mlm-auto-rank` | MLM Rank Engine auto-promote |
 | 017 | `feat/017-mlm-rank-reconcile` | rank reconcile admin/cron + seller grant |
 | 018 | `feat/018-banner-global-lang` | banner lang=ALL for all locales |

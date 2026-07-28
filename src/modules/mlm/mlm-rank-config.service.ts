@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { forwardRef, Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { MlmRankInvalidException } from '../../common/errors/domain.exceptions';
@@ -7,6 +7,7 @@ import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { UsersService } from '../users/users.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { MlmRankConfig } from './entities/mlm-rank-config.entity';
+import { MlmRankPromotionService } from './mlm-rank-promotion.service';
 
 export const DEFAULT_RANK_CONFIGS: Array<{
   rank: number;
@@ -15,16 +16,76 @@ export const DEFAULT_RANK_CONFIGS: Array<{
   referralPercent: string;
   globalFundTier: number | null;
 }> = [
-  { rank: 1, name: 'Phân phối', teamPercent: '0.0000', referralPercent: '5.0000', globalFundTier: null },
-  { rank: 2, name: 'Rank 2', teamPercent: '0.0000', referralPercent: '5.0000', globalFundTier: null },
-  { rank: 3, name: 'Đại lý', teamPercent: '2.0000', referralPercent: '7.0000', globalFundTier: null },
-  { rank: 4, name: 'Rank 4', teamPercent: '4.0000', referralPercent: '8.0000', globalFundTier: null },
-  { rank: 5, name: 'Giám đốc', teamPercent: '6.0000', referralPercent: '9.0000', globalFundTier: 5 },
-  { rank: 6, name: 'Chủ tịch', teamPercent: '8.0000', referralPercent: '10.0000', globalFundTier: 6 },
-  { rank: 7, name: 'Crown', teamPercent: '10.0000', referralPercent: '10.0000', globalFundTier: 7 },
-  { rank: 8, name: 'Crown 1★', teamPercent: '11.0000', referralPercent: '10.0000', globalFundTier: 7 },
-  { rank: 9, name: 'Crown 2★', teamPercent: '12.0000', referralPercent: '10.0000', globalFundTier: 7 },
-  { rank: 10, name: 'Crown 3★', teamPercent: '13.0000', referralPercent: '10.0000', globalFundTier: 10 },
+  {
+    rank: 1,
+    name: 'Nhà phân phối',
+    teamPercent: '0.0000',
+    referralPercent: '5.0000',
+    globalFundTier: null,
+  },
+  {
+    rank: 2,
+    name: 'Nhà phân phối khu vực',
+    teamPercent: '0.0000',
+    referralPercent: '5.0000',
+    globalFundTier: null,
+  },
+  {
+    rank: 3,
+    name: 'Đại lý',
+    teamPercent: '2.0000',
+    referralPercent: '7.0000',
+    globalFundTier: null,
+  },
+  {
+    rank: 4,
+    name: 'Đại lý khu vực',
+    teamPercent: '4.0000',
+    referralPercent: '8.0000',
+    globalFundTier: null,
+  },
+  {
+    rank: 5,
+    name: 'Giám đốc',
+    teamPercent: '6.0000',
+    referralPercent: '9.0000',
+    globalFundTier: 5,
+  },
+  {
+    rank: 6,
+    name: 'Tổng tài',
+    teamPercent: '8.0000',
+    referralPercent: '10.0000',
+    globalFundTier: 6,
+  },
+  {
+    rank: 7,
+    name: 'Hoàng quan',
+    teamPercent: '10.0000',
+    referralPercent: '10.0000',
+    globalFundTier: 7,
+  },
+  {
+    rank: 8,
+    name: 'Hoàng quan 1 sao',
+    teamPercent: '11.0000',
+    referralPercent: '10.0000',
+    globalFundTier: 7,
+  },
+  {
+    rank: 9,
+    name: 'Hoàng quan 2 sao',
+    teamPercent: '12.0000',
+    referralPercent: '10.0000',
+    globalFundTier: 7,
+  },
+  {
+    rank: 10,
+    name: 'Hoàng quan 3 sao',
+    teamPercent: '13.0000',
+    referralPercent: '10.0000',
+    globalFundTier: 10,
+  },
 ];
 
 @Injectable()
@@ -35,23 +96,34 @@ export class MlmRankConfigService {
     private readonly users: UsersService,
     private readonly notify: WalletNotifyService,
     private readonly audit: AuditLogger,
+    @Inject(forwardRef(() => MlmRankPromotionService))
+    private readonly promotion: MlmRankPromotionService,
   ) {}
 
   async ensureSeeded(): Promise<void> {
     const count = await this.ranks.count();
-    if (count > 0) return;
-    await this.ranks.save(
-      DEFAULT_RANK_CONFIGS.map((r) =>
-        this.ranks.create({
-          rank: r.rank,
-          name: r.name,
-          teamPercent: r.teamPercent,
-          referralPercent: r.referralPercent,
-          globalFundTier: r.globalFundTier,
-          isActive: true,
-        }),
-      ),
-    );
+    if (count === 0) {
+      await this.ranks.save(
+        DEFAULT_RANK_CONFIGS.map((r) =>
+          this.ranks.create({
+            rank: r.rank,
+            name: r.name,
+            teamPercent: r.teamPercent,
+            referralPercent: r.referralPercent,
+            globalFundTier: r.globalFundTier,
+            isActive: true,
+          }),
+        ),
+      );
+      return;
+    }
+    // Keep display names in sync with product ladder (idempotent).
+    for (const cfg of DEFAULT_RANK_CONFIGS) {
+      await this.ranks.update(
+        { rank: cfg.rank },
+        { name: cfg.name },
+      );
+    }
   }
 
   async list(): Promise<MlmRankConfig[]> {
@@ -60,8 +132,33 @@ export class MlmRankConfigService {
   }
 
   async setUserRank(userId: string, rank: number, actor?: AuthUser) {
-    if (!Number.isInteger(rank) || rank < 1 || rank > 10) {
+    if (!Number.isInteger(rank) || rank < 0 || rank > 10) {
       throw new MlmRankInvalidException();
+    }
+    if (rank === 0) {
+      const user = await this.users.updateMlmRank(userId, 0);
+      this.audit.info({
+        action: 'admin.mlm.rank.set',
+        outcome: 'success',
+        actorId: actor?.id,
+        actorEmail: actor?.email,
+        resourceType: 'user',
+        resourceId: user.id,
+        meta: { mlmRank: 0, rankName: 'Seller' },
+      });
+      await this.notify.toUser(
+        user.id,
+        'MLM rank updated',
+        'Your MLM rank is now Seller (rank 0).',
+      );
+      await this.promotion.onRankChanged(user.id);
+      return {
+        userId: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        mlmRank: 0,
+        rankName: 'Seller',
+      };
     }
     await this.ensureSeeded();
     const cfg = await this.ranks.findOne({ where: { rank } });
@@ -82,6 +179,8 @@ export class MlmRankConfigService {
       'MLM rank updated',
       `Your MLM rank is now ${cfg.name} (rank ${user.mlmRank}).`,
     );
+
+    await this.promotion.onRankChanged(user.id);
 
     return {
       userId: user.id,

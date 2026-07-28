@@ -11,6 +11,7 @@ import {
   ORDER_DELIVERED_EVENT,
   OrderDeliveredPayload,
 } from '../../common/constants/order-events';
+import { UserRole } from '../../common/constants/user-role';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { Order } from '../orders/entities/order.entity';
 import { UsersService } from '../users/users.service';
@@ -20,6 +21,7 @@ import { resolveReferralRate } from './differential.engine';
 
 /**
  * PNG flow-01: DELIVERED + order subtotal >= 2000 → credit direct upline (F1).
+ * Referrer must have SELLER role (opened shop). Buyers who only refer earn 0.
  * Does NOT require isEnrollmentPackage.
  */
 @Injectable()
@@ -68,6 +70,25 @@ export class ReferralCommissionListener {
     const referrer = await this.users.findById(buyer.referrerId);
     if (!referrer) return;
 
+    if (!referrer.roles?.includes(UserRole.SELLER)) {
+      this.audit.info({
+        action: 'commission.referral.skip',
+        outcome: 'success',
+        resourceType: 'order',
+        resourceId: order.id,
+        meta: {
+          reason: 'referrer_not_seller',
+          referrerId: referrer.id,
+        },
+      });
+      await this.notify.toUser(
+        referrer.id,
+        'Referral commission not credited',
+        'A referred buyer completed an eligible order, but referral commission requires an approved shop (Seller role). Open a shop to earn referral rewards on future orders.',
+      );
+      return;
+    }
+
     const rate = resolveReferralRate(
       referrer.mlmRank,
       referrer.referralRateOverride,
@@ -90,6 +111,7 @@ export class ReferralCommissionListener {
         minSubtotal: REFERRAL_MIN_ORDER_SUBTOTAL_USD,
         gate: 'order_subtotal',
         rateOverride: referrer.referralRateOverride,
+        referrerMustBeSeller: true,
       },
     });
   }

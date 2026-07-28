@@ -1,23 +1,42 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RbacModule } from '../../common/rbac/rbac.module';
+import { LoggingModule } from '../../infra/logging/logging.module';
+import { Order } from '../orders/entities/order.entity';
+import { User } from '../users/entities/user.entity';
 import { UsersModule } from '../users/users.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { MlmClosure } from './entities/mlm-closure.entity';
+import { MlmRankConfig } from './entities/mlm-rank-config.entity';
 import { MlmClosureService } from './mlm-closure.service';
 import { MlmController } from './mlm.controller';
 import { MlmOpsService } from './mlm-ops.service';
+import { MlmRankConfigService } from './mlm-rank-config.service';
+import { MlmRankPromotionService } from './mlm-rank-promotion.service';
 import { MlmService } from './mlm.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([MlmClosure]),
+    TypeOrmModule.forFeature([MlmClosure, MlmRankConfig, Order, User]),
     UsersModule,
     forwardRef(() => WalletModule),
     RbacModule,
+    LoggingModule,
   ],
   controllers: [MlmController],
-  providers: [MlmClosureService, MlmService, MlmOpsService],
-  exports: [MlmClosureService, MlmService, MlmOpsService],
+  providers: [
+    MlmClosureService,
+    MlmService,
+    MlmOpsService,
+    MlmRankConfigService,
+    MlmRankPromotionService,
+  ],
+  exports: [
+    MlmClosureService,
+    MlmService,
+    MlmOpsService,
+    MlmRankConfigService,
+    MlmRankPromotionService,
+  ],
 })
 export class MlmModule {}
