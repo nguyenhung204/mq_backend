@@ -66,6 +66,7 @@ import { CommissionModule } from './modules/commission/commission.module';
 import { CommissionLedger } from './modules/commission/entities/commission-ledger.entity';
 import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-volume-snapshot.entity';
 import { ReviewsModule } from './modules/reviews/reviews.module';
+import { AdminDashboardModule } from './modules/admin-dashboard/admin-dashboard.module';
 import { ProductReview } from './modules/reviews/entities/product-review.entity';
 import { ProductReviewReply } from './modules/reviews/entities/product-review-reply.entity';
 
@@ -161,6 +162,7 @@ import { ProductReviewReply } from './modules/reviews/entities/product-review-re
     MlmModule,
     CommissionModule,
     ReviewsModule,
+    AdminDashboardModule,
   ],
   providers: [
     {
