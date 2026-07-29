@@ -5,6 +5,7 @@ import {
   ForbiddenActionException,
   ShopNotApprovedException,
   ShopNotPendingException,
+  ShopNotSuspendedException,
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MailService } from '../../infra/mail/mail.service';
@@ -236,6 +237,54 @@ describe('AdminShopsService', () => {
         expect.objectContaining({
           action: 'admin.shop.notify_mail',
           outcome: 'failure',
+        }),
+      );
+    });
+  });
+
+  describe('violationUnlock', () => {
+    it('rejects when shop is not suspended', async () => {
+      shopsRepository.findById.mockResolvedValue({
+        id: 's1',
+        status: ShopStatus.APPROVED,
+        isSuspended: false,
+        violationFlag: false,
+      });
+      await expect(
+        service.violationUnlock('admin', 's1'),
+      ).rejects.toBeInstanceOf(ShopNotSuspendedException);
+    });
+
+    it('restores APPROVED and clears violation flags', async () => {
+      const shop = {
+        id: 's1',
+        ownerId: 'u1',
+        name: 'My Shop',
+        status: ShopStatus.REJECTED,
+        isSuspended: true,
+        violationFlag: true,
+        rejectionReason: 'Fake goods',
+      } as Shop;
+      shopsRepository.findById.mockResolvedValue(shop);
+      shopsRepository.save.mockImplementation((s: Shop) => Promise.resolve(s));
+
+      const result = await service.violationUnlock('admin', 's1');
+
+      expect(result.data.status).toBe(ShopStatus.APPROVED);
+      expect(result.data.violationFlag).toBe(false);
+      expect(result.data.isSuspended).toBe(false);
+      expect(result.data.rejectionReason).toBeNull();
+      expect(mailService.send).toHaveBeenCalledWith({
+        template: 'SHOP_APPROVED',
+        to: 'owner@example.com',
+        variables: expect.objectContaining({
+          shopName: 'My Shop',
+        }),
+      });
+      expect(notificationsService.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'u1',
+          title: 'Shop reinstated',
         }),
       );
     });

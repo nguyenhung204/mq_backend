@@ -13,6 +13,7 @@ import {
   ShopNotApprovedException,
   ShopNotFoundException,
   ShopNotPendingException,
+  ShopNotSuspendedException,
   UserNotFoundException,
 } from '../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../common/pagination';
@@ -203,6 +204,45 @@ export class AdminShopsService {
 
     return {
       message: 'Shop locked for policy violation',
+      data: this.shopsService.toShopView(saved),
+    };
+  }
+
+  /**
+   * Clear violation lock and restore APPROVED so the shop can sell again.
+   * Only shops suspended via violation-lock (`isSuspended`) can be unlocked.
+   */
+  async violationUnlock(actorId: string, shopId: string) {
+    const shop = await this.findShopOrFail(shopId);
+    if (!shop.isSuspended) {
+      throw new ShopNotSuspendedException();
+    }
+
+    shop.status = ShopStatus.APPROVED;
+    shop.violationFlag = false;
+    shop.isSuspended = false;
+    shop.rejectionReason = null;
+    const saved = await this.shopsRepository.save(shop);
+
+    await this.notifyOwner(saved, {
+      title: 'Shop reinstated',
+      body: `Your shop "${saved.name}" has been unlocked and is approved again.`,
+      template: 'SHOP_APPROVED',
+      message:
+        'Your shop suspension has been lifted. You can sell on MQ Shopping again.',
+      type: NotificationType.SHOP_REINSTATED,
+    });
+
+    this.audit.info({
+      action: 'admin.shop.violation_unlock',
+      outcome: 'success',
+      actorId,
+      resourceType: 'shop',
+      resourceId: saved.id,
+    });
+
+    return {
+      message: 'Shop unlocked and restored to APPROVED',
       data: this.shopsService.toShopView(saved),
     };
   }
