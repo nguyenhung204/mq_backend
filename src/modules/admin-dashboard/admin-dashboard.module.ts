@@ -15,6 +15,7 @@ import { PayoutRequest } from '../wallet/entities/payout-request.entity';
 import { AdminDashboardController } from './admin-dashboard.controller';
 import { AdminDashboardRepository } from './admin-dashboard.repository';
 import { AdminDashboardService } from './admin-dashboard.service';
+import { CronJobsService } from './cron-jobs.service';
 
 @Module({
   imports: [
@@ -34,6 +35,6 @@ import { AdminDashboardService } from './admin-dashboard.service';
     RbacModule,
   ],
   controllers: [AdminDashboardController],
-  providers: [AdminDashboardRepository, AdminDashboardService],
+  providers: [AdminDashboardRepository, AdminDashboardService, CronJobsService],
 })
 export class AdminDashboardModule {}

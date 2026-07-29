@@ -6,6 +6,7 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { AdminDashboardService } from './admin-dashboard.service';
 import { AdminChartQueryDto, TopShopsQueryDto } from './dto/admin-chart-query.dto';
+import { CronJobsService } from './cron-jobs.service';
 import {
   AdminDashboardQueryDto,
   parseDashboardSections,
@@ -16,7 +17,10 @@ import {
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('admin/dashboard')
 export class AdminDashboardController {
-  constructor(private readonly dashboard: AdminDashboardService) {}
+  constructor(
+    private readonly dashboard: AdminDashboardService,
+    private readonly cronJobs: CronJobsService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -59,5 +63,20 @@ export class AdminDashboardController {
   @ApiOperation({ summary: 'New user registrations time series' })
   newUsersChart(@CurrentUser() actor: AuthUser, @Query() query: AdminChartQueryDto) {
     return this.dashboard.getNewUsersChart(actor.roles, query.range);
+  }
+
+  @Get('cron-jobs')
+  @ApiOperation({
+    summary: 'List all scheduled cron jobs with next run countdown',
+  })
+  cronJobsList() {
+    const jobs = this.cronJobs.getAll();
+    return {
+      message: 'Cron jobs retrieved successfully',
+      data: {
+        jobs,
+        serverTime: new Date().toISOString(),
+      },
+    };
   }
 }
