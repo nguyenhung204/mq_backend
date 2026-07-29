@@ -4,10 +4,16 @@ import { Permission } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import { RbacService } from '../../common/rbac/rbac.service';
 import { ShopsService } from '../shops/shops.service';
+import { ChartRange } from './dto/revenue-chart-query.dto';
+import { TopProductsRange } from './dto/top-products-query.dto';
 import { SellerDashboardSection } from './dto/seller-dashboard-query.dto';
 import {
   LowStockItem,
+  RevenueGroupBy,
+  RevenueTimePoint,
+  RmaRateResult,
   SellerDashboardRepository,
+  TopProductItem,
 } from './seller-dashboard.repository';
 
 const DEFAULT_LOW_STOCK_THRESHOLD = 10;
@@ -21,6 +27,7 @@ export interface DashboardSummary {
   cancelledOrders: number;
   pendingOrders: number;
   processingOrders: number;
+  rmaRate: RmaRateResult;
 }
 
 export interface DashboardLowStock {
@@ -77,11 +84,12 @@ export class SellerDashboardService {
       new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)),
     );
 
-    const [revenueThisMonth, revenueLastMonth, statusCounts] =
+    const [revenueThisMonth, revenueLastMonth, statusCounts, rmaRate] =
       await Promise.all([
         this.repo.revenueInRange(shopId, thisMonthStart, now),
         this.repo.revenueInRange(shopId, lastMonthStart, thisMonthStart),
         this.repo.countOrdersByStatus(shopId, thisMonthStart),
+        this.repo.rmaRate(shopId, thisMonthStart, now),
       ]);
 
     const statusMap = new Map(statusCounts.map((s) => [s.status, s.count]));
@@ -117,6 +125,87 @@ export class SellerDashboardService {
       cancelledOrders: cancelled + refunded,
       pendingOrders: pending,
       processingOrders: processing,
+      rmaRate,
+    };
+  }
+
+  /**
+   * Revenue chart — time series grouped by day or month.
+   */
+  async getRevenueChart(
+    actorId: string,
+    actorRoles: UserRole[],
+    options: { range?: ChartRange; comparePrevious?: boolean },
+  ) {
+    this.assertCan(actorRoles, Permission.VIEW_ORDER);
+    const shop =
+      await this.shopsService.resolveShopForInventoryActor(actorId);
+
+    const range = options.range ?? '30d';
+    const { from, to, groupBy } = resolveChartRange(range);
+
+    const current = await this.repo.revenueTimeSeries(
+      shop.id,
+      from,
+      to,
+      groupBy,
+    );
+
+    let previous: RevenueTimePoint[] | undefined;
+    if (options.comparePrevious) {
+      const duration = to.getTime() - from.getTime();
+      const prevFrom = new Date(from.getTime() - duration);
+      const prevTo = from;
+      previous = await this.repo.revenueTimeSeries(
+        shop.id,
+        prevFrom,
+        prevTo,
+        groupBy,
+      );
+    }
+
+    return {
+      message: 'Revenue chart retrieved successfully',
+      data: {
+        range,
+        groupBy,
+        current,
+        ...(previous !== undefined ? { previous } : {}),
+        generatedAt: new Date().toISOString(),
+      },
+    };
+  }
+
+  /**
+   * Top selling products by quantity.
+   */
+  async getTopProducts(
+    actorId: string,
+    actorRoles: UserRole[],
+    options: { range?: TopProductsRange; limit?: number },
+  ) {
+    this.assertCan(actorRoles, Permission.VIEW_ORDER);
+    const shop =
+      await this.shopsService.resolveShopForInventoryActor(actorId);
+
+    const range = options.range ?? '30d';
+    const limit = options.limit ?? 10;
+    const { from, to } = resolveProductsRange(range);
+
+    const items: TopProductItem[] = await this.repo.topSellingProducts(
+      shop.id,
+      from,
+      to,
+      limit,
+    );
+
+    return {
+      message: 'Top products retrieved successfully',
+      data: {
+        range,
+        items,
+        generatedAt: new Date().toISOString(),
+      },
     };
   }
 
@@ -143,4 +232,46 @@ function startOfUtcMonth(date: Date): Date {
   return new Date(
     Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1, 0, 0, 0, 0),
   );
+}
+
+function resolveChartRange(range: ChartRange): {
+  from: Date;
+  to: Date;
+  groupBy: RevenueGroupBy;
+} {
+  const now = new Date();
+  switch (range) {
+    case '7d':
+      return {
+        from: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000),
+        to: now,
+        groupBy: 'day',
+      };
+    case '30d':
+      return {
+        from: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000),
+        to: now,
+        groupBy: 'day',
+      };
+    case '12m':
+      return {
+        from: new Date(
+          Date.UTC(now.getUTCFullYear() - 1, now.getUTCMonth(), 1),
+        ),
+        to: now,
+        groupBy: 'month',
+      };
+  }
+}
+
+function resolveProductsRange(range: TopProductsRange): {
+  from: Date;
+  to: Date;
+} {
+  const now = new Date();
+  const days = range === '7d' ? 7 : range === '30d' ? 30 : 90;
+  return {
+    from: new Date(now.getTime() - days * 24 * 60 * 60 * 1000),
+    to: now,
+  };
 }

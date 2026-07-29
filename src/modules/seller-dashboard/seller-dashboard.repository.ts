@@ -8,7 +8,15 @@ import { RmaRequest } from '../orders/entities/rma-request.entity';
 import { Variant } from '../inventory/entities/variant.entity';
 import { Product } from '../products/entities/product.entity';
 
+export type RevenueGroupBy = 'day' | 'week' | 'month';
+
 export interface RevenueResult {
+  revenue: string;
+  orderCount: number;
+}
+
+export interface RevenueTimePoint {
+  date: string; // ISO date string (start of period)
   revenue: string;
   orderCount: number;
 }
@@ -25,6 +33,20 @@ export interface LowStockItem {
   availableStock: number;
   reservedStock: number;
   sellingPrice: string;
+}
+
+export interface TopProductItem {
+  productId: string;
+  title: string;
+  totalQuantity: number;
+  totalRevenue: string;
+  thumbnailUrl: string | null;
+}
+
+export interface RmaRateResult {
+  totalRma: number;
+  totalDelivered: number;
+  rmaRatePercent: number | null; // null if no delivered orders
 }
 
 @Injectable()
@@ -151,5 +173,123 @@ export class SellerDashboardRepository {
       .where('r.shop_id = :shopId', { shopId })
       .andWhere('r.created_at >= :since', { since })
       .getCount();
+  }
+
+  /**
+   * Revenue time series grouped by day, week, or month.
+   */
+  async revenueTimeSeries(
+    shopId: string,
+    from: Date,
+    to: Date,
+    groupBy: RevenueGroupBy,
+  ): Promise<RevenueTimePoint[]> {
+    const truncExpr = this.getTruncExpr(groupBy);
+
+    const rows = await this.orders
+      .createQueryBuilder('o')
+      .select(`${truncExpr}`, 'date')
+      .addSelect('COALESCE(SUM(o.subtotal::numeric), 0)', 'revenue')
+      .addSelect('COUNT(*)::int', 'orderCount')
+      .where('o.shop_id = :shopId', { shopId })
+      .andWhere('o.status = :status', { status: OrderStatus.DELIVERED })
+      .andWhere('o.created_at >= :from', { from })
+      .andWhere('o.created_at < :to', { to })
+      .groupBy('date')
+      .orderBy('date', 'ASC')
+      .getRawMany<{ date: string; revenue: string; orderCount: string }>();
+
+    return rows.map((r) => ({
+      date: new Date(r.date).toISOString(),
+      revenue: Number(r.revenue).toFixed(2),
+      orderCount: Number(r.orderCount),
+    }));
+  }
+
+  /**
+   * Top selling products by quantity sold (delivered orders only).
+   */
+  async topSellingProducts(
+    shopId: string,
+    from: Date,
+    to: Date,
+    limit = 10,
+  ): Promise<TopProductItem[]> {
+    const rows = await this.orderItems
+      .createQueryBuilder('oi')
+      .innerJoin(Order, 'o', 'o.id = oi.order_id')
+      .innerJoin(Product, 'p', 'p.id = oi.product_id')
+      .select('oi.product_id', 'productId')
+      .addSelect('p.title', 'title')
+      .addSelect('SUM(oi.quantity)::int', 'totalQuantity')
+      .addSelect('COALESCE(SUM(oi.line_total::numeric), 0)', 'totalRevenue')
+      .addSelect("p.images->0", 'thumbnailUrl')
+      .where('o.shop_id = :shopId', { shopId })
+      .andWhere('o.status = :status', { status: OrderStatus.DELIVERED })
+      .andWhere('o.created_at >= :from', { from })
+      .andWhere('o.created_at < :to', { to })
+      .groupBy('oi.product_id')
+      .addGroupBy('p.title')
+      .addGroupBy('p.images')
+      .orderBy('"totalQuantity"', 'DESC')
+      .limit(limit)
+      .getRawMany<{
+        productId: string;
+        title: string;
+        totalQuantity: string;
+        totalRevenue: string;
+        thumbnailUrl: string | null;
+      }>();
+
+    return rows.map((r) => ({
+      productId: r.productId,
+      title: r.title,
+      totalQuantity: Number(r.totalQuantity),
+      totalRevenue: Number(r.totalRevenue).toFixed(2),
+      thumbnailUrl: r.thumbnailUrl ?? null,
+    }));
+  }
+
+  /**
+   * RMA rate: total RMA requests vs total delivered orders in a period.
+   */
+  async rmaRate(
+    shopId: string,
+    from: Date,
+    to: Date,
+  ): Promise<RmaRateResult> {
+    const [totalRma, totalDelivered] = await Promise.all([
+      this.rma
+        .createQueryBuilder('r')
+        .where('r.shop_id = :shopId', { shopId })
+        .andWhere('r.created_at >= :from', { from })
+        .andWhere('r.created_at < :to', { to })
+        .getCount(),
+      this.orders
+        .createQueryBuilder('o')
+        .where('o.shop_id = :shopId', { shopId })
+        .andWhere('o.status = :status', { status: OrderStatus.DELIVERED })
+        .andWhere('o.created_at >= :from', { from })
+        .andWhere('o.created_at < :to', { to })
+        .getCount(),
+    ]);
+
+    const rmaRatePercent =
+      totalDelivered > 0
+        ? Number(((totalRma / totalDelivered) * 100).toFixed(2))
+        : null;
+
+    return { totalRma, totalDelivered, rmaRatePercent };
+  }
+
+  private getTruncExpr(groupBy: RevenueGroupBy): string {
+    switch (groupBy) {
+      case 'day':
+        return "date_trunc('day', o.created_at)";
+      case 'week':
+        return "date_trunc('week', o.created_at)";
+      case 'month':
+        return "date_trunc('month', o.created_at)";
+    }
   }
 }
