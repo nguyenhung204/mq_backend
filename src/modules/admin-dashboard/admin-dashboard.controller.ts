@@ -5,6 +5,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { AdminDashboardService } from './admin-dashboard.service';
+import { AdminChartQueryDto, TopShopsQueryDto } from './dto/admin-chart-query.dto';
 import {
   AdminDashboardQueryDto,
   parseDashboardSections,
@@ -25,5 +26,38 @@ export class AdminDashboardController {
   get(@CurrentUser() actor: AuthUser, @Query() query: AdminDashboardQueryDto) {
     const sections = parseDashboardSections(query.sections);
     return this.dashboard.build(actor.roles, sections);
+  }
+
+  @Get('gmv-chart')
+  @ApiOperation({ summary: 'GMV time series (delivered orders) — daily or monthly' })
+  gmvChart(@CurrentUser() actor: AuthUser, @Query() query: AdminChartQueryDto) {
+    return this.dashboard.getGmvChart(actor.roles, query.range);
+  }
+
+  @Get('orders-chart')
+  @ApiOperation({ summary: 'Orders count time series — daily or monthly' })
+  ordersChart(@CurrentUser() actor: AuthUser, @Query() query: AdminChartQueryDto) {
+    return this.dashboard.getOrdersChart(actor.roles, query.range);
+  }
+
+  @Get('order-status')
+  @ApiOperation({ summary: 'Order status distribution (pie chart data)' })
+  orderStatus(@CurrentUser() actor: AuthUser, @Query() query: AdminChartQueryDto) {
+    return this.dashboard.getOrderStatusDistribution(actor.roles, query.range);
+  }
+
+  @Get('top-shops')
+  @ApiOperation({ summary: 'Top shops by delivered revenue' })
+  topShops(@CurrentUser() actor: AuthUser, @Query() query: TopShopsQueryDto) {
+    return this.dashboard.getTopShops(actor.roles, {
+      range: query.range,
+      limit: query.limit,
+    });
+  }
+
+  @Get('new-users-chart')
+  @ApiOperation({ summary: 'New user registrations time series' })
+  newUsersChart(@CurrentUser() actor: AuthUser, @Query() query: AdminChartQueryDto) {
+    return this.dashboard.getNewUsersChart(actor.roles, query.range);
   }
 }
