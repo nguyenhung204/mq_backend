@@ -1,7 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Permission, PermissionScope } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import { RbacService } from '../../common/rbac/rbac.service';
+import {
+  AdminChartRange,
+  TopShopsRange,
+} from './dto/admin-chart-query.dto';
 import {
   AdminDashboardRepository,
   startOfUtcDay,
@@ -294,5 +298,106 @@ export class AdminDashboardService {
 
   private hasAllScope(roles: UserRole[], permission: Permission): boolean {
     return this.rbac.getScope(roles, permission) === PermissionScope.ALL;
+  }
+
+  // ─── Chart endpoints ──────────────────────────────────────────────
+
+  async getGmvChart(roles: UserRole[], range: AdminChartRange = '30d') {
+    this.assertAllScope(roles, Permission.VIEW_ORDER);
+    const { from, to, groupBy } = resolveAdminChartRange(range);
+    const current = await this.repo.gmvTimeSeries(from, to, groupBy);
+    return {
+      message: 'GMV chart retrieved successfully',
+      data: { range, groupBy, current, generatedAt: new Date().toISOString() },
+    };
+  }
+
+  async getOrdersChart(roles: UserRole[], range: AdminChartRange = '30d') {
+    this.assertAllScope(roles, Permission.VIEW_ORDER);
+    const { from, to, groupBy } = resolveAdminChartRange(range);
+    const current = await this.repo.ordersTimeSeries(from, to, groupBy);
+    return {
+      message: 'Orders chart retrieved successfully',
+      data: { range, groupBy, current, generatedAt: new Date().toISOString() },
+    };
+  }
+
+  async getOrderStatusDistribution(roles: UserRole[], range: AdminChartRange = '30d') {
+    this.assertAllScope(roles, Permission.VIEW_ORDER);
+    const { from, to } = resolveAdminChartRange(range);
+    const distribution = await this.repo.orderStatusDistribution(from, to);
+    return {
+      message: 'Order status distribution retrieved successfully',
+      data: { range, distribution, generatedAt: new Date().toISOString() },
+    };
+  }
+
+  async getTopShops(
+    roles: UserRole[],
+    options: { range?: TopShopsRange; limit?: number },
+  ) {
+    this.assertAllScope(roles, Permission.VIEW_ORDER);
+    const range = options.range ?? '30d';
+    const limit = options.limit ?? 10;
+    const days = range === '7d' ? 7 : range === '30d' ? 30 : 90;
+    const now = new Date();
+    const from = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+    const items = await this.repo.topShopsByRevenue(from, now, limit);
+    return {
+      message: 'Top shops retrieved successfully',
+      data: { range, items, generatedAt: new Date().toISOString() },
+    };
+  }
+
+  async getNewUsersChart(roles: UserRole[], range: AdminChartRange = '30d') {
+    this.assertAnyScope(roles, Permission.VIEW_USERS);
+    const { from, to, groupBy } = resolveAdminChartRange(range);
+    const current = await this.repo.newUsersTimeSeries(from, to, groupBy);
+    return {
+      message: 'New users chart retrieved successfully',
+      data: { range, groupBy, current, generatedAt: new Date().toISOString() },
+    };
+  }
+
+  private assertAllScope(roles: UserRole[], permission: Permission): void {
+    if (!this.hasAllScope(roles, permission)) {
+      throw new ForbiddenException(`Missing permission: ${permission}`);
+    }
+  }
+
+  private assertAnyScope(roles: UserRole[], permission: Permission): void {
+    if (!this.hasAnyScope(roles, permission)) {
+      throw new ForbiddenException(`Missing permission: ${permission}`);
+    }
+  }
+}
+
+function resolveAdminChartRange(range: AdminChartRange): {
+  from: Date;
+  to: Date;
+  groupBy: 'day' | 'month';
+} {
+  const now = new Date();
+  switch (range) {
+    case '7d':
+      return {
+        from: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000),
+        to: now,
+        groupBy: 'day',
+      };
+    case '30d':
+      return {
+        from: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000),
+        to: now,
+        groupBy: 'day',
+      };
+    case '12m':
+      return {
+        from: new Date(
+          Date.UTC(now.getUTCFullYear() - 1, now.getUTCMonth(), 1),
+        ),
+        to: now,
+        groupBy: 'month',
+      };
   }
 }

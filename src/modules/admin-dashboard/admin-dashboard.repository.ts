@@ -179,6 +179,155 @@ export class AdminDashboardRepository {
   countActiveProducts(): Promise<number> {
     return this.products.count({ where: { status: ProductStatus.ACTIVE } });
   }
+
+  // ─── Chart methods ──────────────────────────────────────────────
+
+  /**
+   * GMV (delivered subtotal) grouped by day/month.
+   */
+  async gmvTimeSeries(
+    from: Date,
+    to: Date,
+    groupBy: 'day' | 'month',
+  ): Promise<{ date: string; gmv: string; orderCount: number }[]> {
+    const trunc =
+      groupBy === 'day'
+        ? "date_trunc('day', o.created_at)"
+        : "date_trunc('month', o.created_at)";
+
+    const rows = await this.orders
+      .createQueryBuilder('o')
+      .select(trunc, 'date')
+      .addSelect('COALESCE(SUM(o.subtotal::numeric), 0)', 'gmv')
+      .addSelect('COUNT(*)::int', 'orderCount')
+      .where('o.status = :status', { status: OrderStatus.DELIVERED })
+      .andWhere('o.created_at >= :from', { from })
+      .andWhere('o.created_at < :to', { to })
+      .groupBy('date')
+      .orderBy('date', 'ASC')
+      .getRawMany<{ date: string; gmv: string; orderCount: string }>();
+
+    return rows.map((r) => ({
+      date: new Date(r.date).toISOString(),
+      gmv: Number(r.gmv).toFixed(2),
+      orderCount: Number(r.orderCount),
+    }));
+  }
+
+  /**
+   * All orders count grouped by day/month (regardless of status).
+   */
+  async ordersTimeSeries(
+    from: Date,
+    to: Date,
+    groupBy: 'day' | 'month',
+  ): Promise<{ date: string; count: number }[]> {
+    const trunc =
+      groupBy === 'day'
+        ? "date_trunc('day', o.created_at)"
+        : "date_trunc('month', o.created_at)";
+
+    const rows = await this.orders
+      .createQueryBuilder('o')
+      .select(trunc, 'date')
+      .addSelect('COUNT(*)::int', 'count')
+      .where('o.created_at >= :from', { from })
+      .andWhere('o.created_at < :to', { to })
+      .groupBy('date')
+      .orderBy('date', 'ASC')
+      .getRawMany<{ date: string; count: string }>();
+
+    return rows.map((r) => ({
+      date: new Date(r.date).toISOString(),
+      count: Number(r.count),
+    }));
+  }
+
+  /**
+   * Order status distribution (current month).
+   */
+  async orderStatusDistribution(
+    from: Date,
+    to: Date,
+  ): Promise<{ status: string; count: number }[]> {
+    const rows = await this.orders
+      .createQueryBuilder('o')
+      .select('o.status', 'status')
+      .addSelect('COUNT(*)::int', 'count')
+      .where('o.created_at >= :from', { from })
+      .andWhere('o.created_at < :to', { to })
+      .groupBy('o.status')
+      .orderBy('count', 'DESC')
+      .getRawMany<{ status: string; count: string }>();
+
+    return rows.map((r) => ({ status: r.status, count: Number(r.count) }));
+  }
+
+  /**
+   * Top shops by delivered revenue.
+   */
+  async topShopsByRevenue(
+    from: Date,
+    to: Date,
+    limit = 10,
+  ): Promise<{ shopId: string; shopName: string; revenue: string; orderCount: number }[]> {
+    const rows = await this.orders
+      .createQueryBuilder('o')
+      .innerJoin(Shop, 's', 's.id = o.shop_id')
+      .select('o.shop_id', 'shopId')
+      .addSelect('s.name', 'shopName')
+      .addSelect('COALESCE(SUM(o.subtotal::numeric), 0)', 'revenue')
+      .addSelect('COUNT(*)::int', 'orderCount')
+      .where('o.status = :status', { status: OrderStatus.DELIVERED })
+      .andWhere('o.created_at >= :from', { from })
+      .andWhere('o.created_at < :to', { to })
+      .groupBy('o.shop_id')
+      .addGroupBy('s.name')
+      .orderBy('revenue', 'DESC')
+      .limit(limit)
+      .getRawMany<{
+        shopId: string;
+        shopName: string;
+        revenue: string;
+        orderCount: string;
+      }>();
+
+    return rows.map((r) => ({
+      shopId: r.shopId,
+      shopName: r.shopName,
+      revenue: Number(r.revenue).toFixed(2),
+      orderCount: Number(r.orderCount),
+    }));
+  }
+
+  /**
+   * New user registrations grouped by day/month.
+   */
+  async newUsersTimeSeries(
+    from: Date,
+    to: Date,
+    groupBy: 'day' | 'month',
+  ): Promise<{ date: string; count: number }[]> {
+    const trunc =
+      groupBy === 'day'
+        ? "date_trunc('day', u.created_at)"
+        : "date_trunc('month', u.created_at)";
+
+    const rows = await this.users
+      .createQueryBuilder('u')
+      .select(trunc, 'date')
+      .addSelect('COUNT(*)::int', 'count')
+      .where('u.created_at >= :from', { from })
+      .andWhere('u.created_at < :to', { to })
+      .groupBy('date')
+      .orderBy('date', 'ASC')
+      .getRawMany<{ date: string; count: string }>();
+
+    return rows.map((r) => ({
+      date: new Date(r.date).toISOString(),
+      count: Number(r.count),
+    }));
+  }
 }
 
 export function startOfUtcDay(date: Date = new Date()): Date {
