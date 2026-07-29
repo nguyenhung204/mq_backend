@@ -187,6 +187,16 @@ export class ShopSuspendedException extends DomainException {
   }
 }
 
+export class ShopNotSuspendedException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SHOP_NOT_SUSPENDED,
+      'Shop is not locked for a policy violation',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
 export class InvalidShopDocumentException extends DomainException {
   constructor(
     message = 'Document must be a valid image (JPEG, PNG, WebP) or PDF file',

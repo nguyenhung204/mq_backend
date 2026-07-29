@@ -92,4 +92,18 @@ export class AdminShopsController {
   ) {
     return this.adminShopsService.violationLock(actor.id, shopId, dto.reason);
   }
+
+  @Post(':shopId/violation-unlock')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.SUSPEND_SHOP)
+  @ApiOperation({
+    summary:
+      'Unlock violation-suspended shop — clear flags and restore APPROVED',
+  })
+  violationUnlock(
+    @CurrentUser() actor: AuthUser,
+    @Param('shopId', ParseUUIDPipe) shopId: string,
+  ) {
+    return this.adminShopsService.violationUnlock(actor.id, shopId);
+  }
 }
