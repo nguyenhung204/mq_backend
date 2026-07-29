@@ -223,7 +223,7 @@ export class SellerDashboardRepository {
       .addSelect('p.title', 'title')
       .addSelect('SUM(oi.quantity)::int', 'totalQuantity')
       .addSelect('COALESCE(SUM(oi.line_total::numeric), 0)', 'totalRevenue')
-      .addSelect("p.images->0", 'thumbnailUrl')
+      .addSelect('p.images', 'images')
       .where('o.shop_id = :shopId', { shopId })
       .andWhere('o.status = :status', { status: OrderStatus.DELIVERED })
       .andWhere('o.created_at >= :from', { from })
@@ -238,7 +238,7 @@ export class SellerDashboardRepository {
         title: string;
         totalQuantity: string;
         totalRevenue: string;
-        thumbnailUrl: string | null;
+        images: string | null;
       }>();
 
     return rows.map((r) => ({
@@ -246,7 +246,7 @@ export class SellerDashboardRepository {
       title: r.title,
       totalQuantity: Number(r.totalQuantity),
       totalRevenue: Number(r.totalRevenue).toFixed(2),
-      thumbnailUrl: r.thumbnailUrl ?? null,
+      thumbnailUrl: extractFirstImage(r.images),
     }));
   }
 
@@ -291,5 +291,22 @@ export class SellerDashboardRepository {
       case 'month':
         return "date_trunc('month', o.created_at)";
     }
+  }
+}
+
+/**
+ * Extract the first URL from a simple-json images column.
+ * TypeORM simple-json stores arrays as JSON text in a TEXT column.
+ */
+function extractFirstImage(raw: string | null): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed[0];
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
