@@ -42,7 +42,8 @@ export class CsCustomersService {
 
     const qb = this.usersOrm
       .createQueryBuilder('u')
-      .where('u.status != :deleted', { deleted: UserStatus.DELETED });
+      .where('u.status != :deleted', { deleted: UserStatus.DELETED })
+      .andWhere("u.roles LIKE '%BUYER%'");
 
     if (input.q) {
       const like = `%${input.q.trim().toLowerCase()}%`;
