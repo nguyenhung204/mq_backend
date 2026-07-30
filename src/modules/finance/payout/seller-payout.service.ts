@@ -9,6 +9,7 @@ import {
   PayoutNoSettlementsException,
   PayoutNotFoundException,
   PayoutNotPendingException,
+  PayoutShopNoBankInfoException,
   ShopNotFoundException,
 } from '../../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../../common/pagination';
@@ -44,6 +45,7 @@ export class SellerPayoutService {
     this.assertCanCreate(actor);
     const shop = await this.shopsRepo.findById(dto.shopId);
     if (!shop) throw new ShopNotFoundException();
+    if (!shop.bankInfo) throw new PayoutShopNoBankInfoException();
 
     const periodStart = new Date(dto.periodStart);
     const periodEnd = new Date(dto.periodEnd);

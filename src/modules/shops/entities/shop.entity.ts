@@ -54,6 +54,9 @@ export class Shop {
   @Column({ name: 'is_suspended', type: 'boolean', default: false })
   isSuspended: boolean;
 
+  @Column({ name: 'bank_info', type: 'jsonb', nullable: true })
+  bankInfo: { bankName: string; accountNumber: string; accountName: string } | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
