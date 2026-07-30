@@ -168,6 +168,7 @@ export class ShopsService {
       violationFlag: shop.violationFlag,
       isSuspended: shop.isSuspended,
       contactAdminRequired: shop.violationFlag,
+      bankInfo: shop.bankInfo,
       createdAt: shop.createdAt,
       updatedAt: shop.updatedAt,
     };
@@ -296,6 +297,35 @@ export class ShopsService {
         }),
       ),
     );
+  }
+
+  async updateBankInfo(
+    ownerId: string,
+    ownerRoles: UserRole[],
+    input: { bankName: string; accountNumber: string; accountName: string },
+  ) {
+    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
+
+    shop.bankInfo = {
+      bankName: input.bankName.trim(),
+      accountNumber: input.accountNumber.trim(),
+      accountName: input.accountName.trim(),
+    };
+
+    const saved = await this.shopsRepository.save(shop);
+
+    this.audit.info({
+      action: 'shop.bank_info.update',
+      outcome: 'success',
+      actorId: ownerId,
+      resourceType: 'shop',
+      resourceId: saved.id,
+    });
+
+    return {
+      message: 'Bank info updated successfully',
+      data: this.toShopView(saved),
+    };
   }
 
   /**

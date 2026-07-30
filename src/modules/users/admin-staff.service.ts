@@ -69,7 +69,23 @@ export class AdminStaffService {
 
     const shop = await this.assertAssignableShop(input.shopId);
     const email = input.email.toLowerCase();
-    if (await this.usersService.existsByEmail(email)) {
+    const existingUser = await this.usersService.findByEmail(email);
+
+    if (existingUser) {
+      // Allow promoting existing BUYER to shop staff
+      if (
+        existingUser.roles.length === 1 &&
+        existingUser.roles.includes(UserRole.BUYER) &&
+        !existingUser.shopId
+      ) {
+        return this.promoteToStaff(
+          actorId,
+          actorRoles,
+          existingUser,
+          input.role,
+          shop,
+        );
+      }
       throw new EmailAlreadyInUseException();
     }
 
@@ -155,6 +171,25 @@ export class AdminStaffService {
     this.assertCan(actorRoles, Permission.ASSIGN_ROLES);
     this.assertCanAssignStaffRoles(actorRoles, input.roles);
     assertNoPrivilegeEscalation(actorRoles, input.roles);
+
+    // If user is a plain BUYER without shopId, promote them to staff
+    const rawUser = await this.usersService.findByIdOrFail(userId);
+    if (
+      !rawUser.shopId &&
+      rawUser.roles.length === 1 &&
+      rawUser.roles.includes(UserRole.BUYER) &&
+      input.shopId &&
+      input.roles.length > 0
+    ) {
+      const shop = await this.assertAssignableShop(input.shopId);
+      return this.promoteToStaff(
+        actorId,
+        actorRoles,
+        rawUser,
+        input.roles[0],
+        shop,
+      );
+    }
 
     const user = await this.requireShopStaff(userId);
     if (!user.shopId && !input.shopId) {
@@ -413,6 +448,63 @@ export class AdminStaffService {
       throw new ShopNotApprovedException();
     }
     return shop;
+  }
+
+  /**
+   * Promote an existing BUYER user to shop staff.
+   * Adds the staff role (keeping BUYER), assigns shopId, notifies.
+   */
+  private async promoteToStaff(
+    actorId: string,
+    actorRoles: UserRole[],
+    user: User,
+    role: UserRole,
+    shop: Shop,
+  ) {
+    const asSuperAdmin = actorIsSuperAdmin(actorRoles);
+
+    user.shopId = shop.id;
+    if (asSuperAdmin) {
+      if (!user.roles.includes(role)) {
+        user.roles = [...user.roles, role];
+      }
+    } else {
+      user.pendingRoles = [role];
+    }
+
+    const saved = await this.usersService.save(user);
+    await this.tokenService.revokeAllUserRefreshTokens(saved.id);
+
+    if (asSuperAdmin) {
+      await this.notifyRoleAssignment({
+        user: saved,
+        shopName: shop.name,
+        roles: saved.roles,
+      });
+    }
+
+    this.audit.info({
+      action: 'admin.staff.create',
+      outcome: 'success',
+      actorId,
+      resourceType: 'user',
+      resourceId: saved.id,
+      meta: {
+        shopId: shop.id,
+        roles: saved.roles,
+        pendingRoles: saved.pendingRoles,
+        promotedFromBuyer: true,
+      },
+    });
+
+    return {
+      message: asSuperAdmin
+        ? 'Existing user promoted to shop staff successfully'
+        : 'Staff role pending Super Admin approval',
+      data: {
+        user: this.usersService.toProfile(saved),
+      },
+    };
   }
 
   private assertListRoleFilter(role: UserRole): void {

@@ -125,6 +125,15 @@ export class AdminShopsService {
       type: NotificationType.SHOP_APPROVED,
     });
 
+    // Remind seller to set up bank info for receiving payouts
+    await this.notificationsService.create({
+      userId: approved.ownerId,
+      title: 'Set up your bank account',
+      body: 'Please update your bank account information to receive payouts. Go to Shop Settings → Bank Info.',
+      type: NotificationType.SHOP_BANK_INFO_REMINDER,
+      meta: { shopId: approved.id },
+    });
+
     this.audit.info({
       action: 'admin.shop.approve',
       outcome: 'success',

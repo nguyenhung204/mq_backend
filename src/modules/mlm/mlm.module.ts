@@ -14,6 +14,7 @@ import { MlmOpsService } from './mlm-ops.service';
 import { MlmRankConfigService } from './mlm-rank-config.service';
 import { MlmRankPromotionService } from './mlm-rank-promotion.service';
 import { MlmService } from './mlm.service';
+import { RankReconcileJob } from './rank-reconcile.job';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { MlmService } from './mlm.service';
     MlmOpsService,
     MlmRankConfigService,
     MlmRankPromotionService,
+    RankReconcileJob,
   ],
   exports: [
     MlmClosureService,

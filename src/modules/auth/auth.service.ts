@@ -132,14 +132,27 @@ export class AuthService {
 
     const referralCode = await this.generateUniqueReferralCode();
 
-    const user = await this.usersService.createBuyer({
-      email: normalizedEmail,
-      passwordHash: pending.passwordHash,
-      roles: [UserRole.BUYER],
-      fullName: pending.fullName,
-      referrerId,
-      referralCode,
-    });
+    let user: Awaited<ReturnType<typeof this.usersService.createBuyer>>;
+    try {
+      user = await this.usersService.createBuyer({
+        email: normalizedEmail,
+        passwordHash: pending.passwordHash,
+        roles: [UserRole.BUYER],
+        fullName: pending.fullName,
+        referrerId,
+        referralCode,
+      });
+    } catch (err: unknown) {
+      // Handle race condition: email taken between startRegistration and verifyOtp
+      if (
+        err instanceof Error &&
+        'code' in err &&
+        (err as { code: string }).code === '23505'
+      ) {
+        throw new EmailAlreadyInUseException();
+      }
+      throw err;
+    }
 
     if (referrerId && referrerId === user.id) {
       throw new ReferrerInvalidException('Cannot refer yourself');

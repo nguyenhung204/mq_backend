@@ -22,6 +22,13 @@ export class CreateCategoryDto {
   @MaxLength(100)
   nameVi?: string;
 
+  @ApiPropertyOptional({ minLength: 2, maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(100)
+  nameTw?: string;
+
   @ApiPropertyOptional({
     pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$',
     maxLength: 64,
@@ -56,6 +63,14 @@ export class UpdateCategoryDto {
   @MinLength(2)
   @MaxLength(100)
   nameVi?: string | null;
+
+  @ApiPropertyOptional({ minLength: 2, maxLength: 100, nullable: true })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MinLength(2)
+  @MaxLength(100)
+  nameTw?: string | null;
 
   @ApiPropertyOptional({ nullable: true })
   @IsOptional()

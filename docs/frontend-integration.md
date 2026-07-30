@@ -1331,6 +1331,111 @@ const users = await api.get('/admin/dashboard/new-users-chart', { params: { rang
 | `401` | `UNAUTHORIZED` | Missing/invalid JWT |
 | `403` | `FORBIDDEN` | Role không có permission ALL scope |
 
+### 9.9 Cron Jobs — `GET /admin/dashboard/cron-jobs`
+
+Hiển thị danh sách cron jobs đang chạy trong hệ thống + thời gian đếm ngược.
+
+#### Response
+
+```json
+{
+  "message": "Cron jobs retrieved successfully",
+  "data": {
+    "jobs": [
+      {
+        "id": "order-expiry",
+        "name": "Order Expiry",
+        "description": "Auto-cancel PENDING orders unpaid for 30+ days. Processes up to 100 orders per run.",
+        "cronExpression": "0 3 * * *",
+        "schedule": "Daily at 03:00 UTC",
+        "nextRunAt": "2026-07-30T03:00:00.000Z",
+        "nextRunInMs": 18200000
+      },
+      {
+        "id": "promotion-expiry",
+        "name": "Promotion Expiry",
+        "description": "Mark ACTIVE promotions past their endDate as EXPIRED.",
+        "cronExpression": "0 * * * *",
+        "schedule": "Every hour",
+        "nextRunAt": "2026-07-29T11:00:00.000Z",
+        "nextRunInMs": 1800000
+      },
+      {
+        "id": "monthly-commission",
+        "name": "Monthly Commission",
+        "description": "Compute TEAM, LOYALTY, and GLOBAL fund commissions for the previous calendar month.",
+        "cronExpression": "0 2 1 * *",
+        "schedule": "1st of every month at 02:00 UTC",
+        "nextRunAt": "2026-08-01T02:00:00.000Z",
+        "nextRunInMs": 230000000
+      },
+      {
+        "id": "rank-reconcile",
+        "name": "Rank Reconcile",
+        "description": "Scan all active users and promote eligible MLM ranks missed by realtime events.",
+        "cronExpression": "0 4 * * *",
+        "schedule": "Daily at 04:00 UTC",
+        "nextRunAt": "2026-07-30T04:00:00.000Z",
+        "nextRunInMs": 21800000
+      }
+    ],
+    "serverTime": "2026-07-29T10:30:00.000Z"
+  }
+}
+```
+
+#### TypeScript types
+
+```ts
+interface CronJobInfo {
+  id: string;
+  name: string;
+  description: string;
+  cronExpression: string;
+  schedule: string;           // human-readable schedule
+  nextRunAt: string;          // ISO 8601 — next execution time
+  nextRunInMs: number;        // milliseconds until next run (from server time)
+}
+
+interface CronJobsResponse {
+  message: string;
+  data: {
+    jobs: CronJobInfo[];
+    serverTime: string;       // server current time — use to sync countdown
+  };
+}
+```
+
+#### FE countdown implement
+
+```ts
+// 1. Fetch once on page load
+const { data } = await api.get('/admin/dashboard/cron-jobs');
+const serverNow = new Date(data.data.serverTime).getTime();
+const clientNow = Date.now();
+const drift = clientNow - serverNow; // clock drift compensation
+
+// 2. For each job, compute client-side countdown
+data.data.jobs.forEach(job => {
+  const nextRunClient = new Date(job.nextRunAt).getTime() + drift;
+  const remaining = nextRunClient - Date.now();
+  // remaining (ms) → format as HH:MM:SS or "in 2h 15m"
+});
+
+// 3. Update every second with setInterval
+// 4. Re-fetch every 5 minutes to stay accurate
+```
+
+#### UI gợi ý
+
+| Component | Ghi chú |
+|-----------|---------|
+| Job card / row | `name` + `description` + countdown badge |
+| Countdown | Format: `02:15:30` hoặc "in 2h 15m 30s" |
+| Schedule label | Hiện `schedule` (human-readable) |
+| Status indicator | Green khi `nextRunInMs > 0`; blink khi < 5 min |
+| Re-fetch | Poll mỗi 5 phút để cập nhật `nextRunAt` |
+
 ---
 
 ## 10. Module Seller Dashboard (`022` / branch `feat/022-seller-dashboard`)

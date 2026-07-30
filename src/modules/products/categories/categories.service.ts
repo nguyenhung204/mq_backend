@@ -11,12 +11,13 @@ const DEFAULT_CATEGORIES: Array<{
   slug: string;
   name: string;
   nameVi: string;
+  nameTw: string;
 }> = [
-  { slug: 'electronics', name: 'Electronics', nameVi: 'Điện tử' },
-  { slug: 'fashion', name: 'Fashion', nameVi: 'Thời trang' },
-  { slug: 'home-living', name: 'Home & Living', nameVi: 'Nhà cửa & đời sống' },
-  { slug: 'beauty', name: 'Beauty', nameVi: 'Làm đẹp' },
-  { slug: 'toys', name: 'Toys', nameVi: 'Đồ chơi' },
+  { slug: 'electronics', name: 'Electronics', nameVi: 'Điện tử', nameTw: '電子產品' },
+  { slug: 'fashion', name: 'Fashion', nameVi: 'Thời trang', nameTw: '時尚' },
+  { slug: 'home-living', name: 'Home & Living', nameVi: 'Nhà cửa & đời sống', nameTw: '居家生活' },
+  { slug: 'beauty', name: 'Beauty', nameVi: 'Làm đẹp', nameTw: '美妝' },
+  { slug: 'toys', name: 'Toys', nameVi: 'Đồ chơi', nameTw: '玩具' },
 ];
 
 @Injectable()
@@ -37,6 +38,7 @@ export class CategoriesService implements OnModuleInit {
         slug: item.slug,
         name: item.name,
         nameVi: item.nameVi,
+        nameTw: item.nameTw,
         parentId: null,
       });
     }
@@ -55,6 +57,7 @@ export class CategoriesService implements OnModuleInit {
     input: {
       name: string;
       nameVi?: string;
+      nameTw?: string;
       slug?: string;
       parentId?: string | null;
     },
@@ -74,6 +77,7 @@ export class CategoriesService implements OnModuleInit {
       slug,
       name: input.name,
       nameVi: input.nameVi ?? input.name,
+      nameTw: input.nameTw ?? null,
       parentId: input.parentId ?? null,
     });
 
@@ -97,6 +101,7 @@ export class CategoriesService implements OnModuleInit {
     input: {
       name?: string;
       nameVi?: string | null;
+      nameTw?: string | null;
       parentId?: string | null;
     },
   ) {
@@ -111,6 +116,9 @@ export class CategoriesService implements OnModuleInit {
     }
     if (input.nameVi !== undefined) {
       category.nameVi = input.nameVi ?? category.name;
+    }
+    if (input.nameTw !== undefined) {
+      category.nameTw = input.nameTw;
     }
     if (input.parentId !== undefined) {
       category.parentId = input.parentId;
@@ -146,6 +154,7 @@ export class CategoriesService implements OnModuleInit {
       slug: category.slug,
       name: category.name,
       nameVi: category.nameVi,
+      nameTw: category.nameTw,
       parentId: category.parentId,
     };
   }

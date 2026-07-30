@@ -20,10 +20,22 @@ const MUTATING_PREFIXES = [
   'admin.wallet.',
   'admin.mlm.',
   'admin.review.',
+  'admin.banner.',
+  'admin.media.',
+  'admin.promo.',
+  'admin.finance.',
+  'admin.order.',
   'product.',
   'user.',
   'wallet.',
   'commission.',
+  'inventory.',
+  'promo.',
+  'rma.',
+  'order.',
+  'shop.',
+  'mlm.',
+  'finance.',
 ] as const;
 
 const MUTATING_DENY = new Set([

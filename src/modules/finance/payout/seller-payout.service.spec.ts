@@ -2,7 +2,7 @@ import { PayoutStatus } from '../../../common/constants/payout-status';
 import { SettlementStatus } from '../../../common/constants/settlement-status';
 import { UserRole } from '../../../common/constants/user-role';
 import { UserStatus } from '../../../common/constants/user-status';
-import { PayoutNoSettlementsException } from '../../../common/errors/domain.exceptions';
+import { PayoutNoSettlementsException, PayoutShopNoBankInfoException } from '../../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { SellerSettlementRepository } from '../../orders/settlements/seller-settlement.repository';
@@ -31,6 +31,14 @@ describe('SellerPayoutService', () => {
   const gateway = { transfer: jest.fn() };
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   const orders = { find: jest.fn() };
+  const notifications = { create: jest.fn() };
+  const mailService = { send: jest.fn() };
+  const usersService = {
+    findByIdOrFail: jest.fn().mockResolvedValue({
+      id: 'owner-1',
+      email: 'seller@example.com',
+    }),
+  };
 
   const service = new SellerPayoutService(
     payoutRepo as unknown as SellerPayoutRepository,
@@ -39,6 +47,9 @@ describe('SellerPayoutService', () => {
     shopsRepo as unknown as ShopsRepository,
     gateway as unknown as PayoutGatewayStub,
     audit as unknown as AuditLogger,
+    notifications as never,
+    mailService as never,
+    usersService as never,
     orders as never,
   );
 
@@ -52,7 +63,10 @@ describe('SellerPayoutService', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('throws when no settlements in period', async () => {
-    shopsRepo.findById.mockResolvedValue({ id: 'shop-1' });
+    shopsRepo.findById.mockResolvedValue({
+      id: 'shop-1',
+      bankInfo: { bankName: 'VCB', accountNumber: '123', accountName: 'A' },
+    });
     settlementRepo.findPendingReconcileForShopInPeriod.mockResolvedValue([]);
     await expect(
       service.create(accountant, {
@@ -64,7 +78,10 @@ describe('SellerPayoutService', () => {
   });
 
   it('creates payout and marks settlements INCLUDED_IN_PAYOUT', async () => {
-    shopsRepo.findById.mockResolvedValue({ id: 'shop-1' });
+    shopsRepo.findById.mockResolvedValue({
+      id: 'shop-1',
+      bankInfo: { bankName: 'VCB', accountNumber: '123', accountName: 'A' },
+    });
     financeConfig.requireActive.mockResolvedValue({
       platformFeePercent: '10',
     });
@@ -109,5 +126,16 @@ describe('SellerPayoutService', () => {
       ['set-1'],
       SettlementStatus.INCLUDED_IN_PAYOUT,
     );
+  });
+
+  it('rejects payout when shop has no bank info', async () => {
+    shopsRepo.findById.mockResolvedValue({ id: 'shop-1', bankInfo: null });
+    await expect(
+      service.create(accountant, {
+        shopId: 'shop-1',
+        periodStart: '2026-07-01T00:00:00.000Z',
+        periodEnd: '2026-07-31T23:59:59.000Z',
+      }),
+    ).rejects.toBeInstanceOf(PayoutShopNoBankInfoException);
   });
 });

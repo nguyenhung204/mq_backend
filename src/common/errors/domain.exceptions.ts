@@ -730,6 +730,16 @@ export class PayoutNoSettlementsException extends DomainException {
   }
 }
 
+export class PayoutShopNoBankInfoException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PAYOUT_SHOP_NO_BANK_INFO,
+      'Shop has not provided bank account information. Payout cannot be created until the seller updates their bank info.',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
 export class WalletNotFoundException extends DomainException {
   constructor() {
     super(ErrorCode.WALLET_NOT_FOUND, 'Wallet not found', HttpStatus.NOT_FOUND);
