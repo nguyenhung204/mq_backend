@@ -35,6 +35,7 @@ export class CategoriesRepository {
     slug: string;
     name: string;
     nameVi: string;
+    nameTw?: string | null;
     parentId: string | null;
   }): Promise<Category> {
     const category = this.orm.create(data);

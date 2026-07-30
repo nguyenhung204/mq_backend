@@ -265,6 +265,7 @@ type SeedCategory = {
   slug: string;
   name: string;
   nameVi: string;
+  nameTw: string;
   /** Parent category slug (omit for root). */
   parentSlug?: string;
 };
@@ -275,133 +276,152 @@ type SeedCategory = {
  */
 const CATEGORIES: SeedCategory[] = [
   // —— Electronics ——
-  { slug: 'electronics', name: 'Electronics', nameVi: 'Điện tử' },
+  { slug: 'electronics', name: 'Electronics', nameVi: 'Điện tử', nameTw: '電子產品' },
   {
     slug: 'phones-accessories',
     name: 'Phones & Accessories',
     nameVi: 'Điện thoại & phụ kiện',
+    nameTw: '手機與配件',
     parentSlug: 'electronics',
   },
   {
     slug: 'computers-peripherals',
     name: 'Computers & Peripherals',
     nameVi: 'Máy tính & linh kiện',
+    nameTw: '電腦與周邊',
     parentSlug: 'electronics',
   },
   {
     slug: 'audio',
     name: 'Audio',
     nameVi: 'Âm thanh',
+    nameTw: '音響設備',
     parentSlug: 'electronics',
   },
   // —— Fashion ——
-  { slug: 'fashion', name: 'Fashion', nameVi: 'Thời trang' },
+  { slug: 'fashion', name: 'Fashion', nameVi: 'Thời trang', nameTw: '時尚' },
   {
     slug: 'men-fashion',
     name: 'Men',
     nameVi: 'Nam',
+    nameTw: '男裝',
     parentSlug: 'fashion',
   },
   {
     slug: 'women-fashion',
     name: 'Women',
     nameVi: 'Nữ',
+    nameTw: '女裝',
     parentSlug: 'fashion',
   },
   {
     slug: 'footwear',
     name: 'Footwear',
     nameVi: 'Giày dép',
+    nameTw: '鞋類',
     parentSlug: 'fashion',
   },
   // —— Home ——
-  { slug: 'home-living', name: 'Home & Living', nameVi: 'Nhà cửa & đời sống' },
+  { slug: 'home-living', name: 'Home & Living', nameVi: 'Nhà cửa & đời sống', nameTw: '居家生活' },
   {
     slug: 'furniture',
     name: 'Furniture',
     nameVi: 'Nội thất',
+    nameTw: '傢俱',
     parentSlug: 'home-living',
   },
   {
     slug: 'lighting',
     name: 'Lighting',
     nameVi: 'Đèn & chiếu sáng',
+    nameTw: '燈飾照明',
     parentSlug: 'home-living',
   },
   {
     slug: 'kitchen',
     name: 'Kitchen',
     nameVi: 'Nhà bếp',
+    nameTw: '廚房用品',
     parentSlug: 'home-living',
   },
   // —— Beauty ——
-  { slug: 'beauty', name: 'Beauty', nameVi: 'Làm đẹp' },
+  { slug: 'beauty', name: 'Beauty', nameVi: 'Làm đẹp', nameTw: '美妝' },
   {
     slug: 'skincare',
     name: 'Skincare',
     nameVi: 'Chăm sóc da',
+    nameTw: '護膚',
     parentSlug: 'beauty',
   },
   {
     slug: 'makeup',
     name: 'Makeup',
     nameVi: 'Trang điểm',
+    nameTw: '彩妝',
     parentSlug: 'beauty',
   },
   // —— Toys ——
-  { slug: 'toys', name: 'Toys', nameVi: 'Đồ chơi' },
+  { slug: 'toys', name: 'Toys', nameVi: 'Đồ chơi', nameTw: '玩具' },
   {
     slug: 'building-toys',
     name: 'Building Sets',
     nameVi: 'Lắp ráp',
+    nameTw: '積木組合',
     parentSlug: 'toys',
   },
   {
     slug: 'outdoor-toys',
     name: 'Outdoor Toys',
     nameVi: 'Ngoài trời',
+    nameTw: '戶外玩具',
     parentSlug: 'toys',
   },
   // —— Sports ——
-  { slug: 'sports', name: 'Sports & Outdoors', nameVi: 'Thể thao & ngoài trời' },
+  { slug: 'sports', name: 'Sports & Outdoors', nameVi: 'Thể thao & ngoài trời', nameTw: '運動與戶外' },
   {
     slug: 'fitness',
     name: 'Fitness',
     nameVi: 'Thể hình',
+    nameTw: '健身',
     parentSlug: 'sports',
   },
   {
     slug: 'camping',
     name: 'Camping',
     nameVi: 'Cắm trại',
+    nameTw: '露營',
     parentSlug: 'sports',
   },
   // —— Books ——
-  { slug: 'books', name: 'Books', nameVi: 'Sách' },
+  { slug: 'books', name: 'Books', nameVi: 'Sách', nameTw: '書籍' },
   {
     slug: 'fiction',
     name: 'Fiction',
     nameVi: 'Văn học',
+    nameTw: '小說',
     parentSlug: 'books',
   },
   {
     slug: 'education-books',
     name: 'Education',
     nameVi: 'Giáo dục',
+    nameTw: '教育',
     parentSlug: 'books',
   },
   // —— Groceries ——
-  { slug: 'groceries', name: 'Groceries', nameVi: 'Thực phẩm' },
+  { slug: 'groceries', name: 'Groceries', nameVi: 'Thực phẩm', nameTw: '食品雜貨' },
   {
     slug: 'snacks',
     name: 'Snacks',
     nameVi: 'Đồ ăn vặt',
+    nameTw: '零食',
     parentSlug: 'groceries',
   },
   {
     slug: 'beverages',
     name: 'Beverages',
     nameVi: 'Đồ uống',
+    nameTw: '飲料',
     parentSlug: 'groceries',
   },
 ];
@@ -525,6 +545,7 @@ async function upsertCategory(
     existing.slug = item.slug;
     existing.name = item.name;
     existing.nameVi = item.nameVi;
+    existing.nameTw = item.nameTw;
     existing.parentId = parentId;
     return repo.save(existing);
   }
@@ -534,6 +555,7 @@ async function upsertCategory(
       slug: item.slug,
       name: item.name,
       nameVi: item.nameVi,
+      nameTw: item.nameTw,
       parentId,
     }),
   );
