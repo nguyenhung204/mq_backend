@@ -31,6 +31,14 @@ describe('SellerPayoutService', () => {
   const gateway = { transfer: jest.fn() };
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   const orders = { find: jest.fn() };
+  const notifications = { create: jest.fn() };
+  const mailService = { send: jest.fn() };
+  const usersService = {
+    findByIdOrFail: jest.fn().mockResolvedValue({
+      id: 'owner-1',
+      email: 'seller@example.com',
+    }),
+  };
 
   const service = new SellerPayoutService(
     payoutRepo as unknown as SellerPayoutRepository,
@@ -39,6 +47,9 @@ describe('SellerPayoutService', () => {
     shopsRepo as unknown as ShopsRepository,
     gateway as unknown as PayoutGatewayStub,
     audit as unknown as AuditLogger,
+    notifications as never,
+    mailService as never,
+    usersService as never,
     orders as never,
   );
 

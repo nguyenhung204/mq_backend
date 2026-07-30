@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
+import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
 import { PayoutStatus } from '../../../common/constants/payout-status';
 import { SettlementStatus } from '../../../common/constants/settlement-status';
@@ -15,9 +16,12 @@ import {
 import { toPaginatedData } from '../../../common/pagination';
 import { resolvePermissionScope } from '../../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
+import { MailService } from '../../../infra/mail/mail.service';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
+import { NotificationsService } from '../../notifications/notifications.service';
 import { Order } from '../../orders/entities/order.entity';
 import { SellerSettlementRepository } from '../../orders/settlements/seller-settlement.repository';
+import { UsersService } from '../../users/users.service';
 import { ShopsRepository } from '../../shops/shops.repository';
 import { FinanceConfigService } from '../config/finance-config.service';
 import { CreateSellerPayoutDto } from '../dto/seller-payout.dto';
@@ -37,6 +41,9 @@ export class SellerPayoutService {
     private readonly shopsRepo: ShopsRepository,
     private readonly gateway: PayoutGatewayStub,
     private readonly audit: AuditLogger,
+    private readonly notifications: NotificationsService,
+    private readonly mailService: MailService,
+    private readonly usersService: UsersService,
     @InjectRepository(Order)
     private readonly orders: Repository<Order>,
   ) {}
@@ -169,6 +176,14 @@ export class SellerPayoutService {
       meta: { gatewayRef: transfer.gatewayRef },
     });
 
+    // Notify seller
+    await this.notifyShopOwner(saved, {
+      title: 'Payout completed',
+      body: `Your payout of ${saved.netAmount} ${saved.currency} has been transferred to your bank account.`,
+      type: NotificationType.SELLER_PAYOUT_COMPLETED,
+      template: 'SELLER_PAYOUT_COMPLETED',
+    });
+
     return {
       message: 'Seller payout completed',
       data: await this.toView(saved),
@@ -199,6 +214,14 @@ export class SellerPayoutService {
       actorId: actor.id,
       resourceType: 'seller_payout',
       resourceId: saved.id,
+    });
+
+    // Notify seller
+    await this.notifyShopOwner(saved, {
+      title: 'Payout rejected',
+      body: `Your payout of ${saved.netAmount} ${saved.currency} was rejected. Reason: ${saved.rejectionReason}`,
+      type: NotificationType.SELLER_PAYOUT_REJECTED,
+      template: 'SELLER_PAYOUT_REJECTED',
     });
 
     return {
@@ -256,6 +279,43 @@ export class SellerPayoutService {
       scope !== PermissionScope.APPROVE
     ) {
       throw new ForbiddenActionException();
+    }
+  }
+
+  private async notifyShopOwner(
+    payout: SellerPayout,
+    input: {
+      title: string;
+      body: string;
+      type: NotificationType;
+      template: 'SELLER_PAYOUT_COMPLETED' | 'SELLER_PAYOUT_REJECTED';
+    },
+  ): Promise<void> {
+    const shop = await this.shopsRepo.findById(payout.shopId);
+    if (!shop) return;
+
+    await this.notifications.create({
+      userId: shop.ownerId,
+      title: input.title,
+      body: input.body,
+      type: input.type,
+      meta: { payoutId: payout.id, shopId: payout.shopId, amount: payout.netAmount },
+    });
+
+    try {
+      const owner = await this.usersService.findByIdOrFail(shop.ownerId);
+      await this.mailService.send({
+        template: input.template,
+        to: owner.email,
+        variables: {
+          shopName: shop.name,
+          amount: `${payout.netAmount} ${payout.currency}`,
+          reason: payout.rejectionReason ?? '',
+          payoutId: payout.id,
+        },
+      });
+    } catch {
+      // Fire-and-forget — mail failure should not break the response
     }
   }
 }

@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { RbacModule } from '../../common/rbac/rbac.module';
 import { LoggingModule } from '../../infra/logging/logging.module';
 import { StorageModule } from '../../infra/storage/storage.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { Order } from '../orders/entities/order.entity';
 import { OrdersModule } from '../orders/orders.module';
 import { ShopsModule } from '../shops/shops.module';
@@ -34,6 +35,7 @@ import { FinanceCryptoService } from './shared/finance-crypto.service';
     OrdersModule,
     ShopsModule,
     UsersModule,
+    NotificationsModule,
     StorageModule,
     RbacModule,
     LoggingModule,

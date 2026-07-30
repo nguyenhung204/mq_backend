@@ -14,7 +14,9 @@ export type MailTemplate =
   | 'PRODUCT_HIDDEN'
   | 'STAFF_ROLE_ASSIGNED'
   | 'ORDER_CANCELLED'
-  | 'ORDER_PLACED_BY_ADMIN';
+  | 'ORDER_PLACED_BY_ADMIN'
+  | 'SELLER_PAYOUT_COMPLETED'
+  | 'SELLER_PAYOUT_REJECTED';
 
 export interface SendMailInput {
   template: MailTemplate;

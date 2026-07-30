@@ -89,6 +89,16 @@ const TEMPLATE_MAP: Record<MailTemplate, TemplateDefinition> = {
     title: 'An order was created for you',
     subject: 'MQ Shopping — order created by support',
   },
+  SELLER_PAYOUT_COMPLETED: {
+    file: 'seller-payout-completed.html',
+    title: 'Your payout has been transferred',
+    subject: 'MQ Shopping — payout completed',
+  },
+  SELLER_PAYOUT_REJECTED: {
+    file: 'seller-payout-rejected.html',
+    title: 'Your payout was rejected',
+    subject: 'MQ Shopping — payout rejected',
+  },
 };
 
 export class MailTemplateRenderer {
