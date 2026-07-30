@@ -173,6 +173,14 @@ export class UsersRepository {
     await this.orm.update({ id: userId }, { status });
   }
 
+  async updateEmailAndStatus(
+    userId: string,
+    email: string,
+    status: UserStatus,
+  ): Promise<void> {
+    await this.orm.update({ id: userId }, { email, status });
+  }
+
   async findActiveByRole(role: UserRole): Promise<User[]> {
     return this.orm
       .createQueryBuilder('user')

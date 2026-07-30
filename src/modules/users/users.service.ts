@@ -184,8 +184,14 @@ export class UsersService {
 
   async softDelete(userId: string): Promise<User> {
     const user = await this.findByIdOrFail(userId);
-    await this.usersRepository.updateStatus(userId, UserStatus.DELETED);
-    return { ...user, status: UserStatus.DELETED };
+    // Anonymize email to free the unique constraint for re-registration
+    const anonymizedEmail = `deleted_${userId}@anon.local`;
+    await this.usersRepository.updateEmailAndStatus(
+      userId,
+      anonymizedEmail,
+      UserStatus.DELETED,
+    );
+    return { ...user, email: anonymizedEmail, status: UserStatus.DELETED };
   }
 
   async listCustomers(filter: ListUsersFilter): Promise<PaginatedResult<User>> {
