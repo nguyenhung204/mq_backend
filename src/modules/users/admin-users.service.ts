@@ -28,6 +28,7 @@ export class AdminUsersService {
   async listUsers(input: {
     actorRoles: UserRole[];
     status?: UserStatus.ACTIVE | UserStatus.LOCKED;
+    q?: string;
     page: number;
     pageSize: number;
   }) {
@@ -35,6 +36,7 @@ export class AdminUsersService {
 
     const result = await this.usersService.listCustomers({
       status: input.status,
+      q: input.q,
       page: input.page,
       pageSize: input.pageSize,
     });

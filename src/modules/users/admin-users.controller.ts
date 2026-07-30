@@ -39,6 +39,7 @@ export class AdminUsersController {
     return this.adminUsersService.listUsers({
       actorRoles: actor.roles,
       status: query.status,
+      q: query.q,
       ...pagination,
     });
   }

@@ -99,7 +99,7 @@ export class PlatformStaffService {
 
   async list(
     actorRoles: UserRole[],
-    input: { status?: UserStatus; page: number; pageSize: number },
+    input: { status?: UserStatus; q?: string; page: number; pageSize: number },
   ) {
     this.assertCan(actorRoles, Permission.MANAGE_STAFF);
     const result = await this.usersService.listPlatformStaff(input);

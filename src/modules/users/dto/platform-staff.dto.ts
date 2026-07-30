@@ -55,4 +55,10 @@ export class ListPlatformStaffQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsEnum(UserStatus)
   status?: UserStatus;
+
+  @ApiPropertyOptional({ description: 'Search by email or fullName' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  q?: string;
 }

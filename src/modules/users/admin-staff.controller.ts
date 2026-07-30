@@ -56,6 +56,7 @@ export class AdminStaffController {
     return this.adminStaffService.listStaff(actor.roles, {
       shopId: query.shopId,
       role: query.role,
+      q: query.q,
       ...pagination,
     });
   }
