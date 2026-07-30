@@ -26,6 +26,7 @@ export interface InsertUserData {
 
 export interface ListUsersFilter extends PaginationInput {
   status?: UserStatus.ACTIVE | UserStatus.LOCKED;
+  q?: string;
 }
 
 @Injectable()
@@ -212,6 +213,14 @@ export class UsersRepository {
       qb.andWhere('user.status = :status', { status: filter.status });
     }
 
+    if (filter.q) {
+      const like = `%${filter.q.trim().toLowerCase()}%`;
+      qb.andWhere(
+        '(LOWER(user.email) LIKE :q OR LOWER(user.full_name) LIKE :q)',
+        { q: like },
+      );
+    }
+
     const { skip, take } = getSkipTake(filter);
 
     qb.orderBy('user.createdAt', 'DESC').skip(skip).take(take);
@@ -228,6 +237,7 @@ export class UsersRepository {
   async listStaff(filter: {
     shopId?: string;
     role?: UserRole;
+    q?: string;
     page: number;
     pageSize: number;
   }): Promise<PaginatedResult<User>> {
@@ -296,6 +306,14 @@ export class UsersRepository {
       }
     }
 
+    if (filter.q) {
+      const like = `%${filter.q.trim().toLowerCase()}%`;
+      qb.andWhere(
+        '(LOWER(user.email) LIKE :q OR LOWER(user.full_name) LIKE :q)',
+        { q: like },
+      );
+    }
+
     const { skip, take } = getSkipTake(filter);
     qb.orderBy('user.createdAt', 'DESC').skip(skip).take(take);
 
@@ -310,6 +328,7 @@ export class UsersRepository {
 
   async listPlatformStaff(filter: {
     status?: UserStatus;
+    q?: string;
     page: number;
     pageSize: number;
   }): Promise<PaginatedResult<User>> {
@@ -332,6 +351,14 @@ export class UsersRepository {
 
     if (filter.status) {
       qb.andWhere('user.status = :status', { status: filter.status });
+    }
+
+    if (filter.q) {
+      const like = `%${filter.q.trim().toLowerCase()}%`;
+      qb.andWhere(
+        '(LOWER(user.email) LIKE :q OR LOWER(user.full_name) LIKE :q)',
+        { q: like },
+      );
     }
 
     const { skip, take } = getSkipTake(filter);

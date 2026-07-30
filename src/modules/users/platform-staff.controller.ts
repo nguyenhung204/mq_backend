@@ -54,6 +54,7 @@ export class PlatformStaffController {
     const pagination = normalizePagination(query.page, query.pageSize);
     return this.platformStaffService.list(actor.roles, {
       status: query.status,
+      q: query.q,
       ...pagination,
     });
   }

@@ -2,6 +2,8 @@ import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { Order } from '../orders/entities/order.entity';
+import { RmaRequest } from '../orders/entities/rma-request.entity';
 import { Shop } from '../shops/entities/shop.entity';
 import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { AdminDsarController } from './admin-dsar.controller';
@@ -10,6 +12,8 @@ import { AdminStaffService } from './admin-staff.service';
 import { AdminUsersController } from './admin-users.controller';
 import { AdminUsersService } from './admin-users.service';
 import { AvatarImageService } from './avatar-image.service';
+import { CsCustomersController } from './cs-customers.controller';
+import { CsCustomersService } from './cs-customers.service';
 import { DsarRequest } from './entities/dsar-request.entity';
 import { User } from './entities/user.entity';
 import { PlatformStaffController } from './platform-staff.controller';
@@ -22,7 +26,7 @@ import { UsersService } from './users.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([User, Shop, DsarRequest]),
+    TypeOrmModule.forFeature([User, Shop, DsarRequest, Order, RmaRequest]),
     forwardRef(() => AuthModule),
     NotificationsModule,
   ],
@@ -32,6 +36,7 @@ import { UsersService } from './users.service';
     AdminUsersController,
     AdminStaffController,
     PlatformStaffController,
+    CsCustomersController,
   ],
   providers: [
     UsersRepository,
@@ -42,6 +47,7 @@ import { UsersService } from './users.service';
     PlatformStaffService,
     AvatarImageService,
     DsarService,
+    CsCustomersService,
     SuperAdminGuard,
   ],
   exports: [UsersService, UsersRepository],

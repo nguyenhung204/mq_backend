@@ -56,6 +56,12 @@ export class UpdateStaffRolesDto {
 }
 
 export class ListStaffQueryDto {
+  @ApiPropertyOptional({ description: 'Search by email or fullName' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  q?: string;
+
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @IsUUID()

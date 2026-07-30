@@ -142,6 +142,7 @@ export class AdminStaffService {
     input: {
       shopId?: string;
       role?: UserRole;
+      q?: string;
       page: number;
       pageSize: number;
     },

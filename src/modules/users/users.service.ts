@@ -142,6 +142,7 @@ export class UsersService {
   async listStaff(filter: {
     shopId?: string;
     role?: UserRole;
+    q?: string;
     page: number;
     pageSize: number;
   }): Promise<PaginatedResult<User>> {
@@ -150,6 +151,7 @@ export class UsersService {
 
   async listPlatformStaff(filter: {
     status?: UserStatus;
+    q?: string;
     page: number;
     pageSize: number;
   }): Promise<PaginatedResult<User>> {
