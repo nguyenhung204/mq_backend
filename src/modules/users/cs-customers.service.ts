@@ -35,19 +35,22 @@ export class CsCustomersService {
 
   async search(
     actorRoles: UserRole[],
-    input: { q: string; status?: string; page?: number; pageSize?: number },
+    input: { q?: string; status?: string; page?: number; pageSize?: number },
   ) {
     this.assertAccess(actorRoles);
     const pagination = normalizePagination(input.page, input.pageSize);
-    const like = `%${input.q.trim().toLowerCase()}%`;
 
     const qb = this.usersOrm
       .createQueryBuilder('u')
-      .where('u.status != :deleted', { deleted: UserStatus.DELETED })
-      .andWhere(
+      .where('u.status != :deleted', { deleted: UserStatus.DELETED });
+
+    if (input.q) {
+      const like = `%${input.q.trim().toLowerCase()}%`;
+      qb.andWhere(
         '(LOWER(u.email) LIKE :q OR LOWER(u.full_name) LIKE :q)',
         { q: like },
       );
+    }
 
     if (input.status === UserStatus.ACTIVE || input.status === UserStatus.LOCKED) {
       qb.andWhere('u.status = :status', { status: input.status });

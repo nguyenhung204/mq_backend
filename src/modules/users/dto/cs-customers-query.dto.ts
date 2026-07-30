@@ -1,13 +1,14 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 
 export class CsSearchCustomersQueryDto extends PaginationQueryDto {
-  @ApiProperty({ description: 'Search by email or fullName (min 2 chars)' })
+  @ApiPropertyOptional({ description: 'Search by email or fullName (min 2 chars)' })
+  @IsOptional()
   @IsString()
   @MinLength(2)
   @MaxLength(200)
-  q: string;
+  q?: string;
 
   @ApiPropertyOptional({ description: 'Filter by status: ACTIVE or LOCKED' })
   @IsOptional()
