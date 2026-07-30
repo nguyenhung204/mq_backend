@@ -172,6 +172,25 @@ export class AdminStaffService {
     this.assertCanAssignStaffRoles(actorRoles, input.roles);
     assertNoPrivilegeEscalation(actorRoles, input.roles);
 
+    // If user is a plain BUYER without shopId, promote them to staff
+    const rawUser = await this.usersService.findByIdOrFail(userId);
+    if (
+      !rawUser.shopId &&
+      rawUser.roles.length === 1 &&
+      rawUser.roles.includes(UserRole.BUYER) &&
+      input.shopId &&
+      input.roles.length > 0
+    ) {
+      const shop = await this.assertAssignableShop(input.shopId);
+      return this.promoteToStaff(
+        actorId,
+        actorRoles,
+        rawUser,
+        input.roles[0],
+        shop,
+      );
+    }
+
     const user = await this.requireShopStaff(userId);
     if (!user.shopId && !input.shopId) {
       throw new ForbiddenActionException('shopId is required for shop staff');
