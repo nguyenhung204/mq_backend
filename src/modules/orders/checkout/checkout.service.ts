@@ -5,12 +5,14 @@ import { OrderStatus } from '../../../common/constants/order-status';
 import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
 import { PaymentMethod } from '../../../common/constants/payment-method';
+import { ShopStatus } from '../../../common/constants/shop-status';
 import { UserRole } from '../../../common/constants/user-role';
 import { UserStatus } from '../../../common/constants/user-status';
 import {
   ForbiddenActionException,
   OrderMultiShopException,
   OrderOwnShopForbiddenException,
+  ShopNotEligibleException,
   UserNotFoundException,
   VariantNotFoundException,
 } from '../../../common/errors/domain.exceptions';
@@ -412,7 +414,12 @@ export class CheckoutService {
     shopId: string,
   ): Promise<void> {
     const shop = await this.shopsRepo.findById(shopId);
-    if (shop?.ownerId === buyerId) {
+    if (!shop || shop.isSuspended || shop.status !== ShopStatus.APPROVED) {
+      throw new ShopNotEligibleException(
+        'This shop is not available for orders',
+      );
+    }
+    if (shop.ownerId === buyerId) {
       throw new OrderOwnShopForbiddenException();
     }
     const user = await this.usersService.findById(buyerId);

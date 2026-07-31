@@ -80,7 +80,7 @@ describe('CheckoutService', () => {
     rbac.can.mockReturnValue(true);
     rbac.getScope.mockReturnValue(PermissionScope.ALL);
     shippingQuote.quote.mockResolvedValue({ fee: '5.00' });
-    shopsRepo.findById.mockResolvedValue({ id: 'shop-1', ownerId: 'owner-1' });
+    shopsRepo.findById.mockResolvedValue({ id: 'shop-1', ownerId: 'owner-1', status: 'APPROVED', isSuspended: false });
     usersService.findById.mockResolvedValue({
       id: 'buyer-1',
       shopId: null,
@@ -157,6 +157,8 @@ describe('CheckoutService', () => {
     shopsRepo.findById.mockResolvedValue({
       id: 'shop-1',
       ownerId: 'buyer-1',
+      status: 'APPROVED',
+      isSuspended: false,
     });
 
     await expect(

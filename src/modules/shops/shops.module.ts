@@ -8,6 +8,7 @@ import { Shop } from './entities/shop.entity';
 import { ShopBankInfoReminderListener } from './shop-bank-info-reminder.listener';
 import { ShopBrandingImageService } from './shop-branding-image.service';
 import { ShopDocumentService } from './shop-document.service';
+import { ShopOwnerDeletedListener } from './shop-owner-deleted.listener';
 import { ShopStorefrontController } from './shop-storefront.controller';
 import { ShopsController } from './shops.controller';
 import { ShopsRepository } from './shops.repository';
@@ -27,6 +28,7 @@ import { ShopsService } from './shops.service';
     ShopBrandingImageService,
     AdminShopsService,
     ShopBankInfoReminderListener,
+    ShopOwnerDeletedListener,
   ],
   exports: [ShopsService, ShopsRepository],
 })
