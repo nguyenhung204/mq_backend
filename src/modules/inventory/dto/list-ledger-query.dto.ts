@@ -21,4 +21,12 @@ export class ListLedgerQueryDto extends PaginationQueryDto {
   @Type(() => Date)
   @IsDate()
   to?: Date;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Shop ID (WAREHOUSE/ADMIN: specify any shop; SELLER: ignored)',
+  })
+  @IsOptional()
+  @IsString()
+  shopId?: string;
 }

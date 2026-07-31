@@ -44,9 +44,13 @@ export class VariantService {
   async create(
     actorId: string,
     actorRoles: UserRole[],
-    input: CreateVariantInput,
+    input: CreateVariantInput & { shopId?: string },
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const shop = await this.shopsService.resolveShopForInventory(
+      actorId,
+      actorRoles,
+      input.shopId,
+    );
     const product = await this.productsOrm.findOne({
       where: { id: input.productId },
     });
@@ -88,9 +92,13 @@ export class VariantService {
   async list(
     actorId: string,
     actorRoles: UserRole[],
-    input: ListVariantsInput,
+    input: ListVariantsInput & { shopId?: string },
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const shop = await this.shopsService.resolveShopForInventory(
+      actorId,
+      actorRoles,
+      input.shopId,
+    );
     const result = await this.variantRepo.list({
       shopId: shop.id,
       productId: input.productId,

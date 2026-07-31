@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { NotificationType } from '../../common/constants/notification-type';
+import { Permission, PermissionScope } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import { ShopStatus } from '../../common/constants/shop-status';
 import {
@@ -11,6 +12,7 @@ import {
   TaxIdTakenException,
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
+import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
 import { NotificationsService } from '../notifications/notifications.service';
 import { UsersService } from '../users/users.service';
 import { Shop } from './entities/shop.entity';
@@ -348,5 +350,33 @@ export class ShopsService {
       throw new ShopNotEligibleException();
     }
     return shop;
+  }
+
+  /**
+   * Resolve shop for inventory with ALL-scope support.
+   * - Scope ALL (WAREHOUSE/ADMIN/SUPER_ADMIN): may specify any shopId via param.
+   *   If no shopId param provided, falls back to user.shopId (WAREHOUSE default shop).
+   * - Scope SHOP (SELLER): ignores requestedShopId, uses own shop.
+   */
+  async resolveShopForInventory(
+    actorId: string,
+    actorRoles: UserRole[],
+    requestedShopId?: string | null,
+  ): Promise<Shop> {
+    const permScope = resolvePermissionScope(actorRoles, Permission.VIEW_INVENTORY);
+    if (permScope === PermissionScope.NONE) {
+      throw new ShopNotEligibleException('No inventory access');
+    }
+
+    if (permScope === PermissionScope.ALL && requestedShopId) {
+      const shop = await this.shopsRepository.findById(requestedShopId);
+      if (!shop || shop.status !== ShopStatus.APPROVED || shop.isSuspended) {
+        throw new ShopNotEligibleException('Shop not available');
+      }
+      return shop;
+    }
+
+    // Fallback: resolve actor's own shop
+    return this.resolveShopForInventoryActor(actorId);
   }
 }

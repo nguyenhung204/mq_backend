@@ -28,9 +28,13 @@ export class WarehouseService {
   async create(
     actorId: string,
     actorRoles: UserRole[],
-    input: CreateWarehouseInput,
+    input: CreateWarehouseInput & { shopId?: string },
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const shop = await this.shopsService.resolveShopForInventory(
+      actorId,
+      actorRoles,
+      input.shopId,
+    );
 
     const existing = await this.warehouseRepo.findByShopAndCode(
       shop.id,
@@ -59,8 +63,12 @@ export class WarehouseService {
     };
   }
 
-  async list(actorId: string, actorRoles: UserRole[]) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+  async list(actorId: string, actorRoles: UserRole[], shopId?: string) {
+    const shop = await this.shopsService.resolveShopForInventory(
+      actorId,
+      actorRoles,
+      shopId,
+    );
     const warehouses = await this.warehouseRepo.findAllByShop(shop.id);
     return {
       message: 'Warehouses retrieved successfully',

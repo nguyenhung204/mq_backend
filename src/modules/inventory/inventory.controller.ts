@@ -58,8 +58,11 @@ export class InventoryController {
   @Get('warehouses')
   @RequirePermissions(Permission.VIEW_INVENTORY)
   @ApiOperation({ summary: 'List warehouses for current seller shop (VIEW_INVENTORY)' })
-  listWarehouses(@CurrentUser() user: AuthUser) {
-    return this.warehouseService.list(user.id, user.roles);
+  listWarehouses(
+    @CurrentUser() user: AuthUser,
+    @Query('shopId') shopId?: string,
+  ) {
+    return this.warehouseService.list(user.id, user.roles, shopId);
   }
 
   // ─── Variants ────────────────────────────────────────────────────────────
@@ -88,6 +91,7 @@ export class InventoryController {
     return this.variantService.list(user.id, user.roles, {
       q: query.q,
       productId: query.productId,
+      shopId: query.shopId,
       ...pagination,
     });
   }
@@ -121,6 +125,7 @@ export class InventoryController {
     const pagination = normalizePagination(query.page, query.pageSize);
     return this.slipService.list(user.id, user.roles, {
       status: query.status,
+      shopId: query.shopId,
       ...pagination,
     });
   }
@@ -184,6 +189,7 @@ export class InventoryController {
       sku: query.sku,
       from: query.from,
       to: query.to,
+      shopId: query.shopId,
       ...pagination,
     });
   }

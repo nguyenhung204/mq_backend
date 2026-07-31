@@ -37,6 +37,7 @@ describe('InventorySlipService', () => {
   };
   const shopsService = {
     resolveShopForInventoryActor: jest.fn(),
+    resolveShopForInventory: jest.fn(),
   };
   const rbac = {
     can: jest.fn().mockReturnValue(true),
@@ -71,6 +72,7 @@ describe('InventorySlipService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     shopsService.resolveShopForInventoryActor.mockResolvedValue(shop);
+    shopsService.resolveShopForInventory.mockResolvedValue(shop);
     rbac.can.mockReturnValue(true);
   });
 

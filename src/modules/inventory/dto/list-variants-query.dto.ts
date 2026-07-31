@@ -16,4 +16,12 @@ export class ListVariantsQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID()
   productId?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Shop ID (WAREHOUSE/ADMIN: specify any shop; SELLER: ignored)',
+  })
+  @IsOptional()
+  @IsUUID()
+  shopId?: string;
 }

@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto';
 import { DataSource } from 'typeorm';
 import { InventorySlipStatus } from '../../common/constants/inventory-slip-status';
 import { InventorySlipType } from '../../common/constants/inventory-slip-type';
-import { Permission } from '../../common/constants/permissions';
+import { Permission, PermissionScope } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import {
   InventorySlipAlreadyProcessedException,
@@ -16,6 +16,7 @@ import {
 } from '../../common/errors/domain.exceptions';
 import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { RbacService } from '../../common/rbac/rbac.service';
+import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { ShopsService } from '../shops/shops.service';
 import { InventorySlipItem } from './entities/inventory-slip-item.entity';
@@ -60,9 +61,13 @@ export class InventorySlipService {
   async create(
     actorId: string,
     actorRoles: UserRole[],
-    input: CreateSlipInput,
+    input: CreateSlipInput & { shopId?: string },
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const shop = await this.shopsService.resolveShopForInventory(
+      actorId,
+      actorRoles,
+      input.shopId,
+    );
     this.assertUniqueSkus(input.items);
 
     for (const line of input.items) {
@@ -123,9 +128,13 @@ export class InventorySlipService {
   async list(
     actorId: string,
     actorRoles: UserRole[],
-    input: ListSlipsInput,
+    input: ListSlipsInput & { shopId?: string },
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const shop = await this.shopsService.resolveShopForInventory(
+      actorId,
+      actorRoles,
+      input.shopId,
+    );
     const result = await this.slipRepo.list({
       shopId: shop.id,
       status: input.status,
@@ -154,7 +163,7 @@ export class InventorySlipService {
     actorRoles: UserRole[],
     slipId: string,
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const shop = await this.shopsService.resolveShopForInventory(actorId, actorRoles);
     const slip = await this.slipRepo.findByIdAndShop(slipId, shop.id);
     if (!slip) throw new InventorySlipNotFoundException();
     const items = await this.itemRepo.findBySlipId(slip.id);
@@ -196,7 +205,12 @@ export class InventorySlipService {
     slipId: string,
     action: 'approve' | 'reject',
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const permScope = resolvePermissionScope(actorRoles, Permission.EDIT_INVENTORY);
+    if (permScope === PermissionScope.ALL) {
+      // WAREHOUSE / ADMIN / SUPER_ADMIN → no shop constraint
+      return this.processInternal(actorId, slipId, action, null);
+    }
+    const shop = await this.shopsService.resolveShopForInventory(actorId, actorRoles);
     return this.processInternal(actorId, slipId, action, shop.id);
   }
 

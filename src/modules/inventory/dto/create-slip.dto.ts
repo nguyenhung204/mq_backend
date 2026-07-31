@@ -61,4 +61,12 @@ export class CreateSlipDto {
   @IsString()
   @MaxLength(300)
   locationNote?: string | null;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Target shop (WAREHOUSE/ADMIN only; SELLER: ignored)',
+  })
+  @IsOptional()
+  @IsString()
+  shopId?: string;
 }

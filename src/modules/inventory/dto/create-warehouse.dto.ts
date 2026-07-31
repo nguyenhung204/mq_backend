@@ -19,4 +19,12 @@ export class CreateWarehouseDto {
   @IsString()
   @MaxLength(200)
   address?: string | null;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Target shop (WAREHOUSE/ADMIN only; SELLER: ignored)',
+  })
+  @IsOptional()
+  @IsString()
+  shopId?: string;
 }
