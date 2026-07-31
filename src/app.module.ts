@@ -37,6 +37,8 @@ import { Warehouse } from './modules/inventory/entities/warehouse.entity';
 import { Variant } from './modules/inventory/entities/variant.entity';
 import { InventorySlipItem } from './modules/inventory/entities/inventory-slip-item.entity';
 import { InventorySlip } from './modules/inventory/entities/inventory-slip.entity';
+import { InventoryTransfer } from './modules/inventory/entities/inventory-transfer.entity';
+import { InventoryTransferItem } from './modules/inventory/entities/inventory-transfer-item.entity';
 import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
 import { Order } from './modules/orders/entities/order.entity';
 import { OrderItem } from './modules/orders/entities/order-item.entity';
@@ -106,6 +108,8 @@ import { ProductReviewReply } from './modules/reviews/entities/product-review-re
           Variant,
           InventorySlip,
           InventorySlipItem,
+          InventoryTransfer,
+          InventoryTransferItem,
           StockLedger,
           Order,
           OrderItem,

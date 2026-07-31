@@ -23,6 +23,10 @@ export class WarehouseRepository {
     return this.orm.findOne({ where: { shopId, code } });
   }
 
+  async findById(id: string): Promise<Warehouse | null> {
+    return this.orm.findOne({ where: { id } });
+  }
+
   async findAllByShop(shopId: string): Promise<Warehouse[]> {
     return this.orm.find({
       where: { shopId },

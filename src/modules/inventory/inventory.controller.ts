@@ -20,12 +20,16 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { normalizePagination } from '../../common/pagination';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { CreateSlipDto } from './dto/create-slip.dto';
+import { CreateTransferDto } from './dto/create-transfer.dto';
 import { CreateVariantDto } from './dto/create-variant.dto';
 import { CreateWarehouseDto } from './dto/create-warehouse.dto';
 import { ListLedgerQueryDto } from './dto/list-ledger-query.dto';
 import { ListSlipsQueryDto } from './dto/list-slips-query.dto';
+import { ListTransfersQueryDto } from './dto/list-transfers-query.dto';
 import { ListVariantsQueryDto } from './dto/list-variants-query.dto';
+import { ReceiveTransferDto } from './dto/receive-transfer.dto';
 import { InventorySlipService } from './inventory-slip.service';
+import { InventoryTransferService } from './inventory-transfer.service';
 import { StockLedgerService } from './stock-ledger.service';
 import { VariantService } from './variant.service';
 import { WarehouseService } from './warehouse.service';
@@ -40,6 +44,7 @@ export class InventoryController {
     private readonly variantService: VariantService,
     private readonly slipService: InventorySlipService,
     private readonly ledgerService: StockLedgerService,
+    private readonly transferService: InventoryTransferService,
   ) {}
 
   // ─── Warehouses ──────────────────────────────────────────────────────────
@@ -192,5 +197,75 @@ export class InventoryController {
       shopId: query.shopId,
       ...pagination,
     });
+  }
+
+  // ─── Transfers ───────────────────────────────────────────────────────────
+
+  @Post('transfers')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermissions(Permission.SYNC_INVENTORY)
+  @ApiOperation({ summary: 'Create cross-warehouse transfer (SYNC_INVENTORY)' })
+  createTransfer(@CurrentUser() user: AuthUser, @Body() dto: CreateTransferDto) {
+    return this.transferService.create(user.id, user.roles, dto);
+  }
+
+  @Get('transfers')
+  @RequirePermissions(Permission.SYNC_INVENTORY)
+  @ApiOperation({ summary: 'List transfers (filter by status, warehouse)' })
+  listTransfers(
+    @CurrentUser() user: AuthUser,
+    @Query() query: ListTransfersQueryDto,
+  ) {
+    const pagination = normalizePagination(query.page, query.pageSize);
+    return this.transferService.list(user.roles, {
+      status: query.status,
+      fromWarehouseId: query.fromWarehouseId,
+      toWarehouseId: query.toWarehouseId,
+      ...pagination,
+    });
+  }
+
+  @Get('transfers/:transferId')
+  @RequirePermissions(Permission.SYNC_INVENTORY)
+  @ApiOperation({ summary: 'Get transfer detail' })
+  getTransfer(
+    @CurrentUser() user: AuthUser,
+    @Param('transferId', ParseUUIDPipe) transferId: string,
+  ) {
+    return this.transferService.getById(user.roles, transferId);
+  }
+
+  @Post('transfers/:transferId/approve')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.SYNC_INVENTORY)
+  @ApiOperation({ summary: 'Approve transfer — deduct stock from source warehouse' })
+  approveTransfer(
+    @CurrentUser() user: AuthUser,
+    @Param('transferId', ParseUUIDPipe) transferId: string,
+  ) {
+    return this.transferService.approve(user.id, user.roles, transferId);
+  }
+
+  @Post('transfers/:transferId/receive')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.SYNC_INVENTORY)
+  @ApiOperation({ summary: 'Confirm receipt — add stock to destination warehouse' })
+  receiveTransfer(
+    @CurrentUser() user: AuthUser,
+    @Param('transferId', ParseUUIDPipe) transferId: string,
+    @Body() dto: ReceiveTransferDto,
+  ) {
+    return this.transferService.receive(user.id, user.roles, transferId, dto);
+  }
+
+  @Post('transfers/:transferId/cancel')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.SYNC_INVENTORY)
+  @ApiOperation({ summary: 'Cancel PENDING transfer' })
+  cancelTransfer(
+    @CurrentUser() user: AuthUser,
+    @Param('transferId', ParseUUIDPipe) transferId: string,
+  ) {
+    return this.transferService.cancel(user.id, user.roles, transferId);
   }
 }
