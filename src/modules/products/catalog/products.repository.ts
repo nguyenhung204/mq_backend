@@ -167,10 +167,11 @@ export class ProductsRepository {
     const rows: Array<{ product_id: string; stock: string }> =
       await this.orm.manager.query(
         `
-        SELECT product_id, COALESCE(SUM(available_stock), 0)::text AS stock
-        FROM inventory_variants
-        WHERE product_id = ANY($1::uuid[])
-        GROUP BY product_id
+        SELECT v.product_id, COALESCE(SUM(wi.available_stock), 0)::text AS stock
+        FROM inventory_variants v
+        LEFT JOIN warehouse_inventories wi ON wi.variant_id = v.id
+        WHERE v.product_id = ANY($1::uuid[])
+        GROUP BY v.product_id
         `,
         [productIds],
       );

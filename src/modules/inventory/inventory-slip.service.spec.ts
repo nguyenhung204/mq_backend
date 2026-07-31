@@ -60,10 +60,12 @@ describe('InventorySlipService', () => {
     itemRepo as never,
     variantRepo as never,
     warehouseRepo as never,
+    {} as never, // warehouseInvRepo
     ledgerRepo as never,
     shopsService as never,
     rbac as never,
     audit as never,
+    { notifySlipPending: jest.fn(), notifySlipApproved: jest.fn(), notifySlipRejected: jest.fn() } as never, // notify
     dataSource as never,
   );
 
@@ -100,6 +102,7 @@ describe('InventorySlipService', () => {
       const result = await service.create('seller-1', [UserRole.SELLER], {
         type: InventorySlipType.IN,
         items: [{ sku: 'SKU-A', quantity: 10, unitCost: 5 }],
+        warehouseCode: 'KHO-TEST',
       });
 
       expect(result.data.status).toBe(InventorySlipStatus.PENDING);
@@ -120,6 +123,7 @@ describe('InventorySlipService', () => {
             { sku: 'SKU-A', quantity: 5 },
             { sku: 'SKU-A', quantity: 3 },
           ],
+          warehouseCode: 'KHO-TEST',
         }),
       ).rejects.toBeInstanceOf(InventorySlipDuplicateSkuException);
     });
@@ -131,6 +135,7 @@ describe('InventorySlipService', () => {
         service.create('seller-1', [UserRole.SELLER], {
           type: InventorySlipType.IN,
           items: [{ sku: 'NONEXISTENT', quantity: 5 }],
+          warehouseCode: 'KHO-TEST',
         }),
       ).rejects.toBeInstanceOf(VariantNotFoundException);
     });

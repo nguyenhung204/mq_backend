@@ -6,6 +6,7 @@ import { BannerLang } from '../common/constants/banner-lang';
 import { FinanceConfigStatus } from '../common/constants/finance-config-status';
 import { InventorySlipStatus } from '../common/constants/inventory-slip-status';
 import { InventorySlipType } from '../common/constants/inventory-slip-type';
+import { InventoryTransferStatus } from '../common/constants/inventory-transfer-status';
 import { OrderStatus } from '../common/constants/order-status';
 import { PaymentMethod } from '../common/constants/payment-method';
 import { PayoutStatus } from '../common/constants/payout-status';
@@ -23,9 +24,12 @@ import { SellerPayoutItem } from '../modules/finance/entities/seller-payout-item
 import { SellerPayout } from '../modules/finance/entities/seller-payout.entity';
 import { InventorySlipItem } from '../modules/inventory/entities/inventory-slip-item.entity';
 import { InventorySlip } from '../modules/inventory/entities/inventory-slip.entity';
+import { InventoryTransfer } from '../modules/inventory/entities/inventory-transfer.entity';
+import { InventoryTransferItem } from '../modules/inventory/entities/inventory-transfer-item.entity';
 import { StockLedger } from '../modules/inventory/entities/stock-ledger.entity';
 import { Variant } from '../modules/inventory/entities/variant.entity';
 import { Warehouse } from '../modules/inventory/entities/warehouse.entity';
+import { WarehouseInventory } from '../modules/inventory/entities/warehouse-inventory.entity';
 import { Banner } from '../modules/marketing/entities/banner.entity';
 import { MarketingAsset } from '../modules/marketing/entities/marketing-asset.entity';
 import { MarketingFolder } from '../modules/marketing/entities/marketing-folder.entity';
@@ -630,7 +634,6 @@ async function upsertVariant(
     productId: string;
     sku: string;
     sellingPrice: string;
-    availableStock: number;
     options?: Record<string, string> | null;
     images?: string[];
     costPrice: string | null;
@@ -643,7 +646,6 @@ async function upsertVariant(
   if (existing) {
     existing.productId = data.productId;
     existing.sellingPrice = data.sellingPrice;
-    existing.availableStock = data.availableStock;
     existing.options = data.options ?? null;
     existing.images = data.images ?? [];
     existing.costPrice = data.costPrice;
@@ -656,7 +658,6 @@ async function upsertVariant(
       productId: data.productId,
       sku: data.sku,
       sellingPrice: data.sellingPrice,
-      availableStock: data.availableStock,
       options: data.options ?? null,
       images: data.images ?? [],
       costPrice: data.costPrice,
@@ -811,9 +812,12 @@ async function seed(): Promise<void> {
       Category,
       Product,
       Warehouse,
+      WarehouseInventory,
       Variant,
       InventorySlip,
       InventorySlipItem,
+      InventoryTransfer,
+      InventoryTransferItem,
       StockLedger,
       Order,
       OrderItem,
@@ -955,7 +959,6 @@ AuditLog,
     variants: Array<{
       sku: string;
       sellingPrice: string;
-      availableStock: number;
       options?: Record<string, string>;
       images?: string[];
       costPrice: string | null;
@@ -975,7 +978,6 @@ AuditLog,
         {
           sku: 'SEED-MOUSE-001',
           sellingPrice: '29.99',
-          availableStock: 100,
           options: { color: 'black' },
           costPrice: '18.50',
         },
@@ -992,7 +994,6 @@ AuditLog,
         {
           sku: 'SEED-KB-001',
           sellingPrice: '89.00',
-          availableStock: 0,
           options: { layout: 'ANSI' },
           costPrice: '55.00',
         },
@@ -1009,7 +1010,6 @@ AuditLog,
         {
           sku: 'SEED-HUB-001',
           sellingPrice: '49.90',
-          availableStock: 40,
           costPrice: '28.00',
         },
       ],
@@ -1025,7 +1025,6 @@ AuditLog,
         {
           sku: 'SEED-CASE-001',
           sellingPrice: '12.00',
-          availableStock: 80,
           options: { model: 'universal' },
           costPrice: '4.50',
         },
@@ -1042,7 +1041,6 @@ AuditLog,
         {
           sku: 'SEED-EAR-001',
           sellingPrice: '59.00',
-          availableStock: 35,
           costPrice: '32.00',
         },
       ],
@@ -1058,7 +1056,6 @@ AuditLog,
         {
           sku: 'SEED-TEE-M-BLK',
           sellingPrice: '15.50',
-          availableStock: 10,
           options: { size: 'M', color: 'black' },
           images: [PLACEHOLDER_IMG('tee-black')],
           costPrice: '8.00',
@@ -1066,7 +1063,6 @@ AuditLog,
         {
           sku: 'SEED-TEE-L-RED',
           sellingPrice: '16.50',
-          availableStock: 10,
           options: { size: 'L', color: 'red' },
           images: [PLACEHOLDER_IMG('tee-red')],
           costPrice: '8.00',
@@ -1084,14 +1080,12 @@ AuditLog,
         {
           sku: 'SEED-OXFORD-M',
           sellingPrice: '34.00',
-          availableStock: 25,
           options: { size: 'M', color: 'blue' },
           costPrice: '16.00',
         },
         {
           sku: 'SEED-OXFORD-L',
           sellingPrice: '34.00',
-          availableStock: 18,
           options: { size: 'L', color: 'blue' },
           costPrice: '16.00',
         },
@@ -1108,7 +1102,6 @@ AuditLog,
         {
           sku: 'SEED-SHOE-42',
           sellingPrice: '72.00',
-          availableStock: 14,
           options: { size: '42' },
           costPrice: '38.00',
         },
@@ -1126,7 +1119,6 @@ AuditLog,
         {
           sku: 'SEED-SERUM-001',
           sellingPrice: '24.00',
-          availableStock: 0,
           costPrice: '12.00',
         },
       ],
@@ -1142,7 +1134,6 @@ AuditLog,
         {
           sku: 'SEED-TONER-001',
           sellingPrice: '18.50',
-          availableStock: 50,
           costPrice: '9.00',
         },
       ],
@@ -1158,7 +1149,6 @@ AuditLog,
         {
           sku: 'SEED-LIP-RED',
           sellingPrice: '14.00',
-          availableStock: 60,
           options: { shade: 'ruby' },
           costPrice: '5.50',
         },
@@ -1175,7 +1165,6 @@ AuditLog,
         {
           sku: 'SEED-BLOCKS-001',
           sellingPrice: '39.90',
-          availableStock: 12,
           costPrice: '20.00',
         },
       ],
@@ -1191,7 +1180,6 @@ AuditLog,
         {
           sku: 'SEED-BUBBLE-001',
           sellingPrice: '9.90',
-          availableStock: 70,
           costPrice: '3.20',
         },
       ],
@@ -1207,7 +1195,6 @@ AuditLog,
         {
           sku: 'SEED-LAMP-001',
           sellingPrice: '45.00',
-          availableStock: 8,
           costPrice: '22.00',
         },
       ],
@@ -1223,7 +1210,6 @@ AuditLog,
         {
           sku: 'SEED-CHAIR-001',
           sellingPrice: '55.00',
-          availableStock: 20,
           costPrice: '28.00',
         },
       ],
@@ -1239,7 +1225,6 @@ AuditLog,
         {
           sku: 'SEED-PAN-001',
           sellingPrice: '32.00',
-          availableStock: 30,
           costPrice: '15.00',
         },
       ],
@@ -1255,7 +1240,6 @@ AuditLog,
         {
           sku: 'SEED-YOGA-001',
           sellingPrice: '28.00',
-          availableStock: 45,
           options: { color: 'purple' },
           costPrice: '12.00',
         },
@@ -1272,7 +1256,6 @@ AuditLog,
         {
           sku: 'SEED-TENT-001',
           sellingPrice: '120.00',
-          availableStock: 10,
           costPrice: '65.00',
         },
       ],
@@ -1288,7 +1271,6 @@ AuditLog,
         {
           sku: 'SEED-BOOK-FIC-001',
           sellingPrice: '11.99',
-          availableStock: 100,
           costPrice: '4.00',
         },
       ],
@@ -1304,7 +1286,6 @@ AuditLog,
         {
           sku: 'SEED-BOOK-EDU-001',
           sellingPrice: '16.50',
-          availableStock: 55,
           costPrice: '6.00',
         },
       ],
@@ -1320,7 +1301,6 @@ AuditLog,
         {
           sku: 'SEED-CHIPS-001',
           sellingPrice: '2.50',
-          availableStock: 200,
           costPrice: '1.10',
         },
       ],
@@ -1336,7 +1316,6 @@ AuditLog,
         {
           sku: 'SEED-WATER-001',
           sellingPrice: '6.90',
-          availableStock: 90,
           costPrice: '3.40',
         },
       ],
@@ -1352,7 +1331,6 @@ AuditLog,
         {
           sku: 'PKG-GOLD',
           sellingPrice: '199.00',
-          availableStock: 5,
           costPrice: '199.00',
           isEnrollmentPackage: true,
         },
@@ -1380,14 +1358,13 @@ AuditLog,
         productId: product.id,
         sku: v.sku,
         sellingPrice: v.sellingPrice,
-        availableStock: v.availableStock,
         options: v.options ?? null,
         images: v.images ?? [],
         costPrice: v.costPrice,
         isEnrollmentPackage: v.isEnrollmentPackage ?? false,
       });
       productBySku.set(v.sku, product);
-      variantSummaries.push(`${v.sku}(${v.availableStock})`);
+      variantSummaries.push(`${v.sku}`);
     }
 
     console.log(
@@ -1405,7 +1382,6 @@ AuditLog,
     productId: teeProduct.id,
     sku: 'SEED-TEE-001',
     sellingPrice: '15.50',
-    availableStock: 20,
     options: { size: 'M', color: 'legacy' },
     images: [],
     costPrice: '8.00',
@@ -1473,7 +1449,7 @@ AuditLog,
       code: 'PN-SEED-003',
       type: InventorySlipType.ADJUST_OUT,
       status: InventorySlipStatus.PENDING,
-      warehouseCode: null,
+      warehouseCode: 'KHO-HCM',
       locationNote: `${SEED_NOTE} pending ADJUST_OUT overstock — expect INSUFFICIENT_STOCK`,
       lines: [{ sku: 'SEED-KB-001', quantity: 50, unitCost: null }],
     },
@@ -1522,9 +1498,12 @@ AuditLog,
         warehouseCode: item.warehouseCode,
         locationNote: item.locationNote,
         createdByUserId: seller.id,
-        processedAt: processed,
-      }),
-    );
+        processedAt: processed ?? undefined,
+      } as any),
+    ) as unknown as InventorySlip;
+
+    // Resolve warehouse ID for ledger entries
+    const slipWarehouse = item.warehouseCode === 'KHO-HN' ? whHn : whHcm;
 
     for (const line of item.lines) {
       const slipItem = await slipItemsRepo.save(
@@ -1546,6 +1525,7 @@ AuditLog,
             slipId: slip.id,
             slipItemId: slipItem.id,
             shopId: approvedShop.id,
+            warehouseId: slipWarehouse.id,
             sku: line.sku,
             type: item.type,
             quantity: line.quantity,
@@ -1560,6 +1540,193 @@ AuditLog,
       `  ${item.status.padEnd(8)} ${item.type.padEnd(11)} ${item.code} (${item.lines.length} lines)`,
     );
   }
+
+  console.log('\n=== 6a) Warehouse Inventories (seed stock into warehouses) ===');
+  const whInvRepo = dataSource.getRepository(WarehouseInventory);
+
+  // Seed some stock into warehouses for demo
+  const whInvData = [
+    { warehouse: whHn, sku: 'SEED-MOUSE-001', available: 60, reserved: 1 },
+    { warehouse: whHn, sku: 'SEED-KB-001', available: 25, reserved: 0 },
+    { warehouse: whHn, sku: 'SEED-HUB-001', available: 15, reserved: 0 },
+    { warehouse: whHcm, sku: 'SEED-MOUSE-001', available: 40, reserved: 2 },
+    { warehouse: whHcm, sku: 'SEED-KB-001', available: 10, reserved: 0 },
+    { warehouse: whHcm, sku: 'SEED-EAR-001', available: 30, reserved: 0 },
+    { warehouse: whHcm, sku: 'SEED-CASE-001', available: 50, reserved: 0 },
+    { warehouse: whHn, sku: 'SEED-TONER-001', available: 20, reserved: 0 },
+    { warehouse: whHn, sku: 'SEED-LIP-RED', available: 12, reserved: 0 },
+    { warehouse: whHcm, sku: 'SEED-YOGA-001', available: 18, reserved: 0 },
+    { warehouse: whHcm, sku: 'SEED-LAMP-001', available: 8, reserved: 0 },
+    { warehouse: whHn, sku: 'SEED-TENT-001', available: 5, reserved: 0 },
+  ];
+
+  for (const item of whInvData) {
+    const variant = await variantsRepo.findOne({
+      where: { shopId: approvedShop.id, sku: item.sku },
+    });
+    if (!variant) continue;
+
+    const existing = await whInvRepo.findOne({
+      where: { warehouseId: item.warehouse.id, variantId: variant.id },
+    });
+    if (existing) {
+      existing.availableStock = item.available;
+      existing.reservedStock = item.reserved;
+      await whInvRepo.save(existing);
+    } else {
+      await whInvRepo.save(
+        whInvRepo.create({
+          warehouseId: item.warehouse.id,
+          variantId: variant.id,
+          availableStock: item.available,
+          reservedStock: item.reserved,
+        }),
+      );
+    }
+  }
+  console.log(`  seeded ${whInvData.length} warehouse inventory rows`);
+
+  console.log('\n=== 6b) Inventory Transfers (cross-warehouse) ===');
+  const transfersRepo = dataSource.getRepository(InventoryTransfer);
+  const transferItemsRepo = dataSource.getRepository(InventoryTransferItem);
+
+  // Transfer 1: RECEIVED (HCM → HN, mouse 10 units)
+  const tf1Code = 'TF-SEED-001';
+  let tf1 = await transfersRepo.findOne({ where: { code: tf1Code } });
+  if (!tf1) {
+    tf1 = await transfersRepo.save(
+      transfersRepo.create({
+        code: tf1Code,
+        fromWarehouseId: whHcm.id,
+        toWarehouseId: whHn.id,
+        status: InventoryTransferStatus.RECEIVED,
+        createdByUserId: seller.id,
+        approvedByUserId: seller.id,
+        receivedByUserId: seller.id,
+        shippingNote: `${SEED_NOTE} completed transfer HCM→HN mouse`,
+        processedAt: new Date(Date.now() - 3 * 86400_000),
+        receivedAt: new Date(Date.now() - 2 * 86400_000),
+      }),
+    );
+    await transferItemsRepo.save(
+      transferItemsRepo.create({
+        transferId: tf1.id,
+        sku: 'SEED-MOUSE-001',
+        quantity: 10,
+        receivedQuantity: 10,
+      }),
+    );
+    // Ledger entries for completed transfer
+    const mouseVariant = await variantsRepo.findOne({
+      where: { shopId: approvedShop.id, sku: 'SEED-MOUSE-001' },
+    });
+    if (mouseVariant) {
+      await ledgerRepo.save(
+        ledgerRepo.create({
+          slipId: tf1.id,
+          slipItemId: tf1.id, // reuse for seed simplicity
+          shopId: approvedShop.id,
+          warehouseId: whHcm.id,
+          sku: 'SEED-MOUSE-001',
+          type: 'TRANSFER_OUT' as any,
+          quantity: 10,
+          quantityBefore: 50,
+          quantityAfter: 40,
+        }),
+      );
+      await ledgerRepo.save(
+        ledgerRepo.create({
+          slipId: tf1.id,
+          slipItemId: tf1.id,
+          shopId: approvedShop.id,
+          warehouseId: whHn.id,
+          sku: 'SEED-MOUSE-001',
+          type: 'TRANSFER_IN' as any,
+          quantity: 10,
+          quantityBefore: 50,
+          quantityAfter: 60,
+        }),
+      );
+    }
+  }
+  console.log(`  RECEIVED   ${tf1Code} HCM→HN mouse×10`);
+
+  // Transfer 2: IN_TRANSIT (HN → HCM, keyboard 5 units)
+  const tf2Code = 'TF-SEED-002';
+  let tf2 = await transfersRepo.findOne({ where: { code: tf2Code } });
+  if (!tf2) {
+    tf2 = await transfersRepo.save(
+      transfersRepo.create({
+        code: tf2Code,
+        fromWarehouseId: whHn.id,
+        toWarehouseId: whHcm.id,
+        status: InventoryTransferStatus.IN_TRANSIT,
+        createdByUserId: seller.id,
+        approvedByUserId: seller.id,
+        shippingNote: `${SEED_NOTE} in-transit HN→HCM keyboard`,
+        processedAt: new Date(Date.now() - 86400_000),
+      }),
+    );
+    await transferItemsRepo.save(
+      transferItemsRepo.create({
+        transferId: tf2.id,
+        sku: 'SEED-KB-001',
+        quantity: 5,
+        receivedQuantity: 0,
+      }),
+    );
+  }
+  console.log(`  IN_TRANSIT ${tf2Code} HN→HCM keyboard×5`);
+
+  // Transfer 3: PENDING (HCM → HN, earbuds 8 units)
+  const tf3Code = 'TF-SEED-003';
+  let tf3 = await transfersRepo.findOne({ where: { code: tf3Code } });
+  if (!tf3) {
+    tf3 = await transfersRepo.save(
+      transfersRepo.create({
+        code: tf3Code,
+        fromWarehouseId: whHcm.id,
+        toWarehouseId: whHn.id,
+        status: InventoryTransferStatus.PENDING,
+        createdByUserId: seller.id,
+        shippingNote: `${SEED_NOTE} pending transfer HCM→HN earbuds`,
+      }),
+    );
+    await transferItemsRepo.save(
+      transferItemsRepo.create({
+        transferId: tf3.id,
+        sku: 'SEED-EAR-001',
+        quantity: 8,
+        receivedQuantity: 0,
+      }),
+    );
+  }
+  console.log(`  PENDING    ${tf3Code} HCM→HN earbuds×8`);
+
+  // Transfer 4: CANCELLED (HCM → HN, hub)
+  const tf4Code = 'TF-SEED-004';
+  let tf4 = await transfersRepo.findOne({ where: { code: tf4Code } });
+  if (!tf4) {
+    tf4 = await transfersRepo.save(
+      transfersRepo.create({
+        code: tf4Code,
+        fromWarehouseId: whHcm.id,
+        toWarehouseId: whHn.id,
+        status: InventoryTransferStatus.CANCELLED,
+        createdByUserId: seller.id,
+        shippingNote: `${SEED_NOTE} cancelled transfer`,
+      }),
+    );
+    await transferItemsRepo.save(
+      transferItemsRepo.create({
+        transferId: tf4.id,
+        sku: 'SEED-HUB-001',
+        quantity: 3,
+        receivedQuantity: 0,
+      }),
+    );
+  }
+  console.log(`  CANCELLED  ${tf4Code} HCM→HN hub×3`);
 
   console.log('\n=== 6) Orders + RMA (buyer@example.com) ===');
   const ordersRepo = dataSource.getRepository(Order);
@@ -1657,10 +1824,9 @@ AuditLog,
     const total = (Number(subtotal) + Number(shippingFee)).toFixed(2);
 
     if (spec.status === OrderStatus.DELIVERED) {
-      mouse.availableStock = Math.max(0, mouse.availableStock - spec.qty);
+      // Stock adjustments now happen via warehouse_inventories (handled separately in seed)
     } else if (spec.status !== OrderStatus.CANCELLED) {
-      mouse.availableStock = Math.max(0, mouse.availableStock - spec.qty);
-      mouse.reservedStock += spec.qty;
+      // Stock adjustments now happen via warehouse_inventories (handled separately in seed)
     }
     await variantsRepo.save(mouse);
 
@@ -1687,6 +1853,7 @@ AuditLog,
       orderItemsRepo.create({
         orderId: order.id,
         variantId: mouse.id,
+        warehouseId: whHn.id,
         productId: mouse.productId,
         sku: mouse.sku,
         titleSnapshot: 'Seed Wireless Mouse',
@@ -1934,6 +2101,7 @@ AuditLog,
         orderItemsRepo.create({
           orderId: order.id,
           variantId: variant.id,
+          warehouseId: whHn.id,
           productId: variant.productId,
           sku: variant.sku,
           titleSnapshot: productBySku.get(spec.sku)?.title ?? spec.sku,
@@ -2560,6 +2728,7 @@ AuditLog,
     defaultPassword: resolveDefaultPassword(),
     shopId: approvedShop.id,
     variant: mouse,
+    warehouseId: whHn.id,
   });
 
   console.log('\n=== Credentials ===');

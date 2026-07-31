@@ -37,10 +37,12 @@ describe('InventoryTransferService', () => {
   const service = new InventoryTransferService(
     transferRepo as never,
     warehouseRepo as never,
+    {} as never, // warehouseInvRepo
     variantRepo as never,
     ledgerRepo as never,
     dataSource as never,
     audit as never,
+    { notifyTransferPending: jest.fn(), notifyTransferApproved: jest.fn(), notifyTransferReceived: jest.fn() } as never, // notify
   );
 
   const warehouseA = { id: 'wh-a', shopId: 'shop-1', code: 'KHO-HN', countryCode: 'VN' };

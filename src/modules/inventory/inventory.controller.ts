@@ -70,6 +70,30 @@ export class InventoryController {
     return this.warehouseService.list(user.id, user.roles, shopId);
   }
 
+  @Get('warehouses/:warehouseId/stock')
+  @RequirePermissions(Permission.VIEW_INVENTORY)
+  @ApiOperation({
+    summary: 'List stock items in a warehouse — paginated, searchable by SKU/title (VIEW_INVENTORY)',
+  })
+  listWarehouseStock(
+    @CurrentUser() user: AuthUser,
+    @Param('warehouseId', ParseUUIDPipe) warehouseId: string,
+    @Query('q') q?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('shopId') shopId?: string,
+  ) {
+    const pagination = normalizePagination(
+      page ? Number(page) : undefined,
+      pageSize ? Number(pageSize) : undefined,
+    );
+    return this.warehouseService.listStock(user.id, user.roles, warehouseId, {
+      q,
+      shopId,
+      ...pagination,
+    });
+  }
+
   // ─── Variants ────────────────────────────────────────────────────────────
 
   @Post('variants')

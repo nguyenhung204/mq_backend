@@ -10,6 +10,7 @@ import { UserRole } from '../../../common/constants/user-role';
 import { UserStatus } from '../../../common/constants/user-status';
 import {
   ForbiddenActionException,
+  InsufficientStockException,
   OrderMultiShopException,
   OrderOwnShopForbiddenException,
   ShopNotEligibleException,
@@ -20,6 +21,8 @@ import { RbacService } from '../../../common/rbac/rbac.service';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { MailService } from '../../../infra/mail/mail.service';
 import { VariantRepository } from '../../inventory/variant.repository';
+import { WarehouseInventoryRepository } from '../../inventory/warehouse-inventory.repository';
+import { WarehouseRepository } from '../../inventory/warehouse.repository';
 import { ProductsRepository } from '../../products/catalog/products.repository';
 import { ShopsRepository } from '../../shops/shops.repository';
 import { UsersService } from '../../users/users.service';
@@ -60,6 +63,8 @@ export class CheckoutService {
     private readonly itemRepo: OrderItemRepository,
     private readonly historyRepo: OrderStatusHistoryRepository,
     private readonly variantRepo: VariantRepository,
+    private readonly warehouseInvRepo: WarehouseInventoryRepository,
+    private readonly warehouseRepo: WarehouseRepository,
     private readonly productsRepo: ProductsRepository,
     private readonly shopsRepo: ShopsRepository,
     private readonly usersService: UsersService,
@@ -180,6 +185,7 @@ export class CheckoutService {
         firstImage(variant.images) ?? firstImage(product?.images) ?? null;
       return {
         variantId: variant.id,
+        warehouseId: '', // resolved below
         productId: variant.productId,
         sku: variant.sku,
         titleSnapshot: product?.title ?? variant.sku,
@@ -189,6 +195,29 @@ export class CheckoutService {
         lineTotal,
       };
     });
+
+    // Resolve warehouse for each line: pick first warehouse with enough available stock
+    const warehouses = await this.warehouseRepo.findAllByShop(shopId);
+    for (const row of lineRows) {
+      let assigned = false;
+      for (const wh of warehouses) {
+        const inv = await this.warehouseInvRepo.findByWarehouseAndVariant(
+          wh.id,
+          row.variantId,
+        );
+        if (inv && inv.availableStock >= row.quantity) {
+          row.warehouseId = wh.id;
+          assigned = true;
+          break;
+        }
+      }
+      if (!assigned) {
+        const variant = variantById.get(row.variantId)!;
+        throw new InsufficientStockException(
+          `Insufficient stock for SKU ${variant.sku} across all warehouses`,
+        );
+      }
+    }
 
     const itemCount = lineRows.reduce((n, r) => n + r.quantity, 0);
     const shippingAddress: OrderShippingAddress = {
@@ -208,6 +237,7 @@ export class CheckoutService {
       await this.stock.reserve(
         lineRows.map((r) => ({
           variantId: r.variantId,
+          warehouseId: r.warehouseId,
           quantity: r.quantity,
         })),
         manager,

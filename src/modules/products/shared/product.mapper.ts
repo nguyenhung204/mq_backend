@@ -5,14 +5,15 @@ export function toPriceString(price: number): string {
   return price.toFixed(2);
 }
 
-export function toVariantView(v: Variant) {
+export function toVariantView(v: Variant, stockInfo?: { available: number; reserved: number }) {
   return {
     id: v.id,
     productId: v.productId,
     shopId: v.shopId,
     sku: v.sku,
     sellingPrice: Number(v.sellingPrice),
-    availableStock: v.availableStock,
+    availableStock: stockInfo?.available ?? 0,
+    reservedStock: stockInfo?.reserved ?? 0,
     options: v.options,
     images: v.images ?? [],
     costPrice: v.costPrice != null ? Number(v.costPrice) : null,
@@ -26,9 +27,12 @@ export function toProductView(
   product: Product,
   variants: Variant[] = [],
   stock?: number,
+  stockMap?: Map<string, { available: number; reserved: number }>,
 ) {
   const resolvedStock =
-    stock ?? variants.reduce((sum, v) => sum + v.availableStock, 0);
+    stock ?? (stockMap
+      ? [...stockMap.values()].reduce((sum, s) => sum + s.available, 0)
+      : 0);
   const prices = variants.map((v) => Number(v.sellingPrice));
   const minPrice = prices.length > 0 ? Math.min(...prices) : 0;
   const maxPrice = prices.length > 0 ? Math.max(...prices) : 0;
@@ -48,7 +52,9 @@ export function toProductView(
     attributes: product.attributes,
     status: product.status,
     rejectionReason: product.rejectionReason,
-    variants: variants.map((v) => toVariantView(v)),
+    variants: variants.map((v) =>
+      toVariantView(v, stockMap?.get(v.id)),
+    ),
     createdAt: product.createdAt,
     updatedAt: product.updatedAt,
   };
@@ -66,13 +72,13 @@ export function groupVariantsByProductId(
   return map;
 }
 
-export function toPublicVariantView(v: Variant) {
+export function toPublicVariantView(v: Variant, stockInfo?: { available: number; reserved: number }) {
   return {
     id: v.id,
     productId: v.productId,
     sku: v.sku,
     sellingPrice: Number(v.sellingPrice),
-    availableStock: v.availableStock,
+    availableStock: stockInfo?.available ?? 0,
     options: v.options,
     images: v.images ?? [],
     isEnrollmentPackage: v.isEnrollmentPackage,
@@ -84,9 +90,12 @@ export function toPublicProductDetail(
   product: Product,
   variants: Variant[] = [],
   stock?: number,
+  stockMap?: Map<string, { available: number; reserved: number }>,
 ) {
   const resolvedStock =
-    stock ?? variants.reduce((sum, v) => sum + v.availableStock, 0);
+    stock ?? (stockMap
+      ? [...stockMap.values()].reduce((sum, s) => sum + s.available, 0)
+      : 0);
   const prices = variants.map((v) => Number(v.sellingPrice));
   const minPrice = prices.length > 0 ? Math.min(...prices) : 0;
   const maxPrice = prices.length > 0 ? Math.max(...prices) : 0;
@@ -103,7 +112,7 @@ export function toPublicProductDetail(
     stock: resolvedStock,
     images: product.images ?? [],
     attributes: product.attributes,
-    variants: variants.map((v) => toPublicVariantView(v)),
+    variants: variants.map((v) => toPublicVariantView(v, stockMap?.get(v.id))),
     ratingAvg: Number(product.ratingAvg ?? 0),
     reviewCount: product.reviewCount ?? 0,
     createdAt: product.createdAt,

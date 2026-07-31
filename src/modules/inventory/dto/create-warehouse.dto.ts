@@ -21,6 +21,16 @@ export class CreateWarehouseDto {
   address?: string | null;
 
   @ApiPropertyOptional({
+    maxLength: 2,
+    example: 'VN',
+    description: 'ISO 3166-1 alpha-2 country code (default: VN)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2)
+  countryCode?: string;
+
+  @ApiPropertyOptional({
     format: 'uuid',
     description: 'Target shop (WAREHOUSE/ADMIN only; SELLER: ignored)',
   })

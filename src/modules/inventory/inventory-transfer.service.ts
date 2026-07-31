@@ -9,6 +9,7 @@ import {
   ForbiddenActionException,
   InsufficientStockException,
   InventorySlipNotFoundException,
+  VariantNotFoundException,
   WarehouseNotFoundException,
 } from '../../common/errors/domain.exceptions';
 import { PaginationInput, toPaginatedData } from '../../common/pagination';
@@ -16,11 +17,12 @@ import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { InventoryTransfer } from './entities/inventory-transfer.entity';
 import { InventoryTransferItem } from './entities/inventory-transfer-item.entity';
-import { Variant } from './entities/variant.entity';
 import { InventoryTransferRepository, ListTransfersFilter } from './inventory-transfer.repository';
 import { StockLedgerRepository } from './stock-ledger.repository';
 import { VariantRepository } from './variant.repository';
+import { WarehouseInventoryRepository } from './warehouse-inventory.repository';
 import { WarehouseRepository } from './warehouse.repository';
+import { InventoryNotifyService } from './inventory-notify.service';
 
 export interface CreateTransferInput {
   fromWarehouseId: string;
@@ -39,10 +41,12 @@ export class InventoryTransferService {
   constructor(
     private readonly transferRepo: InventoryTransferRepository,
     private readonly warehouseRepo: WarehouseRepository,
+    private readonly warehouseInvRepo: WarehouseInventoryRepository,
     private readonly variantRepo: VariantRepository,
     private readonly ledgerRepo: StockLedgerRepository,
     private readonly dataSource: DataSource,
     private readonly audit: AuditLogger,
+    private readonly notify: InventoryNotifyService,
   ) {}
 
   async create(
@@ -61,13 +65,16 @@ export class InventoryTransferService {
     const toWh = await this.warehouseRepo.findById(input.toWarehouseId);
     if (!toWh) throw new WarehouseNotFoundException();
 
-    // Validate SKUs exist in source shop and have enough stock
+    // Validate SKUs exist and source warehouse has enough stock
     for (const line of input.items) {
       const variant = await this.variantRepo.findByShopAndSku(fromWh.shopId, line.sku);
-      if (!variant) {
-        throw new InventorySlipNotFoundException();
-      }
-      if (variant.availableStock < line.quantity) {
+      if (!variant) throw new VariantNotFoundException();
+
+      const inv = await this.warehouseInvRepo.findByWarehouseAndVariant(
+        fromWh.id,
+        variant.id,
+      );
+      if (!inv || inv.availableStock < line.quantity) {
         throw new InsufficientStockException();
       }
     }
@@ -103,6 +110,14 @@ export class InventoryTransferService {
         itemCount: items.length,
       },
     });
+
+    // Notify approvers about new pending transfer
+    this.notify.notifyTransferPending({
+      shopId: fromWh.shopId,
+      transferCode: transfer.code,
+      transferId: transfer.id,
+      createdByUserId: actorId,
+    }).catch(() => {});
 
     return {
       message: 'Transfer created successfully',
@@ -156,30 +171,37 @@ export class InventoryTransferService {
       const items = await this.transferRepo.findItemsByTransferId(transfer.id);
 
       for (const item of items) {
-        const variant = await this.variantRepo.findByShopAndSkuForUpdate(
+        const variant = await this.variantRepo.findByShopAndSku(
           fromWh.shopId,
           item.sku,
+        );
+        if (!variant) throw new VariantNotFoundException();
+
+        const inv = await this.warehouseInvRepo.findOrCreateForUpdate(
+          fromWh.id,
+          variant.id,
           manager,
         );
-        if (!variant) throw new InventorySlipNotFoundException();;
-        if (variant.availableStock < item.quantity) {
+
+        if (inv.availableStock < item.quantity) {
           throw new InsufficientStockException();
         }
 
-        const before = variant.availableStock;
-        variant.availableStock = before - item.quantity;
-        await this.variantRepo.save(variant, manager);
+        const before = inv.availableStock;
+        inv.availableStock = before - item.quantity;
+        await this.warehouseInvRepo.save(inv, manager);
 
         await this.ledgerRepo.insert(
           {
             slipId: transfer.id,
             slipItemId: item.id,
             shopId: fromWh.shopId,
+            warehouseId: fromWh.id,
             sku: item.sku,
             type: 'TRANSFER_OUT' as InventorySlipType,
             quantity: item.quantity,
             quantityBefore: before,
-            quantityAfter: variant.availableStock,
+            quantityAfter: inv.availableStock,
           },
           manager,
         );
@@ -199,6 +221,14 @@ export class InventoryTransferService {
       resourceId: transfer.id,
       meta: { code: transfer.code },
     });
+
+    // Notify creator + warehouse staff about approved transfer
+    this.notify.notifyTransferApproved({
+      shopId: fromWh.shopId,
+      transferCode: transfer.code,
+      transferId: transfer.id,
+      createdByUserId: transfer.createdByUserId,
+    }).catch(() => {});
 
     const items = await this.transferRepo.findItemsByTransferId(transfer.id);
     return {
@@ -236,27 +266,32 @@ export class InventoryTransferService {
         item.receivedQuantity = Math.min(received, item.quantity);
 
         if (item.receivedQuantity > 0) {
-          // Ensure variant exists in destination shop; if not, skip (manual restock needed)
-          const variant = await this.variantRepo.findByShopAndSkuForUpdate(
+          const variant = await this.variantRepo.findByShopAndSku(
             toWh.shopId,
             item.sku,
-            manager,
           );
           if (variant) {
-            const before = variant.availableStock;
-            variant.availableStock = before + item.receivedQuantity;
-            await this.variantRepo.save(variant, manager);
+            const inv = await this.warehouseInvRepo.findOrCreateForUpdate(
+              toWh.id,
+              variant.id,
+              manager,
+            );
+
+            const before = inv.availableStock;
+            inv.availableStock = before + item.receivedQuantity;
+            await this.warehouseInvRepo.save(inv, manager);
 
             await this.ledgerRepo.insert(
               {
                 slipId: transfer.id,
                 slipItemId: item.id,
                 shopId: toWh.shopId,
+                warehouseId: toWh.id,
                 sku: item.sku,
                 type: 'TRANSFER_IN' as InventorySlipType,
                 quantity: item.receivedQuantity,
                 quantityBefore: before,
-                quantityAfter: variant.availableStock,
+                quantityAfter: inv.availableStock,
               },
               manager,
             );
@@ -285,6 +320,15 @@ export class InventoryTransferService {
       resourceId: transfer.id,
       meta: { code: transfer.code },
     });
+
+    // Notify creator + approver about received transfer
+    this.notify.notifyTransferReceived({
+      transferCode: transfer.code,
+      transferId: transfer.id,
+      createdByUserId: transfer.createdByUserId,
+      approvedByUserId: transfer.approvedByUserId,
+      receivedByUserId: actorId,
+    }).catch(() => {});
 
     const items = await this.transferRepo.findItemsByTransferId(transfer.id);
     return {
@@ -345,7 +389,7 @@ export class InventoryTransferService {
   private async findOrFail(id: string): Promise<InventoryTransfer> {
     const transfer = await this.transferRepo.findById(id);
     if (!transfer) {
-      throw new InventorySlipNotFoundException();;
+      throw new InventorySlipNotFoundException();
     }
     return transfer;
   }

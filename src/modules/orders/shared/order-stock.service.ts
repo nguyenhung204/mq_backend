@@ -1,16 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import { InsufficientStockException } from '../../../common/errors/domain.exceptions';
-import { VariantRepository } from '../../inventory/variant.repository';
+import { WarehouseInventoryRepository } from '../../inventory/warehouse-inventory.repository';
 
 export interface StockLine {
   variantId: string;
+  warehouseId: string;
   quantity: number;
 }
 
 @Injectable()
 export class OrderStockService {
-  constructor(private readonly variantRepo: VariantRepository) {}
+  constructor(
+    private readonly warehouseInvRepo: WarehouseInventoryRepository,
+  ) {}
 
   /** available -= qty, reserved += qty (locked rows). */
   async reserve(lines: StockLine[], manager: EntityManager): Promise<void> {
@@ -19,21 +22,19 @@ export class OrderStockService {
     );
 
     for (const line of sorted) {
-      const variant = await this.variantRepo.findByIdForUpdate(
+      const inv = await this.warehouseInvRepo.findOrCreateForUpdate(
+        line.warehouseId,
         line.variantId,
         manager,
       );
-      if (!variant) {
-        throw new InsufficientStockException('Variant not found while reserving');
-      }
-      if (variant.availableStock < line.quantity) {
+      if (inv.availableStock < line.quantity) {
         throw new InsufficientStockException(
-          `Insufficient stock for SKU ${variant.sku}`,
+          `Insufficient stock for variant ${line.variantId} in warehouse ${line.warehouseId}`,
         );
       }
-      variant.availableStock -= line.quantity;
-      variant.reservedStock += line.quantity;
-      await this.variantRepo.save(variant, manager);
+      inv.availableStock -= line.quantity;
+      inv.reservedStock += line.quantity;
+      await this.warehouseInvRepo.save(inv, manager);
     }
   }
 
@@ -44,15 +45,16 @@ export class OrderStockService {
     );
 
     for (const line of sorted) {
-      const variant = await this.variantRepo.findByIdForUpdate(
+      const inv = await this.warehouseInvRepo.findForUpdate(
+        line.warehouseId,
         line.variantId,
         manager,
       );
-      if (!variant) continue;
-      const releaseQty = Math.min(line.quantity, variant.reservedStock);
-      variant.reservedStock -= releaseQty;
-      variant.availableStock += releaseQty;
-      await this.variantRepo.save(variant, manager);
+      if (!inv) continue;
+      const releaseQty = Math.min(line.quantity, inv.reservedStock);
+      inv.reservedStock -= releaseQty;
+      inv.availableStock += releaseQty;
+      await this.warehouseInvRepo.save(inv, manager);
     }
   }
 
@@ -66,14 +68,15 @@ export class OrderStockService {
     );
 
     for (const line of sorted) {
-      const variant = await this.variantRepo.findByIdForUpdate(
+      const inv = await this.warehouseInvRepo.findForUpdate(
+        line.warehouseId,
         line.variantId,
         manager,
       );
-      if (!variant) continue;
-      const qty = Math.min(line.quantity, variant.reservedStock);
-      variant.reservedStock -= qty;
-      await this.variantRepo.save(variant, manager);
+      if (!inv) continue;
+      const qty = Math.min(line.quantity, inv.reservedStock);
+      inv.reservedStock -= qty;
+      await this.warehouseInvRepo.save(inv, manager);
     }
   }
 }

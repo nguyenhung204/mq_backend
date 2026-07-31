@@ -94,6 +94,7 @@ export class OrderStatusService {
         await this.stock.consumeReserved(
           items.map((i) => ({
             variantId: i.variantId,
+            warehouseId: i.warehouseId,
             quantity: i.quantity,
           })),
           manager,

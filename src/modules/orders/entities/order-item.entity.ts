@@ -18,6 +18,9 @@ export class OrderItem {
   @Column({ name: 'variant_id', type: 'uuid' })
   variantId: string;
 
+  @Column({ name: 'warehouse_id', type: 'uuid' })
+  warehouseId: string;
+
   @Column({ name: 'product_id', type: 'uuid' })
   productId: string;
 

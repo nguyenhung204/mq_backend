@@ -65,6 +65,7 @@ export type UcaseSeedDeps = {
   defaultPassword: string;
   shopId: string;
   variant: Variant;
+  warehouseId: string;
 };
 
 async function ensureBuyer(
@@ -164,6 +165,7 @@ async function upsertDeliveredOrder(
   orders: Repository<Order>,
   items: Repository<OrderItem>,
   variant: Variant,
+  warehouseId: string,
   input: {
     code: string;
     buyerId: string;
@@ -208,6 +210,7 @@ async function upsertDeliveredOrder(
     items.create({
       orderId: order.id,
       variantId: variant.id,
+      warehouseId,
       productId: variant.productId,
       sku: variant.sku,
       titleSnapshot: 'UCASE seed item',
@@ -371,7 +374,7 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
 
   // D29 — vip12 as rank1 on a dedicated order (historical credit @ 5%)
   // Keep ledger even though current vip12 rank is 5 (D34 state).
-  const ordD29 = await upsertDeliveredOrder(orders, items, deps.variant, {
+  const ordD29 = await upsertDeliveredOrder(orders, items, deps.variant, deps.warehouseId, {
     code: 'ORD-UCASE-D29',
     buyerId: work.id,
     shopId: deps.shopId,
@@ -395,7 +398,7 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
 
   // D34 — F1 higher rank than referrer; referral still full 9% of base
   const baseD34 = 10_000;
-  const ordD34 = await upsertDeliveredOrder(orders, items, deps.variant, {
+  const ordD34 = await upsertDeliveredOrder(orders, items, deps.variant, deps.warehouseId, {
     code: 'ORD-UCASE-D34',
     buyerId: work.id,
     shopId: deps.shopId,
@@ -417,7 +420,7 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
   });
 
   // D33 — F2 order → referral to work (direct), not vip12
-  const ordD33 = await upsertDeliveredOrder(orders, items, deps.variant, {
+  const ordD33 = await upsertDeliveredOrder(orders, items, deps.variant, deps.warehouseId, {
     code: 'ORD-UCASE-D33',
     buyerId: workF2.id,
     shopId: deps.shopId,
@@ -468,7 +471,7 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
     await rebuildClosureFor(closure, me.id, vip12.id);
     await rebuildClosureFor(closure, f1.id, me.id);
 
-    await upsertDeliveredOrder(orders, items, deps.variant, {
+    await upsertDeliveredOrder(orders, items, deps.variant, deps.warehouseId, {
       code: `ORD-UCASE-B${tc.id}-VOL`,
       buyerId: f1.id,
       shopId: deps.shopId,
@@ -522,7 +525,7 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
   await rebuildClosureFor(closure, c25me.id, vip12.id);
   await rebuildClosureFor(closure, c25b.id, c25me.id);
   await rebuildClosureFor(closure, c25c.id, c25b.id);
-  await upsertDeliveredOrder(orders, items, deps.variant, {
+  await upsertDeliveredOrder(orders, items, deps.variant, deps.warehouseId, {
     code: 'ORD-UCASE-C25-VOL',
     buyerId: c25c.id,
     shopId: deps.shopId,

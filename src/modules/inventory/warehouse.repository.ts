@@ -7,6 +7,7 @@ export interface InsertWarehouseData {
   shopId: string;
   code: string;
   address?: string | null;
+  countryCode?: string;
 }
 
 @Injectable()
@@ -39,6 +40,7 @@ export class WarehouseRepository {
       shopId: data.shopId,
       code: data.code,
       address: data.address ?? null,
+      countryCode: data.countryCode ?? 'VN',
     });
     return this.orm.save(warehouse);
   }
