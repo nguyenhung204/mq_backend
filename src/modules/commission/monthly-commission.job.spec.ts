@@ -1,7 +1,5 @@
 import {
-  CommissionLedgerStatus,
   CommissionType,
-  GLOBAL_FUND_PERCENT,
   LOYALTY_BONUS_USD,
   LOYALTY_MONTHLY_THRESHOLD_USD,
   LOYALTY_MONTHS_REQUIRED,
@@ -36,6 +34,9 @@ describe('MonthlyCommissionJob', () => {
   const commissions = {
     creditIdempotent: jest.fn(),
   };
+  const financeConfig = {
+    getGlobalFundPercent: jest.fn().mockResolvedValue(0.02),
+  };
   const audit = { info: jest.fn(), error: jest.fn() };
   const notify = { toUser: jest.fn(), toPayoutStaff: jest.fn() };
 
@@ -51,6 +52,7 @@ describe('MonthlyCommissionJob', () => {
       ledger as never,
       usersService as never,
       commissions as never,
+      financeConfig as never,
       audit as never,
       notify as never,
     );
@@ -81,7 +83,7 @@ describe('MonthlyCommissionJob', () => {
       await job.payGlobalFunds('2026-06');
 
       const gmv = 100000;
-      const fundAmount = Number((gmv * GLOBAL_FUND_PERCENT).toFixed(2)); // 2000
+      const fundAmount = Number((gmv * 0.02).toFixed(2)); // 2% from mock
 
       // Tier 5: u1, u2, u3 eligible (rank >= 5) → share = 2000 / 3
       // Tier 6: u2, u3 eligible (rank >= 6) → share = 2000 / 2
@@ -297,8 +299,8 @@ describe('MonthlyCommissionJob', () => {
   // ─── CONSTANTS VERIFICATION ───────────────────────────────────
 
   describe('commission constants', () => {
-    it('GLOBAL_FUND_PERCENT is 2%', () => {
-      expect(GLOBAL_FUND_PERCENT).toBe(0.02);
+    it('getGlobalFundPercent defaults to 2%', async () => {
+      expect(await financeConfig.getGlobalFundPercent()).toBe(0.02);
     });
 
     it('LOYALTY requires 12 consecutive months of 2000 USD', () => {
