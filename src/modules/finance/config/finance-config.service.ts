@@ -136,6 +136,19 @@ export class FinanceConfigService {
     return active;
   }
 
+  /**
+   * Global fund percent as fraction (0–1).
+   * Reads from active finance_configs.commissionPercent (stored as "2.0000" = 2%).
+   * Falls back to 0.02 if no active config.
+   */
+  async getGlobalFundPercent(): Promise<number> {
+    const active = await this.repo.findActive();
+    if (!active) return 0.02;
+    const pct = Number(active.commissionPercent);
+    if (!Number.isFinite(pct) || pct <= 0) return 0.02;
+    return pct / 100;
+  }
+
   toView(cfg: FinanceConfig) {
     return {
       id: cfg.id,

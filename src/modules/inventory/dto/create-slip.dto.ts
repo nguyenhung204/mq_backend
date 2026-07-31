@@ -50,15 +50,22 @@ export class CreateSlipDto {
   @Type(() => CreateSlipItemDto)
   items: CreateSlipItemDto[];
 
-  @ApiPropertyOptional({ maxLength: 32, example: 'KHO-HN' })
-  @IsOptional()
+  @ApiProperty({ maxLength: 32, example: 'KHO-HN' })
   @IsString()
   @MaxLength(32)
-  warehouseCode?: string | null;
+  warehouseCode: string;
 
   @ApiPropertyOptional({ maxLength: 300 })
   @IsOptional()
   @IsString()
   @MaxLength(300)
   locationNote?: string | null;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Target shop (WAREHOUSE/ADMIN only; SELLER: ignored)',
+  })
+  @IsOptional()
+  @IsString()
+  shopId?: string;
 }

@@ -52,4 +52,12 @@ export class CreateVariantDto {
   @IsOptional()
   @IsBoolean()
   isEnrollmentPackage?: boolean;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Target shop (WAREHOUSE/ADMIN only; SELLER: ignored)',
+  })
+  @IsOptional()
+  @IsString()
+  shopId?: string;
 }

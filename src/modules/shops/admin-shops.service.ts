@@ -64,6 +64,14 @@ export class AdminShopsService {
     ) {
       return;
     }
+    // WAREHOUSE/ADMIN with ALL inventory access need shop list for shop picker
+    const inventoryScope = resolvePermissionScope(
+      actor.roles,
+      Permission.VIEW_INVENTORY,
+    );
+    if (inventoryScope === PermissionScope.ALL) {
+      return;
+    }
     throw new ForbiddenActionException();
   }
 

@@ -1,0 +1,49 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  ArrayMinSize,
+  IsArray,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+
+export class CreateTransferItemDto {
+  @ApiProperty({ maxLength: 64, example: 'MOUSE-001' })
+  @IsString()
+  @MaxLength(64)
+  sku: string;
+
+  @ApiProperty({ minimum: 1, example: 20 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  quantity: number;
+}
+
+export class CreateTransferDto {
+  @ApiProperty({ format: 'uuid', description: 'Source warehouse ID' })
+  @IsUUID()
+  fromWarehouseId: string;
+
+  @ApiProperty({ format: 'uuid', description: 'Destination warehouse ID' })
+  @IsUUID()
+  toWarehouseId: string;
+
+  @ApiProperty({ type: [CreateTransferItemDto], minItems: 1 })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => CreateTransferItemDto)
+  items: CreateTransferItemDto[];
+
+  @ApiPropertyOptional({ maxLength: 500 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  shippingNote?: string | null;
+}

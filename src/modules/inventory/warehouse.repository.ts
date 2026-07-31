@@ -7,6 +7,7 @@ export interface InsertWarehouseData {
   shopId: string;
   code: string;
   address?: string | null;
+  countryCode?: string;
 }
 
 @Injectable()
@@ -23,6 +24,10 @@ export class WarehouseRepository {
     return this.orm.findOne({ where: { shopId, code } });
   }
 
+  async findById(id: string): Promise<Warehouse | null> {
+    return this.orm.findOne({ where: { id } });
+  }
+
   async findAllByShop(shopId: string): Promise<Warehouse[]> {
     return this.orm.find({
       where: { shopId },
@@ -35,6 +40,7 @@ export class WarehouseRepository {
       shopId: data.shopId,
       code: data.code,
       address: data.address ?? null,
+      countryCode: data.countryCode ?? 'VN',
     });
     return this.orm.save(warehouse);
   }

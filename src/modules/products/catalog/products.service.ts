@@ -107,7 +107,6 @@ export class ProductsService {
                 productId: created.id,
                 sku: v.sku,
                 sellingPrice: v.sellingPrice,
-                availableStock: 0,
                 options: v.options,
                 images: [],
               },
@@ -142,9 +141,9 @@ export class ProductsService {
   async listOwn(
     ownerId: string,
     ownerRoles: UserRole[],
-    filter: Omit<ListProductsFilter, 'shopId'>,
+    filter: Omit<ListProductsFilter, 'shopId'> & { shopId?: string },
   ) {
-    const shop = await this.access.assertEligibleShop(ownerId, ownerRoles);
+    const shop = await this.access.assertEligibleShop(ownerId, ownerRoles, filter.shopId);
     const result = await this.productsRepository.list({
       ...filter,
       shopId: shop.id,

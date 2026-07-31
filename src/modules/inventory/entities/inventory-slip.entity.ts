@@ -33,8 +33,8 @@ export class InventorySlip {
   })
   status: InventorySlipStatus;
 
-  @Column({ name: 'warehouse_code', type: 'varchar', length: 32, nullable: true })
-  warehouseCode: string | null;
+  @Column({ name: 'warehouse_code', type: 'varchar', length: 32 })
+  warehouseCode: string;
 
   @Column({ name: 'location_note', type: 'varchar', length: 300, nullable: true })
   locationNote: string | null;

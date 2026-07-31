@@ -44,7 +44,6 @@ export class ProductVariantService {
       productId: product.id,
       sku,
       sellingPrice: toPriceString(input.sellingPrice),
-      availableStock: 0,
       options: input.options ?? null,
       images: [],
     });

@@ -25,9 +25,13 @@ export class StockLedgerService {
   async list(
     actorId: string,
     actorRoles: UserRole[],
-    input: ListLedgerInput,
+    input: ListLedgerInput & { shopId?: string },
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const shop = await this.shopsService.resolveShopForInventory(
+      actorId,
+      actorRoles,
+      input.shopId,
+    );
     const result = await this.ledgerRepo.list({
       shopId: shop.id,
       sku: input.sku,
@@ -57,6 +61,7 @@ export class StockLedgerService {
       quantity: e.quantity,
       quantityBefore: e.quantityBefore,
       quantityAfter: e.quantityAfter,
+      warehouseId: e.warehouseId,
       recordedAt: e.recordedAt,
     };
   }

@@ -21,6 +21,7 @@ import {
 import { Type } from 'class-transformer';
 import {
   Allow,
+  IsBoolean,
   IsInt,
   IsNumber,
   IsOptional,
@@ -110,6 +111,51 @@ class MonthlyOverviewQueryDto {
   monthsBack?: number;
 }
 
+class UpdateRankConfigDto {
+  @ApiPropertyOptional({ description: 'Display name of the rank' })
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @ApiPropertyOptional({
+    description: 'Team commission percent (0–15)',
+    minimum: 0,
+    maximum: 15,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(15)
+  teamPercent?: number;
+
+  @ApiPropertyOptional({
+    description: 'Referral commission percent (0–15)',
+    minimum: 0,
+    maximum: 15,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(15)
+  referralPercent?: number;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Global fund tier (5/6/7/10) or null',
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  globalFundTier?: number | null;
+
+  @ApiPropertyOptional({ description: 'Whether this rank is active' })
+  @IsOptional()
+  isActive?: boolean;
+}
+
 @ApiTags('AdminMLM')
 @ApiCookieAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -128,6 +174,20 @@ export class AdminMlmController {
   async listRanks() {
     const data = await this.ranks.list();
     return { message: 'OK', data };
+  }
+
+  @Patch('ranks/:rank')
+  @RequirePermissions(Permission.CONFIG_MLM)
+  @ApiOperation({
+    summary: 'Update rank commission config (team%, referral%, name, active)',
+  })
+  async updateRankConfig(
+    @CurrentUser() actor: AuthUser,
+    @Param('rank') rank: string,
+    @Body() dto: UpdateRankConfigDto,
+  ) {
+    const data = await this.ranks.updateRankConfig(actor, Number(rank), dto);
+    return { message: 'Rank config updated', data };
   }
 
   @Patch('users/:userId/rank')

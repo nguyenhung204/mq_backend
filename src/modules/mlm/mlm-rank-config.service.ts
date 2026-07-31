@@ -132,6 +132,91 @@ export class MlmRankConfigService {
     return this.ranks.find({ order: { rank: 'ASC' } });
   }
 
+  async updateRankConfig(
+    actor: AuthUser,
+    rank: number,
+    input: {
+      name?: string;
+      teamPercent?: number;
+      referralPercent?: number;
+      globalFundTier?: number | null;
+      isActive?: boolean;
+    },
+  ) {
+    await this.ensureSeeded();
+    const cfg = await this.ranks.findOne({ where: { rank } });
+    if (!cfg) throw new MlmRankInvalidException();
+
+    if (input.name !== undefined) cfg.name = input.name;
+    if (input.teamPercent !== undefined) {
+      cfg.teamPercent = Number(input.teamPercent).toFixed(4);
+    }
+    if (input.referralPercent !== undefined) {
+      cfg.referralPercent = Number(input.referralPercent).toFixed(4);
+    }
+    if (input.globalFundTier !== undefined) {
+      cfg.globalFundTier = input.globalFundTier;
+    }
+    if (input.isActive !== undefined) {
+      cfg.isActive = input.isActive;
+    }
+
+    const saved = await this.ranks.save(cfg);
+
+    this.audit.info({
+      action: 'admin.mlm.rank_config.update',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'mlm_rank_config',
+      resourceId: String(rank),
+      meta: {
+        name: saved.name,
+        teamPercent: saved.teamPercent,
+        referralPercent: saved.referralPercent,
+        globalFundTier: saved.globalFundTier,
+        isActive: saved.isActive,
+      },
+    });
+
+    return saved;
+  }
+
+  /**
+   * Load team percent as fraction (0–1) for a given rank from DB.
+   * Falls back to 0 if not found.
+   */
+  async getTeamPercent(rank: number): Promise<number> {
+    const cfg = await this.ranks.findOne({ where: { rank } });
+    return cfg ? Number(cfg.teamPercent) / 100 : 0;
+  }
+
+  /**
+   * Load referral percent as fraction (0–1) for a given rank from DB.
+   * Falls back to 0 if not found.
+   */
+  async getReferralPercent(rank: number): Promise<number> {
+    const cfg = await this.ranks.findOne({ where: { rank } });
+    return cfg ? Number(cfg.referralPercent) / 100 : 0;
+  }
+
+  /**
+   * Load all rank configs as a lookup map (rank → { teamPercent, referralPercent }).
+   * Used by commission engines.
+   */
+  async getRateTable(): Promise<Map<number, { team: number; referral: number }>> {
+    await this.ensureSeeded();
+    const configs = await this.ranks.find();
+    const map = new Map<number, { team: number; referral: number }>();
+    for (const cfg of configs) {
+      map.set(cfg.rank, {
+        team: Number(cfg.teamPercent) / 100,
+        referral: Number(cfg.referralPercent) / 100,
+      });
+    }
+    return map;
+  }
+
   async setUserRank(userId: string, rank: number, actor?: AuthUser) {
     if (!Number.isInteger(rank) || rank < 0 || rank > 10) {
       throw new MlmRankInvalidException();

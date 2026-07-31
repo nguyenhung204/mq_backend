@@ -32,6 +32,7 @@ describe('ListingService', () => {
     service = new ListingService(
       productsRepository as unknown as ProductsRepository,
       variantRepository as unknown as VariantRepository,
+      { sumByVariantIds: jest.fn().mockResolvedValue(new Map()) } as any,
       shopsRepository as unknown as ShopsRepository,
     );
   });

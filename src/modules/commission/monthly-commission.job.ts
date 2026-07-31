@@ -5,7 +5,6 @@ import { In, Repository } from 'typeorm';
 import {
   CommissionLedgerStatus,
   CommissionType,
-  GLOBAL_FUND_PERCENT,
   LOYALTY_BONUS_USD,
   LOYALTY_MONTHLY_THRESHOLD_USD,
   LOYALTY_MONTHS_REQUIRED,
@@ -17,6 +16,7 @@ import { MlmClosure } from '../mlm/entities/mlm-closure.entity';
 import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
+import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { CommissionLedgerService } from './commission-ledger.service';
 import { calcDifferential } from './differential.engine';
@@ -107,6 +107,7 @@ export class MonthlyCommissionJob {
     private readonly ledger: Repository<CommissionLedger>,
     private readonly usersService: UsersService,
     private readonly commissions: CommissionLedgerService,
+    private readonly financeConfig: FinanceConfigService,
     private readonly audit: AuditLogger,
     private readonly notify: WalletNotifyService,
   ) {}
@@ -227,6 +228,8 @@ export class MonthlyCommissionJob {
       }
     }
 
+    const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
+
     return gmvRows.map((r) => {
       const gmv = Number(r.gmv);
       const credited = creditedByMonth.get(r.yearMonth);
@@ -245,7 +248,7 @@ export class MonthlyCommissionJob {
         suggestedAction = 'RE_RUN_IDEMPOTENT';
       }
 
-      const poolPerTier = Number((gmv * GLOBAL_FUND_PERCENT).toFixed(2));
+      const poolPerTier = Number((gmv * globalFundPercent).toFixed(2));
       const monthGlobalRows = globalRowsByMonth.get(r.yearMonth) ?? [];
       const settledByJob = monthGlobalRows.some((row) => {
         const t = row.meta?.tier;
@@ -253,6 +256,7 @@ export class MonthlyCommissionJob {
       });
       const globalFund = this.buildGlobalFundOverview({
         poolPerTier,
+        globalFundPercent,
         globalRows: monthGlobalRows,
         users: allUsers,
         userById,
@@ -281,6 +285,7 @@ export class MonthlyCommissionJob {
 
   private buildGlobalFundOverview(input: {
     poolPerTier: number;
+    globalFundPercent: number;
     globalRows: CommissionLedger[];
     users: User[];
     userById: Map<string, User>;
@@ -390,7 +395,7 @@ export class MonthlyCommissionJob {
     );
 
     return {
-      percent: GLOBAL_FUND_PERCENT * 100,
+      percent: input.globalFundPercent * 100,
       poolPerTier: pool.toFixed(2),
       tiers,
       unscopedPaid: {
@@ -584,7 +589,8 @@ export class MonthlyCommissionJob {
     const gmv = Number(row?.gmv ?? 0);
     if (gmv <= 0) return;
 
-    const fundAmount = Number((gmv * GLOBAL_FUND_PERCENT).toFixed(2));
+    const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
+    const fundAmount = Number((gmv * globalFundPercent).toFixed(2));
     const tiers = [5, 6, 7, 10] as const;
     const users = await this.users.find();
 
@@ -603,7 +609,7 @@ export class MonthlyCommissionJob {
           beneficiaryRank: u.mlmRank,
           payoutAmount: share,
           baseAmount: fundAmount,
-          ratePercent: GLOBAL_FUND_PERCENT * 100,
+          ratePercent: globalFundPercent * 100,
           idempotencyKey: `GLOBAL:${yearMonth}:${tier}:${u.id}`,
           periodYearMonth: yearMonth,
           meta: { tier, gmv, fundAmount, eligible: eligible.length },

@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto';
 import { DataSource } from 'typeorm';
 import { InventorySlipStatus } from '../../common/constants/inventory-slip-status';
 import { InventorySlipType } from '../../common/constants/inventory-slip-type';
-import { Permission } from '../../common/constants/permissions';
+import { Permission, PermissionScope } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import {
   InventorySlipAlreadyProcessedException,
@@ -16,6 +16,7 @@ import {
 } from '../../common/errors/domain.exceptions';
 import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { RbacService } from '../../common/rbac/rbac.service';
+import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { ShopsService } from '../shops/shops.service';
 import { InventorySlipItem } from './entities/inventory-slip-item.entity';
@@ -24,7 +25,9 @@ import { InventorySlipItemRepository } from './inventory-slip-item.repository';
 import { InventorySlipRepository } from './inventory-slip.repository';
 import { StockLedgerRepository } from './stock-ledger.repository';
 import { VariantRepository } from './variant.repository';
+import { WarehouseInventoryRepository } from './warehouse-inventory.repository';
 import { WarehouseRepository } from './warehouse.repository';
+import { InventoryNotifyService } from './inventory-notify.service';
 
 export interface CreateSlipItemInput {
   sku: string;
@@ -35,7 +38,7 @@ export interface CreateSlipItemInput {
 export interface CreateSlipInput {
   type: InventorySlipType;
   items: CreateSlipItemInput[];
-  warehouseCode?: string | null;
+  warehouseCode: string;
   locationNote?: string | null;
 }
 
@@ -50,19 +53,25 @@ export class InventorySlipService {
     private readonly itemRepo: InventorySlipItemRepository,
     private readonly variantRepo: VariantRepository,
     private readonly warehouseRepo: WarehouseRepository,
+    private readonly warehouseInvRepo: WarehouseInventoryRepository,
     private readonly ledgerRepo: StockLedgerRepository,
     private readonly shopsService: ShopsService,
     private readonly rbac: RbacService,
     private readonly audit: AuditLogger,
+    private readonly notify: InventoryNotifyService,
     private readonly dataSource: DataSource,
   ) {}
 
   async create(
     actorId: string,
     actorRoles: UserRole[],
-    input: CreateSlipInput,
+    input: CreateSlipInput & { shopId?: string },
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const shop = await this.shopsService.resolveShopForInventory(
+      actorId,
+      actorRoles,
+      input.shopId,
+    );
     this.assertUniqueSkus(input.items);
 
     for (const line of input.items) {
@@ -73,20 +82,18 @@ export class InventorySlipService {
       if (!variant) throw new VariantNotFoundException();
     }
 
-    if (input.warehouseCode) {
-      const warehouse = await this.warehouseRepo.findByShopAndCode(
-        shop.id,
-        input.warehouseCode,
-      );
-      if (!warehouse) throw new WarehouseNotFoundException();
-    }
+    const warehouse = await this.warehouseRepo.findByShopAndCode(
+      shop.id,
+      input.warehouseCode,
+    );
+    if (!warehouse) throw new WarehouseNotFoundException();
 
     const slip = await this.slipRepo.insert({
       shopId: shop.id,
       code: this.generateSlipCode(),
       type: input.type,
       createdByUserId: actorId,
-      warehouseCode: input.warehouseCode ?? null,
+      warehouseCode: input.warehouseCode,
       locationNote: input.locationNote ?? null,
     });
 
@@ -114,6 +121,15 @@ export class InventorySlipService {
       },
     });
 
+    // Notify approvers about new pending slip
+    this.notify.notifySlipPending({
+      shopId: shop.id,
+      slipCode: slip.code,
+      slipId: slip.id,
+      type: slip.type,
+      createdByUserId: actorId,
+    }).catch(() => {}); // fire-and-forget
+
     return {
       message: 'Inventory slip created successfully',
       data: this.toView(slip, items),
@@ -123,9 +139,13 @@ export class InventorySlipService {
   async list(
     actorId: string,
     actorRoles: UserRole[],
-    input: ListSlipsInput,
+    input: ListSlipsInput & { shopId?: string },
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const shop = await this.shopsService.resolveShopForInventory(
+      actorId,
+      actorRoles,
+      input.shopId,
+    );
     const result = await this.slipRepo.list({
       shopId: shop.id,
       status: input.status,
@@ -154,7 +174,7 @@ export class InventorySlipService {
     actorRoles: UserRole[],
     slipId: string,
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const shop = await this.shopsService.resolveShopForInventory(actorId, actorRoles);
     const slip = await this.slipRepo.findByIdAndShop(slipId, shop.id);
     if (!slip) throw new InventorySlipNotFoundException();
     const items = await this.itemRepo.findBySlipId(slip.id);
@@ -196,7 +216,12 @@ export class InventorySlipService {
     slipId: string,
     action: 'approve' | 'reject',
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const permScope = resolvePermissionScope(actorRoles, Permission.EDIT_INVENTORY);
+    if (permScope === PermissionScope.ALL) {
+      // WAREHOUSE / ADMIN / SUPER_ADMIN → no shop constraint
+      return this.processInternal(actorId, slipId, action, null);
+    }
+    const shop = await this.shopsService.resolveShopForInventory(actorId, actorRoles);
     return this.processInternal(actorId, slipId, action, shop.id);
   }
 
@@ -220,15 +245,28 @@ export class InventorySlipService {
       );
 
       if (action === 'approve') {
+        // Resolve warehouse from slip.warehouseCode
+        const warehouse = await this.warehouseRepo.findByShopAndCode(
+          slip.shopId,
+          slip.warehouseCode,
+        );
+        if (!warehouse) throw new WarehouseNotFoundException();
+
         for (const item of items) {
-          const variant = await this.variantRepo.findByShopAndSkuForUpdate(
+          const variant = await this.variantRepo.findByShopAndSku(
             slip.shopId,
             item.sku,
-            manager,
           );
           if (!variant) throw new VariantNotFoundException();
 
-          const quantityBefore = variant.availableStock;
+          // Lock the warehouse_inventories row
+          const inv = await this.warehouseInvRepo.findOrCreateForUpdate(
+            warehouse.id,
+            variant.id,
+            manager,
+          );
+
+          const quantityBefore = inv.availableStock;
           let quantityAfter: number;
 
           if (slip.type === InventorySlipType.ADJUST_OUT) {
@@ -240,21 +278,25 @@ export class InventorySlipService {
             quantityAfter = quantityBefore + item.quantity;
           }
 
-          variant.availableStock = quantityAfter;
+          inv.availableStock = quantityAfter;
+          await this.warehouseInvRepo.save(inv, manager);
+
+          // Update cost price on variant if applicable
           if (
             item.unitCost != null &&
             (slip.type === InventorySlipType.IN ||
               slip.type === InventorySlipType.ADJUST_IN)
           ) {
             variant.costPrice = item.unitCost;
+            await this.variantRepo.save(variant, manager);
           }
-          await this.variantRepo.save(variant, manager);
 
           await this.ledgerRepo.insert(
             {
               slipId: slip.id,
               slipItemId: item.id,
               shopId: slip.shopId,
+              warehouseId: warehouse.id,
               sku: item.sku,
               type: slip.type,
               quantity: item.quantity,
@@ -288,6 +330,21 @@ export class InventorySlipService {
           itemCount: items.length,
         },
       });
+
+      // Notify slip creator about the decision
+      if (action === 'approve') {
+        this.notify.notifySlipApproved({
+          slipCode: slip.code,
+          slipId: slip.id,
+          createdByUserId: slip.createdByUserId,
+        }).catch(() => {});
+      } else {
+        this.notify.notifySlipRejected({
+          slipCode: slip.code,
+          slipId: slip.id,
+          createdByUserId: slip.createdByUserId,
+        }).catch(() => {});
+      }
 
       return {
         message:

@@ -13,6 +13,7 @@ export interface InsertLedgerData {
   slipId: string;
   slipItemId: string;
   shopId: string;
+  warehouseId: string;
   sku: string;
   type: InventorySlipType;
   quantity: number;
@@ -46,6 +47,7 @@ export class StockLedgerRepository {
       slipId: data.slipId,
       slipItemId: data.slipItemId,
       shopId: data.shopId,
+      warehouseId: data.warehouseId,
       sku: data.sku,
       type: data.type,
       quantity: data.quantity,

@@ -11,9 +11,12 @@ import { AuditLog } from '../infra/logging/audit-log.entity';
 import { Backup } from '../modules/backups/entities/backup.entity';
 import { InventorySlipItem } from '../modules/inventory/entities/inventory-slip-item.entity';
 import { InventorySlip } from '../modules/inventory/entities/inventory-slip.entity';
+import { InventoryTransfer } from '../modules/inventory/entities/inventory-transfer.entity';
+import { InventoryTransferItem } from '../modules/inventory/entities/inventory-transfer-item.entity';
 import { StockLedger } from '../modules/inventory/entities/stock-ledger.entity';
 import { Variant } from '../modules/inventory/entities/variant.entity';
 import { Warehouse } from '../modules/inventory/entities/warehouse.entity';
+import { WarehouseInventory } from '../modules/inventory/entities/warehouse-inventory.entity';
 import { OrderItem } from '../modules/orders/entities/order-item.entity';
 import { OrderStatusHistory } from '../modules/orders/entities/order-status-history.entity';
 import { Order } from '../modules/orders/entities/order.entity';
@@ -50,8 +53,11 @@ async function main(): Promise<void> {
       Category,
       Warehouse,
       Variant,
+      WarehouseInventory,
       InventorySlip,
       InventorySlipItem,
+      InventoryTransfer,
+      InventoryTransferItem,
       StockLedger,
       Order,
       OrderItem,

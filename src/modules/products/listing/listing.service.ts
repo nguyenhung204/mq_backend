@@ -7,6 +7,7 @@ import {
 import { ErrorCode } from '../../../common/errors/error-codes';
 import { toPaginatedData } from '../../../common/pagination';
 import { VariantRepository } from '../../inventory/variant.repository';
+import { WarehouseInventoryRepository } from '../../inventory/warehouse-inventory.repository';
 import { ShopsRepository } from '../../shops/shops.repository';
 import { Product } from '../entities/product.entity';
 import {
@@ -25,6 +26,7 @@ export class ListingService {
   constructor(
     private readonly productsRepository: ProductsRepository,
     private readonly variantRepository: VariantRepository,
+    private readonly warehouseInvRepo: WarehouseInventoryRepository,
     private readonly shopsRepository: ShopsRepository,
   ) {}
 
@@ -74,7 +76,12 @@ export class ListingService {
       this.shopsRepository.findById(product.shopId),
     ]);
     const stock = stockMap.get(product.id) ?? 0;
-    const detail = toPublicProductDetail(product, variants, stock);
+
+    // Fetch per-variant stock for PDP variant display
+    const variantIds = variants.map((v) => v.id);
+    const variantStockMap = await this.warehouseInvRepo.sumByVariantIds(variantIds);
+
+    const detail = toPublicProductDetail(product, variants, stock, variantStockMap);
     const outOfStock = stock <= 0;
 
     const shopPublic =

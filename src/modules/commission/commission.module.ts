@@ -2,6 +2,7 @@ import { Module, OnModuleInit } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RbacModule } from '../../common/rbac/rbac.module';
 import { LoggingModule } from '../../infra/logging/logging.module';
+import { FinanceModule } from '../finance/finance.module';
 import { AdminMlmController } from '../mlm/admin-mlm.controller';
 import { MlmClosure } from '../mlm/entities/mlm-closure.entity';
 import { MlmRankConfig } from '../mlm/entities/mlm-rank-config.entity';
@@ -31,6 +32,7 @@ import { ReferralCommissionListener } from './referral-commission.listener';
     UsersModule,
     WalletModule,
     MlmModule,
+    FinanceModule,
     RbacModule,
     LoggingModule,
   ],

@@ -22,6 +22,12 @@ export class Warehouse {
   @Column({ type: 'varchar', length: 200, nullable: true })
   address: string | null;
 
+  @Column({ name: 'country_code', type: 'varchar', length: 2, default: 'VN' })
+  countryCode: string;
+
+  @Column({ name: 'warehouse_type', type: 'varchar', length: 20, default: 'SHOP' })
+  warehouseType: 'SHOP' | 'PLATFORM';
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 }

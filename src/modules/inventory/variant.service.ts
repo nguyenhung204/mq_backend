@@ -15,6 +15,7 @@ import { Product } from '../products/entities/product.entity';
 import { ShopsService } from '../shops/shops.service';
 import { Variant } from './entities/variant.entity';
 import { VariantRepository } from './variant.repository';
+import { WarehouseInventoryRepository } from './warehouse-inventory.repository';
 
 export interface CreateVariantInput {
   productId: string;
@@ -34,6 +35,7 @@ export interface ListVariantsInput extends PaginationInput {
 export class VariantService {
   constructor(
     private readonly variantRepo: VariantRepository,
+    private readonly warehouseInvRepo: WarehouseInventoryRepository,
     @InjectRepository(Product)
     private readonly productsOrm: Repository<Product>,
     private readonly shopsService: ShopsService,
@@ -44,9 +46,13 @@ export class VariantService {
   async create(
     actorId: string,
     actorRoles: UserRole[],
-    input: CreateVariantInput,
+    input: CreateVariantInput & { shopId?: string },
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const shop = await this.shopsService.resolveShopForInventory(
+      actorId,
+      actorRoles,
+      input.shopId,
+    );
     const product = await this.productsOrm.findOne({
       where: { id: input.productId },
     });
@@ -63,7 +69,6 @@ export class VariantService {
       productId: product.id,
       sku,
       sellingPrice: Number(input.sellingPrice).toFixed(2),
-      availableStock: 0,
       options: input.options ?? null,
       images: [],
       costPrice: input.costPrice != null ? String(input.costPrice) : null,
@@ -88,9 +93,13 @@ export class VariantService {
   async list(
     actorId: string,
     actorRoles: UserRole[],
-    input: ListVariantsInput,
+    input: ListVariantsInput & { shopId?: string },
   ) {
-    const shop = await this.assertEligibleShop(actorId, actorRoles);
+    const shop = await this.shopsService.resolveShopForInventory(
+      actorId,
+      actorRoles,
+      input.shopId,
+    );
     const result = await this.variantRepo.list({
       shopId: shop.id,
       productId: input.productId,
@@ -99,24 +108,29 @@ export class VariantService {
       pageSize: input.pageSize,
     });
 
+    // Fetch aggregated stock from warehouse_inventories
+    const variantIds = result.items.map((v) => v.id);
+    const stockMap = await this.warehouseInvRepo.sumByVariantIds(variantIds);
+
     return {
       message: 'Variants retrieved successfully',
       data: toPaginatedData(
-        result.items.map((v) => this.toView(v)),
+        result.items.map((v) => this.toView(v, stockMap.get(v.id))),
         result.total,
         { page: result.page, pageSize: result.pageSize },
       ),
     };
   }
 
-  toView(v: Variant) {
+  toView(v: Variant, stock?: { available: number; reserved: number }) {
     return {
       id: v.id,
       shopId: v.shopId,
       productId: v.productId,
       sku: v.sku,
       sellingPrice: Number(v.sellingPrice),
-      availableStock: v.availableStock,
+      availableStock: stock?.available ?? 0,
+      reservedStock: stock?.reserved ?? 0,
       options: v.options,
       images: v.images ?? [],
       costPrice: v.costPrice != null ? Number(v.costPrice) : null,
