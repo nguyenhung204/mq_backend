@@ -15,7 +15,7 @@ export interface InsertSlipData {
   code: string;
   type: InventorySlipType;
   createdByUserId: string;
-  warehouseCode?: string | null;
+  warehouseCode: string;
   locationNote?: string | null;
 }
 
@@ -55,7 +55,7 @@ export class InventorySlipRepository {
       type: data.type,
       createdByUserId: data.createdByUserId,
       status: InventorySlipStatus.PENDING,
-      warehouseCode: data.warehouseCode ?? null,
+      warehouseCode: data.warehouseCode,
       locationNote: data.locationNote ?? null,
       processedAt: null,
     });

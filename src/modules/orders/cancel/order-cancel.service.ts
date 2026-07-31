@@ -166,6 +166,7 @@ export class OrderCancelService {
     await this.stock.release(
       items.map((i) => ({
         variantId: i.variantId,
+        warehouseId: i.warehouseId,
         quantity: i.quantity,
       })),
       manager,

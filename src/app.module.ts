@@ -34,6 +34,7 @@ import { Shop } from './modules/shops/entities/shop.entity';
 import { Product } from './modules/products/entities/product.entity';
 import { Category } from './modules/products/entities/category.entity';
 import { Warehouse } from './modules/inventory/entities/warehouse.entity';
+import { WarehouseInventory } from './modules/inventory/entities/warehouse-inventory.entity';
 import { Variant } from './modules/inventory/entities/variant.entity';
 import { InventorySlipItem } from './modules/inventory/entities/inventory-slip-item.entity';
 import { InventorySlip } from './modules/inventory/entities/inventory-slip.entity';
@@ -105,6 +106,7 @@ import { ProductReviewReply } from './modules/reviews/entities/product-review-re
           Product,
           Category,
           Warehouse,
+          WarehouseInventory,
           Variant,
           InventorySlip,
           InventorySlipItem,

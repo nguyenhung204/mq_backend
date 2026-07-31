@@ -24,13 +24,6 @@ export class Variant {
   @Column({ type: 'varchar', length: 64 })
   sku: string;
 
-  @Column({ name: 'available_stock', type: 'int', default: 0 })
-  availableStock: number;
-
-  /** Held for open orders (not sellable on listing). */
-  @Column({ name: 'reserved_stock', type: 'int', default: 0 })
-  reservedStock: number;
-
   /** Sell price for this SKU (source of truth for listing / checkout). */
   @Column({ name: 'selling_price', type: 'numeric', precision: 12, scale: 2 })
   sellingPrice: string;

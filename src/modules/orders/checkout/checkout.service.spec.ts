@@ -56,6 +56,8 @@ describe('CheckoutService', () => {
     itemRepo as never,
     historyRepo as never,
     variantRepo as never,
+    {} as never, // warehouseInvRepo
+    {} as never, // warehouseRepo
     productsRepo as never,
     shopsRepo as never,
     usersService as never,

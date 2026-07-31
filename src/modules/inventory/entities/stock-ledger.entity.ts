@@ -25,6 +25,10 @@ export class StockLedger {
   shopId: string;
 
   @Index()
+  @Column({ name: 'warehouse_id', type: 'uuid' })
+  warehouseId: string;
+
+  @Index()
   @Column({ type: 'varchar', length: 64 })
   sku: string;
 

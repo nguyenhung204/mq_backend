@@ -13,7 +13,6 @@ export interface InsertVariantData {
   productId: string;
   sku: string;
   sellingPrice: string;
-  availableStock?: number;
   options?: Record<string, string> | null;
   images?: string[];
   costPrice?: string | null;
@@ -136,7 +135,6 @@ export class VariantRepository {
       productId: data.productId,
       sku: data.sku,
       sellingPrice: data.sellingPrice,
-      availableStock: data.availableStock ?? 0,
       options: data.options ?? null,
       images: data.images ?? [],
       costPrice: data.costPrice ?? null,

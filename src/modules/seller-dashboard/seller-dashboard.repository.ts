@@ -119,40 +119,55 @@ export class SellerDashboardRepository {
   }
 
   /**
-   * Find variants with available_stock below threshold.
+   * Find variants with total available_stock (across all warehouses) below threshold.
    */
   async findLowStockVariants(
     shopId: string,
     threshold: number,
     limit = 20,
   ): Promise<{ items: LowStockItem[]; total: number }> {
-    const qb = this.variants
-      .createQueryBuilder('v')
-      .innerJoin(Product, 'p', 'p.id = v.product_id')
-      .select('v.id', 'variantId')
-      .addSelect('v.sku', 'sku')
-      .addSelect('p.title', 'productTitle')
-      .addSelect('v.available_stock', 'availableStock')
-      .addSelect('v.reserved_stock', 'reservedStock')
-      .addSelect('v.selling_price', 'sellingPrice')
-      .where('v.shop_id = :shopId', { shopId })
-      .andWhere('v.available_stock < :threshold', { threshold })
-      .orderBy('v.available_stock', 'ASC');
+    // Use raw SQL to aggregate stock from warehouse_inventories
+    const countResult = await this.variants.manager.query(
+      `
+      SELECT COUNT(*) AS total
+      FROM (
+        SELECT v.id
+        FROM inventory_variants v
+        WHERE v.shop_id = $1
+        GROUP BY v.id
+        HAVING COALESCE(
+          (SELECT SUM(wi.available_stock) FROM warehouse_inventories wi WHERE wi.variant_id = v.id),
+          0
+        ) < $2
+      ) sub
+      `,
+      [shopId, threshold],
+    );
+    const total = Number(countResult[0]?.total ?? 0);
 
-    const total = await qb.getCount();
-    const items = await qb
-      .limit(limit)
-      .getRawMany<{
-        variantId: string;
-        sku: string;
-        productTitle: string;
-        availableStock: string;
-        reservedStock: string;
-        sellingPrice: string;
-      }>();
+    const items = await this.variants.manager.query(
+      `
+      SELECT
+        v.id AS "variantId",
+        v.sku,
+        p.title AS "productTitle",
+        COALESCE(SUM(wi.available_stock), 0)::int AS "availableStock",
+        COALESCE(SUM(wi.reserved_stock), 0)::int AS "reservedStock",
+        v.selling_price AS "sellingPrice"
+      FROM inventory_variants v
+      INNER JOIN products p ON p.id = v.product_id
+      LEFT JOIN warehouse_inventories wi ON wi.variant_id = v.id
+      WHERE v.shop_id = $1
+      GROUP BY v.id, v.sku, p.title, v.selling_price
+      HAVING COALESCE(SUM(wi.available_stock), 0) < $2
+      ORDER BY COALESCE(SUM(wi.available_stock), 0) ASC
+      LIMIT $3
+      `,
+      [shopId, threshold, limit],
+    );
 
     return {
-      items: items.map((i) => ({
+      items: items.map((i: any) => ({
         variantId: i.variantId,
         sku: i.sku,
         productTitle: i.productTitle,

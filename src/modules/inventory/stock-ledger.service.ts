@@ -61,6 +61,7 @@ export class StockLedgerService {
       quantity: e.quantity,
       quantityBefore: e.quantityBefore,
       quantityAfter: e.quantityAfter,
+      warehouseId: e.warehouseId,
       recordedAt: e.recordedAt,
     };
   }

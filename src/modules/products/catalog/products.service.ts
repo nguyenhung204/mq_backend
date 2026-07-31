@@ -107,7 +107,6 @@ export class ProductsService {
                 productId: created.id,
                 sku: v.sku,
                 sellingPrice: v.sellingPrice,
-                availableStock: 0,
                 options: v.options,
                 images: [],
               },

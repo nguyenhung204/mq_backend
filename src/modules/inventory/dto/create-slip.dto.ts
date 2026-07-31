@@ -50,11 +50,10 @@ export class CreateSlipDto {
   @Type(() => CreateSlipItemDto)
   items: CreateSlipItemDto[];
 
-  @ApiPropertyOptional({ maxLength: 32, example: 'KHO-HN' })
-  @IsOptional()
+  @ApiProperty({ maxLength: 32, example: 'KHO-HN' })
   @IsString()
   @MaxLength(32)
-  warehouseCode?: string | null;
+  warehouseCode: string;
 
   @ApiPropertyOptional({ maxLength: 300 })
   @IsOptional()
