@@ -61,6 +61,7 @@ export class ProductsController {
     const pagination = normalizePagination(query.page, query.pageSize);
     return this.productsService.listOwn(user.id, user.roles, {
       status: query.status,
+      shopId: query.shopId,
       ...pagination,
     });
   }
