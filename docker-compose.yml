@@ -1,4 +1,31 @@
+# Build & run the backend from source, together with its infra deps.
+# Usage: docker compose up --build
+
 services:
+  mq-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: trantuanhung1209/mq-backend:latest
+    container_name: mq-backend
+    restart: unless-stopped
+    depends_on:
+      - postgres
+      - redis
+      - minio
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      # Override localhost values from .env — inside the compose network,
+      # services are reached by their service name, not localhost.
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/mq_shopping
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+
   postgres:
     image: postgres:16-alpine
     container_name: mq-postgres

@@ -1,0 +1,17 @@
+node_modules
+dist
+.git
+.env
+.env.*
+logs
+coverage
+test
+docs
+.cursor
+.code-review-graph
+rules
+specs
+scripts
+.pnpm-store
+*.md
+.DS_Store
