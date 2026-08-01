@@ -80,7 +80,8 @@ export class DsarService {
     if (
       !actor ||
       actor.status !== UserStatus.ACTIVE ||
-      !actor.roles.includes(UserRole.BUYER)
+      !actor.roles.includes(UserRole.BUYER) ||
+      actor.roles.includes(UserRole.SELLER)
     ) {
       throw new ForbiddenActionException(
         'Only active buyer accounts can create data deletion requests',
