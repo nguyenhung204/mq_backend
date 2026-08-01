@@ -101,6 +101,7 @@ describe('ProductsService', () => {
       access as unknown as ProductAccessService,
       productsRepository as unknown as ProductsRepository,
       variantRepository as unknown as VariantRepository,
+      { sumByVariantIds: jest.fn().mockResolvedValue(new Map()) } as any,
       categoriesService as unknown as CategoriesService,
       audit as unknown as AuditLogger,
       dataSource as never,

@@ -8,11 +8,8 @@ import {
 } from '../../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../../common/pagination';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
-import { MailService } from '../../../infra/mail/mail.service';
-import { MailTemplate } from '../../../infra/mail/mail.types';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { ShopsRepository } from '../../shops/shops.repository';
-import { UsersService } from '../../users/users.service';
 import { Product } from '../entities/product.entity';
 import {
   ListProductsFilter,
@@ -26,9 +23,7 @@ export class AdminProductsService {
     private readonly productsRepository: ProductsRepository,
     private readonly productsService: ProductsService,
     private readonly shopsRepository: ShopsRepository,
-    private readonly usersService: UsersService,
     private readonly notificationsService: NotificationsService,
-    private readonly mailService: MailService,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -59,8 +54,6 @@ export class AdminProductsService {
     await this.notifyOwner(saved, {
       title: 'Product approved',
       body: `Your product "${saved.title}" has been approved and is now live`,
-      template: 'PRODUCT_APPROVED',
-      message: 'Your product is now visible in the public listing.',
       type: NotificationType.PRODUCT_APPROVED,
     });
 
@@ -92,8 +85,6 @@ export class AdminProductsService {
     await this.notifyOwner(saved, {
       title: 'Product rejected',
       body: `Your product "${saved.title}" was rejected: ${reason}`,
-      template: 'PRODUCT_REJECTED',
-      message: reason,
       type: NotificationType.PRODUCT_REJECTED,
     });
 
@@ -122,8 +113,6 @@ export class AdminProductsService {
     await this.notifyOwner(saved, {
       title: 'Product hidden',
       body: `Your product "${saved.title}" has been hidden by an administrator`,
-      template: 'PRODUCT_HIDDEN',
-      message: 'Your product is no longer visible in the public listing.',
       type: NotificationType.PRODUCT_HIDDEN,
     });
 
@@ -155,8 +144,6 @@ export class AdminProductsService {
     input: {
       title: string;
       body: string;
-      template: MailTemplate;
-      message: string;
       type: NotificationType;
     },
   ): Promise<void> {
@@ -165,8 +152,6 @@ export class AdminProductsService {
       throw new ShopNotFoundException();
     }
 
-    const owner = await this.usersService.findByIdOrFail(shop.ownerId);
-
     await this.notificationsService.create({
       userId: shop.ownerId,
       title: input.title,
@@ -174,30 +159,5 @@ export class AdminProductsService {
       type: input.type,
       meta: { productId: product.id, shopId: product.shopId },
     });
-
-    try {
-      await this.mailService.send({
-        template: input.template,
-        to: owner.email,
-        variables: {
-          productTitle: product.title,
-          message: input.message,
-        },
-      });
-    } catch (err) {
-      this.audit.error({
-        action: 'admin.product.notify_mail',
-        outcome: 'failure',
-        resourceType: 'product',
-        resourceId: product.id,
-        reason: 'Failed to send product notification email',
-        meta: {
-          template: input.template,
-          to: owner.email,
-          productTitle: product.title,
-        },
-        err,
-      });
-    }
   }
 }

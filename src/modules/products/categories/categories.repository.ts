@@ -49,4 +49,25 @@ export class CategoriesRepository {
   async count(): Promise<number> {
     return this.orm.count();
   }
+
+  /**
+   * Find a category and all its descendants (children, grandchildren...).
+   * Returns array of category IDs including the given ID itself.
+   */
+  async findDescendantIds(categoryId: string): Promise<string[]> {
+    // Recursive CTE to find all descendants
+    const rows: Array<{ id: string }> = await this.orm.manager.query(
+      `
+      WITH RECURSIVE descendants AS (
+        SELECT id FROM categories WHERE id = $1
+        UNION ALL
+        SELECT c.id FROM categories c
+        INNER JOIN descendants d ON c.parent_id = d.id
+      )
+      SELECT id FROM descendants
+      `,
+      [categoryId],
+    );
+    return rows.map((r) => r.id);
+  }
 }

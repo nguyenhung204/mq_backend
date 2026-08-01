@@ -10,6 +10,7 @@ import { VariantRepository } from '../../inventory/variant.repository';
 import { WarehouseInventoryRepository } from '../../inventory/warehouse-inventory.repository';
 import { ShopsRepository } from '../../shops/shops.repository';
 import { Product } from '../entities/product.entity';
+import { CategoriesRepository } from '../categories/categories.repository';
 import {
   OUT_OF_STOCK_WATERMARK_TEXT,
   ProductDisplayMode,
@@ -27,6 +28,7 @@ export class ListingService {
     private readonly productsRepository: ProductsRepository,
     private readonly variantRepository: VariantRepository,
     private readonly warehouseInvRepo: WarehouseInventoryRepository,
+    private readonly categoriesRepo: CategoriesRepository,
     private readonly shopsRepository: ShopsRepository,
   ) {}
 
@@ -43,7 +45,14 @@ export class ListingService {
       );
     }
 
-    const result = await this.productsRepository.listPublic(filter);
+    // Resolve category + all descendants for inclusive filtering
+    let resolvedFilter = { ...filter };
+    if (filter.categoryId) {
+      const categoryIds = await this.categoriesRepo.findDescendantIds(filter.categoryId);
+      resolvedFilter = { ...filter, categoryIds };
+    }
+
+    const result = await this.productsRepository.listPublic(resolvedFilter);
     const productIds = result.items.map((p) => p.id);
     const [stockMap, priceMap] = await Promise.all([
       this.productsRepository.sumStockByProductIds(productIds),

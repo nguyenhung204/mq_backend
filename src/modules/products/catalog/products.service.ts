@@ -10,6 +10,7 @@ import { toPaginatedData } from '../../../common/pagination';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { Variant } from '../../inventory/entities/variant.entity';
 import { VariantRepository } from '../../inventory/variant.repository';
+import { WarehouseInventoryRepository } from '../../inventory/warehouse-inventory.repository';
 import { CategoriesService } from '../categories/categories.service';
 import { Product } from '../entities/product.entity';
 import { ProductAccessService } from '../shared/product-access.service';
@@ -60,6 +61,7 @@ export class ProductsService {
     private readonly access: ProductAccessService,
     private readonly productsRepository: ProductsRepository,
     private readonly variantRepository: VariantRepository,
+    private readonly warehouseInvRepo: WarehouseInventoryRepository,
     private readonly categoriesService: CategoriesService,
     private readonly audit: AuditLogger,
     private readonly dataSource: DataSource,
@@ -155,6 +157,8 @@ export class ProductsService {
       this.productsRepository.sumStockByProductIds(productIds),
     ]);
     const byProduct = groupVariantsByProductId(variants);
+    const allVariantIds = variants.map((v) => v.id);
+    const variantStockMap = await this.warehouseInvRepo.sumByVariantIds(allVariantIds);
 
     return {
       message: 'Products retrieved successfully',
@@ -164,6 +168,7 @@ export class ProductsService {
             item,
             byProduct.get(item.id) ?? [],
             stockMap.get(item.id) ?? 0,
+            variantStockMap,
           ),
         ),
         result.total,
@@ -221,7 +226,7 @@ export class ProductsService {
 
     return {
       message: 'Product updated successfully',
-      data: toProductView(saved, variants),
+      data: await this.toProductViewAsync(saved),
     };
   }
 
@@ -247,7 +252,7 @@ export class ProductsService {
 
     return {
       message: 'Product hidden successfully',
-      data: toProductView(saved, variants),
+      data: await this.toProductViewAsync(saved),
     };
   }
 
@@ -278,17 +283,19 @@ export class ProductsService {
 
     return {
       message: 'Product unhidden and submitted for review',
-      data: toProductView(saved, variants),
+      data: await this.toProductViewAsync(saved),
     };
   }
 
   async toProductViewAsync(product: Product) {
     const variants = await this.variantRepository.findByProductId(product.id);
-    const stock =
-      (await this.productsRepository.sumStockByProductIds([product.id])).get(
-        product.id,
-      ) ?? 0;
-    return toProductView(product, variants, stock);
+    const variantIds = variants.map((v) => v.id);
+    const [stockByProduct, stockByVariant] = await Promise.all([
+      this.productsRepository.sumStockByProductIds([product.id]),
+      this.warehouseInvRepo.sumByVariantIds(variantIds),
+    ]);
+    const stock = stockByProduct.get(product.id) ?? 0;
+    return toProductView(product, variants, stock, stockByVariant);
   }
 
   private applySensitiveUpdate(

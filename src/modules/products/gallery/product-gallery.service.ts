@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { UserRole } from '../../../common/constants/user-role';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { VariantRepository } from '../../inventory/variant.repository';
+import { WarehouseInventoryRepository } from '../../inventory/warehouse-inventory.repository';
 import { ProductAccessService } from '../shared/product-access.service';
 import { ProductImageService } from './product-image.service';
 import { sameJson, toProductView, toVariantView } from '../shared/product.mapper';
@@ -17,6 +18,7 @@ export class ProductGalleryService {
     private readonly access: ProductAccessService,
     private readonly productsRepository: ProductsRepository,
     private readonly variantRepository: VariantRepository,
+    private readonly warehouseInvRepo: WarehouseInventoryRepository,
     private readonly productImageService: ProductImageService,
     private readonly audit: AuditLogger,
   ) {}
@@ -46,9 +48,14 @@ export class ProductGalleryService {
     });
 
     const variants = await this.variantRepository.findByProductId(saved.id);
+    const variantIds = variants.map((v) => v.id);
+    const [stockMap, variantStockMap] = await Promise.all([
+      this.productsRepository.sumStockByProductIds([saved.id]),
+      this.warehouseInvRepo.sumByVariantIds(variantIds),
+    ]);
     return {
       message: 'Product images uploaded successfully',
-      data: toProductView(saved, variants),
+      data: toProductView(saved, variants, stockMap.get(saved.id) ?? 0, variantStockMap),
     };
   }
 
@@ -69,9 +76,14 @@ export class ProductGalleryService {
     await this.productImageService.deleteAll(removed);
 
     const variants = await this.variantRepository.findByProductId(saved.id);
+    const variantIds2 = variants.map((v) => v.id);
+    const [stockMap2, variantStockMap2] = await Promise.all([
+      this.productsRepository.sumStockByProductIds([saved.id]),
+      this.warehouseInvRepo.sumByVariantIds(variantIds2),
+    ]);
     return {
       message: 'Product images removed successfully',
-      data: toProductView(saved, variants),
+      data: toProductView(saved, variants, stockMap2.get(saved.id) ?? 0, variantStockMap2),
     };
   }
 
@@ -104,7 +116,7 @@ export class ProductGalleryService {
 
     return {
       message: 'Variant images uploaded successfully',
-      data: toVariantView(saved),
+      data: toVariantView(saved, await this.warehouseInvRepo.sumByVariant(saved.id)),
     };
   }
 
@@ -131,7 +143,7 @@ export class ProductGalleryService {
 
     return {
       message: 'Variant images removed successfully',
-      data: toVariantView(saved),
+      data: toVariantView(saved, await this.warehouseInvRepo.sumByVariant(saved.id)),
     };
   }
 }

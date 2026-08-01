@@ -32,6 +32,7 @@ export interface ListProductsFilter extends PaginationInput {
 export interface ListPublicProductsFilter extends PaginationInput {
   q?: string;
   categoryId?: string;
+  categoryIds?: string[];
   shopId?: string;
   minPrice?: number;
   maxPrice?: number;
@@ -115,7 +116,11 @@ export class ProductsRepository {
         },
       );
 
-    if (filter.categoryId) {
+    if (filter.categoryIds && filter.categoryIds.length > 0) {
+      qb.andWhere('product.categoryId IN (:...categoryIds)', {
+        categoryIds: filter.categoryIds,
+      });
+    } else if (filter.categoryId) {
       qb.andWhere('product.categoryId = :categoryId', {
         categoryId: filter.categoryId,
       });

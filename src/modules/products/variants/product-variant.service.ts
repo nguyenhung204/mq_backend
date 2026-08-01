@@ -3,6 +3,7 @@ import { UserRole } from '../../../common/constants/user-role';
 import { VariantSkuTakenException } from '../../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { VariantRepository } from '../../inventory/variant.repository';
+import { WarehouseInventoryRepository } from '../../inventory/warehouse-inventory.repository';
 import { ProductAccessService } from '../shared/product-access.service';
 import { toPriceString, toVariantView } from '../shared/product.mapper';
 import { resubmitIfRejected } from '../catalog/product-resubmit';
@@ -25,6 +26,7 @@ export class ProductVariantService {
     private readonly access: ProductAccessService,
     private readonly productsRepository: ProductsRepository,
     private readonly variantRepository: VariantRepository,
+    private readonly warehouseInvRepo: WarehouseInventoryRepository,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -97,7 +99,7 @@ export class ProductVariantService {
 
     return {
       message: 'Variant updated successfully',
-      data: toVariantView(saved),
+      data: toVariantView(saved, await this.warehouseInvRepo.sumByVariant(saved.id)),
     };
   }
 
