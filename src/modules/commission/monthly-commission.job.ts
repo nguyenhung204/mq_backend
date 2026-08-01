@@ -13,6 +13,7 @@ import { NotificationType } from '../../common/constants/notification-type';
 import { OrderStatus } from '../../common/constants/order-status';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MlmClosure } from '../mlm/entities/mlm-closure.entity';
+import { DEFAULT_RANK_CONFIGS } from '../mlm/mlm-rank-config.service';
 import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
@@ -77,6 +78,132 @@ export type MonthlyCommissionOverviewRow = {
 };
 
 const GLOBAL_FUND_TIERS = [5, 6, 7, 10] as const;
+
+// ── Admin commission report types ──────────────────────────────────────────
+
+// ── Referral entry — enriched with order + buyer info ─────────────────────
+export type ReferralCommissionEntry = {
+  ledgerId: string;
+  payoutAmount: string;
+  baseAmount: string;
+  ratePercent: string;
+  sourceOrderId: string | null;
+  /** Human-readable order code e.g. ORD-00001 */
+  orderCode: string | null;
+  orderTotal: string | null;
+  deliveredAt: Date | null;
+  buyerId: string | null;
+  buyerEmail: string | null;
+  buyerFullName: string | null;
+  creditedAt: Date | null;
+};
+
+// ── Team entry — enriched with differential audit fields ─────────────────
+export type TeamCommissionEntry = {
+  ledgerId: string;
+  payoutAmount: string;
+  baseAmount: string;
+  /** Beneficiary's own team % for their rank */
+  teamPercent: string;
+  /** Highest % already paid by a node below in the chain */
+  maxBelow: string;
+  /** paidPercent = teamPercent - maxBelow */
+  paidPercent: string;
+  /** Full chain from buyer up to beneficiary: [{userId, rank, teamPercent}] */
+  chainNodes: { userId: string; mlmRank: number; teamPercent: number }[];
+  /** F1 branch root whose volume triggered this entry */
+  branchRootUserId: string | null;
+  creditedAt: Date | null;
+};
+
+// ── Generic entry for GLOBAL / LOYALTY ───────────────────────────────────
+export type GenericCommissionEntry = {
+  ledgerId: string;
+  payoutAmount: string;
+  baseAmount: string;
+  ratePercent: string;
+  meta: Record<string, unknown> | null;
+  creditedAt: Date | null;
+};
+
+export type CommissionUserRow<E = GenericCommissionEntry> = {
+  userId: string;
+  email: string;
+  fullName: string | null;
+  mlmRank: number;
+  rankName: string;
+  totalPayout: string;
+  entries: E[];
+};
+
+export type CommissionTypeSummary<E = GenericCommissionEntry> = {
+  type: CommissionType;
+  recipientCount: number;
+  totalPayout: string;
+  users: CommissionUserRow<E>[];
+};
+
+export type GlobalFundTierReport = {
+  tier: number;
+  poolAmount: string;
+  status: 'PAID' | 'COMPANY_KEPT' | 'NOT_RUN';
+  eligibleCount: number;
+  paidTotal: string;
+  companyKept: string;
+  users: CommissionUserRow<GenericCommissionEntry>[];
+};
+
+export type CommissionReportKpi = {
+  /** Total commission / GMV × 100 */
+  commissionToGmvPercent: string;
+  totalEntries: number;
+  totalRecipients: number;
+  /** Sum of global tier pools that went to company (no eligible users) */
+  companyKeptTotal: string;
+  /**
+   * COMPLETED  — batch ran and credited at least one row this period
+   * NOT_RUN    — GMV > 0 but no monthly batch rows found
+   * NO_VOLUME  — GMV = 0
+   */
+  batchStatus: 'COMPLETED' | 'NOT_RUN' | 'NO_VOLUME';
+  generatedAt: Date;
+};
+
+export type CommissionReport = {
+  yearMonth: string;
+  gmv: string;
+  deliveredOrderCount: number;
+  globalFundPercent: number;
+  globalPoolPerTier: string;
+  grandTotalPayout: string;
+  kpi: CommissionReportKpi;
+  referral: CommissionTypeSummary<ReferralCommissionEntry>;
+  team: CommissionTypeSummary<TeamCommissionEntry>;
+  global: CommissionTypeSummary<GenericCommissionEntry> & { tiers: GlobalFundTierReport[] };
+  loyalty: CommissionTypeSummary<GenericCommissionEntry>;
+};
+
+// ── Loyalty history types ─────────────────────────────────────────────────
+export type LoyaltyMonthRow = {
+  yearMonth: string;
+  personalPv: string;
+  qualified: boolean;
+  /** Running streak count up to and including this month (reset to 0 on miss) */
+  streakAfter: number;
+  status: 'QUALIFIED' | 'RESET' | 'NO_DATA';
+};
+
+export type LoyaltyHistoryReport = {
+  userId: string;
+  email: string;
+  fullName: string | null;
+  mlmRank: number;
+  rankName: string;
+  currentStreak: number;
+  months: LoyaltyMonthRow[];
+  /** Bonus credits in this period */
+  bonusEntries: GenericCommissionEntry[];
+};
 
 function previousYearMonth(d = new Date()): string {
   const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
@@ -576,6 +703,412 @@ export class MonthlyCommissionJob {
       await this.usersService.updateConsecutiveQualifyingMonths(user.id, next);
     }
   }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Admin commission report — all 4 types for a given yearMonth
+  // ─────────────────────────────────────────────────────────────────────────
+
+  async getCommissionReport(yearMonth: string): Promise<CommissionReport> {
+    const { start, end } = monthRangeUtc(yearMonth);
+
+    // ── GMV ──────────────────────────────────────────────────────────────────
+    const gmvRow = await this.orders
+      .createQueryBuilder('o')
+      .select('COALESCE(SUM(o.subtotal), 0)', 'gmv')
+      .addSelect('COUNT(*)', 'orderCount')
+      .where('o.status = :status', { status: OrderStatus.DELIVERED })
+      .andWhere('o.delivered_at >= :start', { start })
+      .andWhere('o.delivered_at < :end', { end })
+      .getRawOne<{ gmv: string; orderCount: string }>();
+
+    const gmv = Number(gmvRow?.gmv ?? 0);
+    const deliveredOrderCount = Number(gmvRow?.orderCount ?? 0);
+
+    // ── All ledger rows for the period ───────────────────────────────────────
+    // TEAM / GLOBAL / LOYALTY → keyed by periodYearMonth.
+    // REFERRAL → real-time, join via source order delivered_at.
+    const [monthlyRows, referralRows] = await Promise.all([
+      this.ledger.find({
+        where: {
+          periodYearMonth: yearMonth,
+          status: CommissionLedgerStatus.CREDITED,
+        },
+      }),
+      this.ledger
+        .createQueryBuilder('c')
+        .innerJoin(Order, 'o', 'o.id = c.source_order_id')
+        .where('c.type = :type', { type: CommissionType.REFERRAL })
+        .andWhere('c.status = :status', { status: CommissionLedgerStatus.CREDITED })
+        .andWhere('o.delivered_at >= :start', { start })
+        .andWhere('o.delivered_at < :end', { end })
+        .getMany(),
+    ]);
+
+    const allRows = [...referralRows, ...monthlyRows];
+
+    // ── Lookup maps ───────────────────────────────────────────────────────────
+    const allUsers = await this.users.find();
+    const userById = new Map(allUsers.map((u) => [u.id, u]));
+
+    // Fetch all orders referenced by referral entries in one query
+    const referralOrderIds = [
+      ...new Set(referralRows.map((r) => r.sourceOrderId).filter(Boolean) as string[]),
+    ];
+    const orderById = new Map<string, Order>();
+    if (referralOrderIds.length > 0) {
+      const orders = await this.orders
+        .createQueryBuilder('o')
+        .whereInIds(referralOrderIds)
+        .getMany();
+      for (const o of orders) orderById.set(o.id, o);
+    }
+
+    // Rank name lookup from default configs (no DB call needed)
+    const rankName = (rank: number): string =>
+      DEFAULT_RANK_CONFIGS.find((r) => r.rank === rank)?.name ?? `Rank ${rank}`;
+
+    // ── Global fund config ────────────────────────────────────────────────────
+    const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
+    const globalPoolPerTier = Number((gmv * globalFundPercent).toFixed(2));
+
+    // ── Group by type ─────────────────────────────────────────────────────────
+    const byType = new Map<CommissionType, CommissionLedger[]>();
+    for (const row of allRows) {
+      const list = byType.get(row.type) ?? [];
+      list.push(row);
+      byType.set(row.type, list);
+    }
+
+    // ── Builder: Referral entries ─────────────────────────────────────────────
+    const buildReferralUserBreakdown = (
+      rows: CommissionLedger[],
+    ): CommissionUserRow<ReferralCommissionEntry>[] => {
+      const byUser = new Map<string, CommissionLedger[]>();
+      for (const r of rows) {
+        const list = byUser.get(r.beneficiaryUserId) ?? [];
+        list.push(r);
+        byUser.set(r.beneficiaryUserId, list);
+      }
+      return Array.from(byUser.entries())
+        .map(([userId, ledgers]) => {
+          const u = userById.get(userId);
+          const totalPayout = ledgers.reduce((s, l) => s + Number(l.payoutAmount), 0);
+          const entries: ReferralCommissionEntry[] = ledgers.map((l) => {
+            const order = l.sourceOrderId ? orderById.get(l.sourceOrderId) : undefined;
+            const buyer = order ? userById.get(order.buyerId) : undefined;
+            return {
+              ledgerId: l.id,
+              payoutAmount: Number(l.payoutAmount).toFixed(2),
+              baseAmount: Number(l.baseAmount).toFixed(2),
+              ratePercent: Number(l.ratePercent).toFixed(4),
+              sourceOrderId: l.sourceOrderId ?? null,
+              orderCode: order?.code ?? null,
+              orderTotal: order ? Number(order.subtotal).toFixed(2) : null,
+              deliveredAt: order?.deliveredAt ?? null,
+              buyerId: order?.buyerId ?? l.sourceBuyerId ?? null,
+              buyerEmail: buyer?.email ?? null,
+              buyerFullName: buyer?.fullName ?? null,
+              creditedAt: l.creditedAt,
+            };
+          });
+          entries.sort(
+            (a, b) => (a.deliveredAt?.getTime() ?? 0) - (b.deliveredAt?.getTime() ?? 0),
+          );
+          return {
+            userId,
+            email: u?.email ?? '',
+            fullName: u?.fullName ?? null,
+            mlmRank: ledgers[0]?.beneficiaryRank ?? u?.mlmRank ?? 0,
+            rankName: rankName(ledgers[0]?.beneficiaryRank ?? u?.mlmRank ?? 0),
+            totalPayout: totalPayout.toFixed(2),
+            entries,
+          };
+        })
+        .sort((a, b) => Number(b.totalPayout) - Number(a.totalPayout));
+    };
+
+    // ── Builder: Team entries — flatten differential fields ───────────────────
+    const buildTeamUserBreakdown = (
+      rows: CommissionLedger[],
+    ): CommissionUserRow<TeamCommissionEntry>[] => {
+      const byUser = new Map<string, CommissionLedger[]>();
+      for (const r of rows) {
+        const list = byUser.get(r.beneficiaryUserId) ?? [];
+        list.push(r);
+        byUser.set(r.beneficiaryUserId, list);
+      }
+      return Array.from(byUser.entries())
+        .map(([userId, ledgers]) => {
+          const u = userById.get(userId);
+          const rank = ledgers[0]?.beneficiaryRank ?? u?.mlmRank ?? 0;
+          const totalPayout = ledgers.reduce((s, l) => s + Number(l.payoutAmount), 0);
+          const entries: TeamCommissionEntry[] = ledgers.map((l) => {
+            const ratePercent = Number(l.ratePercent); // = differential * 100
+            const chainRanks = (l.meta?.chainRanks as number[] | undefined) ?? [];
+            const differential = Number(l.meta?.differential ?? ratePercent / 100);
+            // teamPercent = paidPercent + maxBelow
+            // differential = teamPercent - maxBelow  →  maxBelow = teamPercent - differential
+            const teamPct = DEFAULT_RANK_CONFIGS.find((r) => r.rank === rank);
+            const teamPercent = teamPct ? Number(teamPct.teamPercent) : ratePercent;
+            const maxBelow = Number((teamPercent - ratePercent).toFixed(4));
+            const chainNodes = chainRanks.map((r, i) => ({
+              userId: '', // not stored per-node; index only
+              mlmRank: r,
+              teamPercent: Number(
+                DEFAULT_RANK_CONFIGS.find((cfg) => cfg.rank === r)?.teamPercent ?? 0,
+              ),
+              _index: i,
+            }));
+            return {
+              ledgerId: l.id,
+              payoutAmount: Number(l.payoutAmount).toFixed(2),
+              baseAmount: Number(l.baseAmount).toFixed(2),
+              teamPercent: teamPercent.toFixed(4),
+              maxBelow: maxBelow.toFixed(4),
+              paidPercent: ratePercent.toFixed(4),
+              chainNodes: chainNodes.map(({ _index: _, ...rest }) => rest),
+              branchRootUserId: l.branchRootUserId ?? null,
+              creditedAt: l.creditedAt,
+            };
+          });
+          return {
+            userId,
+            email: u?.email ?? '',
+            fullName: u?.fullName ?? null,
+            mlmRank: rank,
+            rankName: rankName(rank),
+            totalPayout: totalPayout.toFixed(2),
+            entries,
+          };
+        })
+        .sort((a, b) => Number(b.totalPayout) - Number(a.totalPayout));
+    };
+
+    // ── Builder: Generic (Global / Loyalty) ───────────────────────────────────
+    const buildGenericUserBreakdown = (
+      rows: CommissionLedger[],
+    ): CommissionUserRow<GenericCommissionEntry>[] => {
+      const byUser = new Map<string, CommissionLedger[]>();
+      for (const r of rows) {
+        const list = byUser.get(r.beneficiaryUserId) ?? [];
+        list.push(r);
+        byUser.set(r.beneficiaryUserId, list);
+      }
+      return Array.from(byUser.entries())
+        .map(([userId, ledgers]) => {
+          const u = userById.get(userId);
+          const rank = ledgers[0]?.beneficiaryRank ?? u?.mlmRank ?? 0;
+          const totalPayout = ledgers.reduce((s, l) => s + Number(l.payoutAmount), 0);
+          return {
+            userId,
+            email: u?.email ?? '',
+            fullName: u?.fullName ?? null,
+            mlmRank: rank,
+            rankName: rankName(rank),
+            totalPayout: totalPayout.toFixed(2),
+            entries: ledgers.map((l) => ({
+              ledgerId: l.id,
+              payoutAmount: Number(l.payoutAmount).toFixed(2),
+              baseAmount: Number(l.baseAmount).toFixed(2),
+              ratePercent: Number(l.ratePercent).toFixed(4),
+              meta: l.meta,
+              creditedAt: l.creditedAt,
+            })),
+          };
+        })
+        .sort((a, b) => Number(b.totalPayout) - Number(a.totalPayout));
+    };
+
+    // ── Global fund tier breakdown ────────────────────────────────────────────
+    const globalRows = byType.get(CommissionType.GLOBAL) ?? [];
+    const byTier = new Map<number, CommissionLedger[]>();
+    for (const r of globalRows) {
+      const tier = typeof r.meta?.tier === 'number' ? r.meta.tier : Number(r.meta?.tier);
+      if (!Number.isFinite(tier)) continue;
+      const list = byTier.get(tier) ?? [];
+      list.push(r);
+      byTier.set(tier, list);
+    }
+    const batchSettled = globalRows.some((r) => {
+      const t = r.meta?.tier;
+      return typeof t === 'number' || (typeof t === 'string' && t !== '');
+    });
+
+    const globalTierBreakdown: GlobalFundTierReport[] = GLOBAL_FUND_TIERS.map((tier) => {
+      const tierRows = byTier.get(tier) ?? [];
+      const paidTotal = tierRows.reduce((s, r) => s + Number(r.payoutAmount), 0);
+      let status: 'PAID' | 'COMPANY_KEPT' | 'NOT_RUN';
+      if (tierRows.length > 0) {
+        status = 'PAID';
+      } else if (batchSettled) {
+        status = 'COMPANY_KEPT';
+      } else {
+        status = 'NOT_RUN';
+      }
+      const companyKept = status === 'COMPANY_KEPT' ? globalPoolPerTier : 0;
+      return {
+        tier,
+        poolAmount: globalPoolPerTier.toFixed(2),
+        status,
+        eligibleCount:
+          tierRows.length > 0
+            ? (typeof tierRows[0]?.meta?.eligible === 'number'
+                ? tierRows[0].meta.eligible
+                : tierRows.length)
+            : allUsers.filter((u) => u.mlmRank >= tier).length,
+        paidTotal: paidTotal.toFixed(2),
+        companyKept: companyKept.toFixed(2),
+        users: buildGenericUserBreakdown(tierRows),
+      };
+    });
+
+    // ── KPI ───────────────────────────────────────────────────────────────────
+    const grandTotal = allRows.reduce((s, r) => s + Number(r.payoutAmount), 0);
+    const companyKeptTotal = globalTierBreakdown.reduce(
+      (s, t) => s + Number(t.companyKept),
+      0,
+    );
+    const hasBatchRows = monthlyRows.some(
+      (r) =>
+        r.type === CommissionType.TEAM ||
+        r.type === CommissionType.GLOBAL ||
+        r.type === CommissionType.LOYALTY,
+    );
+    const batchStatus: CommissionReportKpi['batchStatus'] =
+      gmv <= 0 ? 'NO_VOLUME' : hasBatchRows ? 'COMPLETED' : 'NOT_RUN';
+
+    const kpi: CommissionReportKpi = {
+      commissionToGmvPercent: gmv > 0 ? ((grandTotal / gmv) * 100).toFixed(4) : '0.0000',
+      totalEntries: allRows.length,
+      totalRecipients: new Set(allRows.map((r) => r.beneficiaryUserId)).size,
+      companyKeptTotal: companyKeptTotal.toFixed(2),
+      batchStatus,
+      generatedAt: new Date(),
+    };
+
+    return {
+      yearMonth,
+      gmv: gmv.toFixed(2),
+      deliveredOrderCount,
+      globalFundPercent: globalFundPercent * 100,
+      globalPoolPerTier: globalPoolPerTier.toFixed(2),
+      grandTotalPayout: grandTotal.toFixed(2),
+      kpi,
+      referral: {
+        type: CommissionType.REFERRAL,
+        recipientCount: new Set(referralRows.map((r) => r.beneficiaryUserId)).size,
+        totalPayout: referralRows.reduce((s, r) => s + Number(r.payoutAmount), 0).toFixed(2),
+        users: buildReferralUserBreakdown(referralRows),
+      },
+      team: {
+        type: CommissionType.TEAM,
+        recipientCount: new Set(
+          (byType.get(CommissionType.TEAM) ?? []).map((r) => r.beneficiaryUserId),
+        ).size,
+        totalPayout: (byType.get(CommissionType.TEAM) ?? [])
+          .reduce((s, r) => s + Number(r.payoutAmount), 0)
+          .toFixed(2),
+        users: buildTeamUserBreakdown(byType.get(CommissionType.TEAM) ?? []),
+      },
+      global: {
+        type: CommissionType.GLOBAL,
+        recipientCount: new Set(globalRows.map((r) => r.beneficiaryUserId)).size,
+        totalPayout: globalRows.reduce((s, r) => s + Number(r.payoutAmount), 0).toFixed(2),
+        users: buildGenericUserBreakdown(globalRows),
+        tiers: globalTierBreakdown,
+      },
+      loyalty: {
+        type: CommissionType.LOYALTY,
+        recipientCount: new Set(
+          (byType.get(CommissionType.LOYALTY) ?? []).map((r) => r.beneficiaryUserId),
+        ).size,
+        totalPayout: (byType.get(CommissionType.LOYALTY) ?? [])
+          .reduce((s, r) => s + Number(r.payoutAmount), 0)
+          .toFixed(2),
+        users: buildGenericUserBreakdown(byType.get(CommissionType.LOYALTY) ?? []),
+      },
+    };
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Loyalty history per user — for admin drill-down
+  // ─────────────────────────────────────────────────────────────────────────
+
+  async getLoyaltyHistory(
+    userId: string,
+    monthsBack = 13,
+  ): Promise<LoyaltyHistoryReport> {
+    const user = await this.usersService.findById(userId);
+    if (!user) throw new Error(`User ${userId} not found`);
+
+    const limit = Math.min(Math.max(monthsBack, 1), 36);
+
+    // Pull snapshots for this user, ordered newest first
+    const snaps = await this.snapshots
+      .createQueryBuilder('s')
+      .where('s.user_id = :userId', { userId })
+      .orderBy('s.year_month', 'DESC')
+      .limit(limit)
+      .getMany();
+
+    // Rebuild streak month by month (oldest → newest)
+    const sorted = [...snaps].reverse();
+    let streak = 0;
+    const months: LoyaltyMonthRow[] = sorted.map((s) => {
+      const personalPv = Number(s.personalPv);
+      const qualified = personalPv >= LOYALTY_MONTHLY_THRESHOLD_TWD;
+      if (qualified) {
+        streak += 1;
+      } else {
+        streak = 0;
+      }
+      return {
+        yearMonth: s.yearMonth,
+        personalPv: personalPv.toFixed(2),
+        qualified,
+        streakAfter: streak,
+        status: qualified ? 'QUALIFIED' : 'RESET',
+      };
+    });
+
+    // Return newest first for UI display
+    months.reverse();
+
+    // Loyalty bonus entries (all time for this user, limited to recent window)
+    const oldestMonth = sorted[0]?.yearMonth ?? '';
+    const loyaltyEntries = oldestMonth
+      ? await this.ledger.find({
+          where: {
+            beneficiaryUserId: userId,
+            type: CommissionType.LOYALTY,
+            status: CommissionLedgerStatus.CREDITED,
+          },
+          order: { creditedAt: 'DESC' },
+        })
+      : [];
+
+    const rankName = (rank: number): string =>
+      DEFAULT_RANK_CONFIGS.find((r) => r.rank === rank)?.name ?? `Rank ${rank}`;
+
+    return {
+      userId,
+      email: user.email,
+      fullName: user.fullName,
+      mlmRank: user.mlmRank,
+      rankName: rankName(user.mlmRank),
+      currentStreak: user.consecutiveQualifyingMonths,
+      months,
+      bonusEntries: loyaltyEntries.map((l) => ({
+        ledgerId: l.id,
+        payoutAmount: Number(l.payoutAmount).toFixed(2),
+        baseAmount: Number(l.baseAmount).toFixed(2),
+        ratePercent: Number(l.ratePercent).toFixed(4),
+        meta: l.meta,
+        creditedAt: l.creditedAt,
+      })),
+    };
+  }
+
 
   async payGlobalFunds(yearMonth: string): Promise<void> {
     const { start, end } = monthRangeUtc(yearMonth);

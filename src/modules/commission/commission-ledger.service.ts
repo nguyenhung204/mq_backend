@@ -136,24 +136,10 @@ export class CommissionLedgerService {
     await this.notify.toUser(
       saved.beneficiaryUserId,
       this.titleFor(input.type),
-      `+${saved.payoutAmount} TWD credited to your wallet (${input.type}).`,
+      this.bodyFor(saved),
       this.notificationTypeFor(input.type),
       { ledgerId: saved.id, amount: saved.payoutAmount },
     );
-
-    if (
-      input.type === CommissionType.REFERRAL &&
-      input.sourceBuyerId &&
-      input.sourceBuyerId !== input.beneficiaryUserId
-    ) {
-      await this.notify.toUser(
-        input.sourceBuyerId,
-        'Referral bonus triggered',
-        `Your delivered order credited ${saved.payoutAmount} TWD referral commission to your upline.`,
-        NotificationType.COMMISSION_REFERRAL_TRIGGERED,
-        { ledgerId: saved.id, amount: saved.payoutAmount },
-      );
-    }
 
     return saved;
   }
@@ -161,15 +147,35 @@ export class CommissionLedgerService {
   private titleFor(type: CommissionType): string {
     switch (type) {
       case CommissionType.REFERRAL:
-        return 'Referral commission credited';
+        return 'Referral Commission Earned';
       case CommissionType.TEAM:
-        return 'Team commission credited';
+        return 'Team Commission Earned';
       case CommissionType.GLOBAL:
-        return 'Global bonus credited';
+        return 'Global Fund Bonus Earned';
       case CommissionType.LOYALTY:
-        return 'Loyalty bonus credited';
+        return 'Loyalty Bonus Earned';
       default:
-        return 'Commission credited';
+        return 'Commission Credited';
+    }
+  }
+
+  private bodyFor(saved: CommissionLedger): string {
+    const amount = Number(saved.payoutAmount).toLocaleString('en-US');
+    switch (saved.type) {
+      case CommissionType.REFERRAL: {
+        const orderRef = saved.sourceOrderId
+          ? `#${saved.sourceOrderId.slice(0, 8).toUpperCase()}`
+          : 'a referred order';
+        return `You earned ${amount} TWD in referral commission from order ${orderRef}.`;
+      }
+      case CommissionType.TEAM:
+        return `You earned ${amount} TWD in team commission for the ${saved.periodYearMonth ?? ''} period.`;
+      case CommissionType.GLOBAL:
+        return `You earned ${amount} TWD from the global profit-sharing fund for the ${saved.periodYearMonth ?? ''} period.`;
+      case CommissionType.LOYALTY:
+        return `Congratulations! You completed 12 consecutive qualifying months and earned a ${amount} TWD loyalty bonus.`;
+      default:
+        return `You earned ${amount} TWD.`;
     }
   }
 

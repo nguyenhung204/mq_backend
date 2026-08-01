@@ -10,6 +10,7 @@ import {
   Post,
   Query,
   UseGuards,
+  BadRequestException,
 } from '@nestjs/common';
 import {
   ApiCookieAuth,
@@ -93,6 +94,17 @@ class RunMonthlyCommissionDto {
   @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, {
     message: 'yearMonth must be yyyy-mm',
   })
+  yearMonth?: string;
+}
+
+class CommissionReportQueryDto {
+  @ApiPropertyOptional({
+    example: '2026-07',
+    description: 'UTC calendar month `yyyy-mm`. Defaults to previous UTC month.',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'yearMonth must be yyyy-mm' })
   yearMonth?: string;
 }
 
@@ -243,6 +255,37 @@ export class AdminMlmController {
       query.monthsBack ?? 12,
     );
     return { message: 'OK', data: { months: data } };
+  }
+
+  @Get('commissions/loyalty-history/:userId')
+  @RequirePermissions(Permission.CONFIG_MLM)
+  @ApiOperation({
+    summary: 'Loyalty reward history for a user — monthly PV + streak',
+    description:
+      'Returns up to 36 months of volume snapshots with qualified/reset status and ' +
+      'running streak per month. Useful for auditing why a user did or did not receive the loyalty bonus.',
+  })
+  async loyaltyHistory(
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Query('monthsBack') monthsBackRaw?: string,
+  ) {
+    const monthsBack = monthsBackRaw ? Math.min(Math.max(Number(monthsBackRaw), 1), 36) : 13;
+    const data = await this.monthlyJob.getLoyaltyHistory(userId, monthsBack);
+    return { message: 'OK', data };
+  }
+
+  @Get('commissions/report')
+  @RequirePermissions(Permission.CONFIG_MLM)
+  @ApiOperation({
+    summary: 'Full commission report for a given period — all 4 types',
+    description:
+      'Returns GMV, global fund pool, and per-type breakdown (REFERRAL / TEAM / GLOBAL / LOYALTY) ' +
+      'with per-user detail rows. yearMonth defaults to the previous UTC month.',
+  })
+  async commissionReport(@Query() query: CommissionReportQueryDto) {
+    const yearMonth = query.yearMonth ?? previousYearMonth();
+    const data = await this.monthlyJob.getCommissionReport(yearMonth);
+    return { message: 'OK', data };
   }
 
   @Post('commissions/run-monthly')
