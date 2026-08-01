@@ -47,8 +47,4 @@ export default () => ({
   financeEncryptionKey:
     process.env.FINANCE_ENCRYPTION_KEY ??
     '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-  audit: {
-    dir: process.env.AUDIT_LOG_DIR ?? 'logs/audit',
-    retentionDays: parseInt(process.env.AUDIT_RETENTION_DAYS ?? '30', 10),
-  },
 });

@@ -35,7 +35,7 @@ export interface AuditLogQueryFilter extends PaginationInput {
 }
 
 /**
- * Append-only audit repository — intentionally no update/delete methods (BR_01).
+ * Audit repository — no update/delete methods (cleanup is handled by AuditCleanupJob).
  */
 @Injectable()
 export class AuditLogRepository {
