@@ -2,7 +2,6 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsBoolean,
-  IsNumber,
   IsObject,
   IsOptional,
   IsString,
@@ -10,6 +9,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  IsNumber,
 } from 'class-validator';
 
 export class CreateVariantDto {
@@ -36,17 +36,6 @@ export class CreateVariantDto {
   @IsOptional()
   @IsObject()
   options?: Record<string, string>;
-
-  @ApiPropertyOptional({
-    minimum: 0,
-    nullable: true,
-    description: 'Optional purchase/cost price on the SKU',
-  })
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0)
-  costPrice?: number | null;
 
   @ApiPropertyOptional({ default: false })
   @IsOptional()

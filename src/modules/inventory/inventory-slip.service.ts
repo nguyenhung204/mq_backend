@@ -32,7 +32,6 @@ import { InventoryNotifyService } from './inventory-notify.service';
 export interface CreateSlipItemInput {
   sku: string;
   quantity: number;
-  unitCost?: number | null;
 }
 
 export interface CreateSlipInput {
@@ -102,8 +101,7 @@ export class InventorySlipService {
         slipId: slip.id,
         sku: line.sku,
         quantity: line.quantity,
-        unitCost:
-          line.unitCost != null ? Number(line.unitCost).toFixed(2) : null,
+        unitCost: null,
       })),
     );
 
@@ -280,16 +278,6 @@ export class InventorySlipService {
 
           inv.availableStock = quantityAfter;
           await this.warehouseInvRepo.save(inv, manager);
-
-          // Update cost price on variant if applicable
-          if (
-            item.unitCost != null &&
-            (slip.type === InventorySlipType.IN ||
-              slip.type === InventorySlipType.ADJUST_IN)
-          ) {
-            variant.costPrice = item.unitCost;
-            await this.variantRepo.save(variant, manager);
-          }
 
           await this.ledgerRepo.insert(
             {

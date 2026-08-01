@@ -5,7 +5,6 @@ import {
   IsArray,
   IsEnum,
   IsInt,
-  IsNumber,
   IsOptional,
   IsString,
   MaxLength,
@@ -25,17 +24,6 @@ export class CreateSlipItemDto {
   @IsInt()
   @Min(1)
   quantity: number;
-
-  @ApiPropertyOptional({
-    minimum: 0,
-    example: 18.5,
-    description: 'Unit cost for this line (per unit). Typical for IN / ADJUST_IN.',
-  })
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0)
-  unitCost?: number | null;
 }
 
 export class CreateSlipDto {

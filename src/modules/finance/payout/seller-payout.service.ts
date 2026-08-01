@@ -5,12 +5,12 @@ import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
 import { PayoutStatus } from '../../../common/constants/payout-status';
 import { SettlementStatus } from '../../../common/constants/settlement-status';
+import { WalletTxReason } from '../../../common/constants/wallet.constants';
 import {
   ForbiddenActionException,
   PayoutNoSettlementsException,
   PayoutNotFoundException,
   PayoutNotPendingException,
-  PayoutShopNoBankInfoException,
   ShopNotFoundException,
 } from '../../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../../common/pagination';
@@ -23,10 +23,10 @@ import { Order } from '../../orders/entities/order.entity';
 import { SellerSettlementRepository } from '../../orders/settlements/seller-settlement.repository';
 import { UsersService } from '../../users/users.service';
 import { ShopsRepository } from '../../shops/shops.repository';
+import { WalletLedgerService } from '../../wallet/wallet-ledger.service';
 import { FinanceConfigService } from '../config/finance-config.service';
 import { CreateSellerPayoutDto } from '../dto/seller-payout.dto';
 import { SellerPayout } from '../entities/seller-payout.entity';
-import { PayoutGatewayStub } from './payout-gateway.stub';
 import {
   ListPayoutsFilter,
   SellerPayoutRepository,
@@ -39,7 +39,7 @@ export class SellerPayoutService {
     private readonly settlementRepo: SellerSettlementRepository,
     private readonly financeConfig: FinanceConfigService,
     private readonly shopsRepo: ShopsRepository,
-    private readonly gateway: PayoutGatewayStub,
+    private readonly walletLedger: WalletLedgerService,
     private readonly audit: AuditLogger,
     private readonly notifications: NotificationsService,
     private readonly mailService: MailService,
@@ -52,7 +52,6 @@ export class SellerPayoutService {
     this.assertCanCreate(actor);
     const shop = await this.shopsRepo.findById(dto.shopId);
     if (!shop) throw new ShopNotFoundException();
-    if (!shop.bankInfo) throw new PayoutShopNoBankInfoException();
 
     const periodStart = new Date(dto.periodStart);
     const periodEnd = new Date(dto.periodEnd);
@@ -147,17 +146,22 @@ export class SellerPayoutService {
       throw new PayoutNotPendingException();
     }
 
-    const transfer = await this.gateway.transfer({
-      shopId: payout.shopId,
-      netAmount: payout.netAmount,
-      currency: payout.currency,
-      payoutId: payout.id,
+    const shop = await this.shopsRepo.findById(payout.shopId);
+    if (!shop) throw new ShopNotFoundException();
+
+    await this.walletLedger.credit({
+      userId: shop.ownerId,
+      amount: payout.netAmount,
+      reason: WalletTxReason.SELLER_PAYOUT,
+      refType: 'seller_payout',
+      refId: payout.id,
+      meta: { shopId: payout.shopId, currency: payout.currency },
     });
 
     payout.status = PayoutStatus.COMPLETED;
     payout.approvedByUserId = actor.id;
     payout.completedAt = new Date();
-    payout.gatewayRef = transfer.gatewayRef;
+    payout.gatewayRef = null;
     payout.rejectionReason = null;
     const saved = await this.payoutRepo.save(payout);
 
@@ -173,13 +177,13 @@ export class SellerPayoutService {
       actorId: actor.id,
       resourceType: 'seller_payout',
       resourceId: saved.id,
-      meta: { gatewayRef: transfer.gatewayRef },
+      meta: { shopId: payout.shopId, netAmount: saved.netAmount },
     });
 
     // Notify seller
     await this.notifyShopOwner(saved, {
       title: 'Payout completed',
-      body: `Your payout of ${saved.netAmount} ${saved.currency} has been transferred to your bank account.`,
+      body: `Your payout of ${saved.netAmount} ${saved.currency} has been credited to your wallet.`,
       type: NotificationType.SELLER_PAYOUT_COMPLETED,
       template: 'SELLER_PAYOUT_COMPLETED',
     });

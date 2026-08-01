@@ -4,7 +4,6 @@ import {
   Get,
   HttpCode,
   HttpStatus,
-  Patch,
   Post,
   UploadedFile,
   UseGuards,
@@ -26,7 +25,6 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { ShopApplyDto } from './dto/shop-apply.dto';
-import { UpdateBankInfoDto } from './dto/update-bank-info.dto';
 import {
   SHOP_BANNER_FIELD,
   SHOP_BRANDING_MAX_BYTES,
@@ -77,17 +75,6 @@ export class ShopsController {
   @ApiOperation({ summary: "Get current user's shop (any status)" })
   getMyShop(@CurrentUser() user: AuthUser) {
     return this.shopsService.getMyShop(user.id);
-  }
-
-  @Patch('me/bank-info')
-  @HttpCode(HttpStatus.OK)
-  @RequirePermissions(Permission.EDIT_SHOP)
-  @ApiOperation({ summary: 'Update shop bank account info for payouts (SELLER)' })
-  updateBankInfo(
-    @CurrentUser() user: AuthUser,
-    @Body() dto: UpdateBankInfoDto,
-  ) {
-    return this.shopsService.updateBankInfo(user.id, user.roles, dto);
   }
 
   @Post('me/logo')

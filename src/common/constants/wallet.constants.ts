@@ -13,6 +13,7 @@ export enum WalletTxReason {
   GLOBAL = 'GLOBAL',
   LOYALTY = 'LOYALTY',
   ADJUST = 'ADJUST',
+  SELLER_PAYOUT = 'SELLER_PAYOUT',
 }
 
 export enum PayoutRequestStatus {
