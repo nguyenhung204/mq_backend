@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
-import { ORDER_CURRENCY_USD } from '../../../common/constants/order.constants';
+import { ORDER_CURRENCY_TWD } from '../../../common/constants/order.constants';
 import { PayoutStatus } from '../../../common/constants/payout-status';
 import {
   getSkipTake,
@@ -63,7 +63,7 @@ export class SellerPayoutRepository {
           platformFee: data.platformFee,
           shippingFee: data.shippingFee,
           netAmount: data.netAmount,
-          currency: data.currency || ORDER_CURRENCY_USD,
+          currency: data.currency || ORDER_CURRENCY_TWD,
           status: PayoutStatus.PENDING,
           rejectionReason: null,
           createdByUserId: data.createdByUserId,

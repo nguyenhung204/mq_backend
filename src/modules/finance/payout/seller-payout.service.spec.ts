@@ -90,7 +90,7 @@ describe('SellerPayoutService', () => {
         id: 'set-1',
         orderId: 'ord-1',
         amount: '100.00',
-        currency: 'USD',
+        currency: 'TWD',
       },
     ]);
     orders.find.mockResolvedValue([{ id: 'ord-1', shippingFee: '5.00' }]);
@@ -103,7 +103,7 @@ describe('SellerPayoutService', () => {
       platformFee: '10.00',
       shippingFee: '5.00',
       netAmount: '85.00',
-      currency: 'USD',
+      currency: 'TWD',
       status: PayoutStatus.PENDING,
       rejectionReason: null,
       createdByUserId: accountant.id,

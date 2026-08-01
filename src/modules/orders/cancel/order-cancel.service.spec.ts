@@ -68,7 +68,7 @@ describe('OrderCancelService', () => {
     subtotal: '10.00',
     shippingFee: '5.00',
     total: '15.00',
-    currency: 'USD',
+    currency: 'TWD',
     cancelReason: null as string | null,
   };
 

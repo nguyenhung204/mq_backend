@@ -125,7 +125,7 @@ export class MailTemplateRenderer {
       fullName: variables.fullName ?? 'there',
       orderCode: variables.orderCode ?? '',
       total: variables.total ?? '',
-      currency: variables.currency ?? 'USD',
+      currency: variables.currency ?? 'TWD',
       status: variables.status ?? '',
     });
 

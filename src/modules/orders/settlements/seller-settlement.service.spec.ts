@@ -34,7 +34,7 @@ describe('SellerSettlementService', () => {
           orderId: 'ord-1',
           orderCode: 'ORD-SEED-DELIVERED',
           amount: '29.99',
-          currency: 'USD',
+          currency: 'TWD',
           status: SettlementStatus.PENDING_RECONCILE,
           createdAt: new Date('2026-01-01'),
         },
@@ -72,7 +72,7 @@ describe('SellerSettlementService', () => {
       totalPages: 1,
       pendingTotal: 29.99,
       status: SettlementStatus.PENDING_RECONCILE,
-      currency: 'USD',
+      currency: 'TWD',
     });
   });
 

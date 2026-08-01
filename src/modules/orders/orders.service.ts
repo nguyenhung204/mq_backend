@@ -13,6 +13,8 @@ import { OrderStatusHistoryRepository } from './shared/order-status-history.repo
 import { toOrderView } from './shared/order.mapper';
 import { OrderRepository } from './shared/order.repository';
 import { RmaRepository } from './rma/rma.repository';
+import { UsersService } from '../users/users.service';
+import { ShopsRepository } from '../shops/shops.repository';
 
 @Injectable()
 export class OrdersService {
@@ -22,6 +24,8 @@ export class OrdersService {
     private readonly historyRepo: OrderStatusHistoryRepository,
     private readonly rmaRepo: RmaRepository,
     private readonly access: OrderAccessService,
+    private readonly usersService: UsersService,
+    private readonly shopsRepository: ShopsRepository,
   ) {}
 
   async list(
@@ -73,10 +77,26 @@ export class OrdersService {
 
     const itemsByOrder = await this.groupItems(result.items.map((o) => o.id));
 
+    // Batch fetch buyers and shops to enrich names (no N+1)
+    const buyerIds = [...new Set(result.items.map((o) => o.buyerId))];
+    const shopIds = [...new Set(result.items.map((o) => o.shopId))];
+
+    const [buyers, shops] = await Promise.all([
+      Promise.all(buyerIds.map((id) => this.usersService.findById(id))),
+      Promise.all(shopIds.map((id) => this.shopsRepository.findById(id))),
+    ]);
+    const buyerById = new Map(buyers.filter(Boolean).map((u) => [u!.id, u!]));
+    const shopById = new Map(shops.filter(Boolean).map((s) => [s!.id, s!]));
+
     return {
       message: 'Orders retrieved successfully',
       data: toPaginatedData(
-        result.items.map((o) => toOrderView(o, itemsByOrder.get(o.id) ?? [])),
+        result.items.map((o) =>
+          toOrderView(o, itemsByOrder.get(o.id) ?? [], undefined, null, {
+            buyerName: buyerById.get(o.buyerId)?.fullName ?? null,
+            shopName: shopById.get(o.shopId)?.name ?? null,
+          }),
+        ),
         result.total,
         { page: result.page, pageSize: result.pageSize },
       ),

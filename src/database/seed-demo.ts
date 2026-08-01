@@ -65,7 +65,7 @@ import { MlmRankConfig } from '../modules/mlm/entities/mlm-rank-config.entity';
 import { CommissionLedger } from '../modules/commission/entities/commission-ledger.entity';
 import { MonthlyVolumeSnapshot } from '../modules/commission/entities/monthly-volume-snapshot.entity';
 import { DEFAULT_RANK_CONFIGS } from '../modules/mlm/mlm-rank-config.service';
-import { WALLET_CURRENCY_USD } from '../common/constants/wallet.constants';
+import { WALLET_CURRENCY_TWD } from '../common/constants/wallet.constants';
 import { seedUcaseCommission } from './seed-ucase-commission';
 
 /** Marker on seed slips so re-runs replace them cleanly. */
@@ -1839,7 +1839,7 @@ AuditLog,
         subtotal,
         shippingFee,
         total,
-        currency: 'USD',
+        currency: 'TWD',
         paymentMethod: spec.paymentMethod,
         shippingAddress: seedAddress,
         note: spec.note,
@@ -1926,7 +1926,7 @@ AuditLog,
           shopId: approvedShop.id,
           orderId: order.id,
           amount: subtotal,
-          currency: 'USD',
+          currency: 'TWD',
           status: SettlementStatus.PENDING_RECONCILE,
         }),
       );
@@ -2088,7 +2088,7 @@ AuditLog,
           subtotal: lineTotal,
           shippingFee: '5.00',
           total: (unit + 5).toFixed(2),
-          currency: 'USD',
+          currency: 'TWD',
           paymentMethod: PaymentMethod.MOCK,
           shippingAddress: seedAddress,
           note: `${SEED_NOTE} review eligibility order`,
@@ -2554,7 +2554,7 @@ AuditLog,
         platformFee: platformFee.toFixed(2),
         shippingFee: shipping.toFixed(2),
         netAmount: net.toFixed(2),
-        currency: 'USD',
+        currency: 'TWD',
         status: opts.payoutStatus,
         rejectionReason: null,
         createdByUserId: accountant.id,
@@ -2686,7 +2686,7 @@ AuditLog,
         userId: u.id,
         availableBalance: '0.00',
         frozenBalance: '0.00',
-        currency: WALLET_CURRENCY_USD,
+        currency: WALLET_CURRENCY_TWD,
       });
     }
     if (u.id === mlmRoot.id) {

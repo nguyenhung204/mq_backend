@@ -23,12 +23,15 @@ export function toOrderView(
   items: OrderItem[],
   history?: OrderStatusHistory[],
   rma?: RmaRequest | null,
+  meta?: { buyerName?: string | null; shopName?: string | null },
 ) {
   return {
     id: order.id,
     code: order.code,
     buyerId: order.buyerId,
+    buyerName: meta?.buyerName ?? null,
     shopId: order.shopId,
+    shopName: meta?.shopName ?? null,
     status: order.status,
     subtotal: Number(order.subtotal),
     shippingFee: Number(order.shippingFee),

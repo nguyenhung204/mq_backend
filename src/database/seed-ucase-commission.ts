@@ -10,15 +10,15 @@ import { DataSource, Repository } from 'typeorm';
 import {
   CommissionLedgerStatus,
   CommissionType,
-  LOYALTY_BONUS_USD,
-  REFERRAL_MIN_ORDER_SUBTOTAL_USD,
+  LOYALTY_BONUS_TWD,
+  REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
 } from '../common/constants/commission.constants';
 import { OrderStatus } from '../common/constants/order-status';
 import { PaymentMethod } from '../common/constants/payment-method';
 import { UserRole } from '../common/constants/user-role';
 import { UserStatus } from '../common/constants/user-status';
 import {
-  WALLET_CURRENCY_USD,
+  WALLET_CURRENCY_TWD,
   WalletTxDirection,
   WalletTxReason,
 } from '../common/constants/wallet.constants';
@@ -123,7 +123,7 @@ async function ensureWallet(
       userId,
       availableBalance: '0.00',
       frozenBalance: '0.00',
-      currency: WALLET_CURRENCY_USD,
+      currency: WALLET_CURRENCY_TWD,
     });
   }
   return wallets.save(w);
@@ -191,7 +191,7 @@ async function upsertDeliveredOrder(
       subtotal,
       shippingFee,
       total: subtotal,
-      currency: 'USD',
+      currency: 'TWD',
       paymentMethod: PaymentMethod.MOCK,
       shippingAddress: {
         fullName: 'UCASE Buyer',
@@ -378,7 +378,7 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
     code: 'ORD-UCASE-D29',
     buyerId: work.id,
     shopId: deps.shopId,
-    subtotal: REFERRAL_MIN_ORDER_SUBTOTAL_USD,
+    subtotal: REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
     note: `${SEED_NOTE} D29 referral gate min 2000 — expect 5%→100 when referrer rank1`,
     deliveredAt,
   });
@@ -387,8 +387,8 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
   await creditCommissionIdempotent(creditDeps, {
     type: CommissionType.REFERRAL,
     beneficiary: { ...vip12, mlmRank: 1 } as User,
-    payout: Number((REFERRAL_MIN_ORDER_SUBTOTAL_USD * rateD29).toFixed(2)),
-    base: REFERRAL_MIN_ORDER_SUBTOTAL_USD,
+    payout: Number((REFERRAL_MIN_ORDER_SUBTOTAL_TWD * rateD29).toFixed(2)),
+    base: REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
     ratePercent: rateD29 * 100,
     idempotencyKey: 'UCASE:D29:REFERRAL',
     sourceOrderId: ordD29.id,
@@ -424,7 +424,7 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
     code: 'ORD-UCASE-D33',
     buyerId: workF2.id,
     shopId: deps.shopId,
-    subtotal: REFERRAL_MIN_ORDER_SUBTOTAL_USD,
+    subtotal: REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
     note: `${SEED_NOTE} D33 F2 order — referral only to direct F1 (work), vip12 gets 0 referral`,
     deliveredAt,
   });
@@ -432,8 +432,8 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
   await creditCommissionIdempotent(creditDeps, {
     type: CommissionType.REFERRAL,
     beneficiary: work,
-    payout: Number((REFERRAL_MIN_ORDER_SUBTOTAL_USD * rateD33).toFixed(2)),
-    base: REFERRAL_MIN_ORDER_SUBTOTAL_USD,
+    payout: Number((REFERRAL_MIN_ORDER_SUBTOTAL_TWD * rateD33).toFixed(2)),
+    base: REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
     ratePercent: rateD33 * 100,
     idempotencyKey: 'UCASE:D33:REFERRAL',
     sourceOrderId: ordD33.id,
@@ -592,8 +592,8 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
   await creditCommissionIdempotent(creditDeps, {
     type: CommissionType.LOYALTY,
     beneficiary: work,
-    payout: LOYALTY_BONUS_USD,
-    base: LOYALTY_BONUS_USD,
+    payout: LOYALTY_BONUS_TWD,
+    base: LOYALTY_BONUS_TWD,
     ratePercent: 0,
     idempotencyKey: 'UCASE:F39:LOYALTY',
     periodYearMonth: period,
@@ -618,7 +618,7 @@ Excel → seeded (volume scale ÷${UCASE_SCALE}, UCASE_VOLUME=${UCASE_VOLUME}):
   B1/B13/B16         TEAM on ucase-b**-me@example.com
   C25                TEAM compress me=4% / B=0 / C=6%
   E35                GLOBAL scaled share → vip12
-  F39                LOYALTY +${LOYALTY_BONUS_USD} → work (months=12)
+  F39                LOYALTY +${LOYALTY_BONUS_TWD} → work (months=12)
 
 Check:
   GET /mlm/commissions  (login vip12 / work)

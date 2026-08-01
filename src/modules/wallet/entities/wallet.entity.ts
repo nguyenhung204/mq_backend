@@ -6,7 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { WALLET_CURRENCY_USD } from '../../../common/constants/wallet.constants';
+import { WALLET_CURRENCY_TWD } from '../../../common/constants/wallet.constants';
 
 @Entity({ name: 'wallets' })
 export class Wallet {
@@ -35,7 +35,7 @@ export class Wallet {
   })
   frozenBalance: string;
 
-  @Column({ type: 'varchar', length: 3, default: WALLET_CURRENCY_USD })
+  @Column({ type: 'varchar', length: 3, default: WALLET_CURRENCY_TWD })
   currency: string;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })

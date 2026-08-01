@@ -71,7 +71,7 @@ describe('OrderStatusService', () => {
     subtotal: '29.99',
     shippingFee: '5.00',
     total: '34.99',
-    currency: 'USD',
+    currency: 'TWD',
     deliveredAt: null as Date | null,
   };
 

@@ -5,8 +5,8 @@ import { In, Repository } from 'typeorm';
 import {
   CommissionLedgerStatus,
   CommissionType,
-  LOYALTY_BONUS_USD,
-  LOYALTY_MONTHLY_THRESHOLD_USD,
+  LOYALTY_BONUS_TWD,
+  LOYALTY_MONTHLY_THRESHOLD_TWD,
   LOYALTY_MONTHS_REQUIRED,
 } from '../../common/constants/commission.constants';
 import { NotificationType } from '../../common/constants/notification-type';
@@ -553,7 +553,7 @@ export class MonthlyCommissionJob {
       if (!user) continue;
       const personal = Number(snap.personalPv);
       let next = user.consecutiveQualifyingMonths;
-      if (personal >= LOYALTY_MONTHLY_THRESHOLD_USD) {
+      if (personal >= LOYALTY_MONTHLY_THRESHOLD_TWD) {
         next += 1;
       } else {
         next = 0;
@@ -564,7 +564,7 @@ export class MonthlyCommissionJob {
           type: CommissionType.LOYALTY,
           beneficiaryUserId: user.id,
           beneficiaryRank: user.mlmRank,
-          payoutAmount: LOYALTY_BONUS_USD,
+          payoutAmount: LOYALTY_BONUS_TWD,
           baseAmount: personal,
           ratePercent: 0,
           idempotencyKey: `LOYALTY:${yearMonth}:${user.id}`,

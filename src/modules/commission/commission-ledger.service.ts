@@ -136,7 +136,7 @@ export class CommissionLedgerService {
     await this.notify.toUser(
       saved.beneficiaryUserId,
       this.titleFor(input.type),
-      `+${saved.payoutAmount} USD credited to your wallet (${input.type}).`,
+      `+${saved.payoutAmount} TWD credited to your wallet (${input.type}).`,
       this.notificationTypeFor(input.type),
       { ledgerId: saved.id, amount: saved.payoutAmount },
     );
@@ -149,7 +149,7 @@ export class CommissionLedgerService {
       await this.notify.toUser(
         input.sourceBuyerId,
         'Referral bonus triggered',
-        `Your delivered order credited ${saved.payoutAmount} USD referral commission to your upline.`,
+        `Your delivered order credited ${saved.payoutAmount} TWD referral commission to your upline.`,
         NotificationType.COMMISSION_REFERRAL_TRIGGERED,
         { ledgerId: saved.id, amount: saved.payoutAmount },
       );

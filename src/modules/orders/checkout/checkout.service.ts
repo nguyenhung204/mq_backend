@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { ORDER_CURRENCY_USD } from '../../../common/constants/order.constants';
+import { ORDER_CURRENCY_TWD } from '../../../common/constants/order.constants';
 import { OrderStatus } from '../../../common/constants/order-status';
 import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
@@ -154,7 +154,7 @@ export class CheckoutService {
         shopId,
         itemCount,
         shippingFee: Number(fee),
-        currency: ORDER_CURRENCY_USD,
+        currency: ORDER_CURRENCY_TWD,
       },
     };
   }
@@ -252,7 +252,7 @@ export class CheckoutService {
           subtotal,
           shippingFee,
           total,
-          currency: ORDER_CURRENCY_USD,
+          currency: ORDER_CURRENCY_TWD,
           paymentMethod: input.paymentMethod,
           shippingAddress,
           note: input.note ?? null,

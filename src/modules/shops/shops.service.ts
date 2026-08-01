@@ -155,10 +155,12 @@ export class ShopsService {
     return this.updateBranding(ownerId, ownerRoles, 'banner', file);
   }
 
-  toShopView(shop: Shop) {
+  toShopView(shop: Shop, owner?: { fullName: string | null; email: string } | null) {
     return {
       id: shop.id,
       ownerId: shop.ownerId,
+      ownerName: owner?.fullName ?? null,
+      ownerEmail: owner?.email ?? null,
       name: shop.name,
       taxId: shop.taxId,
       countryCode: shop.countryCode,
