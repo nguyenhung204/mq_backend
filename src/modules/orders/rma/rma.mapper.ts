@@ -1,11 +1,20 @@
 import { RmaRequest } from '../entities/rma-request.entity';
 
-export function toRmaView(rma: RmaRequest) {
+export interface RmaViewMeta {
+  orderName?: string | null;
+  buyerName?: string | null;
+  shopName?: string | null;
+}
+
+export function toRmaView(rma: RmaRequest, meta?: RmaViewMeta) {
   return {
     id: rma.id,
     orderId: rma.orderId,
+    orderName: meta?.orderName ?? null,
     buyerId: rma.buyerId,
+    buyerName: meta?.buyerName ?? null,
     shopId: rma.shopId,
+    shopName: meta?.shopName ?? null,
     status: rma.status,
     reason: rma.reason,
     evidenceUrls: rma.evidenceUrls ?? [],

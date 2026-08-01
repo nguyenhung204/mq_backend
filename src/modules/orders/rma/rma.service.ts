@@ -32,6 +32,7 @@ import { OrderRepository } from '../shared/order.repository';
 import { RmaEvidenceImageService } from './rma-evidence-image.service';
 import { toRmaView } from './rma.mapper';
 import { RmaRepository } from './rma.repository';
+import { ShopsRepository } from '../../shops/shops.repository';
 
 @Injectable()
 export class RmaService {
@@ -45,6 +46,7 @@ export class RmaService {
     private readonly orderNotify: OrderNotifyService,
     private readonly access: OrderAccessService,
     private readonly audit: AuditLogger,
+    private readonly shopsRepository: ShopsRepository,
   ) {}
 
   async create(
@@ -187,12 +189,34 @@ export class RmaService {
       pageSize: input.pageSize,
     });
 
+    // Batch-fetch orders, buyers, shops to avoid N+1
+    const orderIds = [...new Set(result.items.map((r) => r.orderId))];
+    const buyerIds = [...new Set(result.items.map((r) => r.buyerId))];
+    const shopIds = [...new Set(result.items.map((r) => r.shopId))];
+
+    const [orders, buyers, shops] = await Promise.all([
+      this.orderRepo.findByIds(orderIds),
+      this.usersService.findByIds(buyerIds),
+      this.shopsRepository.findByIds(shopIds),
+    ]);
+
+    const orderById = new Map(orders.map((o) => [o.id, o]));
+    const buyerById = new Map(buyers.map((u) => [u.id, u]));
+    const shopById = new Map(shops.map((s) => [s.id, s]));
+
     return {
       message: 'RMA requests retrieved successfully',
-      data: toPaginatedData(result.items.map(toRmaView), result.total, {
-        page: result.page,
-        pageSize: result.pageSize,
-      }),
+      data: toPaginatedData(
+        result.items.map((r) =>
+          toRmaView(r, {
+            orderName: orderById.get(r.orderId)?.code ?? null,
+            buyerName: buyerById.get(r.buyerId)?.fullName ?? null,
+            shopName: shopById.get(r.shopId)?.name ?? null,
+          }),
+        ),
+        result.total,
+        { page: result.page, pageSize: result.pageSize },
+      ),
     };
   }
 
@@ -202,13 +226,20 @@ export class RmaService {
     const rma = await this.rmaRepo.findById(rmaId);
     if (!rma) throw new RmaNotFoundException();
 
-    const order = await this.orderRepo.findById(rma.orderId);
+    const [order, buyers, shops] = await Promise.all([
+      this.orderRepo.findById(rma.orderId),
+      this.usersService.findByIds([rma.buyerId]),
+      this.shopsRepository.findByIds([rma.shopId]),
+    ]);
 
     return {
       message: 'RMA request retrieved successfully',
       data: {
-        ...toRmaView(rma),
-        orderCode: order?.code ?? null,
+        ...toRmaView(rma, {
+          orderName: order?.code ?? null,
+          buyerName: buyers[0]?.fullName ?? null,
+          shopName: shops[0]?.name ?? null,
+        }),
         orderStatus: order?.status ?? null,
       },
     };
