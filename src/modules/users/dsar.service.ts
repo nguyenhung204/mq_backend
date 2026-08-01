@@ -2,6 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
 import { NotificationType } from '../../common/constants/notification-type';
+import { OrderStatus } from '../../common/constants/order-status';
+import { PayoutRequestStatus } from '../../common/constants/wallet.constants';
+import { RmaStatus } from '../../common/constants/rma-status';
 import { ReviewStatus } from '../../common/constants/review-status';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
@@ -11,21 +14,42 @@ import {
   DsarNotFoundException,
   DsarTargetForbiddenException,
   ForbiddenActionException,
+  SellerAccountClosureBlockedException,
   UserNotFoundException,
 } from '../../common/errors/domain.exceptions';
 import { getSkipTake, PaginatedResult } from '../../common/pagination';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { NotificationsService } from '../notifications/notifications.service';
+import { Order } from '../orders/entities/order.entity';
+import { RmaRequest } from '../orders/entities/rma-request.entity';
 import { Product } from '../products/entities/product.entity';
 import { ProductReviewReply } from '../reviews/entities/product-review-reply.entity';
 import { ProductReview } from '../reviews/entities/product-review.entity';
+import { Shop } from '../shops/entities/shop.entity';
 import { TokenService } from '../auth/token.service';
+import { Wallet } from '../wallet/entities/wallet.entity';
+import { PayoutRequest } from '../wallet/entities/payout-request.entity';
 import { User } from './entities/user.entity';
 import {
   DsarRequest,
   DsarRequestSource,
   DsarRequestStatus,
 } from './entities/dsar-request.entity';
+
+/** Non-terminal order statuses — seller still has obligations to fulfil. */
+const ACTIVE_ORDER_STATUSES: OrderStatus[] = [
+  OrderStatus.PENDING,
+  OrderStatus.PAID,
+  OrderStatus.CONFIRMED,
+  OrderStatus.PACKED,
+  OrderStatus.SHIPPED,
+];
+
+/** Non-terminal payout request statuses. */
+const PENDING_PAYOUT_STATUSES: PayoutRequestStatus[] = [
+  PayoutRequestStatus.PENDING,
+  PayoutRequestStatus.APPROVED,
+];
 
 @Injectable()
 export class DsarService {
@@ -34,6 +58,16 @@ export class DsarService {
     private readonly dsarRequests: Repository<DsarRequest>,
     @InjectRepository(User)
     private readonly users: Repository<User>,
+    @InjectRepository(Order)
+    private readonly orders: Repository<Order>,
+    @InjectRepository(RmaRequest)
+    private readonly rmaRequests: Repository<RmaRequest>,
+    @InjectRepository(Shop)
+    private readonly shops: Repository<Shop>,
+    @InjectRepository(Wallet)
+    private readonly wallets: Repository<Wallet>,
+    @InjectRepository(PayoutRequest)
+    private readonly payoutRequests: Repository<PayoutRequest>,
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly tokenService: TokenService,
@@ -51,6 +85,89 @@ export class DsarService {
       throw new ForbiddenActionException(
         'Only active buyer accounts can create data deletion requests',
       );
+    }
+
+    const request = await this.createRequest(
+      actorId,
+      actorId,
+      DsarRequestSource.BUYER_SELF,
+      note,
+    );
+    await this.notifyAdmins(request);
+    return request;
+  }
+
+  /**
+   * Seller-initiated account closure request.
+   * Runs 4 pre-flight checks in parallel; throws SellerAccountClosureBlockedException
+   * with full detail if any condition is not met.
+   *
+   * Checks:
+   *  1. No active shop orders (PENDING → SHIPPED)
+   *  2. No open RMA requests (PENDING or APPROVED)
+   *  3. No pending payout requests (PENDING or APPROVED)
+   *  4. Wallet balance is zero (available + frozen)
+   */
+  async createSellerRequest(actorId: string, note?: string): Promise<DsarRequest> {
+    const actor = await this.users.findOneBy({ id: actorId });
+    if (
+      !actor ||
+      actor.status !== UserStatus.ACTIVE ||
+      !actor.roles.includes(UserRole.SELLER)
+    ) {
+      throw new ForbiddenActionException(
+        'Only active seller accounts can use this endpoint',
+      );
+    }
+
+    // Seller owns a shop via shops.owner_id, not via users.shop_id
+    // (users.shop_id is for staff members assigned to a shop)
+    const shop = await this.shops.findOne({ where: { ownerId: actorId } });
+
+    const [activeOrders, openRmas, pendingPayouts, wallet] = await Promise.all([
+      // 1. Active orders on seller's shop
+      shop
+        ? this.orders.count({
+            where: {
+              shopId: shop.id,
+              status: In(ACTIVE_ORDER_STATUSES),
+            },
+          })
+        : Promise.resolve(0),
+
+      // 2. Open RMA requests on seller's shop
+      shop
+        ? this.rmaRequests.count({
+            where: {
+              shopId: shop.id,
+              status: In([RmaStatus.PENDING, RmaStatus.APPROVED]),
+            },
+          })
+        : Promise.resolve(0),
+
+      // 3. Pending wallet payout requests belonging to the seller
+      this.payoutRequests.count({
+        where: {
+          userId: actorId,
+          status: In(PENDING_PAYOUT_STATUSES),
+        },
+      }),
+
+      // 4. Wallet balance
+      this.wallets.findOne({ where: { userId: actorId } }),
+    ]);
+
+    const availableBalance = Number(wallet?.availableBalance ?? 0);
+    const frozenBalance = Number(wallet?.frozenBalance ?? 0);
+    const totalBalance = availableBalance + frozenBalance;
+
+    if (activeOrders > 0 || openRmas > 0 || pendingPayouts > 0 || totalBalance > 0) {
+      throw new SellerAccountClosureBlockedException({
+        activeOrders,
+        openRmas,
+        pendingPayouts,
+        walletBalance: totalBalance.toFixed(2),
+      });
     }
 
     const request = await this.createRequest(

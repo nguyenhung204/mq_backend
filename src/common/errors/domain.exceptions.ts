@@ -1008,3 +1008,21 @@ export class ReviewImageTooLargeException extends DomainException {
     );
   }
 }
+
+export interface SellerClosureBlockedDetails {
+  activeOrders: number;
+  openRmas: number;
+  pendingPayouts: number;
+  walletBalance: string;
+}
+
+export class SellerAccountClosureBlockedException extends DomainException {
+  constructor(details: SellerClosureBlockedDetails) {
+    super(
+      ErrorCode.SELLER_CLOSURE_BLOCKED,
+      'Account cannot be closed until all active orders, RMA requests, payout requests, and wallet balance are resolved',
+      HttpStatus.CONFLICT,
+      details,
+    );
+  }
+}

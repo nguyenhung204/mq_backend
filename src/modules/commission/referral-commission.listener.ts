@@ -13,6 +13,7 @@ import {
   OrderDeliveredPayload,
 } from '../../common/constants/order-events';
 import { UserRole } from '../../common/constants/user-role';
+import { UserStatus } from '../../common/constants/user-status';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { Order } from '../orders/entities/order.entity';
 import { UsersService } from '../users/users.service';
@@ -73,6 +74,9 @@ export class ReferralCommissionListener {
 
     const referrer = await this.users.findById(buyer.referrerId);
     if (!referrer) return;
+
+    // Skip commission if referrer account has been deleted
+    if (referrer.status === UserStatus.DELETED) return;
 
     if (!referrer.roles?.includes(UserRole.BUYER)) {
       this.audit.info({
