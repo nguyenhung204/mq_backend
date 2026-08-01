@@ -54,10 +54,13 @@ export class ListingService {
 
     const result = await this.productsRepository.listPublic(resolvedFilter);
     const productIds = result.items.map((p) => p.id);
-    const [stockMap, priceMap] = await Promise.all([
+    const shopIds = [...new Set(result.items.map((p) => p.shopId))];
+    const [stockMap, priceMap, shops] = await Promise.all([
       this.productsRepository.sumStockByProductIds(productIds),
       this.productsRepository.priceRangeByProductIds(productIds),
+      this.shopsRepository.findByIds(shopIds),
     ]);
+    const shopNameMap = new Map(shops.map((s) => [s.id, s.name]));
 
     return {
       message: 'Product listing retrieved successfully',
@@ -67,6 +70,7 @@ export class ListingService {
             item,
             stockMap.get(item.id) ?? 0,
             priceMap.get(item.id),
+            shopNameMap.get(item.shopId) ?? null,
           ),
         ),
         result.total,
@@ -121,6 +125,7 @@ export class ListingService {
     product: Product,
     stock: number,
     priceRange?: ProductPriceRange,
+    shopName?: string | null,
   ) {
     const outOfStock = stock <= 0;
     const minPrice = priceRange?.minPrice ?? 0;
@@ -128,6 +133,7 @@ export class ListingService {
     return {
       id: product.id,
       shopId: product.shopId,
+      shopName: shopName ?? null,
       title: product.title,
       /** Lowest sell price (FE can show range via minPrice/maxPrice). */
       price: minPrice,

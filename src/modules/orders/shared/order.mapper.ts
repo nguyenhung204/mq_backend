@@ -18,6 +18,13 @@ export function toOrderItemView(item: OrderItem) {
   };
 }
 
+export function buildOrderDisplayName(items: OrderItem[]): string {
+  if (items.length === 0) return '';
+  const first = items[0].titleSnapshot;
+  if (items.length === 1) return first;
+  return `${first} và ${items.length - 1} sản phẩm khác`;
+}
+
 export function toOrderView(
   order: Order,
   items: OrderItem[],
@@ -28,6 +35,7 @@ export function toOrderView(
   return {
     id: order.id,
     code: order.code,
+    displayName: buildOrderDisplayName(items),
     buyerId: order.buyerId,
     buyerName: meta?.buyerName ?? null,
     shopId: order.shopId,
