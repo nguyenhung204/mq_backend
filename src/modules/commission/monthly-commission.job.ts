@@ -13,6 +13,7 @@ import { NotificationType } from '../../common/constants/notification-type';
 import { OrderStatus } from '../../common/constants/order-status';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MlmClosure } from '../mlm/entities/mlm-closure.entity';
+import { MlmRankConfigService } from '../mlm/mlm-rank-config.service';
 import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
@@ -112,6 +113,7 @@ export class MonthlyCommissionJob {
     private readonly ledger: Repository<CommissionLedger>,
     private readonly usersService: UsersService,
     private readonly commissions: CommissionLedgerService,
+    private readonly rankConfig: MlmRankConfigService,
     private readonly financeConfig: FinanceConfigService,
     private readonly audit: AuditLogger,
     private readonly notify: WalletNotifyService,
@@ -466,6 +468,7 @@ export class MonthlyCommissionJob {
     const snapByUser = new Map(snaps.map((s) => [s.userId, s]));
     const users = await this.users.find();
     const byId = new Map(users.map((u) => [u.id, u]));
+    const rateTable = await this.rankConfig.getRateTable();
 
     for (const user of users) {
       const f1s = await this.closure.find({
@@ -491,7 +494,10 @@ export class MonthlyCommissionJob {
         if (!chain.length || chain[chain.length - 1]?.id !== user.id) continue;
 
         const ranks = chain.map((c) => c.mlmRank);
-        const results = calcDifferential(ranks, branchVolume, { includeSelf: false });
+        const results = calcDifferential(ranks, branchVolume, {
+          includeSelf: false,
+          rateTable,
+        });
         for (const r of results) {
           if (r.pay <= 0) continue;
           const beneficiary = chain[r.index];

@@ -15,6 +15,7 @@ import {
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import { AuditLogger } from '../../infra/logging/audit-logger';
+import { MlmRankConfigService } from '../mlm/mlm-rank-config.service';
 import { Order } from '../orders/entities/order.entity';
 import { UsersService } from '../users/users.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
@@ -34,6 +35,7 @@ export class ReferralCommissionListener {
     private readonly orders: Repository<Order>,
     private readonly users: UsersService,
     private readonly commissions: CommissionLedgerService,
+    private readonly rankConfig: MlmRankConfigService,
     private readonly audit: AuditLogger,
     private readonly notify: WalletNotifyService,
   ) {}
@@ -92,10 +94,12 @@ export class ReferralCommissionListener {
       return;
     }
 
+    const rateTable = await this.rankConfig.getRateTable();
     const rate = resolveReferralRate(
       referrer.mlmRank,
       referrer.referralRateOverride,
       REFERRAL_RATE_CAP,
+      rateTable,
     );
     const payout = Number((base * rate).toFixed(2));
     if (!(payout > 0)) return;
