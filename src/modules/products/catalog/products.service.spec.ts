@@ -89,7 +89,6 @@ describe('ProductsService', () => {
     availableStock: 0,
     options: { color: 'black' },
     images: [] as string[],
-    costPrice: null,
     isEnrollmentPackage: false,
     createdAt: new Date(),
     updatedAt: new Date(),

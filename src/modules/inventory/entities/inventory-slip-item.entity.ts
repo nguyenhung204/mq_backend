@@ -23,7 +23,7 @@ export class InventorySlipItem {
 
   /**
    * Unit cost for this line (per unit). Typical on IN / ADJUST_IN.
-   * Snapshot for the movement — not the same as variant.costPrice history.
+   * Snapshot for the movement — stored for historical reference only.
    */
   @Column({
     name: 'unit_cost',

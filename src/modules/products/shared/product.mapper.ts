@@ -84,7 +84,7 @@ export function toPublicVariantView(v: Variant, stockInfo?: { available: number;
   };
 }
 
-/** Customer-facing PDP payload (no rejectionReason / costPrice / internal status). */
+/** Customer-facing PDP payload (no rejectionReason or internal status). */
 export function toPublicProductDetail(
   product: Product,
   variants: Variant[] = [],

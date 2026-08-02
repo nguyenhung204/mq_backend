@@ -36,16 +36,6 @@ export class Variant {
   @Column({ type: 'simple-json', default: '[]' })
   images: string[];
 
-  /** Optional purchase/cost price for inventory reporting (current on SKU). */
-  @Column({
-    name: 'cost_price',
-    type: 'numeric',
-    precision: 12,
-    scale: 2,
-    nullable: true,
-  })
-  costPrice: string | null;
-
   @Column({ name: 'is_enrollment_package', type: 'boolean', default: false })
   isEnrollmentPackage: boolean;
 
