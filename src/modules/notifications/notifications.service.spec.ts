@@ -1,6 +1,7 @@
 import { NotificationNotFoundException } from '../../common/errors/domain.exceptions';
 import { NotificationType } from '../../common/constants/notification-type';
 import { Notification } from './entities/notification.entity';
+import { NotificationEnricherService } from './notification-enricher.service';
 import { NotificationsRepository } from './notifications.repository';
 import { NotificationsService } from './notifications.service';
 
@@ -14,12 +15,20 @@ describe('NotificationsService', () => {
     save: jest.fn(),
   };
 
+  const enricher = {
+    enrichOne: jest.fn().mockResolvedValue({}),
+    enrichBatch: jest.fn().mockResolvedValue(new Map()),
+  };
+
   const service = new NotificationsService(
     repository as unknown as NotificationsRepository,
+    enricher as unknown as NotificationEnricherService,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
+    enricher.enrichOne.mockResolvedValue({});
+    enricher.enrichBatch.mockResolvedValue(new Map());
   });
 
   it('creates notification with type and meta and emits view', async () => {
@@ -56,12 +65,13 @@ describe('NotificationsService', () => {
     expect(result).toBe(saved);
     expect(events[0]).toEqual({
       userId: 'u1',
-      notification: service.toView(saved),
+      notification: service.toView(saved, {}),
     });
-    expect(service.toView(saved)).toEqual(
+    expect(service.toView(saved, {})).toEqual(
       expect.objectContaining({
         type: NotificationType.SHOP_APPROVED,
         meta: { shopId: 's1' },
+        metaNames: {},
       }),
     );
     sub.unsubscribe();
@@ -85,6 +95,7 @@ describe('NotificationsService', () => {
       pageSize: 20,
     });
     repository.countUnreadByUserId.mockResolvedValue(1);
+    enricher.enrichBatch.mockResolvedValue(new Map([['n1', { shopName: 'Test Shop' }]]));
 
     const result = await service.listForUser('u1', { page: 1, pageSize: 20 });
 
@@ -99,6 +110,7 @@ describe('NotificationsService', () => {
         title: 'New shop application',
         type: NotificationType.SHOP_APPLICATION_NEW,
         meta: { shopId: 's1' },
+        metaNames: { shopName: 'Test Shop' },
       }),
     );
     expect(result.data.meta).toEqual({
@@ -127,6 +139,7 @@ describe('NotificationsService', () => {
 
     expect(result.data.readAt).toBeInstanceOf(Date);
     expect(result.data.type).toBe(NotificationType.GENERIC);
+    expect(result.data.metaNames).toEqual({});
     expect(repository.save).toHaveBeenCalled();
   });
 

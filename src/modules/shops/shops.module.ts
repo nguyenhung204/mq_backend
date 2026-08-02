@@ -5,7 +5,6 @@ import { UsersModule } from '../users/users.module';
 import { AdminShopsController } from './admin-shops.controller';
 import { AdminShopsService } from './admin-shops.service';
 import { Shop } from './entities/shop.entity';
-import { ShopBankInfoReminderListener } from './shop-bank-info-reminder.listener';
 import { ShopBrandingImageService } from './shop-branding-image.service';
 import { ShopDocumentService } from './shop-document.service';
 import { ShopOwnerDeletedListener } from './shop-owner-deleted.listener';
@@ -27,7 +26,6 @@ import { ShopsService } from './shops.service';
     ShopDocumentService,
     ShopBrandingImageService,
     AdminShopsService,
-    ShopBankInfoReminderListener,
     ShopOwnerDeletedListener,
   ],
   exports: [ShopsService, ShopsRepository],

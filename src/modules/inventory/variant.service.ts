@@ -22,7 +22,6 @@ export interface CreateVariantInput {
   sku: string;
   sellingPrice: number;
   options?: Record<string, string>;
-  costPrice?: number | null;
   isEnrollmentPackage?: boolean;
 }
 
@@ -71,7 +70,6 @@ export class VariantService {
       sellingPrice: Number(input.sellingPrice).toFixed(2),
       options: input.options ?? null,
       images: [],
-      costPrice: input.costPrice != null ? String(input.costPrice) : null,
       isEnrollmentPackage: input.isEnrollmentPackage ?? false,
     });
 
@@ -133,7 +131,6 @@ export class VariantService {
       reservedStock: stock?.reserved ?? 0,
       options: v.options,
       images: v.images ?? [],
-      costPrice: v.costPrice != null ? Number(v.costPrice) : null,
       isEnrollmentPackage: v.isEnrollmentPackage,
       createdAt: v.createdAt,
       updatedAt: v.updatedAt,

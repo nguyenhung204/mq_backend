@@ -8,7 +8,7 @@ import {
 } from 'typeorm';
 import {
   PayoutRequestStatus,
-  WALLET_CURRENCY_USD,
+  WALLET_CURRENCY_TWD,
 } from '../../../common/constants/wallet.constants';
 
 export interface PayoutBankInfo {
@@ -29,7 +29,7 @@ export class PayoutRequest {
   @Column({ type: 'numeric', precision: 14, scale: 2 })
   amount: string;
 
-  @Column({ type: 'varchar', length: 3, default: WALLET_CURRENCY_USD })
+  @Column({ type: 'varchar', length: 3, default: WALLET_CURRENCY_TWD })
   currency: string;
 
   @Column({ name: 'bank_info', type: 'jsonb' })

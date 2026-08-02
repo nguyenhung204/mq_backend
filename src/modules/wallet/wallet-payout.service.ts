@@ -89,13 +89,13 @@ export class WalletPayoutService {
         this.notify.toUser(
           actor.id,
           'Withdrawal requested',
-          `Your withdrawal of ${saved.amount} USD is pending review.`,
+          `Your withdrawal of ${saved.amount} TWD is pending review.`,
           NotificationType.WALLET_WITHDRAW_REQUESTED,
           { payoutId: saved.id, userId: actor.id },
         ),
         this.notify.toPayoutStaff(
           'New wallet withdrawal',
-          `User ${actor.email ?? actor.id} requested ${saved.amount} USD (id ${saved.id}).`,
+          `User ${actor.email ?? actor.id} requested ${saved.amount} TWD (id ${saved.id}).`,
           NotificationType.WALLET_WITHDRAW_NEW,
           { payoutId: saved.id, userId: actor.id },
         ),
@@ -172,13 +172,13 @@ export class WalletPayoutService {
     await this.notify.toUser(
       saved.userId,
       'Withdrawal approved',
-      `Your withdrawal of ${saved.amount} USD was approved and will be processed.`,
+      `Your withdrawal of ${saved.amount} TWD was approved and will be processed.`,
       NotificationType.WALLET_WITHDRAW_APPROVED,
       { payoutId: saved.id, userId: saved.userId },
     );
     await this.notify.toPayoutStaff(
       'Withdrawal approved',
-      `Payout ${saved.id} (${saved.amount} USD) approved by ${actor.email}.`,
+      `Payout ${saved.id} (${saved.amount} TWD) approved by ${actor.email}.`,
       NotificationType.WALLET_WITHDRAW_STAFF_APPROVED,
       { payoutId: saved.id, userId: saved.userId },
     );
@@ -232,13 +232,13 @@ export class WalletPayoutService {
       await this.notify.toUser(
         locked.userId,
         'Withdrawal rejected',
-        `Your withdrawal of ${locked.amount} USD was rejected. Reason: ${reason}. Funds were returned to available balance.`,
+        `Your withdrawal of ${locked.amount} TWD was rejected. Reason: ${reason}. Funds were returned to available balance.`,
         NotificationType.WALLET_WITHDRAW_REJECTED,
         { payoutId: locked.id, userId: locked.userId },
       );
       await this.notify.toPayoutStaff(
         'Withdrawal rejected',
-        `Payout ${locked.id} (${locked.amount} USD) rejected by ${actor.email}.`,
+        `Payout ${locked.id} (${locked.amount} TWD) rejected by ${actor.email}.`,
         NotificationType.WALLET_WITHDRAW_STAFF_REJECTED,
         { payoutId: locked.id, userId: locked.userId },
       );
@@ -331,7 +331,7 @@ export class WalletPayoutService {
           this.notify.toUser(
             result.locked.userId,
             'Withdrawal payment failed',
-            `Bank transfer failed for ${result.locked.amount} USD. Funds were returned to available balance.`,
+            `Bank transfer failed for ${result.locked.amount} TWD. Funds were returned to available balance.`,
             NotificationType.WALLET_WITHDRAW_PAY_FAILED,
             { payoutId: result.locked.id, userId: result.locked.userId },
           ),
@@ -365,7 +365,7 @@ export class WalletPayoutService {
         this.notify.toUser(
           result.locked.userId,
           'Withdrawal completed',
-          `Your withdrawal of ${result.locked.amount} USD was paid out (ref ${result.locked.gatewayRef}).`,
+          `Your withdrawal of ${result.locked.amount} TWD was paid out (ref ${result.locked.gatewayRef}).`,
           NotificationType.WALLET_WITHDRAW_COMPLETED,
           { payoutId: result.locked.id, userId: result.locked.userId },
         ),

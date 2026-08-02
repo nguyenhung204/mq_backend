@@ -16,7 +16,6 @@ export function toVariantView(v: Variant, stockInfo?: { available: number; reser
     reservedStock: stockInfo?.reserved ?? 0,
     options: v.options,
     images: v.images ?? [],
-    costPrice: v.costPrice != null ? Number(v.costPrice) : null,
     isEnrollmentPackage: v.isEnrollmentPackage,
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
@@ -85,7 +84,7 @@ export function toPublicVariantView(v: Variant, stockInfo?: { available: number;
   };
 }
 
-/** Customer-facing PDP payload (no rejectionReason / costPrice / internal status). */
+/** Customer-facing PDP payload (no rejectionReason or internal status). */
 export function toPublicProductDetail(
   product: Product,
   variants: Variant[] = [],

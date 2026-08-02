@@ -730,16 +730,6 @@ export class PayoutNoSettlementsException extends DomainException {
   }
 }
 
-export class PayoutShopNoBankInfoException extends DomainException {
-  constructor() {
-    super(
-      ErrorCode.PAYOUT_SHOP_NO_BANK_INFO,
-      'Shop has not provided bank account information. Payout cannot be created until the seller updates their bank info.',
-      HttpStatus.BAD_REQUEST,
-    );
-  }
-}
-
 export class WalletNotFoundException extends DomainException {
   constructor() {
     super(ErrorCode.WALLET_NOT_FOUND, 'Wallet not found', HttpStatus.NOT_FOUND);
@@ -1015,6 +1005,24 @@ export class ReviewImageTooLargeException extends DomainException {
       ErrorCode.REVIEW_IMAGE_TOO_LARGE,
       'Review image exceeds the maximum allowed size',
       HttpStatus.PAYLOAD_TOO_LARGE,
+    );
+  }
+}
+
+export interface SellerClosureBlockedDetails {
+  activeOrders: number;
+  openRmas: number;
+  pendingPayouts: number;
+  walletBalance: string;
+}
+
+export class SellerAccountClosureBlockedException extends DomainException {
+  constructor(details: SellerClosureBlockedDetails) {
+    super(
+      ErrorCode.SELLER_CLOSURE_BLOCKED,
+      'Account cannot be closed until all active orders, RMA requests, payout requests, and wallet balance are resolved',
+      HttpStatus.CONFLICT,
+      details,
     );
   }
 }

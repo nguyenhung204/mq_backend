@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ORDER_CURRENCY_USD } from '../../../common/constants/order.constants';
+import { ORDER_CURRENCY_TWD } from '../../../common/constants/order.constants';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
 import { SettlementStatus } from '../../../common/constants/settlement-status';
 import { UserRole } from '../../../common/constants/user-role';
@@ -113,7 +113,7 @@ export class SellerSettlementService {
           ...paginated.meta,
           pendingTotal: Number(pendingTotal),
           status,
-          currency: ORDER_CURRENCY_USD,
+          currency: ORDER_CURRENCY_TWD,
         },
       },
     };

@@ -5,7 +5,7 @@ import {
   Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
-import { ORDER_CURRENCY_USD } from '../../../common/constants/order.constants';
+import { ORDER_CURRENCY_TWD } from '../../../common/constants/order.constants';
 import { SettlementStatus } from '../../../common/constants/settlement-status';
 
 @Entity({ name: 'seller_settlements' })
@@ -24,7 +24,7 @@ export class SellerSettlement {
   @Column({ type: 'numeric', precision: 12, scale: 2 })
   amount: string;
 
-  @Column({ type: 'varchar', length: 3, default: ORDER_CURRENCY_USD })
+  @Column({ type: 'varchar', length: 3, default: ORDER_CURRENCY_TWD })
   currency: string;
 
   @Column({

@@ -13,6 +13,7 @@ export enum WalletTxReason {
   GLOBAL = 'GLOBAL',
   LOYALTY = 'LOYALTY',
   ADJUST = 'ADJUST',
+  SELLER_PAYOUT = 'SELLER_PAYOUT',
 }
 
 export enum PayoutRequestStatus {
@@ -23,7 +24,7 @@ export enum PayoutRequestStatus {
   PAY_FAILED = 'PAY_FAILED',
 }
 
-export const WALLET_CURRENCY_USD = 'USD';
+export const WALLET_CURRENCY_TWD = 'TWD';
 export const MLM_NETWORK_MAX_DEPTH = 20;
 export const MLM_NETWORK_MAX_NODES = 500;
 export const REFERRAL_CODE_LENGTH = 8;

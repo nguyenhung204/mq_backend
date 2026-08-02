@@ -122,12 +122,23 @@ export class UsersController {
   }
 
   @Post('dsar')
-  @ApiOperation({ summary: 'Request deletion and anonymization of my account' })
+  @ApiOperation({ summary: 'Request deletion and anonymization of my account (buyer)' })
   createDsar(
     @CurrentUser() user: AuthUser,
     @Body() dto: CreateDsarRequestDto,
   ) {
     return this.dsar.createBuyerRequest(user.id, dto.note);
+  }
+
+  @Post('dsar/seller')
+  @ApiOperation({
+    summary: 'Request seller account closure — blocked if active orders, open RMAs, pending payouts, or non-zero wallet balance exist',
+  })
+  createSellerDsar(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateDsarRequestDto,
+  ) {
+    return this.dsar.createSellerRequest(user.id, dto.note);
   }
 
   @Get('dsar')

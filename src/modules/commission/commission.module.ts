@@ -13,6 +13,7 @@ import { User } from '../users/entities/user.entity';
 import { UsersModule } from '../users/users.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { CommissionLedgerService } from './commission-ledger.service';
+import { CommissionReportService } from './commission-report.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { MonthlyVolumeSnapshot } from './entities/monthly-volume-snapshot.entity';
 import { MlmCommissionsController } from './mlm-commissions.controller';
@@ -39,10 +40,11 @@ import { ReferralCommissionListener } from './referral-commission.listener';
   controllers: [MlmCommissionsController, AdminMlmController],
   providers: [
     CommissionLedgerService,
+    CommissionReportService,
     ReferralCommissionListener,
     MonthlyCommissionJob,
   ],
-  exports: [CommissionLedgerService, MonthlyCommissionJob],
+  exports: [CommissionLedgerService, CommissionReportService, MonthlyCommissionJob],
 })
 export class CommissionModule implements OnModuleInit {
   constructor(private readonly ranks: MlmRankConfigService) {}

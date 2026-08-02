@@ -4,7 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
   CommissionType,
-  REFERRAL_MIN_ORDER_SUBTOTAL_USD,
+  REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
   REFERRAL_RATE_CAP,
 } from '../../common/constants/commission.constants';
 import { NotificationType } from '../../common/constants/notification-type';
@@ -13,7 +13,9 @@ import {
   OrderDeliveredPayload,
 } from '../../common/constants/order-events';
 import { UserRole } from '../../common/constants/user-role';
+import { UserStatus } from '../../common/constants/user-status';
 import { AuditLogger } from '../../infra/logging/audit-logger';
+import { MlmRankConfigService } from '../mlm/mlm-rank-config.service';
 import { Order } from '../orders/entities/order.entity';
 import { UsersService } from '../users/users.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
@@ -22,7 +24,8 @@ import { resolveReferralRate } from './differential.engine';
 
 /**
  * PNG flow-01: DELIVERED + order subtotal >= 2000 → credit direct upline (F1).
- * Referrer must have SELLER role (opened shop). Buyers who only refer earn 0.
+ * Referrer must have BUYER role. Any registered buyer who refers someone earns
+ * commission once the referred buyer's order is delivered and meets the subtotal gate.
  * Does NOT require isEnrollmentPackage.
  */
 @Injectable()
@@ -32,6 +35,7 @@ export class ReferralCommissionListener {
     private readonly orders: Repository<Order>,
     private readonly users: UsersService,
     private readonly commissions: CommissionLedgerService,
+    private readonly rankConfig: MlmRankConfigService,
     private readonly audit: AuditLogger,
     private readonly notify: WalletNotifyService,
   ) {}
@@ -63,7 +67,7 @@ export class ReferralCommissionListener {
     if (!order) return;
 
     const base = Number(order.subtotal);
-    if (!(base >= REFERRAL_MIN_ORDER_SUBTOTAL_USD)) {
+    if (!(base >= REFERRAL_MIN_ORDER_SUBTOTAL_TWD)) {
       return;
     }
 
@@ -73,31 +77,29 @@ export class ReferralCommissionListener {
     const referrer = await this.users.findById(buyer.referrerId);
     if (!referrer) return;
 
-    if (!referrer.roles?.includes(UserRole.SELLER)) {
+    // Skip commission if referrer account has been deleted
+    if (referrer.status === UserStatus.DELETED) return;
+
+    if (!referrer.roles?.includes(UserRole.BUYER)) {
       this.audit.info({
         action: 'commission.referral.skip',
         outcome: 'success',
         resourceType: 'order',
         resourceId: order.id,
         meta: {
-          reason: 'referrer_not_seller',
+          reason: 'referrer_not_buyer',
           referrerId: referrer.id,
         },
       });
-      await this.notify.toUser(
-        referrer.id,
-        'Referral commission not credited',
-        'A referred buyer completed an eligible order, but referral commission requires an approved shop (Seller role). Open a shop to earn referral rewards on future orders.',
-        NotificationType.COMMISSION_REFERRAL_SKIPPED_NOT_SELLER,
-        { orderId: order.id },
-      );
       return;
     }
 
+    const rateTable = await this.rankConfig.getRateTable();
     const rate = resolveReferralRate(
       referrer.mlmRank,
       referrer.referralRateOverride,
       REFERRAL_RATE_CAP,
+      rateTable,
     );
     const payout = Number((base * rate).toFixed(2));
     if (!(payout > 0)) return;
@@ -113,10 +115,10 @@ export class ReferralCommissionListener {
       sourceOrderId: order.id,
       sourceBuyerId: buyer.id,
       meta: {
-        minSubtotal: REFERRAL_MIN_ORDER_SUBTOTAL_USD,
+        minSubtotal: REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
         gate: 'order_subtotal',
         rateOverride: referrer.referralRateOverride,
-        referrerMustBeSeller: true,
+        referrerMustBeSeller: false,
       },
     });
   }

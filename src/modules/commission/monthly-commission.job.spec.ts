@@ -1,7 +1,7 @@
 import {
   CommissionType,
-  LOYALTY_BONUS_USD,
-  LOYALTY_MONTHLY_THRESHOLD_USD,
+  LOYALTY_BONUS_TWD,
+  LOYALTY_MONTHLY_THRESHOLD_TWD,
   LOYALTY_MONTHS_REQUIRED,
 } from '../../common/constants/commission.constants';
 import { OrderStatus } from '../../common/constants/order-status';
@@ -197,7 +197,7 @@ describe('MonthlyCommissionJob', () => {
         expect.objectContaining({
           type: CommissionType.LOYALTY,
           beneficiaryUserId: 'u1',
-          payoutAmount: LOYALTY_BONUS_USD, // 28000
+          payoutAmount: LOYALTY_BONUS_TWD, // 28000
           idempotencyKey: 'LOYALTY:2026-06:u1',
           meta: expect.objectContaining({ consecutiveMonths: 12 }),
         }),
@@ -249,7 +249,7 @@ describe('MonthlyCommissionJob', () => {
       );
     });
 
-    it('threshold is exactly 2000 USD', async () => {
+    it('threshold is exactly 2000 TWD', async () => {
       const user = {
         id: 'u1',
         mlmRank: 2,
@@ -286,7 +286,7 @@ describe('MonthlyCommissionJob', () => {
       expect(commissions.creditIdempotent).toHaveBeenCalledWith(
         expect.objectContaining({
           beneficiaryUserId: 'uA',
-          payoutAmount: LOYALTY_BONUS_USD,
+          payoutAmount: LOYALTY_BONUS_TWD,
         }),
       );
       expect(usersService.updateConsecutiveQualifyingMonths).toHaveBeenCalledWith('uA', 0);
@@ -303,13 +303,13 @@ describe('MonthlyCommissionJob', () => {
       expect(await financeConfig.getGlobalFundPercent()).toBe(0.02);
     });
 
-    it('LOYALTY requires 12 consecutive months of 2000 USD', () => {
+    it('LOYALTY requires 12 consecutive months of 2000 TWD', () => {
       expect(LOYALTY_MONTHS_REQUIRED).toBe(12);
-      expect(LOYALTY_MONTHLY_THRESHOLD_USD).toBe(2000);
+      expect(LOYALTY_MONTHLY_THRESHOLD_TWD).toBe(2000);
     });
 
-    it('LOYALTY bonus is 28000 USD', () => {
-      expect(LOYALTY_BONUS_USD).toBe(28000);
+    it('LOYALTY bonus is 28000 TWD', () => {
+      expect(LOYALTY_BONUS_TWD).toBe(28000);
     });
   });
 });

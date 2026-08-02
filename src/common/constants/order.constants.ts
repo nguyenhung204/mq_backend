@@ -1,5 +1,5 @@
 /** Default order / settlement currency (matches variant sellingPrice seed). */
-export const ORDER_CURRENCY_USD = 'USD';
+export const ORDER_CURRENCY_TWD = 'TWD';
 
 /** RMA evidence upload limits (product-style multipart). */
 export const RMA_EVIDENCE_MAX_BYTES = 5 * 1024 * 1024;

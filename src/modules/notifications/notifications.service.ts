@@ -9,6 +9,7 @@ import {
   PaginationInput,
   toPaginatedData,
 } from '../../common/pagination';
+import { NotificationEnricherService } from './notification-enricher.service';
 import { Notification } from './entities/notification.entity';
 import { NotificationsRepository } from './notifications.repository';
 
@@ -27,6 +28,8 @@ export type NotificationView = {
   body: string;
   type: NotificationType;
   meta: NotificationMeta | null;
+  /** Human-readable names resolved from IDs in meta (e.g. orderCode, shopName, userName). */
+  metaNames: Record<string, string>;
   readAt: Date | null;
   createdAt: Date;
 };
@@ -42,6 +45,7 @@ export class NotificationsService {
 
   constructor(
     private readonly notificationsRepository: NotificationsRepository,
+    private readonly enricher: NotificationEnricherService,
   ) {}
 
   get events$() {
@@ -56,9 +60,10 @@ export class NotificationsService {
       type: input.type,
       meta: input.meta ?? null,
     });
+    const metaNames = await this.enricher.enrichOne(saved);
     this.stream$.next({
       userId: input.userId,
-      notification: this.toView(saved),
+      notification: this.toView(saved, metaNames),
     });
     return saved;
   }
@@ -69,11 +74,13 @@ export class NotificationsService {
       this.notificationsRepository.countUnreadByUserId(userId),
     ]);
 
+    const namesMap = await this.enricher.enrichBatch(result.items);
+
     return {
       message: 'Notifications retrieved successfully',
       data: {
         ...toPaginatedData(
-          result.items.map((item) => this.toView(item)),
+          result.items.map((item) => this.toView(item, namesMap.get(item.id) ?? {})),
           result.total,
           { page: result.page, pageSize: result.pageSize },
         ),
@@ -96,9 +103,11 @@ export class NotificationsService {
       await this.notificationsRepository.save(notification);
     }
 
+    const metaNames = await this.enricher.enrichOne(notification);
+
     return {
       message: 'Notification marked as read',
-      data: this.toView(notification),
+      data: this.toView(notification, metaNames),
     };
   }
 
@@ -112,7 +121,7 @@ export class NotificationsService {
     };
   }
 
-  toView(notification: Notification): NotificationView {
+  toView(notification: Notification, metaNames: Record<string, string> = {}): NotificationView {
     return {
       id: notification.id,
       userId: notification.userId,
@@ -120,6 +129,7 @@ export class NotificationsService {
       body: notification.body,
       type: notification.type ?? NotificationType.GENERIC,
       meta: notification.meta ?? null,
+      metaNames,
       readAt: notification.readAt,
       createdAt: notification.createdAt,
     };

@@ -19,7 +19,10 @@ export class ShopOwnerDeletedListener {
   async handle(payload: { userId: string; email: string; actorId: string }) {
     const shop = await this.shopsRepository.findByOwnerId(payload.userId);
     if (!shop) return;
-    if (shop.status !== ShopStatus.APPROVED) return;
+
+    // Suspend any non-terminal shop — APPROVED and PENDING are both affected.
+    // REJECTED shops are already ineligible for new orders, skip them.
+    if (shop.status === ShopStatus.REJECTED && shop.isSuspended) return;
 
     shop.status = ShopStatus.REJECTED;
     shop.isSuspended = true;

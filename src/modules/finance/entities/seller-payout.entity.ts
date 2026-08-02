@@ -6,7 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { ORDER_CURRENCY_USD } from '../../../common/constants/order.constants';
+import { ORDER_CURRENCY_TWD } from '../../../common/constants/order.constants';
 import { PayoutStatus } from '../../../common/constants/payout-status';
 
 @Entity({ name: 'seller_payouts' })
@@ -36,7 +36,7 @@ export class SellerPayout {
   @Column({ name: 'net_amount', type: 'numeric', precision: 14, scale: 2 })
   netAmount: string;
 
-  @Column({ type: 'varchar', length: 3, default: ORDER_CURRENCY_USD })
+  @Column({ type: 'varchar', length: 3, default: ORDER_CURRENCY_TWD })
   currency: string;
 
   @Index()

@@ -103,7 +103,7 @@ describe('CheckoutService', () => {
       subtotal: '29.99',
       shippingFee: '5.00',
       total: '34.99',
-      currency: 'USD',
+      currency: 'TWD',
       paymentMethod: PaymentMethod.MOCK,
       shippingAddress: address,
       note: null,
@@ -260,7 +260,7 @@ describe('CheckoutService', () => {
       shopId: 'shop-1',
       itemCount: 2,
       shippingFee: 5,
-      currency: 'USD',
+      currency: 'TWD',
     });
     expect(stock.reserve).not.toHaveBeenCalled();
     expect(orderRepo.insert).not.toHaveBeenCalled();
@@ -291,7 +291,7 @@ describe('CheckoutService', () => {
       subtotal: '29.99',
       shippingFee: '5.00',
       total: '34.99',
-      currency: 'USD',
+      currency: 'TWD',
       paymentMethod: PaymentMethod.MOCK,
       shippingAddress: address,
       note: null,

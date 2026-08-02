@@ -171,7 +171,7 @@ describe('InventorySlipService', () => {
     };
 
     it('approve IN slip increases availableStock and writes ledger for each item', async () => {
-      const variant = { id: 'v1', shopId: 'shop-1', sku: 'SKU-A', availableStock: 10, costPrice: null };
+      const variant = { id: 'v1', shopId: 'shop-1', sku: 'SKU-A', availableStock: 10 };
       const items = [
         { id: 'item-1', slipId: 'slip-1', sku: 'SKU-A', quantity: 5, unitCost: '3.00' },
       ];
@@ -191,7 +191,7 @@ describe('InventorySlipService', () => {
 
       expect(result.data.status).toBe(InventorySlipStatus.APPROVED);
       expect(variantRepo.save).toHaveBeenCalledWith(
-        expect.objectContaining({ availableStock: 15, costPrice: '3.00' }),
+        expect.objectContaining({ availableStock: 15 }),
         expect.anything(),
       );
       expect(ledgerRepo.insert).toHaveBeenCalledWith(
@@ -209,7 +209,7 @@ describe('InventorySlipService', () => {
     });
 
     it('approve ADJUST_OUT decreases stock when sufficient', async () => {
-      const variant = { id: 'v1', shopId: 'shop-1', sku: 'SKU-A', availableStock: 20, costPrice: null };
+      const variant = { id: 'v1', shopId: 'shop-1', sku: 'SKU-A', availableStock: 20 };
       const items = [
         { id: 'item-1', slipId: 'slip-1', sku: 'SKU-A', quantity: 8, unitCost: null },
       ];
@@ -242,7 +242,7 @@ describe('InventorySlipService', () => {
     });
 
     it('ADJUST_OUT rejects when insufficient stock (rollback entire slip)', async () => {
-      const variant = { id: 'v1', shopId: 'shop-1', sku: 'SKU-A', availableStock: 3, costPrice: null };
+      const variant = { id: 'v1', shopId: 'shop-1', sku: 'SKU-A', availableStock: 3 };
       const items = [
         { id: 'item-1', slipId: 'slip-1', sku: 'SKU-A', quantity: 10, unitCost: null },
       ];
@@ -267,8 +267,8 @@ describe('InventorySlipService', () => {
     });
 
     it('approve multi-item slip writes ledger for each item (all-or-nothing)', async () => {
-      const variantA = { id: 'vA', shopId: 'shop-1', sku: 'SKU-A', availableStock: 5, costPrice: null };
-      const variantB = { id: 'vB', shopId: 'shop-1', sku: 'SKU-B', availableStock: 0, costPrice: null };
+      const variantA = { id: 'vA', shopId: 'shop-1', sku: 'SKU-A', availableStock: 5 };
+      const variantB = { id: 'vB', shopId: 'shop-1', sku: 'SKU-B', availableStock: 0 };
       const items = [
         { id: 'item-1', slipId: 'slip-1', sku: 'SKU-A', quantity: 10, unitCost: '2.00' },
         { id: 'item-2', slipId: 'slip-1', sku: 'SKU-B', quantity: 20, unitCost: '1.50' },
@@ -381,78 +381,4 @@ describe('InventorySlipService', () => {
     });
   });
 
-  // ─── COST PRICE UPDATE ON IN/ADJUST_IN ────────────────────────
-
-  describe('costPrice update', () => {
-    it('IN slip with unitCost updates variant.costPrice', async () => {
-      const variant = { id: 'v1', shopId: 'shop-1', sku: 'SKU-A', availableStock: 10, costPrice: '2.00' };
-      const items = [
-        { id: 'item-1', slipId: 'slip-1', sku: 'SKU-A', quantity: 5, unitCost: '7.50' },
-      ];
-      const pendingSlip = {
-        id: 'slip-1',
-        code: 'PN-20260730-ABCD',
-        shopId: 'shop-1',
-        type: InventorySlipType.IN,
-        status: InventorySlipStatus.PENDING,
-        warehouseCode: null,
-        locationNote: null,
-        createdByUserId: 'seller-1',
-        processedAt: null,
-        createdAt: new Date(),
-      };
-
-      dataSource.transaction.mockImplementation(async (fn) => {
-        const manager = {
-          findOne: jest.fn().mockResolvedValue({ ...pendingSlip }),
-        };
-        itemRepo.findBySlipIdWithManager.mockResolvedValue(items);
-        variantRepo.findByShopAndSkuForUpdate.mockResolvedValue({ ...variant });
-        return fn(manager);
-      });
-
-      await service.approve('seller-1', [UserRole.SELLER], 'slip-1');
-
-      expect(variantRepo.save).toHaveBeenCalledWith(
-        expect.objectContaining({ costPrice: '7.50' }),
-        expect.anything(),
-      );
-    });
-
-    it('ADJUST_OUT does NOT update costPrice even if unitCost present', async () => {
-      const variant = { id: 'v1', shopId: 'shop-1', sku: 'SKU-A', availableStock: 100, costPrice: '5.00' };
-      const items = [
-        { id: 'item-1', slipId: 'slip-1', sku: 'SKU-A', quantity: 3, unitCost: '9.99' },
-      ];
-      const adjustOutSlip = {
-        id: 'slip-1',
-        code: 'PN-20260730-ABCD',
-        shopId: 'shop-1',
-        type: InventorySlipType.ADJUST_OUT,
-        status: InventorySlipStatus.PENDING,
-        warehouseCode: null,
-        locationNote: null,
-        createdByUserId: 'seller-1',
-        processedAt: null,
-        createdAt: new Date(),
-      };
-
-      dataSource.transaction.mockImplementation(async (fn) => {
-        const manager = {
-          findOne: jest.fn().mockResolvedValue({ ...adjustOutSlip }),
-        };
-        itemRepo.findBySlipIdWithManager.mockResolvedValue(items);
-        variantRepo.findByShopAndSkuForUpdate.mockResolvedValue({ ...variant });
-        return fn(manager);
-      });
-
-      await service.approve('seller-1', [UserRole.SELLER], 'slip-1');
-
-      // costPrice should remain unchanged (not overwritten with unitCost from OUT slip)
-      expect(variantRepo.save).toHaveBeenCalledWith(
-        expect.objectContaining({ costPrice: '5.00' }),
-        expect.anything(),
-      );
-    });
-  });
 });

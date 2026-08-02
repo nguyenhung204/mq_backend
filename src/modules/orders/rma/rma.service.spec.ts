@@ -22,6 +22,7 @@ describe('RmaService', () => {
   };
   const orderRepo = {
     findById: jest.fn(),
+    findByIds: jest.fn().mockResolvedValue([]),
     save: jest.fn(async (o: unknown) => o),
   };
   const historyRepo = { insert: jest.fn() };
@@ -32,6 +33,7 @@ describe('RmaService', () => {
   const usersService = {
     findActiveByShopAndRole: jest.fn().mockResolvedValue([{ id: 'cs-1' }]),
     findActiveByRole: jest.fn().mockResolvedValue([{ id: 'acc-1' }]),
+    findByIds: jest.fn().mockResolvedValue([]),
   };
   const orderNotify = {
     toUser: jest.fn(),
@@ -43,6 +45,9 @@ describe('RmaService', () => {
     requireReviewScope: jest.fn(),
   };
   const audit = { info: jest.fn(), error: jest.fn() };
+  const shopsRepository = {
+    findByIds: jest.fn().mockResolvedValue([]),
+  };
 
   const service = new RmaService(
     dataSource as never,
@@ -54,6 +59,7 @@ describe('RmaService', () => {
     orderNotify as never,
     access as never,
     audit as never,
+    shopsRepository as never,
   );
 
   const deliveredOrder = {
@@ -203,12 +209,16 @@ describe('RmaService', () => {
   it('returns admin RMA detail with order fields', async () => {
     rmaRepo.findById.mockResolvedValue({ ...pendingRma });
     orderRepo.findById.mockResolvedValue({ ...deliveredOrder });
+    usersService.findByIds.mockResolvedValue([{ id: 'buyer-1', fullName: 'Test Buyer' }]);
+    shopsRepository.findByIds.mockResolvedValue([{ id: 'shop-1', name: 'Test Shop' }]);
 
     const result = await service.getAdminById([UserRole.ADMIN], 'rma-1');
 
     expect(access.requireReviewScope).toHaveBeenCalled();
     expect(result.data.id).toBe('rma-1');
-    expect(result.data.orderCode).toBe('ORD-1');
+    expect(result.data.orderName).toBe('ORD-1');
+    expect(result.data.buyerName).toBe('Test Buyer');
+    expect(result.data.shopName).toBe('Test Shop');
     expect(result.data.orderStatus).toBe(OrderStatus.DELIVERED);
     expect(result.data.bankInfo.bankName).toBe('VCB');
   });

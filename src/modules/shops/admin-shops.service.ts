@@ -78,10 +78,16 @@ export class AdminShopsService {
   async list(actor: AuthUser, filter: ListShopsFilter) {
     this.assertCanReadAdminShops(actor);
     const result = await this.shopsRepository.list(filter);
+
+    // Batch fetch owners to avoid N+1
+    const ownerIds = [...new Set(result.items.map((s) => s.ownerId))];
+    const owners = await Promise.all(ownerIds.map((id) => this.usersService.findById(id)));
+    const ownerById = new Map(owners.filter(Boolean).map((u) => [u!.id, u!]));
+
     return {
       message: 'Shops retrieved successfully',
       data: toPaginatedData(
-        result.items.map((shop) => this.shopsService.toShopView(shop)),
+        result.items.map((shop) => this.shopsService.toShopView(shop, ownerById.get(shop.ownerId))),
         result.total,
         { page: result.page, pageSize: result.pageSize },
       ),
@@ -91,9 +97,10 @@ export class AdminShopsService {
   async getById(actor: AuthUser, shopId: string) {
     this.assertCanReadAdminShops(actor);
     const shop = await this.findShopOrFail(shopId);
+    const owner = await this.usersService.findById(shop.ownerId);
     return {
       message: 'Shop retrieved successfully',
-      data: this.shopsService.toShopView(shop),
+      data: this.shopsService.toShopView(shop, owner),
     };
   }
 
@@ -131,15 +138,6 @@ export class AdminShopsService {
       template: 'SHOP_APPROVED',
       message,
       type: NotificationType.SHOP_APPROVED,
-    });
-
-    // Remind seller to set up bank info for receiving payouts
-    await this.notificationsService.create({
-      userId: approved.ownerId,
-      title: 'Set up your bank account',
-      body: 'Please update your bank account information to receive payouts. Go to Shop Settings → Bank Info.',
-      type: NotificationType.SHOP_BANK_INFO_REMINDER,
-      meta: { shopId: approved.id },
     });
 
     this.audit.info({

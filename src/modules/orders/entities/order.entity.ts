@@ -6,7 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { ORDER_CURRENCY_USD } from '../../../common/constants/order.constants';
+import { ORDER_CURRENCY_TWD } from '../../../common/constants/order.constants';
 import { OrderStatus } from '../../../common/constants/order-status';
 import { PaymentMethod } from '../../../common/constants/payment-method';
 
@@ -51,7 +51,7 @@ export class Order {
   @Column({ type: 'numeric', precision: 12, scale: 2 })
   total: string;
 
-  @Column({ type: 'varchar', length: 3, default: ORDER_CURRENCY_USD })
+  @Column({ type: 'varchar', length: 3, default: ORDER_CURRENCY_TWD })
   currency: string;
 
   @Column({ name: 'payment_method', type: 'varchar', length: 20 })

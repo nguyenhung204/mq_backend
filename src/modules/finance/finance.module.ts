@@ -8,6 +8,7 @@ import { Order } from '../orders/entities/order.entity';
 import { OrdersModule } from '../orders/orders.module';
 import { ShopsModule } from '../shops/shops.module';
 import { UsersModule } from '../users/users.module';
+import { WalletModule } from '../wallet/wallet.module';
 import { AdminFinanceConfigController } from './config/admin-finance-config.controller';
 import { FinanceConfigRepository } from './config/finance-config.repository';
 import { FinanceConfigService } from './config/finance-config.service';
@@ -17,7 +18,6 @@ import { SellerPayout } from './entities/seller-payout.entity';
 import { LandingCostController } from './landing-cost/landing-cost.controller';
 import { LandingCostService } from './landing-cost/landing-cost.service';
 import { AdminSellerPayoutsController } from './payout/admin-seller-payouts.controller';
-import { PayoutGatewayStub } from './payout/payout-gateway.stub';
 import { SellerPayoutRepository } from './payout/seller-payout.repository';
 import { SellerPayoutService } from './payout/seller-payout.service';
 import { FinanceReportsController } from './reports/finance-reports.controller';
@@ -39,6 +39,7 @@ import { FinanceCryptoService } from './shared/finance-crypto.service';
     StorageModule,
     RbacModule,
     LoggingModule,
+    WalletModule,
   ],
   controllers: [
     AdminFinanceConfigController,
@@ -52,7 +53,6 @@ import { FinanceCryptoService } from './shared/finance-crypto.service';
     FinanceConfigService,
     SellerPayoutRepository,
     SellerPayoutService,
-    PayoutGatewayStub,
     LandingCostService,
     FinanceReportsService,
   ],

@@ -5,6 +5,8 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { Order } from '../orders/entities/order.entity';
 import { RmaRequest } from '../orders/entities/rma-request.entity';
 import { Shop } from '../shops/entities/shop.entity';
+import { Wallet } from '../wallet/entities/wallet.entity';
+import { PayoutRequest } from '../wallet/entities/payout-request.entity';
 import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { AdminDsarController } from './admin-dsar.controller';
 import { AdminStaffController } from './admin-staff.controller';
@@ -26,7 +28,7 @@ import { UsersService } from './users.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([User, Shop, DsarRequest, Order, RmaRequest]),
+    TypeOrmModule.forFeature([User, Shop, DsarRequest, Order, RmaRequest, Wallet, PayoutRequest]),
     forwardRef(() => AuthModule),
     NotificationsModule,
   ],

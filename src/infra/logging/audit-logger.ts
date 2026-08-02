@@ -2,10 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { getRequestActorIp } from '../../common/request-context';
 import { isMutatingAction } from './audit-actions';
-import { AuditFileStore, AuditOutcome } from './audit-file.store';
 import { AuditLogRepository } from './audit-log.repository';
 
-export type { AuditOutcome } from './audit-file.store';
+export type AuditOutcome = 'success' | 'failure' | 'denied';
 
 export interface AuditLogInput {
   action: string;
@@ -23,14 +22,13 @@ export interface AuditLogInput {
 
 /**
  * Structured audit / business event logger.
- * Dual-write: Pino (ops) + JSONL file + audit_logs DB for mutating actions.
+ * Writes to Pino (ops) + audit_logs DB for mutating actions.
  */
 @Injectable()
 export class AuditLogger {
   constructor(
     @InjectPinoLogger(AuditLogger.name)
     private readonly logger: PinoLogger,
-    private readonly auditFileStore: AuditFileStore,
     private readonly auditLogRepository: AuditLogRepository,
   ) {}
 
@@ -86,16 +84,6 @@ export class AuditLogger {
     }
 
     if (isMutatingAction(input.action)) {
-      this.auditFileStore.append({
-        level,
-        action: input.action,
-        outcome,
-        actor: { id: payload.actor.id, email: payload.actor.email },
-        resource: payload.resource,
-        reason: payload.reason,
-        meta,
-      });
-
       void this.auditLogRepository
         .insert({
           level,

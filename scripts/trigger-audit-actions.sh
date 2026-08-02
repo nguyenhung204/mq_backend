@@ -85,4 +85,12 @@ echo ""
 echo "=== Checking audit log ==="
 sleep 1
 echo "Actions recorded today:"
-grep -oh '"action":"[^"]*"' logs/audit/audit-2026-07-30.jsonl | sort | uniq -c | sort -rn
+call GET "/admin/audit-logs?pageSize=50" "$ADMIN" "" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+items = d.get('data', {}).get('items', [])
+from collections import Counter
+counts = Counter(i['action'] for i in items)
+for action, n in sorted(counts.items(), key=lambda x: -x[1]):
+    print(f'  {n:3}  {action}')
+"

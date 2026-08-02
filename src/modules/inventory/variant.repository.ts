@@ -15,7 +15,6 @@ export interface InsertVariantData {
   sellingPrice: string;
   options?: Record<string, string> | null;
   images?: string[];
-  costPrice?: string | null;
   isEnrollmentPackage?: boolean;
 }
 
@@ -137,7 +136,6 @@ export class VariantRepository {
       sellingPrice: data.sellingPrice,
       options: data.options ?? null,
       images: data.images ?? [],
-      costPrice: data.costPrice ?? null,
       isEnrollmentPackage: data.isEnrollmentPackage ?? false,
     });
     return repo.save(variant);

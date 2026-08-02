@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, LessThan, Repository } from 'typeorm';
+import { EntityManager, In, LessThan, Repository } from 'typeorm';
 import { OrderStatus } from '../../../common/constants/order-status';
 import {
   getSkipTake,
@@ -40,6 +40,11 @@ export class OrderRepository {
 
   async findById(id: string): Promise<Order | null> {
     return this.orm.findOne({ where: { id } });
+  }
+
+  async findByIds(ids: string[]): Promise<Order[]> {
+    if (ids.length === 0) return [];
+    return this.orm.find({ where: { id: In(ids) } });
   }
 
   async insert(data: InsertOrderData, manager?: EntityManager): Promise<Order> {
