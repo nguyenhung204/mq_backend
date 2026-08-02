@@ -40,6 +40,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MonthlyCommissionJob } from '../commission/monthly-commission.job';
+import { CommissionReportService } from '../commission/commission-report.service';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { MlmOpsService } from './mlm-ops.service';
 import { MlmRankConfigService } from './mlm-rank-config.service';
@@ -177,6 +178,7 @@ export class AdminMlmController {
     private readonly ranks: MlmRankConfigService,
     private readonly ops: MlmOpsService,
     private readonly monthlyJob: MonthlyCommissionJob,
+    private readonly commissionReport: CommissionReportService,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -270,7 +272,7 @@ export class AdminMlmController {
     @Query('monthsBack') monthsBackRaw?: string,
   ) {
     const monthsBack = monthsBackRaw ? Math.min(Math.max(Number(monthsBackRaw), 1), 36) : 13;
-    const data = await this.monthlyJob.getLoyaltyHistory(userId, monthsBack);
+    const data = await this.commissionReport.getLoyaltyHistory(userId, monthsBack);
     return { message: 'OK', data };
   }
 
@@ -282,9 +284,9 @@ export class AdminMlmController {
       'Returns GMV, global fund pool, and per-type breakdown (REFERRAL / TEAM / GLOBAL / LOYALTY) ' +
       'with per-user detail rows. yearMonth defaults to the previous UTC month.',
   })
-  async commissionReport(@Query() query: CommissionReportQueryDto) {
+  async getCommissionReport(@Query() query: CommissionReportQueryDto) {
     const yearMonth = query.yearMonth ?? previousYearMonth();
-    const data = await this.monthlyJob.getCommissionReport(yearMonth);
+    const data = await this.commissionReport.getCommissionReport(yearMonth);
     return { message: 'OK', data };
   }
 
