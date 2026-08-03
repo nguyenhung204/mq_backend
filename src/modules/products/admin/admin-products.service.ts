@@ -131,6 +131,37 @@ export class AdminProductsService {
     };
   }
 
+  async unhide(actorId: string, productId: string) {
+    const product = await this.findOrFail(productId);
+
+    if (product.status !== ProductStatus.HIDDEN) {
+      throw new ProductNotPendingException();
+    }
+
+    product.status = ProductStatus.PENDING;
+    const saved = await this.productsRepository.save(product);
+
+    await this.notifyOwner(saved, {
+      title: 'Product unhidden',
+      body: `Your product "${saved.title}" has been unhidden by an administrator and is pending review`,
+      type: NotificationType.PRODUCT_APPROVED,
+    });
+
+    this.audit.info({
+      action: 'admin.product.unhide',
+      outcome: 'success',
+      actorId,
+      resourceType: 'product',
+      resourceId: saved.id,
+      meta: { shopId: saved.shopId },
+    });
+
+    return {
+      message: 'Product unhidden successfully',
+      data: await this.productsService.toProductViewAsync(saved),
+    };
+  }
+
   private async findOrFail(productId: string): Promise<Product> {
     const product = await this.productsRepository.findById(productId);
     if (!product) {

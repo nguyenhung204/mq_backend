@@ -37,6 +37,10 @@ describe('MonthlyCommissionJob', () => {
   const financeConfig = {
     getGlobalFundPercent: jest.fn().mockResolvedValue(0.02),
   };
+  const rankConfig = {
+    getRateTable: jest.fn().mockResolvedValue(new Map()),
+    list: jest.fn().mockResolvedValue([]),
+  };
   const audit = { info: jest.fn(), error: jest.fn() };
   const notify = { toUser: jest.fn(), toPayoutStaff: jest.fn() };
 
@@ -52,6 +56,7 @@ describe('MonthlyCommissionJob', () => {
       ledger as never,
       usersService as never,
       commissions as never,
+      rankConfig as never,
       financeConfig as never,
       audit as never,
       notify as never,

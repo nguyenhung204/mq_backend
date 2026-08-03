@@ -371,4 +371,12 @@ export class UsersRepository {
       pageSize: filter.pageSize,
     };
   }
+
+  async findActiveForRankReconcile(limit: number): Promise<User[]> {
+    return this.orm.find({
+      where: { status: UserStatus.ACTIVE },
+      order: { mlmRank: 'ASC' },
+      take: limit,
+    });
+  }
 }

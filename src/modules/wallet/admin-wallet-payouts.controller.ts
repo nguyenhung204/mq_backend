@@ -42,6 +42,7 @@ export class AdminWalletPayoutsController {
       ...pagination,
       status: query.status as PayoutRequestStatus | undefined,
       userId: query.userId,
+      q: query.q,
     });
     return { message: 'OK', data };
   }

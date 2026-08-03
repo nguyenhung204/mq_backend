@@ -17,6 +17,7 @@ import {
 } from '../../common/pagination';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { User } from '../users/entities/user.entity';
 import {
   PayoutBankInfo,
   PayoutRequest,
@@ -116,7 +117,7 @@ export class WalletPayoutService {
   }
 
   async listAdmin(
-    filter: PaginationInput & { status?: PayoutRequestStatus; userId?: string },
+    filter: PaginationInput & { status?: PayoutRequestStatus; userId?: string; q?: string },
   ): Promise<PaginatedResult<ReturnType<WalletPayoutService['toDto']>>> {
     const qb = this.payouts.createQueryBuilder('p');
     if (filter.status) {
@@ -124,6 +125,14 @@ export class WalletPayoutService {
     }
     if (filter.userId) {
       qb.andWhere('p.user_id = :userId', { userId: filter.userId });
+    }
+    if (filter.q?.trim()) {
+      const term = `%${filter.q.trim()}%`;
+      qb.innerJoin(User, 'u', 'u.id = p.user_id')
+        .andWhere(
+          '(u.full_name ILIKE :term OR u.email ILIKE :term)',
+          { term },
+        );
     }
     const { skip, take } = getSkipTake(filter);
     qb.orderBy('p.created_at', 'DESC').skip(skip).take(take);
