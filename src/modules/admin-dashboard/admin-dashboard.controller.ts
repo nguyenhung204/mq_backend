@@ -1,6 +1,8 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Permission } from '../../common/constants/permissions';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
@@ -33,24 +35,28 @@ export class AdminDashboardController {
   }
 
   @Get('gmv-chart')
+  @RequirePermissions(Permission.VIEW_ORDER)
   @ApiOperation({ summary: 'GMV time series (delivered orders) — daily or monthly' })
   gmvChart(@CurrentUser() actor: AuthUser, @Query() query: AdminChartQueryDto) {
     return this.dashboard.getGmvChart(actor.roles, query.range);
   }
 
   @Get('orders-chart')
+  @RequirePermissions(Permission.VIEW_ORDER)
   @ApiOperation({ summary: 'Orders count time series — daily or monthly' })
   ordersChart(@CurrentUser() actor: AuthUser, @Query() query: AdminChartQueryDto) {
     return this.dashboard.getOrdersChart(actor.roles, query.range);
   }
 
   @Get('order-status')
+  @RequirePermissions(Permission.VIEW_ORDER)
   @ApiOperation({ summary: 'Order status distribution (pie chart data)' })
   orderStatus(@CurrentUser() actor: AuthUser, @Query() query: AdminChartQueryDto) {
     return this.dashboard.getOrderStatusDistribution(actor.roles, query.range);
   }
 
   @Get('top-shops')
+  @RequirePermissions(Permission.VIEW_ORDER)
   @ApiOperation({ summary: 'Top shops by delivered revenue' })
   topShops(@CurrentUser() actor: AuthUser, @Query() query: TopShopsQueryDto) {
     return this.dashboard.getTopShops(actor.roles, {
@@ -60,12 +66,14 @@ export class AdminDashboardController {
   }
 
   @Get('new-users-chart')
+  @RequirePermissions(Permission.VIEW_USERS)
   @ApiOperation({ summary: 'New user registrations time series' })
   newUsersChart(@CurrentUser() actor: AuthUser, @Query() query: AdminChartQueryDto) {
     return this.dashboard.getNewUsersChart(actor.roles, query.range);
   }
 
   @Get('cron-jobs')
+  @RequirePermissions(Permission.CONFIG_SYS)
   @ApiOperation({
     summary: 'List all scheduled cron jobs with next run countdown',
   })

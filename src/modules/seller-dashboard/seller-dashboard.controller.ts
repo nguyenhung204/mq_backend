@@ -22,10 +22,9 @@ export class SellerDashboardController {
   constructor(private readonly dashboard: SellerDashboardService) {}
 
   @Get()
-  @RequirePermissions(Permission.VIEW_ORDER)
   @ApiOperation({
     summary:
-      'Seller dashboard — revenue summary, order counts, RMA rate, low-stock alerts',
+      'Seller dashboard — revenue summary (VIEW_ORDER), low-stock alerts (WARN_INVENTORY)',
   })
   get(
     @CurrentUser() actor: AuthUser,

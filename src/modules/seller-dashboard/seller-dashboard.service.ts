@@ -50,16 +50,27 @@ export class SellerDashboardService {
     sections: Set<SellerDashboardSection>,
     options: { lowStockThreshold?: number },
   ) {
-    this.assertCan(actorRoles, Permission.VIEW_ORDER);
+    const wantSummary = sections.has('summary');
+    const wantLowStock = sections.has('lowStock');
+    const canSummary = this.rbac.can(actorRoles, Permission.VIEW_ORDER);
+    const canLowStock = this.rbac.can(actorRoles, Permission.WARN_INVENTORY);
+
+    if (!((wantSummary && canSummary) || (wantLowStock && canLowStock))) {
+      throw new ForbiddenException(
+        `Missing permission: ${
+          wantSummary ? Permission.VIEW_ORDER : Permission.WARN_INVENTORY
+        }`,
+      );
+    }
 
     const shop =
       await this.shopsService.resolveShopForInventoryActor(actorId);
 
     const [summary, lowStock] = await Promise.all([
-      sections.has('summary')
+      wantSummary && canSummary
         ? this.buildSummary(shop.id)
         : Promise.resolve(undefined),
-      sections.has('lowStock')
+      wantLowStock && canLowStock
         ? this.buildLowStock(
             shop.id,
             options.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD,

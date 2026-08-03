@@ -43,6 +43,7 @@ export class ShopsController {
 
   @Post('apply')
   @HttpCode(HttpStatus.CREATED)
+  @RequirePermissions(Permission.UPGRADE_SELLER)
   @ApiOperation({ summary: 'Submit or resubmit shop application (BUYER)' })
   @ApiConsumes('multipart/form-data')
   @ApiBody({

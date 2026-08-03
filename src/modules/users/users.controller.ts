@@ -19,8 +19,11 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { memoryStorage } from 'multer';
+import { Permission } from '../../common/constants/permissions';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { VerifyOtpDto } from '../auth/dto/verify-otp.dto';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { AVATAR_FIELD, AVATAR_MAX_BYTES } from './avatar.constants';
@@ -33,7 +36,7 @@ import { UsersProfileService } from './users-profile.service';
 
 @ApiTags('Users')
 @ApiCookieAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('users/me')
 export class UsersController {
   constructor(
@@ -42,12 +45,14 @@ export class UsersController {
   ) {}
 
   @Get()
+  @RequirePermissions(Permission.VIEW_PROFILE)
   @ApiOperation({ summary: 'Get current user profile' })
   getMe(@CurrentUser() user: AuthUser) {
     return this.usersProfileService.getProfile(user.id);
   }
 
   @Patch()
+  @RequirePermissions(Permission.EDIT_PROFILE)
   @ApiOperation({ summary: 'Update profile fields (non-email, non-avatar)' })
   updateMe(@CurrentUser() user: AuthUser, @Body() dto: UpdateProfileDto) {
     return this.usersProfileService.updateProfile(user.id, dto);
@@ -55,6 +60,7 @@ export class UsersController {
 
   @Post('avatar')
   @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.EDIT_PROFILE)
   @ApiOperation({
     summary: 'Upload avatar to MinIO (converted to WebP, max 5MB)',
   })
@@ -86,6 +92,7 @@ export class UsersController {
 
   @Post('email/request-otp')
   @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.EDIT_PROFILE)
   @ApiOperation({ summary: 'Request OTP to new email' })
   requestEmailChange(
     @CurrentUser() user: AuthUser,
@@ -96,6 +103,7 @@ export class UsersController {
 
   @Post('email/verify-otp')
   @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.EDIT_PROFILE)
   @ApiOperation({ summary: 'Verify OTP and persist new email' })
   verifyEmailChange(
     @CurrentUser() user: AuthUser,
@@ -109,6 +117,7 @@ export class UsersController {
   }
 
   @Patch('password')
+  @RequirePermissions(Permission.EDIT_PROFILE)
   @ApiOperation({ summary: 'Change password' })
   changePassword(
     @CurrentUser() user: AuthUser,

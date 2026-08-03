@@ -360,7 +360,7 @@ export class AdminMlmController {
   }
 
   @Get('commissions/monthly-overview')
-  @RequirePermissions(Permission.CONFIG_MLM)
+  @RequirePermissions(Permission.APPROVE_MLM)
   @ApiOperation({
     summary:
       'Monthly DELIVERED GMV + global fund paid vs company-kept by tier',
@@ -375,7 +375,7 @@ export class AdminMlmController {
   }
 
   @Get('commissions/loyalty-history/:userId')
-  @RequirePermissions(Permission.CONFIG_MLM)
+  @RequirePermissions(Permission.APPROVE_MLM)
   @ApiOperation({
     summary: 'Loyalty reward history for a user — monthly PV + streak',
     description:
@@ -392,7 +392,7 @@ export class AdminMlmController {
   }
 
   @Get('commissions/report')
-  @RequirePermissions(Permission.CONFIG_MLM)
+  @RequirePermissions(Permission.APPROVE_MLM)
   @ApiOperation({
     summary: 'Full commission report for a given period — all 4 types',
     description:
@@ -407,7 +407,7 @@ export class AdminMlmController {
 
   @Post('commissions/run-monthly')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions(Permission.CONFIG_MLM)
+  @RequirePermissions(Permission.APPROVE_MLM)
   @ApiOperation({
     summary:
       'Manually run monthly TEAM / LOYALTY / GLOBAL settlement (demo + ops)',
