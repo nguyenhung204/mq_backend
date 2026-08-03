@@ -204,6 +204,10 @@ export class UsersService {
     return this.usersRepository.findActiveByRole(role);
   }
 
+  async findActiveUsersForRankReconcile(limit: number): Promise<User[]> {
+    return this.usersRepository.findActiveForRankReconcile(limit);
+  }
+
   async findActiveByShopAndRole(
     shopId: string,
     role: UserRole,

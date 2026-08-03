@@ -178,6 +178,11 @@ export class ListWalletPayoutsQueryDto {
   @IsOptional()
   @IsUUID()
   userId?: string;
+
+  @ApiPropertyOptional({ description: 'Search by user name or email (ILIKE)' })
+  @IsOptional()
+  @IsString()
+  q?: string;
 }
 
 export class ListWalletTxQueryDto {

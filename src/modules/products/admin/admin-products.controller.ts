@@ -73,4 +73,15 @@ export class AdminProductsController {
   ) {
     return this.adminProductsService.hide(actor.id, productId);
   }
+
+  @Post(':productId/unhide')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.APPROVE_PRODUCT)
+  @ApiOperation({ summary: 'Admin unhide HIDDEN product → PENDING' })
+  unhide(
+    @CurrentUser() actor: AuthUser,
+    @Param('productId', ParseUUIDPipe) productId: string,
+  ) {
+    return this.adminProductsService.unhide(actor.id, productId);
+  }
 }

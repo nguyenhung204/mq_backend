@@ -34,6 +34,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { Permission } from '../../common/constants/permissions';
+import { UserStatus } from '../../common/constants/user-status';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -42,8 +43,10 @@ import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MonthlyCommissionJob } from '../commission/monthly-commission.job';
 import { CommissionReportService } from '../commission/commission-report.service';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { UsersService } from '../users/users.service';
 import { MlmOpsService } from './mlm-ops.service';
 import { MlmRankConfigService } from './mlm-rank-config.service';
+import { MlmRankPromotionService } from './mlm-rank-promotion.service';
 
 function previousYearMonth(d = new Date()): string {
   const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
@@ -82,6 +85,28 @@ class SetReferralRateDto {
   @Min(0)
   @Max(10)
   ratePercent: number | null;
+}
+
+class ReconcileRanksDto {
+  @ApiPropertyOptional({
+    description: 'Single user to reconcile. Omit for batch.',
+  })
+  @IsOptional()
+  @IsUUID()
+  userId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Max users to check in batch mode (default 100).',
+    minimum: 1,
+    maximum: 5000,
+    default: 100,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(5000)
+  limit?: number;
 }
 
 class RunMonthlyCommissionDto {
@@ -179,6 +204,8 @@ export class AdminMlmController {
     private readonly ops: MlmOpsService,
     private readonly monthlyJob: MonthlyCommissionJob,
     private readonly commissionReport: CommissionReportService,
+    private readonly promotion: MlmRankPromotionService,
+    private readonly usersService: UsersService,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -242,6 +269,94 @@ export class AdminMlmController {
       userId,
       dto.ratePercent ?? null,
     );
+  }
+
+  @Post('ranks/reconcile')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.CONFIG_MLM)
+  @ApiOperation({
+    summary:
+      'Reconcile MLM ranks — single user or batch. Promotes anyone who qualifies.',
+  })
+  async reconcileRanks(
+    @CurrentUser() actor: AuthUser,
+    @Body() dto: ReconcileRanksDto,
+  ) {
+    if (dto.userId) {
+      // Single-user reconcile
+      const user = await this.usersService.findById(dto.userId);
+      if (!user || user.status === UserStatus.DELETED) {
+        throw new BadRequestException('User not found');
+      }
+
+      const fromRank = user.mlmRank;
+      let promoted = false;
+      let keepTrying = true;
+      while (keepTrying) {
+        keepTrying = await this.promotion.tryPromote(user.id);
+        if (keepTrying) promoted = true;
+      }
+
+      const updated = await this.usersService.findById(dto.userId);
+      const toRank = updated?.mlmRank ?? fromRank;
+
+      this.audit.info({
+        action: 'admin.mlm.ranks.reconcile',
+        outcome: 'success',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        resourceType: 'user',
+        resourceId: dto.userId,
+        meta: { fromRank, toRank, promoted },
+      });
+
+      return {
+        message: promoted ? 'User rank promoted' : 'No rank change',
+        data: { userId: dto.userId, fromRank, toRank, promoted },
+      };
+    }
+
+    // Batch reconcile
+    const limit = dto.limit ?? 100;
+    const candidates = await this.usersService.findActiveUsersForRankReconcile(limit);
+
+    const promotedUsers: Array<{
+      userId: string;
+      fromRank: number;
+      toRank: number;
+    }> = [];
+
+    for (const user of candidates) {
+      const fromRank = user.mlmRank;
+      let promoted = false;
+      let keepTrying = true;
+      while (keepTrying) {
+        keepTrying = await this.promotion.tryPromote(user.id);
+        if (keepTrying) promoted = true;
+      }
+      if (promoted) {
+        const updated = await this.usersService.findById(user.id);
+        promotedUsers.push({
+          userId: user.id,
+          fromRank,
+          toRank: updated?.mlmRank ?? fromRank,
+        });
+      }
+    }
+
+    this.audit.info({
+      action: 'admin.mlm.ranks.reconcile',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'batch',
+      meta: { checked: candidates.length, promoted: promotedUsers.length },
+    });
+
+    return {
+      message: 'Batch reconcile completed',
+      data: { checked: candidates.length, promotedUsers },
+    };
   }
 
   @Get('commissions/monthly-overview')
