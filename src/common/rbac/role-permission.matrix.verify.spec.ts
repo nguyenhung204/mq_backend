@@ -4,13 +4,24 @@
  */
 import { Permission, PermissionScope } from '../constants/permissions';
 import { UserRole } from '../constants/user-role';
-import { getRolePermissionScope } from './role-permission.matrix';
+import {
+  clearRuntimePermissionOverrides,
+  getRolePermissionScope,
+} from './role-permission.matrix';
 
 const N = PermissionScope.NONE;
 const A = PermissionScope.ALL;
 const S = PermissionScope.SELF;
 const H = PermissionScope.SHOP;
 const P = PermissionScope.APPROVE;
+
+beforeEach(() => {
+  clearRuntimePermissionOverrides();
+});
+
+afterEach(() => {
+  clearRuntimePermissionOverrides();
+});
 
 function verifyRole(role: UserRole, expected: Array<[Permission, PermissionScope]>) {
   for (const [perm, scope] of expected) {

@@ -1026,3 +1026,17 @@ export class SellerAccountClosureBlockedException extends DomainException {
     );
   }
 }
+
+export class RbacMatrixInvalidException extends DomainException {
+  constructor(message = 'Invalid RBAC matrix override payload') {
+    super(ErrorCode.RBAC_MATRIX_INVALID, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class RbacMatrixLockoutException extends DomainException {
+  constructor(
+    message = 'Cannot remove critical SUPER_ADMIN permissions (self-lockout protection)',
+  ) {
+    super(ErrorCode.RBAC_MATRIX_LOCKOUT, message, HttpStatus.BAD_REQUEST);
+  }
+}

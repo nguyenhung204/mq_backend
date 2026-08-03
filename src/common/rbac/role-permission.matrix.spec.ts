@@ -1,12 +1,20 @@
 import { Permission, PermissionScope } from '../constants/permissions';
 import { UserRole } from '../constants/user-role';
 import {
+  clearRuntimePermissionOverrides,
+  getDefaultRolePermissionScope,
   getRolePermissionScope,
   hasPermission,
+  permissionOverrideKey,
   resolvePermissionScope,
+  setRuntimePermissionOverrides,
 } from './role-permission.matrix';
 
 describe('ROLE_PERMISSION_MATRIX', () => {
+  afterEach(() => {
+    clearRuntimePermissionOverrides();
+  });
+
   it('allows guest to register buyer and view public catalog', () => {
     expect(getRolePermissionScope(UserRole.GUEST, Permission.REGISTER_BUYER)).toBe(
       PermissionScope.ALL,
@@ -78,5 +86,49 @@ describe('ROLE_PERMISSION_MATRIX', () => {
     expect(getRolePermissionScope(UserRole.ADMIN, Permission.PROCESS_PAYOUT)).toBe(
       PermissionScope.NONE,
     );
+  });
+
+  it('applies runtime overrides over defaults and clears back', () => {
+    expect(
+      getDefaultRolePermissionScope(UserRole.BUYER, Permission.CREATE_PRODUCT),
+    ).toBe(PermissionScope.NONE);
+
+    setRuntimePermissionOverrides(
+      new Map([
+        [
+          permissionOverrideKey(UserRole.BUYER, Permission.CREATE_PRODUCT),
+          PermissionScope.SELF,
+        ],
+      ]),
+    );
+
+    expect(
+      getRolePermissionScope(UserRole.BUYER, Permission.CREATE_PRODUCT),
+    ).toBe(PermissionScope.SELF);
+    expect(
+      resolvePermissionScope([UserRole.BUYER], Permission.CREATE_PRODUCT),
+    ).toBe(PermissionScope.SELF);
+
+    clearRuntimePermissionOverrides();
+    expect(
+      getRolePermissionScope(UserRole.BUYER, Permission.CREATE_PRODUCT),
+    ).toBe(PermissionScope.NONE);
+  });
+
+  it('resolves highest scope including overrides across roles', () => {
+    setRuntimePermissionOverrides(
+      new Map([
+        [
+          permissionOverrideKey(UserRole.BUYER, Permission.VIEW_ORDER),
+          PermissionScope.ALL,
+        ],
+      ]),
+    );
+    expect(
+      resolvePermissionScope(
+        [UserRole.BUYER, UserRole.SELLER],
+        Permission.VIEW_ORDER,
+      ),
+    ).toBe(PermissionScope.ALL);
   });
 });

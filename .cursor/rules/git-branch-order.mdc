@@ -41,7 +41,8 @@ feat/<NNN>-<short-kebab-name>
 | 019 | `feat/019-shop-violation-unlock` | admin unlock suspended shop |
 | 020 | `feat/020-notification-type-meta` | notification type + meta deep link |
 | 021 | `feat/021-admin-dashboard` | GET /admin/dashboard queues + snapshot |
-| 022+ | next module / feature | matching `specs/00x-...` if present |
+| 022 | `feat/022-rbac-matrix-override` | Super Admin runtime RBAC matrix |
+| 023+ | next module / feature | matching `specs/00x-...` if present |
 
 ## Rules
 

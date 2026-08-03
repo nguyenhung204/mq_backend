@@ -9,6 +9,37 @@ const S = PermissionScope.SELF;
 const H = PermissionScope.SHOP;
 const P = PermissionScope.APPROVE;
 
+/** key = `${role}:${permission}` — only cells that differ from defaults. */
+let runtimeOverrides = new Map<string, PermissionScope>();
+
+export function permissionOverrideKey(
+  role: UserRole,
+  permission: Permission,
+): string {
+  return `${role}:${permission}`;
+}
+
+/**
+ * Replace in-memory runtime overrides (loaded from DB on boot / after admin write).
+ * Call sites using getRolePermissionScope / resolvePermissionScope pick these up.
+ */
+export function setRuntimePermissionOverrides(
+  overrides: ReadonlyMap<string, PermissionScope>,
+): void {
+  runtimeOverrides = new Map(overrides);
+}
+
+export function getRuntimePermissionOverrides(): ReadonlyMap<
+  string,
+  PermissionScope
+> {
+  return runtimeOverrides;
+}
+
+export function clearRuntimePermissionOverrides(): void {
+  runtimeOverrides = new Map();
+}
+
 function row(
   guest: PermissionScope,
   buyer: PermissionScope,
@@ -109,11 +140,24 @@ const SCOPE_RANK: Record<PermissionScope, number> = {
   [PermissionScope.ALL]: 4,
 };
 
+export function getDefaultRolePermissionScope(
+  role: UserRole,
+  permission: Permission,
+): PermissionScope {
+  return ROLE_PERMISSION_MATRIX[permission]?.[role] ?? PermissionScope.NONE;
+}
+
 export function getRolePermissionScope(
   role: UserRole,
   permission: Permission,
 ): PermissionScope {
-  return ROLE_PERMISSION_MATRIX[permission][role] ?? PermissionScope.NONE;
+  const override = runtimeOverrides.get(
+    permissionOverrideKey(role, permission),
+  );
+  if (override !== undefined) {
+    return override;
+  }
+  return getDefaultRolePermissionScope(role, permission);
 }
 
 export function resolvePermissionScope(
