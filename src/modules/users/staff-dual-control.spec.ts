@@ -30,7 +30,7 @@ describe('staff-dual-control', () => {
       roles: [UserRole.WAREHOUSE],
       pendingRoles: [UserRole.CS],
       status: UserStatus.PENDING,
-    } as User;
+    } as unknown as User;
     expect(approvePendingRoles(user)).toBe(true);
     expect(user.roles).toEqual([UserRole.CS]);
     expect(user.pendingRoles).toBeNull();
@@ -42,7 +42,7 @@ describe('staff-dual-control', () => {
       roles: [],
       pendingRoles: [UserRole.ADMIN],
       status: UserStatus.PENDING,
-    } as User;
+    } as unknown as User;
     applyPendingApproval(user, [UserRole.ADMIN]);
     expect(rejectPendingRoles(user)).toBe('delete');
     expect(user.status).toBe(UserStatus.DELETED);

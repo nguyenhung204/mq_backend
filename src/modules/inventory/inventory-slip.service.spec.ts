@@ -101,7 +101,7 @@ describe('InventorySlipService', () => {
 
       const result = await service.create('seller-1', [UserRole.SELLER], {
         type: InventorySlipType.IN,
-        items: [{ sku: 'SKU-A', quantity: 10, unitCost: 5 }],
+        items: [{ sku: 'SKU-A', quantity: 10 }],
         warehouseCode: 'KHO-TEST',
       });
 
