@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { getRequestActorIp } from '../../common/request-context';
+import {
+  getRequestActorEmail,
+  getRequestActorId,
+  getRequestActorIp,
+} from '../../common/request-context';
 import { isMutatingAction } from './audit-actions';
 import { AuditLogRepository } from './audit-log.repository';
 
@@ -51,6 +55,11 @@ export class AuditLogger {
     const outcome = input.outcome ?? 'success';
     const message = this.formatMessage(input.action, outcome, input.reason);
     const actorIp = input.actorIp ?? getRequestActorIp();
+    // Fall back to request context so callers that only have userId still get
+    // email logged automatically (populated by RequestContextInterceptor).
+    const actorId = input.actorId !== undefined ? input.actorId : getRequestActorId();
+    const actorEmail =
+      input.actorEmail !== undefined ? input.actorEmail : getRequestActorEmail();
     const meta = this.sanitizeMeta(input.meta);
     const beforeJson = this.sanitizeMeta(input.before ?? undefined) ?? null;
     const afterJson = this.sanitizeMeta(input.after ?? undefined) ?? null;
@@ -60,8 +69,8 @@ export class AuditLogger {
       action: input.action,
       outcome,
       actor: {
-        id: input.actorId ?? null,
-        email: input.actorEmail ?? null,
+        id: actorId ?? null,
+        email: actorEmail ?? null,
         ip: actorIp,
       },
       resource: {
@@ -89,8 +98,8 @@ export class AuditLogger {
           level,
           action: input.action,
           outcome,
-          actorId: input.actorId ?? null,
-          actorEmail: input.actorEmail ?? null,
+          actorId: actorId ?? null,
+          actorEmail: actorEmail ?? null,
           actorIp,
           resourceType: input.resourceType ?? null,
           resourceId: input.resourceId ?? null,

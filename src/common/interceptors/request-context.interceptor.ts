@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Request } from 'express';
 import { Observable } from 'rxjs';
+import { AuthUser } from '../../modules/auth/strategies/jwt.strategy';
 import { requestContext } from '../request-context';
 
 function extractClientIp(req: Request): string | null {
@@ -23,15 +24,23 @@ function extractClientIp(req: Request): string | null {
 export class RequestContextInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const http = context.switchToHttp();
-    const req = http.getRequest<Request>();
+    const req = http.getRequest<Request & { user?: AuthUser }>();
+    const actor = req.user ?? null;
     return new Observable((subscriber) => {
-      requestContext.run({ actorIp: extractClientIp(req) }, () => {
-        next.handle().subscribe({
-          next: (v) => subscriber.next(v),
-          error: (e) => subscriber.error(e),
-          complete: () => subscriber.complete(),
-        });
-      });
+      requestContext.run(
+        {
+          actorIp: extractClientIp(req),
+          actorId: actor?.id ?? null,
+          actorEmail: actor?.email ?? null,
+        },
+        () => {
+          next.handle().subscribe({
+            next: (v) => subscriber.next(v),
+            error: (e) => subscriber.error(e),
+            complete: () => subscriber.complete(),
+          });
+        },
+      );
     });
   }
 }
