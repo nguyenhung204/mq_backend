@@ -228,4 +228,23 @@ export class UsersService {
       hasWalletPin: Boolean(user.walletPinHash),
     };
   }
+
+  /**
+   * Minimal session shape returned by login / refresh.
+   * Only contains what the UI needs to render immediately after auth.
+   * Extended profile fields (referralCode, mlmRank, referralRateOverride, etc.)
+   * are fetched lazily via GET /users/me once the user navigates to those pages.
+   */
+  toLoginProfile(user: User) {
+    return {
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      avatarUrl: user.avatarUrl,
+      status: user.status,
+      roles: user.roles,
+      shopId: user.shopId,
+      hasWalletPin: Boolean(user.walletPinHash),
+    };
+  }
 }

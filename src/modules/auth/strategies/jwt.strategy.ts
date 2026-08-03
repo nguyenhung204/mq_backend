@@ -16,7 +16,6 @@ import { UsersService } from '../../users/users.service';
 export interface JwtPayload {
   sub: string;
   email: string;
-  roles: UserRole[];
 }
 
 export interface AuthUser {

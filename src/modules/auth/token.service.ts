@@ -21,7 +21,6 @@ export interface AuthTokensWithUser extends AuthTokens {
 interface AccessPayload {
   sub: string;
   email: string;
-  roles: string[];
 }
 
 interface RefreshPayload {
@@ -54,7 +53,6 @@ export class TokenService {
       {
         sub: user.id,
         email: user.email,
-        roles: user.roles,
       } satisfies AccessPayload,
       {
         secret: this.accessSecret,

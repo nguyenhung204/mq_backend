@@ -28,7 +28,7 @@ import { AuthTokens, TokenService } from './token.service';
 export interface AuthSessionResult {
   message: string;
   data: {
-    user: ReturnType<UsersService['toProfile']>;
+    user: ReturnType<UsersService['toLoginProfile']>;
   };
   tokens: AuthTokens;
 }
@@ -284,7 +284,7 @@ export class AuthService {
 
     return {
       message: 'Session refreshed successfully',
-      data: { user: this.usersService.toProfile(result.user) },
+      data: { user: this.usersService.toLoginProfile(result.user) },
       tokens: {
         accessToken: result.accessToken,
         refreshToken: result.refreshToken,
@@ -392,7 +392,7 @@ export class AuthService {
 
     return {
       message,
-      data: { user: this.usersService.toProfile(user) },
+      data: { user: this.usersService.toLoginProfile(user) },
       tokens,
     };
   }
