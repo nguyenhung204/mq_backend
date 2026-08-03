@@ -26,6 +26,7 @@ import { Category } from '../modules/products/entities/category.entity';
 import { Product } from '../modules/products/entities/product.entity';
 import { ProductReview } from '../modules/reviews/entities/product-review.entity';
 import { ProductReviewReply } from '../modules/reviews/entities/product-review-reply.entity';
+import { RbacPermissionOverride } from '../modules/rbac-admin/entities/rbac-permission-override.entity';
 import { Shop } from '../modules/shops/entities/shop.entity';
 import { DsarRequest } from '../modules/users/entities/dsar-request.entity';
 import { User } from '../modules/users/entities/user.entity';
@@ -69,6 +70,7 @@ async function main(): Promise<void> {
       DsarRequest,
       ProductReview,
       ProductReviewReply,
+      RbacPermissionOverride,
     ],
     synchronize: true,
     logging: ['error', 'warn', 'schema'],
@@ -83,6 +85,7 @@ async function main(): Promise<void> {
       (SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'backups') AS backups,
       (SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'dsar_requests') AS dsar_requests,
       (SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'product_reviews') AS product_reviews,
+      (SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'rbac_permission_overrides') AS rbac_permission_overrides,
       (SELECT COUNT(*) FROM information_schema.columns
          WHERE table_name = 'users' AND column_name = 'pending_roles') AS pending_roles
   `);

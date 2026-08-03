@@ -73,6 +73,8 @@ import { AdminDashboardModule } from './modules/admin-dashboard/admin-dashboard.
 import { SellerDashboardModule } from './modules/seller-dashboard/seller-dashboard.module';
 import { ProductReview } from './modules/reviews/entities/product-review.entity';
 import { ProductReviewReply } from './modules/reviews/entities/product-review-reply.entity';
+import { RbacAdminModule } from './modules/rbac-admin/rbac-admin.module';
+import { RbacPermissionOverride } from './modules/rbac-admin/entities/rbac-permission-override.entity';
 
 @Module({
   imports: [
@@ -136,6 +138,7 @@ import { ProductReviewReply } from './modules/reviews/entities/product-review-re
           MonthlyVolumeSnapshot,
           ProductReview,
           ProductReviewReply,
+          RbacPermissionOverride,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
         logging: ['error', 'warn'],
@@ -171,6 +174,7 @@ import { ProductReviewReply } from './modules/reviews/entities/product-review-re
     ReviewsModule,
     AdminDashboardModule,
     SellerDashboardModule,
+    RbacAdminModule,
   ],
   providers: [
     {
