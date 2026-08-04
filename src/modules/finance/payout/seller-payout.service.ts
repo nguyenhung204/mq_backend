@@ -236,6 +236,18 @@ export class SellerPayoutService {
 
   private async toView(payout: SellerPayout) {
     const items = await this.payoutRepo.listItems(payout.id);
+
+    // Fetch order codes for items
+    const orderIds = [...new Set(items.map((i) => i.orderId).filter(Boolean))];
+    const orderRows =
+      orderIds.length > 0
+        ? await this.orders.find({
+            where: { id: In(orderIds) },
+            select: ['id', 'code'],
+          })
+        : [];
+    const orderCodeMap = new Map(orderRows.map((o) => [o.id, o.code]));
+
     return {
       id: payout.id,
       shopId: payout.shopId,
@@ -256,6 +268,7 @@ export class SellerPayoutService {
         id: i.id,
         settlementId: i.settlementId,
         orderId: i.orderId,
+        orderCode: orderCodeMap.get(i.orderId) ?? null,
         amount: i.amount,
       })),
       createdAt: payout.createdAt.toISOString(),

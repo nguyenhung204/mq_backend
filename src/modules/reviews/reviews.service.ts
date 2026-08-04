@@ -390,26 +390,47 @@ export class ReviewsService {
   async listAdmin(filter: AdminReviewFilter) {
     const result = await this.reviewsRepository.listAdmin(filter);
     const buyerIds = [...new Set(result.items.map((r) => r.buyerId))];
-    const buyers = await this.usersService.findByIds(buyerIds);
+    const shopIds = [...new Set(result.items.map((r) => r.shopId))];
+    const productIds = [...new Set(result.items.map((r) => r.productId))];
+
+    const [buyers, shops, products, replies] = await Promise.all([
+      this.usersService.findByIds(buyerIds),
+      this.shopsRepository.findByIds(shopIds),
+      this.productsRepository.findByIds(productIds),
+      this.repliesRepository.findByReviewIds(result.items.map((r) => r.id)),
+    ]);
+
     const buyerMap = new Map(buyers.map((u) => [u.id, u]));
-    const replies = await this.repliesRepository.findByReviewIds(
-      result.items.map((r) => r.id),
-    );
+    const shopMap = new Map(shops.map((s) => [s.id, s]));
+    const productMap = new Map(products.map((p) => [p.id, p]));
+
+    // Fetch seller (shop owner) names
+    const ownerIds = [...new Set(shops.map((s) => s.ownerId))];
+    const owners = await this.usersService.findByIds(ownerIds);
+    const ownerMap = new Map(owners.map((u) => [u.id, u]));
 
     return {
       message: 'Admin reviews retrieved successfully',
       data: toPaginatedData(
-        result.items.map((review) =>
-          toReviewView(
-            review,
-            {
-              id: review.buyerId,
-              fullName: buyerMap.get(review.buyerId)?.fullName ?? null,
-            },
-            replies.get(review.id),
-            true,
-          ),
-        ),
+        result.items.map((review) => {
+          const shop = shopMap.get(review.shopId);
+          const product = productMap.get(review.productId);
+          const owner = shop ? ownerMap.get(shop.ownerId) : undefined;
+          return {
+            ...toReviewView(
+              review,
+              {
+                id: review.buyerId,
+                fullName: buyerMap.get(review.buyerId)?.fullName ?? null,
+              },
+              replies.get(review.id),
+              true,
+            ),
+            shopName: shop?.name ?? null,
+            sellerName: owner?.fullName ?? null,
+            productName: product?.title ?? null,
+          };
+        }),
         result.total,
         { page: result.page, pageSize: result.pageSize },
       ),
