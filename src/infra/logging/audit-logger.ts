@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { DataSource } from 'typeorm';
 import {
   getRequestActorEmail,
   getRequestActorId,
@@ -34,6 +35,7 @@ export class AuditLogger {
     @InjectPinoLogger(AuditLogger.name)
     private readonly logger: PinoLogger,
     private readonly auditLogRepository: AuditLogRepository,
+    private readonly dataSource: DataSource,
   ) {}
 
   info(input: AuditLogInput): void {
@@ -55,14 +57,20 @@ export class AuditLogger {
     const outcome = input.outcome ?? 'success';
     const message = this.formatMessage(input.action, outcome, input.reason);
     const actorIp = input.actorIp ?? getRequestActorIp();
-    // Fall back to request context so callers that only have userId still get
-    // email logged automatically (populated by RequestContextInterceptor).
     const actorId = input.actorId !== undefined ? input.actorId : getRequestActorId();
     const actorEmail =
       input.actorEmail !== undefined ? input.actorEmail : getRequestActorEmail();
     const meta = this.sanitizeMeta(input.meta);
     const beforeJson = this.sanitizeMeta(input.before ?? undefined) ?? null;
     const afterJson = this.sanitizeMeta(input.after ?? undefined) ?? null;
+
+    // Resolve email from DB when actorId is present but email could not be
+    // obtained from input or request context (e.g. background workers, ALS
+    // context loss in RxJS/Observable pipelines).
+    const resolvedEmail: Promise<string | null> =
+      actorEmail || !actorId
+        ? Promise.resolve(actorEmail ?? null)
+        : this.resolveActorEmail(actorId);
 
     const payload = {
       audit: true,
@@ -93,27 +101,46 @@ export class AuditLogger {
     }
 
     if (isMutatingAction(input.action)) {
-      void this.auditLogRepository
-        .insert({
-          level,
-          action: input.action,
-          outcome,
-          actorId: actorId ?? null,
-          actorEmail: actorEmail ?? null,
-          actorIp,
-          resourceType: input.resourceType ?? null,
-          resourceId: input.resourceId ?? null,
-          beforeJson,
-          afterJson,
-          reason: input.reason ?? null,
-          meta: meta ?? null,
-        })
+      void resolvedEmail
+        .then((email) =>
+          this.auditLogRepository.insert({
+            level,
+            action: input.action,
+            outcome,
+            actorId: actorId ?? null,
+            actorEmail: email,
+            actorIp,
+            resourceType: input.resourceType ?? null,
+            resourceId: input.resourceId ?? null,
+            beforeJson,
+            afterJson,
+            reason: input.reason ?? null,
+            meta: meta ?? null,
+          }),
+        )
         .catch((err) => {
           this.logger.error(
             { err, action: input.action },
             '[AuditLogger] Failed to persist audit_logs row',
           );
         });
+    }
+  }
+
+  /**
+   * Lightweight lookup: fetch email from users table by ID.
+   * Used as fallback when AsyncLocalStorage context is unavailable
+   * (background jobs, queue processors, lost ALS in Observable chains).
+   */
+  private async resolveActorEmail(actorId: string): Promise<string | null> {
+    try {
+      const row = await this.dataSource.query<{ email: string }[]>(
+        `SELECT email FROM users WHERE id = $1 LIMIT 1`,
+        [actorId],
+      );
+      return row[0]?.email ?? null;
+    } catch {
+      return null;
     }
   }
 
