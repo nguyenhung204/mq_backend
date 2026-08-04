@@ -8,6 +8,7 @@ import {
 } from '../../common/constants/commission.constants';
 import { OrderStatus } from '../../common/constants/order-status';
 import { FinanceConfigService } from '../finance/config/finance-config.service';
+import { MlmRankConfigService } from '../mlm/mlm-rank-config.service';
 import { DEFAULT_RANK_CONFIGS } from '../mlm/mlm-rank-config.service';
 import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
@@ -27,7 +28,7 @@ import {
   TeamCommissionEntry,
 } from './dto/commission-report.types';
 
-const GLOBAL_FUND_TIERS = [5, 6, 7, 10] as const;
+const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 10];
 
 function monthRangeUtc(yearMonth: string): { start: Date; end: Date } {
   const [y, m] = yearMonth.split('-').map(Number);
@@ -50,6 +51,7 @@ export class CommissionReportService {
     private readonly snapshots: Repository<MonthlyVolumeSnapshot>,
     private readonly usersService: UsersService,
     private readonly financeConfig: FinanceConfigService,
+    private readonly rankConfig: MlmRankConfigService,
   ) {}
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -112,6 +114,7 @@ export class CommissionReportService {
     // ── Global fund config ────────────────────────────────────────────────────
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
     const globalPoolPerTier = Number((gmv * globalFundPercent).toFixed(2));
+    const globalFundTiers = await this.rankConfig.getGlobalFundTiers();
 
     // ── Group by type ─────────────────────────────────────────────────────────
     const byType = new Map<CommissionType, CommissionLedger[]>();
@@ -136,7 +139,7 @@ export class CommissionReportService {
       list.push(r);
       byTier.set(tier, list);
     }
-    const globalTierBreakdown: GlobalFundTierReport[] = GLOBAL_FUND_TIERS.map(
+    const globalTierBreakdown: GlobalFundTierReport[] = (globalFundTiers.length > 0 ? globalFundTiers : FALLBACK_GLOBAL_FUND_TIERS).map(
       (tier) => {
         const tierRows = byTier.get(tier) ?? [];
         const paidTotal = tierRows.reduce(

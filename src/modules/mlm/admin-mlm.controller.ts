@@ -46,6 +46,7 @@ import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { UsersService } from '../users/users.service';
 import { MlmOpsService } from './mlm-ops.service';
 import { MlmRankConfigService } from './mlm-rank-config.service';
+import { MlmRankPromotionRuleRepository } from './mlm-rank-promotion-rule.repository';
 import { MlmRankPromotionService } from './mlm-rank-promotion.service';
 
 function previousYearMonth(d = new Date()): string {
@@ -54,11 +55,10 @@ function previousYearMonth(d = new Date()): string {
 }
 
 class SetRankDto {
-  @ApiProperty({ minimum: 1, maximum: 10 })
+  @ApiProperty({ minimum: 1 })
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(10)
   rank: number;
 }
 
@@ -156,27 +156,27 @@ class UpdateRankConfigDto {
   name?: string;
 
   @ApiPropertyOptional({
-    description: 'Team commission percent (0–15)',
+    description: 'Team commission percent (0–20)',
     minimum: 0,
-    maximum: 15,
+    maximum: 20,
   })
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
-  @Max(15)
+  @Max(20)
   teamPercent?: number;
 
   @ApiPropertyOptional({
-    description: 'Referral commission percent (0–15)',
+    description: 'Referral commission percent (0–20)',
     minimum: 0,
-    maximum: 15,
+    maximum: 20,
   })
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
-  @Max(15)
+  @Max(20)
   referralPercent?: number;
 
   @ApiPropertyOptional({
@@ -194,6 +194,113 @@ class UpdateRankConfigDto {
   isActive?: boolean;
 }
 
+class CreateRankConfigDto {
+  @ApiProperty({ description: 'Rank number (must not exist yet)', minimum: 1 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  rank: number;
+
+  @ApiProperty({ description: 'Display name' })
+  @IsString()
+  name: string;
+
+  @ApiProperty({ description: 'Team commission percent (0–20)', minimum: 0, maximum: 20 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(20)
+  teamPercent: number;
+
+  @ApiProperty({ description: 'Referral commission percent (0–20)', minimum: 0, maximum: 20 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(20)
+  referralPercent: number;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Global fund tier or null' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  globalFundTier?: number | null;
+}
+
+class CreatePromotionRuleDto {
+  @ApiProperty({ minimum: 0 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  fromRank: number;
+
+  @ApiProperty({ minimum: 1 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  toRank: number;
+
+  @ApiProperty({ enum: ['qualify_orders', 'f1_rank', 'seller_granted'] })
+  @IsString()
+  mode: 'qualify_orders' | 'f1_rank' | 'seller_granted';
+
+  @ApiPropertyOptional({ nullable: true, minimum: 0 })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  requiredF1Rank?: number | null;
+
+  @ApiPropertyOptional({ minimum: 0, default: 0 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  count?: number;
+}
+
+class UpdatePromotionRuleDto {
+  @ApiPropertyOptional({ minimum: 0 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  fromRank?: number;
+
+  @ApiPropertyOptional({ minimum: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  toRank?: number;
+
+  @ApiPropertyOptional({ enum: ['qualify_orders', 'f1_rank', 'seller_granted'] })
+  @IsOptional()
+  @IsString()
+  mode?: 'qualify_orders' | 'f1_rank' | 'seller_granted';
+
+  @ApiPropertyOptional({ nullable: true, minimum: 0 })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  requiredF1Rank?: number | null;
+
+  @ApiPropertyOptional({ minimum: 0 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  count?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
 @ApiTags('AdminMLM')
 @ApiCookieAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -205,6 +312,7 @@ export class AdminMlmController {
     private readonly monthlyJob: MonthlyCommissionJob,
     private readonly commissionReport: CommissionReportService,
     private readonly promotion: MlmRankPromotionService,
+    private readonly ruleRepo: MlmRankPromotionRuleRepository,
     private readonly usersService: UsersService,
     private readonly audit: AuditLogger,
   ) {}
@@ -229,6 +337,181 @@ export class AdminMlmController {
   ) {
     const data = await this.ranks.updateRankConfig(actor, Number(rank), dto);
     return { message: 'Rank config updated', data };
+  }
+
+  @Post('ranks')
+  @RequirePermissions(Permission.CONFIG_MLM)
+  @ApiOperation({ summary: 'Create a new MLM rank config' })
+  async createRankConfig(
+    @CurrentUser() actor: AuthUser,
+    @Body() dto: CreateRankConfigDto,
+  ) {
+    const data = await this.ranks.createRankConfig(actor, dto);
+
+    // Check if any promotion rule leads TO this new rank
+    await this.ruleRepo.ensureSeeded();
+    const allRules = await this.ruleRepo.listActive();
+    const hasIncomingRule = allRules.some((r) => r.toRank === dto.rank);
+
+    return {
+      message: 'Rank config created',
+      data,
+      warning: hasIncomingRule
+        ? undefined
+        : 'NO_PROMOTION_RULE',
+    };
+  }
+
+  // ─── Promotion Rules CRUD ────────────────────────────────────────────
+
+  @Get('promotion-rules')
+  @RequirePermissions(Permission.CONFIG_MLM)
+  @ApiOperation({ summary: 'List all promotion rules (including inactive)' })
+  async listPromotionRules() {
+    await this.ruleRepo.ensureSeeded();
+    const data = await this.ruleRepo.listAll();
+    return { message: 'OK', data };
+  }
+
+  @Post('promotion-rules')
+  @RequirePermissions(Permission.CONFIG_MLM)
+  @ApiOperation({ summary: 'Create a new promotion rule' })
+  async createPromotionRule(
+    @CurrentUser() actor: AuthUser,
+    @Body() dto: CreatePromotionRuleDto,
+  ) {
+    // Validate: toRank must exist in rank configs
+    const ranks = await this.ranks.list();
+    const toRankExists = ranks.some((r) => r.rank === dto.toRank);
+    if (!toRankExists) {
+      throw new BadRequestException({
+        error: { code: 'PROMOTION_RULE_RANK_NOT_FOUND', message: `Target rank ${dto.toRank} does not exist` },
+      });
+    }
+
+    // Validate: fromRank must be 0 or exist in rank configs
+    if (dto.fromRank > 0 && !ranks.some((r) => r.rank === dto.fromRank)) {
+      throw new BadRequestException({
+        error: { code: 'PROMOTION_RULE_RANK_NOT_FOUND', message: `Source rank ${dto.fromRank} does not exist` },
+      });
+    }
+
+    // Validate: toRank > fromRank
+    if (dto.toRank <= dto.fromRank) {
+      throw new BadRequestException({
+        error: { code: 'PROMOTION_RULE_INVALID_RANK_ORDER', message: 'toRank must be greater than fromRank' },
+      });
+    }
+
+    // Validate: no duplicate active rule for same fromRank
+    const existing = await this.ruleRepo.findByFromRank(dto.fromRank);
+    if (existing) {
+      throw new BadRequestException({
+        error: { code: 'PROMOTION_RULE_DUPLICATE', message: `Active rule already exists for fromRank ${dto.fromRank}` },
+      });
+    }
+
+    // seller_granted mode: count is always 0, no requiredF1Rank needed
+    const count = dto.mode === 'seller_granted' ? 0 : (dto.count ?? 1);
+    const requiredF1Rank =
+      dto.mode === 'f1_rank' ? (dto.requiredF1Rank ?? null) : null;
+
+    const data = await this.ruleRepo.create({
+      fromRank: dto.fromRank,
+      toRank: dto.toRank,
+      mode: dto.mode,
+      requiredF1Rank,
+      count,
+    });
+    this.audit.info({
+      action: 'admin.mlm.promotion_rule.create',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'mlm_promotion_rule',
+      resourceId: String(data.id),
+      meta: { fromRank: data.fromRank, toRank: data.toRank, mode: data.mode, count: data.count },
+    });
+    return { message: 'Promotion rule created', data };
+  }
+
+  @Patch('promotion-rules/:id')
+  @RequirePermissions(Permission.CONFIG_MLM)
+  @ApiOperation({ summary: 'Update a promotion rule' })
+  async updatePromotionRule(
+    @CurrentUser() actor: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdatePromotionRuleDto,
+  ) {
+    const rule = await this.ruleRepo.findById(Number(id));
+    if (!rule) throw new BadRequestException('Promotion rule not found');
+
+    const effectiveFromRank = dto.fromRank ?? rule.fromRank;
+    const effectiveToRank = dto.toRank ?? rule.toRank;
+
+    // Validate ranks exist
+    if (dto.toRank != null || dto.fromRank != null) {
+      const ranks = await this.ranks.list();
+      if (effectiveToRank > 0 && !ranks.some((r) => r.rank === effectiveToRank)) {
+        throw new BadRequestException({
+          error: { code: 'PROMOTION_RULE_RANK_NOT_FOUND', message: `Rank ${effectiveToRank} does not exist` },
+        });
+      }
+      if (effectiveFromRank > 0 && !ranks.some((r) => r.rank === effectiveFromRank)) {
+        throw new BadRequestException({
+          error: { code: 'PROMOTION_RULE_RANK_NOT_FOUND', message: `Rank ${effectiveFromRank} does not exist` },
+        });
+      }
+      if (effectiveToRank <= effectiveFromRank) {
+        throw new BadRequestException({
+          error: { code: 'PROMOTION_RULE_INVALID_RANK_ORDER', message: 'toRank must be greater than fromRank' },
+        });
+      }
+    }
+
+    // Validate: no duplicate if changing fromRank
+    if (dto.fromRank != null && dto.fromRank !== rule.fromRank) {
+      const conflict = await this.ruleRepo.findByFromRank(dto.fromRank);
+      if (conflict && conflict.id !== rule.id) {
+        throw new BadRequestException({
+          error: { code: 'PROMOTION_RULE_DUPLICATE', message: `Active rule already exists for fromRank ${dto.fromRank}` },
+        });
+      }
+    }
+
+    const data = await this.ruleRepo.update(Number(id), dto);
+    if (!data) throw new BadRequestException('Promotion rule not found');
+    this.audit.info({
+      action: 'admin.mlm.promotion_rule.update',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'mlm_promotion_rule',
+      resourceId: String(data.id),
+      meta: { fromRank: data.fromRank, toRank: data.toRank, isActive: data.isActive },
+    });
+    return { message: 'Promotion rule updated', data };
+  }
+
+  @Post('promotion-rules/:id/delete')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.CONFIG_MLM)
+  @ApiOperation({ summary: 'Delete a promotion rule' })
+  async deletePromotionRule(
+    @CurrentUser() actor: AuthUser,
+    @Param('id') id: string,
+  ) {
+    const deleted = await this.ruleRepo.remove(Number(id));
+    if (!deleted) throw new BadRequestException('Promotion rule not found');
+    this.audit.info({
+      action: 'admin.mlm.promotion_rule.delete',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'mlm_promotion_rule',
+      resourceId: id,
+    });
+    return { message: 'Promotion rule deleted' };
   }
 
   @Patch('users/:userId/rank')

@@ -65,6 +65,7 @@ import { PayoutRequest } from './modules/wallet/entities/payout-request.entity';
 import { MlmModule } from './modules/mlm/mlm.module';
 import { MlmClosure } from './modules/mlm/entities/mlm-closure.entity';
 import { MlmRankConfig } from './modules/mlm/entities/mlm-rank-config.entity';
+import { MlmRankPromotionRule } from './modules/mlm/entities/mlm-rank-promotion-rule.entity';
 import { CommissionModule } from './modules/commission/commission.module';
 import { CommissionLedger } from './modules/commission/entities/commission-ledger.entity';
 import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-volume-snapshot.entity';
@@ -134,6 +135,7 @@ import { RbacPermissionOverride } from './modules/rbac-admin/entities/rbac-permi
           PayoutRequest,
           MlmClosure,
           MlmRankConfig,
+          MlmRankPromotionRule,
           CommissionLedger,
           MonthlyVolumeSnapshot,
           ProductReview,

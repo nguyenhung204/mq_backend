@@ -1,13 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { forwardRef, Inject, Injectable } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThanOrEqual, Repository } from 'typeorm';
 import { NotificationType } from '../../common/constants/notification-type';
-import {
-  getRankQualifyOrderStatus,
-  promotionRuleForRank,
-  RANK_PROMOTION_RULES,
-} from '../../common/constants/mlm-rank-promotion.constants';
+import { getRankQualifyOrderStatus } from '../../common/constants/mlm-rank-promotion.constants';
 import {
   ORDER_RANK_QUALIFY_EVENT,
   OrderRankQualifyPayload,
@@ -19,20 +15,8 @@ import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
-
-const RANK_DISPLAY_NAMES: Record<number, string> = {
-  0: 'Seller',
-  1: 'Nhà phân phối',
-  2: 'Nhà phân phối khu vực',
-  3: 'Đại lý',
-  4: 'Đại lý khu vực',
-  5: 'Giám đốc',
-  6: 'Tổng tài',
-  7: 'Hoàng quan',
-  8: 'Hoàng quan 1 sao',
-  9: 'Hoàng quan 2 sao',
-  10: 'Hoàng quan 3 sao',
-};
+import type { MlmRankConfigService } from './mlm-rank-config.service';
+import { MlmRankPromotionRuleRepository } from './mlm-rank-promotion-rule.repository';
 
 @Injectable()
 export class MlmRankPromotionService {
@@ -44,10 +28,19 @@ export class MlmRankPromotionService {
     private readonly users: UsersService,
     private readonly notify: WalletNotifyService,
     private readonly audit: AuditLogger,
+    private readonly ruleRepo: MlmRankPromotionRuleRepository,
+    @Inject(forwardRef(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      return require('./mlm-rank-config.service').MlmRankConfigService;
+    }))
+    private readonly rankConfig: MlmRankConfigService,
   ) {}
 
-  rankName(rank: number): string {
-    return RANK_DISPLAY_NAMES[rank] ?? `Rank ${rank}`;
+  async rankName(rank: number): Promise<string> {
+    if (rank === 0) return 'Seller';
+    const configs = await this.rankConfig.list();
+    const cfg = configs.find((c) => c.rank === rank);
+    return cfg?.name ?? `Rank ${rank}`;
   }
 
   async countF1WithRank(
@@ -84,23 +77,28 @@ export class MlmRankPromotionService {
     const sponsor = await this.users.findById(sponsorId);
     if (!sponsor || sponsor.status !== UserStatus.ACTIVE) return false;
 
-    const rule = promotionRuleForRank(sponsor.mlmRank);
+    await this.ruleRepo.ensureSeeded();
+    const rule = await this.ruleRepo.findByFromRank(sponsor.mlmRank);
     if (!rule) return false;
 
-    // Seller → NPP only applies to users who opened a shop (SELLER).
-    if (
-      rule.mode === 'qualify_orders' &&
-      !sponsor.roles?.includes(UserRole.SELLER)
-    ) {
-      return false;
+    // seller_granted: user just needs SELLER role (approved shop)
+    let currentCount = 0;
+    if (rule.mode === 'seller_granted') {
+      if (!sponsor.roles?.includes(UserRole.SELLER)) {
+        return false;
+      }
+      currentCount = 1;
+    } else if (rule.mode === 'qualify_orders') {
+      if (!sponsor.roles?.includes(UserRole.SELLER)) {
+        return false;
+      }
+      currentCount = await this.countF1WithQualifyOrder(sponsorId);
+      if (currentCount < rule.count) return false;
+    } else {
+      // f1_rank mode
+      currentCount = await this.countF1WithRank(sponsorId, rule.requiredF1Rank!);
+      if (currentCount < rule.count) return false;
     }
-
-    const currentCount =
-      rule.mode === 'qualify_orders'
-        ? await this.countF1WithQualifyOrder(sponsorId)
-        : await this.countF1WithRank(sponsorId, rule.requiredF1Rank!);
-
-    if (currentCount < rule.count) return false;
 
     const fromRank = sponsor.mlmRank;
     await this.users.updateMlmRank(sponsorId, rule.toRank);
@@ -122,7 +120,7 @@ export class MlmRankPromotionService {
     await this.notify.toUser(
       sponsorId,
       'MLM rank upgraded',
-      `Your MLM rank is now ${this.rankName(rule.toRank)} (rank ${rule.toRank}).`,
+      `Your MLM rank is now ${await this.rankName(rule.toRank)} (rank ${rule.toRank}).`,
       NotificationType.MLM_RANK_UPGRADED,
       { mlmRank: String(rule.toRank), previousRank: String(fromRank) },
     );
@@ -168,15 +166,26 @@ export class MlmRankPromotionService {
     }
   }
 
+  @OnEvent('shop.approved.rank_check')
+  async handleShopApproved(payload: { ownerId: string }): Promise<void> {
+    try {
+      await this.tryPromote(payload.ownerId);
+    } catch {
+      // Non-critical — reconcile job will catch up
+    }
+  }
+
   async getProgress(userId: string) {
     const user = await this.users.findByIdOrFail(userId);
-    const rule = promotionRuleForRank(user.mlmRank);
+    await this.ruleRepo.ensureSeeded();
+    const rule = await this.ruleRepo.findByFromRank(user.mlmRank);
+    const allRules = await this.ruleRepo.listActive();
     const qualifyOrderStatus = getRankQualifyOrderStatus();
 
     if (!rule) {
       return {
         mlmRank: user.mlmRank,
-        rankName: this.rankName(user.mlmRank),
+        rankName: await this.rankName(user.mlmRank),
         nextRank: null,
         nextRankName: null,
         mode: null,
@@ -184,28 +193,40 @@ export class MlmRankPromotionService {
         currentCount: null,
         requiredF1Rank: null,
         qualifyOrderStatus,
-        rules: RANK_PROMOTION_RULES,
+        rules: allRules.map((r) => ({
+          fromRank: r.fromRank,
+          toRank: r.toRank,
+          mode: r.mode,
+          requiredF1Rank: r.requiredF1Rank,
+          count: r.count,
+        })),
       };
     }
 
-    const currentCount =
-      rule.mode === 'qualify_orders'
-        ? await this.countF1WithQualifyOrder(userId)
-        : await this.countF1WithRank(userId, rule.requiredF1Rank!);
+    let currentCount: number;
+    if (rule.mode === 'seller_granted') {
+      currentCount = user.roles?.includes(UserRole.SELLER) ? 1 : 0;
+    } else if (rule.mode === 'qualify_orders') {
+      currentCount = await this.countF1WithQualifyOrder(userId);
+    } else {
+      currentCount = await this.countF1WithRank(userId, rule.requiredF1Rank!);
+    }
 
     return {
       mlmRank: user.mlmRank,
-      rankName: this.rankName(user.mlmRank),
+      rankName: await this.rankName(user.mlmRank),
       nextRank: rule.toRank,
-      nextRankName: this.rankName(rule.toRank),
+      nextRankName: await this.rankName(rule.toRank),
       mode: rule.mode,
-      requiredCount: rule.count,
+      requiredCount: rule.mode === 'seller_granted' ? 1 : rule.count,
       currentCount,
       requiredF1Rank: rule.requiredF1Rank ?? null,
       qualifyOrderStatus,
       eligibleAsSeller:
-        rule.mode !== 'qualify_orders' ||
-        Boolean(user.roles?.includes(UserRole.SELLER)),
+        rule.mode === 'seller_granted'
+          ? Boolean(user.roles?.includes(UserRole.SELLER))
+          : rule.mode !== 'qualify_orders' ||
+            Boolean(user.roles?.includes(UserRole.SELLER)),
     };
   }
 }

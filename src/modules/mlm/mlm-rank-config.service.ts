@@ -8,7 +8,7 @@ import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { UsersService } from '../users/users.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { MlmRankConfig } from './entities/mlm-rank-config.entity';
-import { MlmRankPromotionService } from './mlm-rank-promotion.service';
+import type { MlmRankPromotionService } from './mlm-rank-promotion.service';
 
 export const DEFAULT_RANK_CONFIGS: Array<{
   rank: number;
@@ -97,7 +97,10 @@ export class MlmRankConfigService {
     private readonly users: UsersService,
     private readonly notify: WalletNotifyService,
     private readonly audit: AuditLogger,
-    @Inject(forwardRef(() => MlmRankPromotionService))
+    @Inject(forwardRef(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      return require('./mlm-rank-promotion.service').MlmRankPromotionService;
+    }))
     private readonly promotion: MlmRankPromotionService,
   ) {}
 
@@ -217,8 +220,88 @@ export class MlmRankConfigService {
     return map;
   }
 
+  /**
+   * Get the highest active rank number from DB.
+   * Used by reconcile job to skip users already at max rank.
+   */
+  async getMaxRank(): Promise<number> {
+    await this.ensureSeeded();
+    const configs = await this.ranks.find({
+      where: { isActive: true },
+      order: { rank: 'DESC' },
+      take: 1,
+    });
+    return configs[0]?.rank ?? 10;
+  }
+
+  /**
+   * Get distinct global fund tiers from active rank configs.
+   * Replaces the hardcoded [5, 6, 7, 10] array.
+   */
+  async getGlobalFundTiers(): Promise<number[]> {
+    await this.ensureSeeded();
+    const configs = await this.ranks.find({
+      where: { isActive: true },
+      order: { globalFundTier: 'ASC' },
+    });
+    const tiers = [
+      ...new Set(
+        configs
+          .filter((c) => c.globalFundTier != null)
+          .map((c) => c.globalFundTier!),
+      ),
+    ];
+    return tiers.sort((a, b) => a - b);
+  }
+
+  /**
+   * Create a new rank config entry (for adding ranks beyond the default 10).
+   */
+  async createRankConfig(
+    actor: AuthUser,
+    input: {
+      rank: number;
+      name: string;
+      teamPercent: number;
+      referralPercent: number;
+      globalFundTier?: number | null;
+    },
+  ) {
+    await this.ensureSeeded();
+    const existing = await this.ranks.findOne({ where: { rank: input.rank } });
+    if (existing) {
+      throw new MlmRankInvalidException();
+    }
+    const cfg = this.ranks.create({
+      rank: input.rank,
+      name: input.name,
+      teamPercent: Number(input.teamPercent).toFixed(4),
+      referralPercent: Number(input.referralPercent).toFixed(4),
+      globalFundTier: input.globalFundTier ?? null,
+      isActive: true,
+    });
+    const saved = await this.ranks.save(cfg);
+
+    this.audit.info({
+      action: 'admin.mlm.rank_config.create',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'mlm_rank_config',
+      resourceId: String(saved.rank),
+      meta: {
+        name: saved.name,
+        teamPercent: saved.teamPercent,
+        referralPercent: saved.referralPercent,
+        globalFundTier: saved.globalFundTier,
+      },
+    });
+
+    return saved;
+  }
+
   async setUserRank(userId: string, rank: number, actor?: AuthUser) {
-    if (!Number.isInteger(rank) || rank < 0 || rank > 10) {
+    if (!Number.isInteger(rank) || rank < 0) {
       throw new MlmRankInvalidException();
     }
     if (rank === 0) {

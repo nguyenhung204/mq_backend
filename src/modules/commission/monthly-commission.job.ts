@@ -81,7 +81,8 @@ export type MonthlyCommissionOverviewRow = {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-const GLOBAL_FUND_TIERS = [5, 6, 7, 10] as const;
+/** @deprecated Fallback only — prefer dynamic tiers from MlmRankConfigService.getGlobalFundTiers() */
+const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 10];
 
 function previousYearMonth(d = new Date()): string {
   const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
@@ -227,6 +228,7 @@ export class MonthlyCommissionJob {
     }
 
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
+    const globalFundTiers = await this.rankConfig.getGlobalFundTiers();
 
     return gmvRows.map((r) => {
       const gmv = Number(r.gmv);
@@ -262,6 +264,7 @@ export class MonthlyCommissionJob {
           users: allUsers,
           userById,
           settledByJob,
+          globalFundTiers,
         }),
         hasDeliveredVolume: hasVolume,
         credited: {
@@ -284,6 +287,7 @@ export class MonthlyCommissionJob {
     users: User[];
     userById: Map<string, User>;
     settledByJob: boolean;
+    globalFundTiers?: number[];
   }): GlobalFundOverview {
     const pool = input.poolPerTier;
     const byTier = new Map<number, CommissionLedger[]>();
@@ -317,7 +321,7 @@ export class MonthlyCommissionJob {
       };
     };
 
-    const tiers: GlobalFundTierBreakdown[] = GLOBAL_FUND_TIERS.map((tier) => {
+    const tiers: GlobalFundTierBreakdown[] = (input.globalFundTiers ?? FALLBACK_GLOBAL_FUND_TIERS).map((tier) => {
       const rows = byTier.get(tier) ?? [];
       const currentEligible = input.users.filter((u) => u.mlmRank >= tier);
 
@@ -563,8 +567,9 @@ export class MonthlyCommissionJob {
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
     const fundAmount = Number((gmv * globalFundPercent).toFixed(2));
     const users = await this.users.find();
+    const globalFundTiers = await this.rankConfig.getGlobalFundTiers();
 
-    for (const tier of [5, 6, 7, 10] as const) {
+    for (const tier of globalFundTiers) {
       const eligible = users.filter((u) => u.mlmRank >= tier);
       if (eligible.length === 0) continue; // company keeps
       const share = Number((fundAmount / eligible.length).toFixed(2));

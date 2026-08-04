@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import {
@@ -38,6 +39,7 @@ export class AdminShopsService {
     private readonly notificationsService: NotificationsService,
     private readonly mailService: MailService,
     private readonly audit: AuditLogger,
+    private readonly eventEmitter: EventEmitter2,
     @InjectDataSource()
     private readonly dataSource: DataSource,
   ) {}
@@ -147,6 +149,11 @@ export class AdminShopsService {
       resourceType: 'shop',
       resourceId: approved.id,
       meta: { ownerId: approved.ownerId },
+    });
+
+    // Trigger MLM rank promotion check (seller_granted: rank 0 → 1)
+    this.eventEmitter.emit('shop.approved.rank_check', {
+      ownerId: approved.ownerId,
     });
 
     return {

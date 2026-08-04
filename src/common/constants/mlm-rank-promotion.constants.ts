@@ -12,8 +12,8 @@ export type RankPromotionRule = {
 };
 
 /**
- * Seller (0) → NPP (1): 2 F1 with qualify-status order.
- * Higher ranks: N direct F1 currently holding requiredF1Rank (or above).
+ * @deprecated Legacy hardcoded rules — kept only for reference.
+ * Use `MlmRankPromotionRuleRepository` (DB table `mlm_rank_promotion_rules`) instead.
  */
 export const RANK_PROMOTION_RULES: readonly RankPromotionRule[] = [
   { fromRank: 0, toRank: 1, mode: 'qualify_orders', count: 2 },
@@ -41,6 +41,9 @@ export function getRankQualifyOrderStatus(
   return value as OrderStatus;
 }
 
+/**
+ * @deprecated Use `MlmRankPromotionRuleRepository.findByFromRank()` instead.
+ */
 export function promotionRuleForRank(
   fromRank: number,
 ): RankPromotionRule | undefined {

@@ -846,7 +846,7 @@ export class MlmRankInvalidException extends DomainException {
   constructor() {
     super(
       ErrorCode.MLM_RANK_INVALID,
-      'MLM rank must be between 1 and 10',
+      'Invalid MLM rank',
       HttpStatus.BAD_REQUEST,
     );
   }

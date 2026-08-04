@@ -16,17 +16,44 @@ describe('MlmRankPromotionService', () => {
   };
   const notify = { toUser: jest.fn().mockResolvedValue(undefined) };
   const audit = { info: jest.fn(), error: jest.fn() };
+  const ruleRepo = {
+    ensureSeeded: jest.fn().mockResolvedValue(undefined),
+    findByFromRank: jest.fn(),
+    listActive: jest.fn().mockResolvedValue([]),
+    listAll: jest.fn().mockResolvedValue([]),
+  };
+  const rankConfig = {
+    list: jest.fn().mockResolvedValue([]),
+  };
 
   let service: MlmRankPromotionService;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // Default mock: return rules matching the legacy hardcoded ones
+    ruleRepo.findByFromRank.mockImplementation(async (fromRank: number) => {
+      const rules: Record<number, { fromRank: number; toRank: number; mode: string; requiredF1Rank: number | null; count: number; isActive: boolean }> = {
+        0: { fromRank: 0, toRank: 1, mode: 'qualify_orders', requiredF1Rank: null, count: 2, isActive: true },
+        1: { fromRank: 1, toRank: 2, mode: 'f1_rank', requiredF1Rank: 1, count: 2, isActive: true },
+        2: { fromRank: 2, toRank: 3, mode: 'f1_rank', requiredF1Rank: 2, count: 2, isActive: true },
+        3: { fromRank: 3, toRank: 4, mode: 'f1_rank', requiredF1Rank: 3, count: 2, isActive: true },
+        4: { fromRank: 4, toRank: 5, mode: 'f1_rank', requiredF1Rank: 4, count: 2, isActive: true },
+        5: { fromRank: 5, toRank: 6, mode: 'f1_rank', requiredF1Rank: 5, count: 2, isActive: true },
+        6: { fromRank: 6, toRank: 7, mode: 'f1_rank', requiredF1Rank: 6, count: 2, isActive: true },
+        7: { fromRank: 7, toRank: 8, mode: 'f1_rank', requiredF1Rank: 7, count: 3, isActive: true },
+        8: { fromRank: 8, toRank: 9, mode: 'f1_rank', requiredF1Rank: 8, count: 3, isActive: true },
+        9: { fromRank: 9, toRank: 10, mode: 'f1_rank', requiredF1Rank: 9, count: 2, isActive: true },
+      };
+      return rules[fromRank] ?? null;
+    });
     service = new MlmRankPromotionService(
       usersRepo as never,
       orders as never,
       users as never,
       notify as never,
       audit as never,
+      ruleRepo as never,
+      rankConfig as never,
     );
   });
 

@@ -8,10 +8,12 @@ import { UsersModule } from '../users/users.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { MlmClosure } from './entities/mlm-closure.entity';
 import { MlmRankConfig } from './entities/mlm-rank-config.entity';
+import { MlmRankPromotionRule } from './entities/mlm-rank-promotion-rule.entity';
 import { MlmClosureService } from './mlm-closure.service';
 import { MlmController } from './mlm.controller';
 import { MlmOpsService } from './mlm-ops.service';
 import { MlmRankConfigService } from './mlm-rank-config.service';
+import { MlmRankPromotionRuleRepository } from './mlm-rank-promotion-rule.repository';
 import { MlmRankPromotionService } from './mlm-rank-promotion.service';
 import { MlmService } from './mlm.service';
 import { MlmUserDeletedListener } from './mlm-user-deleted.listener';
@@ -19,7 +21,7 @@ import { RankReconcileJob } from './rank-reconcile.job';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([MlmClosure, MlmRankConfig, Order, User]),
+    TypeOrmModule.forFeature([MlmClosure, MlmRankConfig, MlmRankPromotionRule, Order, User]),
     UsersModule,
     forwardRef(() => WalletModule),
     RbacModule,
@@ -31,6 +33,7 @@ import { RankReconcileJob } from './rank-reconcile.job';
     MlmService,
     MlmOpsService,
     MlmRankConfigService,
+    MlmRankPromotionRuleRepository,
     MlmRankPromotionService,
     RankReconcileJob,
     MlmUserDeletedListener,
@@ -40,6 +43,7 @@ import { RankReconcileJob } from './rank-reconcile.job';
     MlmService,
     MlmOpsService,
     MlmRankConfigService,
+    MlmRankPromotionRuleRepository,
     MlmRankPromotionService,
   ],
 })

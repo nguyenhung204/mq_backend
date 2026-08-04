@@ -49,6 +49,7 @@ describe('AdminShopsService', () => {
     notificationsService as unknown as NotificationsService,
     mailService as unknown as MailService,
     audit as unknown as AuditLogger,
+    { emit: jest.fn() } as any,
     dataSource as unknown as DataSource,
   );
 

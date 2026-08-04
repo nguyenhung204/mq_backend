@@ -5,6 +5,7 @@ import { Not, Repository } from 'typeorm';
 import { UserStatus } from '../../common/constants/user-status';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { User } from '../users/entities/user.entity';
+import { MlmRankConfigService } from './mlm-rank-config.service';
 import { MlmRankPromotionService } from './mlm-rank-promotion.service';
 
 /**
@@ -21,6 +22,7 @@ export class RankReconcileJob {
     @InjectRepository(User)
     private readonly users: Repository<User>,
     private readonly promotion: MlmRankPromotionService,
+    private readonly rankConfig: MlmRankConfigService,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -31,12 +33,11 @@ export class RankReconcileJob {
     let scanned = 0;
 
     try {
-      // Fetch all active users with rank < 10 (max rank = nothing to promote)
+      const maxRank = await this.rankConfig.getMaxRank();
+
       const candidates = await this.users.find({
         where: {
           status: Not(UserStatus.DELETED),
-          // We still check LOCKED/PENDING users to keep ranks consistent,
-          // but tryPromote checks ACTIVE internally
         },
         order: { mlmRank: 'ASC' },
       });
@@ -46,7 +47,7 @@ export class RankReconcileJob {
       // Process from lowest rank upward so cascading promotions
       // propagate correctly within a single pass
       for (const user of candidates) {
-        if (user.mlmRank >= 10) continue;
+        if (user.mlmRank >= maxRank) continue;
 
         let keepTrying = true;
         while (keepTrying) {

@@ -24,9 +24,9 @@ import { resolveReferralRate } from './differential.engine';
 
 /**
  * PNG flow-01: DELIVERED + order subtotal >= 2000 → credit direct upline (F1).
- * Referrer must have BUYER role. Any registered buyer who refers someone earns
- * commission once the referred buyer's order is delivered and meets the subtotal gate.
- * Does NOT require isEnrollmentPackage.
+ * Referrer must have SELLER role (has an approved shop).
+ * When the referred buyer's order is delivered and meets the subtotal gate,
+ * the referrer (seller) earns referral commission.
  */
 @Injectable()
 export class ReferralCommissionListener {
@@ -80,14 +80,15 @@ export class ReferralCommissionListener {
     // Skip commission if referrer account has been deleted
     if (referrer.status === UserStatus.DELETED) return;
 
-    if (!referrer.roles?.includes(UserRole.BUYER)) {
+    // Referrer must be a SELLER (has a shop) to earn referral commission
+    if (!referrer.roles?.includes(UserRole.SELLER)) {
       this.audit.info({
         action: 'commission.referral.skip',
         outcome: 'success',
         resourceType: 'order',
         resourceId: order.id,
         meta: {
-          reason: 'referrer_not_buyer',
+          reason: 'referrer_not_seller',
           referrerId: referrer.id,
         },
       });
