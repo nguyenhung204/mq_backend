@@ -143,6 +143,8 @@ import { RbacPermissionOverride } from './modules/rbac-admin/entities/rbac-permi
           RbacPermissionOverride,
         ],
         synchronize: config.get<boolean>('typeormSync') ?? false,
+        migrationsRun: true,
+        migrations: [__dirname + '/database/migrations/*{.ts,.js}'],
         logging: ['error', 'warn'],
       }),
     }),
