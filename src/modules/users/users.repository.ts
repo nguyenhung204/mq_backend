@@ -207,7 +207,9 @@ export class UsersRepository {
   ): Promise<PaginatedResult<User>> {
     const qb = this.orm
       .createQueryBuilder('user')
-      .where('user.status != :deleted', { deleted: UserStatus.DELETED });
+      .where('user.status != :deleted', { deleted: UserStatus.DELETED })
+      // Exclude platform staff (ADMIN, SUPER_ADMIN) — managed via staff pages
+      .andWhere("user.roles NOT LIKE '%ADMIN%'");
 
     if (filter.status) {
       qb.andWhere('user.status = :status', { status: filter.status });

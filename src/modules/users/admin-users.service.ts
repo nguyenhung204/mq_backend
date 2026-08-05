@@ -53,18 +53,35 @@ export class AdminUsersService {
 
   async lockUser(actorId: string, actorRoles: UserRole[], userId: string) {
     this.assertCan(actorRoles, Permission.DELETE_ACCOUNT);
+    if (userId === actorId) {
+      throw new ForbiddenActionException();
+    }
     const user = await this.usersService.findByIdOrFail(userId);
+    // Only SUPER_ADMIN can lock another ADMIN; nobody can lock SUPER_ADMIN via this endpoint
+    if (user.roles?.includes(UserRole.SUPER_ADMIN)) {
+      throw new ForbiddenActionException();
+    }
+    if (
+      user.roles?.includes(UserRole.ADMIN) &&
+      !actorRoles.includes(UserRole.SUPER_ADMIN)
+    ) {
+      throw new ForbiddenActionException();
+    }
     const updated = await this.usersService.setStatus(
       user.id,
       UserStatus.LOCKED,
     );
     await this.tokenService.revokeAllUserRefreshTokens(user.id);
 
-    await this.mailService.send({
-      template: 'ACCOUNT_LOCKED',
-      to: user.email,
-      variables: { message: 'Your account has been locked' },
-    });
+    try {
+      await this.mailService.send({
+        template: 'ACCOUNT_LOCKED',
+        to: user.email,
+        variables: { message: 'Your account has been locked' },
+      });
+    } catch {
+      // Mail failure should not block the lock operation
+    }
     await this.notificationsService.create({
       userId: user.id,
       title: 'Account locked',
@@ -100,16 +117,30 @@ export class AdminUsersService {
   async unlockUser(actorId: string, actorRoles: UserRole[], userId: string) {
     this.assertCan(actorRoles, Permission.DELETE_ACCOUNT);
     const user = await this.usersService.findByIdOrFail(userId);
+    // Only SUPER_ADMIN can unlock another ADMIN; nobody can unlock SUPER_ADMIN via this endpoint
+    if (user.roles?.includes(UserRole.SUPER_ADMIN)) {
+      throw new ForbiddenActionException();
+    }
+    if (
+      user.roles?.includes(UserRole.ADMIN) &&
+      !actorRoles.includes(UserRole.SUPER_ADMIN)
+    ) {
+      throw new ForbiddenActionException();
+    }
     const updated = await this.usersService.setStatus(
       user.id,
       UserStatus.ACTIVE,
     );
 
-    await this.mailService.send({
-      template: 'ACCOUNT_UNLOCKED',
-      to: user.email,
-      variables: { message: 'Your account has been unlocked' },
-    });
+    try {
+      await this.mailService.send({
+        template: 'ACCOUNT_UNLOCKED',
+        to: user.email,
+        variables: { message: 'Your account has been unlocked' },
+      });
+    } catch {
+      // Mail failure should not block the unlock operation
+    }
     await this.notificationsService.create({
       userId: user.id,
       title: 'Account unlocked',
@@ -143,17 +174,34 @@ export class AdminUsersService {
 
   async deleteUser(actorId: string, actorRoles: UserRole[], userId: string) {
     this.assertCan(actorRoles, Permission.DELETE_ACCOUNT);
+    if (userId === actorId) {
+      throw new ForbiddenActionException();
+    }
     const user = await this.usersService.findByIdOrFail(userId);
+    // Only SUPER_ADMIN can delete another ADMIN; nobody can delete SUPER_ADMIN
+    if (user.roles?.includes(UserRole.SUPER_ADMIN)) {
+      throw new ForbiddenActionException();
+    }
+    if (
+      user.roles?.includes(UserRole.ADMIN) &&
+      !actorRoles.includes(UserRole.SUPER_ADMIN)
+    ) {
+      throw new ForbiddenActionException();
+    }
     const email = user.email;
 
     await this.usersService.softDelete(user.id);
     await this.tokenService.revokeAllUserRefreshTokens(user.id);
 
-    await this.mailService.send({
-      template: 'ACCOUNT_DELETED',
-      to: email,
-      variables: { message: 'Your account has been deleted' },
-    });
+    try {
+      await this.mailService.send({
+        template: 'ACCOUNT_DELETED',
+        to: email,
+        variables: { message: 'Your account has been deleted' },
+      });
+    } catch {
+      // Mail failure should not block the delete operation
+    }
     await this.notificationsService.create({
       userId: user.id,
       title: 'Account deleted',
