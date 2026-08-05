@@ -9,6 +9,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && rm -rf /var/lib/apt/lists/*
 RUN corepack enable && corepack prepare pnpm@9 --activate
 COPY package.json pnpm-lock.yaml ./
+# Force hoisted node_modules layout (no symlinks — Docker-friendly)
+RUN echo "node-linker=hoisted" > .npmrc
 RUN pnpm install --frozen-lockfile
 
 # ---------- builder ----------
@@ -18,9 +20,6 @@ RUN corepack enable && corepack prepare pnpm@9 --activate
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN pnpm run build
-
-# Prune to production-only node_modules for the runtime image.
-RUN pnpm install --frozen-lockfile --prod
 
 # ---------- runner ----------
 FROM node:20-bookworm-slim AS runner
@@ -50,5 +49,8 @@ COPY --from=builder --chown=nestjs:nodejs /app/package.json ./package.json
 USER nestjs
 
 EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:3000/api/v1/health || exit 1
 
 CMD ["node", "dist/main"]

@@ -9,6 +9,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { LoggerModule } from 'nestjs-pino';
 import configuration from './config/configuration';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { HealthController } from './health.controller';
 import { IdempotencyInterceptor } from './common/interceptors/idempotency.interceptor';
 import { MaintenanceWritesInterceptor } from './common/interceptors/maintenance-writes.interceptor';
 import { RequestContextInterceptor } from './common/interceptors/request-context.interceptor';
@@ -180,6 +181,7 @@ import { RbacPermissionOverride } from './modules/rbac-admin/entities/rbac-permi
     SellerDashboardModule,
     RbacAdminModule,
   ],
+  controllers: [HealthController],
   providers: [
     {
       provide: APP_FILTER,
