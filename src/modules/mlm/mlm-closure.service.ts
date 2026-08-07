@@ -104,6 +104,26 @@ export class MlmClosureService {
   }
 
   /**
+   * List upline ancestors of a user (ordered deepest ancestor first → direct parent last).
+   * Returns closure rows where descendantId = userId and depth > 0.
+   */
+  async listUpline(
+    userId: string,
+    opts: { maxDepth?: number; limit?: number } = {},
+  ): Promise<MlmClosure[]> {
+    const maxDepth = opts.maxDepth ?? 20;
+    const limit = opts.limit ?? 100;
+    return this.closure
+      .createQueryBuilder('c')
+      .where('c.descendant_id = :userId', { userId })
+      .andWhere('c.depth > 0')
+      .andWhere('c.depth <= :maxDepth', { maxDepth })
+      .orderBy('c.depth', 'ASC')
+      .take(limit)
+      .getMany();
+  }
+
+  /**
    * Move `userId` (and their entire downline subtree) under `newReferrerId`
    * (or to root when null). Preserves internal subtree edges.
    */

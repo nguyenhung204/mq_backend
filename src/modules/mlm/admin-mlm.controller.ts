@@ -25,6 +25,7 @@ import {
   IsBoolean,
   IsInt,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -48,6 +49,7 @@ import { MlmOpsService } from './mlm-ops.service';
 import { MlmRankConfigService } from './mlm-rank-config.service';
 import { MlmRankPromotionRuleRepository } from './mlm-rank-promotion-rule.repository';
 import { MlmRankPromotionService } from './mlm-rank-promotion.service';
+import { MlmService } from './mlm.service';
 
 function previousYearMonth(d = new Date()): string {
   const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
@@ -156,6 +158,15 @@ class UpdateRankConfigDto {
   name?: string;
 
   @ApiPropertyOptional({
+    description: 'Localized names — e.g. {"vi":"Đại lý","en":"Agency","zh-TW":"代理商"}',
+    type: 'object',
+    additionalProperties: { type: 'string' },
+  })
+  @IsOptional()
+  @IsObject()
+  nameI18n?: Record<string, string>;
+
+  @ApiPropertyOptional({
     description: 'Team commission percent (0–20)',
     minimum: 0,
     maximum: 20,
@@ -201,9 +212,18 @@ class CreateRankConfigDto {
   @Min(1)
   rank: number;
 
-  @ApiProperty({ description: 'Display name' })
+  @ApiProperty({ description: 'Display name (fallback / default)' })
   @IsString()
   name: string;
+
+  @ApiPropertyOptional({
+    description: 'Localized names — e.g. {"vi":"Đại lý","en":"Agency","zh-TW":"代理商"}',
+    type: 'object',
+    additionalProperties: { type: 'string' },
+  })
+  @IsOptional()
+  @IsObject()
+  nameI18n?: Record<string, string>;
 
   @ApiProperty({ description: 'Team commission percent (0–20)', minimum: 0, maximum: 20 })
   @Type(() => Number)
@@ -309,6 +329,7 @@ export class AdminMlmController {
   constructor(
     private readonly ranks: MlmRankConfigService,
     private readonly ops: MlmOpsService,
+    private readonly mlm: MlmService,
     private readonly monthlyJob: MonthlyCommissionJob,
     private readonly commissionReport: CommissionReportService,
     private readonly promotion: MlmRankPromotionService,
@@ -322,6 +343,25 @@ export class AdminMlmController {
   @ApiOperation({ summary: 'List MLM rank configs' })
   async listRanks() {
     const data = await this.ranks.list();
+    return { message: 'OK', data };
+  }
+
+  @Get('users/:userId/full-tree')
+  @RequirePermissions(Permission.VIEW_MLM_TREE)
+  @ApiOperation({
+    summary: 'Full relationship tree — upline (ancestors) + downline (descendants) of a user',
+    description:
+      'Returns nodes with negative depth for upline (e.g. -1 = direct parent) ' +
+      'and positive depth for downline (1 = F1, 2 = F2). The focus user is at depth 0.',
+  })
+  async getFullTree(
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Query('maxDepth') maxDepthRaw?: string,
+    @Query('limit') limitRaw?: string,
+  ) {
+    const maxDepth = maxDepthRaw ? Math.min(Math.max(Number(maxDepthRaw), 1), 20) : 20;
+    const limit = limitRaw ? Math.min(Math.max(Number(limitRaw), 1), 500) : 500;
+    const data = await this.mlm.getFullTree(userId, { maxDepth, limit });
     return { message: 'OK', data };
   }
 

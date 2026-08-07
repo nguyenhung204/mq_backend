@@ -2,6 +2,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RbacModule } from '../../common/rbac/rbac.module';
 import { LoggingModule } from '../../infra/logging/logging.module';
+import { CommissionLedger } from '../commission/entities/commission-ledger.entity';
 import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersModule } from '../users/users.module';
@@ -21,7 +22,7 @@ import { RankReconcileJob } from './rank-reconcile.job';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([MlmClosure, MlmRankConfig, MlmRankPromotionRule, Order, User]),
+    TypeOrmModule.forFeature([CommissionLedger, MlmClosure, MlmRankConfig, MlmRankPromotionRule, Order, User]),
     UsersModule,
     forwardRef(() => WalletModule),
     RbacModule,

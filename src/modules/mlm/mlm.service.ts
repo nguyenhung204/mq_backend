@@ -1,11 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { randomBytes } from 'crypto';
 import {
   MLM_NETWORK_MAX_DEPTH,
   MLM_NETWORK_MAX_NODES,
   REFERRAL_CODE_LENGTH,
 } from '../../common/constants/wallet.constants';
+import { CommissionLedgerStatus } from '../../common/constants/commission.constants';
 import {
   ForbiddenActionException,
   MlmTreeTooLargeException,
@@ -14,6 +17,7 @@ import {
 import { Permission, PermissionScope } from '../../common/constants/permissions';
 import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { CommissionLedger } from '../commission/entities/commission-ledger.entity';
 import { UsersService } from '../users/users.service';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { MlmClosureService } from './mlm-closure.service';
@@ -21,6 +25,8 @@ import { MlmClosureService } from './mlm-closure.service';
 @Injectable()
 export class MlmService {
   constructor(
+    @InjectRepository(CommissionLedger)
+    private readonly commissionRepo: Repository<CommissionLedger>,
     private readonly closure: MlmClosureService,
     private readonly users: UsersService,
     private readonly config: ConfigService,
@@ -109,20 +115,39 @@ export class MlmService {
     }
 
     const userIds = [...new Set(rows.map((r) => r.descendantId))];
-    const users = await this.users.findByIds(userIds);
+    // Include root user in the lookup
+    const allUserIds = [rootUserId, ...userIds];
+    const users = await this.users.findByIds(allUserIds);
     const byId = new Map(users.map((u) => [u.id, u]));
 
-    const nodes = rows.map((r) => {
-      const u = byId.get(r.descendantId);
-      return {
-        userId: r.descendantId,
-        depth: r.depth,
-        email: u?.email ?? null,
-        fullName: u?.fullName ?? null,
-        mlmRank: u?.mlmRank ?? null,
-        referrerId: u?.referrerId ?? null,
-      };
-    });
+    // Fetch total credited earnings for all users in the tree (including root)
+    const earningsMap = await this.getTotalEarningsBulk(allUserIds);
+
+    // Build nodes — start with root user at depth 0
+    const rootUser = byId.get(rootUserId);
+    const nodes = [
+      {
+        userId: rootUserId,
+        depth: 0,
+        email: rootUser?.email ?? null,
+        fullName: rootUser?.fullName ?? null,
+        mlmRank: rootUser?.mlmRank ?? null,
+        referrerId: rootUser?.referrerId ?? null,
+        totalEarnings: earningsMap.get(rootUserId) ?? '0.00',
+      },
+      ...rows.map((r) => {
+        const u = byId.get(r.descendantId);
+        return {
+          userId: r.descendantId,
+          depth: r.depth,
+          email: u?.email ?? null,
+          fullName: u?.fullName ?? null,
+          mlmRank: u?.mlmRank ?? null,
+          referrerId: u?.referrerId ?? null,
+          totalEarnings: earningsMap.get(r.descendantId) ?? '0.00',
+        };
+      }),
+    ];
 
     return {
       rootUserId,
@@ -131,5 +156,127 @@ export class MlmService {
       totalDownline: total,
       nodes,
     };
+  }
+
+  /**
+   * Admin-only: get full relationship tree for a user.
+   * Returns upline (ancestors) and downline (descendants).
+   * The "focusUserId" is the user being inspected — placed at depth=0.
+   * Upline nodes have negative depth (e.g. -1 = direct parent, -2 = grandparent).
+   * Downline nodes have positive depth (1 = F1, 2 = F2, ...).
+   */
+  async getFullTree(
+    focusUserId: string,
+    query: { maxDepth?: number; limit?: number },
+  ) {
+    const maxDepth = Math.min(query.maxDepth ?? 20, MLM_NETWORK_MAX_DEPTH);
+    const limit = Math.min(query.limit ?? 500, MLM_NETWORK_MAX_NODES);
+
+    await this.users.findByIdOrFail(focusUserId);
+
+    // Get upline (ancestors)
+    const uplineRows = await this.closure.listUpline(focusUserId, {
+      maxDepth,
+      limit: 50,
+    });
+
+    // Get downline (descendants)
+    const downlineRows = await this.closure.listDownline(focusUserId, {
+      maxDepth,
+      limit,
+    });
+
+    // Collect all user IDs
+    const allUserIds = new Set<string>([focusUserId]);
+    for (const r of uplineRows) allUserIds.add(r.ancestorId);
+    for (const r of downlineRows) allUserIds.add(r.descendantId);
+
+    const users = await this.users.findByIds([...allUserIds]);
+    const byId = new Map(users.map((u) => [u.id, u]));
+
+    // Fetch total credited earnings for all users
+    const earningsMap = await this.getTotalEarningsBulk([...allUserIds]);
+
+    // Build nodes: upline with negative depth, focus at 0, downline positive
+    const nodes: Array<{
+      userId: string;
+      depth: number;
+      email: string | null;
+      fullName: string | null;
+      mlmRank: number | null;
+      referrerId: string | null;
+      totalEarnings: string;
+    }> = [];
+
+    // Add upline nodes (negative depth)
+    for (const r of uplineRows) {
+      const u = byId.get(r.ancestorId);
+      nodes.push({
+        userId: r.ancestorId,
+        depth: -r.depth,
+        email: u?.email ?? null,
+        fullName: u?.fullName ?? null,
+        mlmRank: u?.mlmRank ?? null,
+        referrerId: u?.referrerId ?? null,
+        totalEarnings: earningsMap.get(r.ancestorId) ?? '0.00',
+      });
+    }
+
+    // Add focus user at depth 0
+    const focusUser = byId.get(focusUserId);
+    nodes.push({
+      userId: focusUserId,
+      depth: 0,
+      email: focusUser?.email ?? null,
+      fullName: focusUser?.fullName ?? null,
+      mlmRank: focusUser?.mlmRank ?? null,
+      referrerId: focusUser?.referrerId ?? null,
+      totalEarnings: earningsMap.get(focusUserId) ?? '0.00',
+    });
+
+    // Add downline nodes (positive depth)
+    for (const r of downlineRows) {
+      const u = byId.get(r.descendantId);
+      nodes.push({
+        userId: r.descendantId,
+        depth: r.depth,
+        email: u?.email ?? null,
+        fullName: u?.fullName ?? null,
+        mlmRank: u?.mlmRank ?? null,
+        referrerId: u?.referrerId ?? null,
+        totalEarnings: earningsMap.get(r.descendantId) ?? '0.00',
+      });
+    }
+
+    return {
+      focusUserId,
+      maxDepth,
+      totalUpline: uplineRows.length,
+      totalDownline: downlineRows.length,
+      nodes,
+    };
+  }
+
+  /**
+   * Bulk-fetch total CREDITED commission earnings for a list of user IDs.
+   * Returns a Map of userId → total payout amount (string with 2 decimals).
+   */
+  private async getTotalEarningsBulk(userIds: string[]): Promise<Map<string, string>> {
+    if (userIds.length === 0) return new Map();
+
+    const rows = await this.commissionRepo
+      .createQueryBuilder('c')
+      .select('c.beneficiary_user_id', 'userId')
+      .addSelect('SUM(c.payout_amount)', 'total')
+      .where('c.beneficiary_user_id IN (:...userIds)', { userIds })
+      .andWhere('c.status = :status', { status: CommissionLedgerStatus.CREDITED })
+      .groupBy('c.beneficiary_user_id')
+      .getRawMany<{ userId: string; total: string }>();
+
+    const map = new Map<string, string>();
+    for (const row of rows) {
+      map.set(row.userId, Number(row.total).toFixed(2));
+    }
+    return map;
   }
 }

@@ -2,6 +2,8 @@
 
 BE returns `type` + `meta` so FE can navigate on click. **FE owns the final route map** — BE does not send `linkUrl`.
 
+BE playbook (thêm type / gắn module): [`dev-guide-notification-type-meta.md`](./dev-guide-notification-type-meta.md).
+
 ## Response shape
 
 `GET /notifications` items and SSE `GET /notifications/stream` events share the same view:

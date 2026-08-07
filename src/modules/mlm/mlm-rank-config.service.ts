@@ -13,6 +13,7 @@ import type { MlmRankPromotionService } from './mlm-rank-promotion.service';
 export const DEFAULT_RANK_CONFIGS: Array<{
   rank: number;
   name: string;
+  nameI18n: Record<string, string>;
   teamPercent: string;
   referralPercent: string;
   globalFundTier: number | null;
@@ -20,6 +21,7 @@ export const DEFAULT_RANK_CONFIGS: Array<{
   {
     rank: 1,
     name: 'Nhà phân phối',
+    nameI18n: { vi: 'Nhà phân phối', en: 'Distributor', 'zh-TW': '經銷商' },
     teamPercent: '0.0000',
     referralPercent: '5.0000',
     globalFundTier: null,
@@ -27,6 +29,7 @@ export const DEFAULT_RANK_CONFIGS: Array<{
   {
     rank: 2,
     name: 'Nhà phân phối khu vực',
+    nameI18n: { vi: 'Nhà phân phối khu vực', en: 'Regional Distributor', 'zh-TW': '區域經銷商' },
     teamPercent: '0.0000',
     referralPercent: '5.0000',
     globalFundTier: null,
@@ -34,6 +37,7 @@ export const DEFAULT_RANK_CONFIGS: Array<{
   {
     rank: 3,
     name: 'Đại lý',
+    nameI18n: { vi: 'Đại lý', en: 'Agency', 'zh-TW': '代理商' },
     teamPercent: '2.0000',
     referralPercent: '7.0000',
     globalFundTier: null,
@@ -41,6 +45,7 @@ export const DEFAULT_RANK_CONFIGS: Array<{
   {
     rank: 4,
     name: 'Đại lý khu vực',
+    nameI18n: { vi: 'Đại lý khu vực', en: 'Regional Agency', 'zh-TW': '區域代理商' },
     teamPercent: '4.0000',
     referralPercent: '8.0000',
     globalFundTier: null,
@@ -48,6 +53,7 @@ export const DEFAULT_RANK_CONFIGS: Array<{
   {
     rank: 5,
     name: 'Giám đốc',
+    nameI18n: { vi: 'Giám đốc', en: 'Director', 'zh-TW': '總監' },
     teamPercent: '6.0000',
     referralPercent: '9.0000',
     globalFundTier: 5,
@@ -55,6 +61,7 @@ export const DEFAULT_RANK_CONFIGS: Array<{
   {
     rank: 6,
     name: 'Tổng tài',
+    nameI18n: { vi: 'Tổng tài', en: 'Tong Tai', 'zh-TW': '總裁' },
     teamPercent: '8.0000',
     referralPercent: '10.0000',
     globalFundTier: 6,
@@ -62,6 +69,7 @@ export const DEFAULT_RANK_CONFIGS: Array<{
   {
     rank: 7,
     name: 'Hoàng quan',
+    nameI18n: { vi: 'Hoàng quan', en: 'Hoang Quan', 'zh-TW': '皇冠' },
     teamPercent: '10.0000',
     referralPercent: '10.0000',
     globalFundTier: 7,
@@ -69,6 +77,7 @@ export const DEFAULT_RANK_CONFIGS: Array<{
   {
     rank: 8,
     name: 'Hoàng quan 1 sao',
+    nameI18n: { vi: 'Hoàng quan 1 sao', en: 'Hoang Quan 1-Star', 'zh-TW': '皇冠一星' },
     teamPercent: '11.0000',
     referralPercent: '10.0000',
     globalFundTier: 7,
@@ -76,6 +85,7 @@ export const DEFAULT_RANK_CONFIGS: Array<{
   {
     rank: 9,
     name: 'Hoàng quan 2 sao',
+    nameI18n: { vi: 'Hoàng quan 2 sao', en: 'Hoang Quan 2-Star', 'zh-TW': '皇冠二星' },
     teamPercent: '12.0000',
     referralPercent: '10.0000',
     globalFundTier: 7,
@@ -83,6 +93,7 @@ export const DEFAULT_RANK_CONFIGS: Array<{
   {
     rank: 10,
     name: 'Hoàng quan 3 sao',
+    nameI18n: { vi: 'Hoàng quan 3 sao', en: 'Hoang Quan 3-Star', 'zh-TW': '皇冠三星' },
     teamPercent: '13.0000',
     referralPercent: '10.0000',
     globalFundTier: 10,
@@ -112,6 +123,7 @@ export class MlmRankConfigService {
           this.ranks.create({
             rank: r.rank,
             name: r.name,
+            nameI18n: r.nameI18n,
             teamPercent: r.teamPercent,
             referralPercent: r.referralPercent,
             globalFundTier: r.globalFundTier,
@@ -125,7 +137,7 @@ export class MlmRankConfigService {
     for (const cfg of DEFAULT_RANK_CONFIGS) {
       await this.ranks.update(
         { rank: cfg.rank },
-        { name: cfg.name },
+        { name: cfg.name, nameI18n: cfg.nameI18n },
       );
     }
   }
@@ -140,6 +152,7 @@ export class MlmRankConfigService {
     rank: number,
     input: {
       name?: string;
+      nameI18n?: Record<string, string>;
       teamPercent?: number;
       referralPercent?: number;
       globalFundTier?: number | null;
@@ -151,6 +164,7 @@ export class MlmRankConfigService {
     if (!cfg) throw new MlmRankInvalidException();
 
     if (input.name !== undefined) cfg.name = input.name;
+    if (input.nameI18n !== undefined) cfg.nameI18n = input.nameI18n;
     if (input.teamPercent !== undefined) {
       cfg.teamPercent = Number(input.teamPercent).toFixed(4);
     }
@@ -262,6 +276,7 @@ export class MlmRankConfigService {
     input: {
       rank: number;
       name: string;
+      nameI18n?: Record<string, string>;
       teamPercent: number;
       referralPercent: number;
       globalFundTier?: number | null;
@@ -275,6 +290,7 @@ export class MlmRankConfigService {
     const cfg = this.ranks.create({
       rank: input.rank,
       name: input.name,
+      nameI18n: input.nameI18n ?? {},
       teamPercent: Number(input.teamPercent).toFixed(4),
       referralPercent: Number(input.referralPercent).toFixed(4),
       globalFundTier: input.globalFundTier ?? null,

@@ -1,5 +1,8 @@
 import { Column, Entity, PrimaryColumn } from 'typeorm';
 
+/** Locale → display name mapping. Example: { vi: "Đại lý", en: "Agency", "zh-TW": "代理商" } */
+export type RankNameI18n = Record<string, string>;
+
 @Entity({ name: 'mlm_rank_configs' })
 export class MlmRankConfig {
   @PrimaryColumn({ type: 'smallint' })
@@ -7,6 +10,9 @@ export class MlmRankConfig {
 
   @Column({ type: 'varchar', length: 64 })
   name: string;
+
+  @Column({ name: 'name_i18n', type: 'jsonb', default: () => "'{}'" })
+  nameI18n: RankNameI18n;
 
   @Column({ name: 'team_percent', type: 'numeric', precision: 8, scale: 4 })
   teamPercent: string;

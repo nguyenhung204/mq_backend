@@ -1,17 +1,45 @@
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
 import { NotificationType } from '../../common/constants/notification-type';
+import { OrderStatus } from '../../common/constants/order-status';
 import { Permission } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
-import { ForbiddenActionException } from '../../common/errors/domain.exceptions';
+import { PayoutRequestStatus } from '../../common/constants/wallet.constants';
+import { RmaStatus } from '../../common/constants/rma-status';
+import {
+  ForbiddenActionException,
+  SellerAccountClosureBlockedException,
+} from '../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../common/pagination';
 import { RbacService } from '../../common/rbac/rbac.service';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MailService } from '../../infra/mail/mail.service';
 import { TokenService } from '../auth/token.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { Order } from '../orders/entities/order.entity';
+import { RmaRequest } from '../orders/entities/rma-request.entity';
+import { Shop } from '../shops/entities/shop.entity';
+import { Wallet } from '../wallet/entities/wallet.entity';
+import { PayoutRequest } from '../wallet/entities/payout-request.entity';
 import { UsersService } from './users.service';
+
+/** Non-terminal order statuses — seller still has obligations to fulfil. */
+const ACTIVE_ORDER_STATUSES: OrderStatus[] = [
+  OrderStatus.PENDING,
+  OrderStatus.PAID,
+  OrderStatus.CONFIRMED,
+  OrderStatus.PACKED,
+  OrderStatus.SHIPPED,
+];
+
+/** Non-terminal payout request statuses. */
+const PENDING_PAYOUT_STATUSES: PayoutRequestStatus[] = [
+  PayoutRequestStatus.PENDING,
+  PayoutRequestStatus.APPROVED,
+];
 
 @Injectable()
 export class AdminUsersService {
@@ -23,6 +51,16 @@ export class AdminUsersService {
     private readonly events: EventEmitter2,
     private readonly audit: AuditLogger,
     private readonly rbac: RbacService,
+    @InjectRepository(Order)
+    private readonly orders: Repository<Order>,
+    @InjectRepository(RmaRequest)
+    private readonly rmaRequests: Repository<RmaRequest>,
+    @InjectRepository(Shop)
+    private readonly shops: Repository<Shop>,
+    @InjectRepository(Wallet)
+    private readonly wallets: Repository<Wallet>,
+    @InjectRepository(PayoutRequest)
+    private readonly payoutRequests: Repository<PayoutRequest>,
   ) {}
 
   async listUsers(input: {
@@ -188,6 +226,11 @@ export class AdminUsersService {
     ) {
       throw new ForbiddenActionException();
     }
+    // If target is a seller, enforce the same pre-flight checks as DSAR
+    if (user.roles?.includes(UserRole.SELLER)) {
+      await this.assertSellerCanBeDeleted(user.id);
+    }
+
     const email = user.email;
 
     await this.usersService.softDelete(user.id);
@@ -229,6 +272,51 @@ export class AdminUsersService {
       message: 'Account deleted successfully',
       data: null,
     };
+  }
+
+  /**
+   * Runs the same 4 pre-flight checks as the DSAR seller closure flow.
+   * Throws SellerAccountClosureBlockedException (HTTP 409) if the seller
+   * still has unresolved obligations.
+   */
+  private async assertSellerCanBeDeleted(userId: string): Promise<void> {
+    const shop = await this.shops.findOne({ where: { ownerId: userId } });
+
+    const [activeOrders, openRmas, pendingPayouts, wallet] = await Promise.all([
+      shop
+        ? this.orders.count({
+            where: { shopId: shop.id, status: In(ACTIVE_ORDER_STATUSES) },
+          })
+        : Promise.resolve(0),
+
+      shop
+        ? this.rmaRequests.count({
+            where: {
+              shopId: shop.id,
+              status: In([RmaStatus.PENDING, RmaStatus.APPROVED]),
+            },
+          })
+        : Promise.resolve(0),
+
+      this.payoutRequests.count({
+        where: { userId, status: In(PENDING_PAYOUT_STATUSES) },
+      }),
+
+      this.wallets.findOne({ where: { userId } }),
+    ]);
+
+    const availableBalance = Number(wallet?.availableBalance ?? 0);
+    const frozenBalance = Number(wallet?.frozenBalance ?? 0);
+    const totalBalance = availableBalance + frozenBalance;
+
+    if (activeOrders > 0 || openRmas > 0 || pendingPayouts > 0 || totalBalance > 0) {
+      throw new SellerAccountClosureBlockedException({
+        activeOrders,
+        openRmas,
+        pendingPayouts,
+        walletBalance: totalBalance.toFixed(2),
+      });
+    }
   }
 
   private assertCan(roles: UserRole[], permission: Permission): void {
