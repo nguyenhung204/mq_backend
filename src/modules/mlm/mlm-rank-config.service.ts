@@ -19,6 +19,14 @@ export const DEFAULT_RANK_CONFIGS: Array<{
   globalFundTier: number | null;
 }> = [
   {
+    rank: 0,
+    name: 'Người mua hàng',
+    nameI18n: { vi: 'Người mua hàng', en: 'Buyer', 'zh-TW': '買家' },
+    teamPercent: '0.0000',
+    referralPercent: '0.0000',
+    globalFundTier: null,
+  },
+  {
     rank: 1,
     name: 'Nhà phân phối',
     nameI18n: { vi: 'Nhà phân phối', en: 'Distributor', 'zh-TW': '經銷商' },
