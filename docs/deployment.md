@@ -1,0 +1,313 @@
+# Deployment — MQ Backend
+
+## 1. Tổng quan
+
+MQ Backend deploy dưới dạng Docker container, cùng với các service phụ thuộc:
+
+```mermaid
+graph LR
+    subgraph Docker Compose
+        BE[mq-backend:3000]
+        PG[(PostgreSQL:5432)]
+        RD[(Redis:6379)]
+        MIO[(MinIO:9000)]
+    end
+    
+    RP[Reverse Proxy<br>Caddy/Nginx] --> BE
+    RP --> MIO
+    BE --> PG
+    BE --> RD
+    BE --> MIO
+```
+
+---
+
+## 2. Docker
+
+### 2.1 Dockerfile
+
+Backend sử dụng multi-stage build:
+
+1. **Build stage**: Install deps + compile TypeScript → `dist/`
+2. **Production stage**: Copy `dist/` + `node_modules` (production only)
+
+### 2.2 Docker Compose — Development
+
+```bash
+# Khởi động toàn bộ stack (build from source)
+docker compose up --build
+
+# Chỉ infra (để dev local)
+docker compose up -d postgres redis minio
+# hoặc
+pnpm infra:up
+```
+
+### 2.3 Docker Compose — Production
+
+File `deploy/docker-compose.yml` dùng pre-built images:
+
+```bash
+cd deploy
+cp .env.example .env
+# Edit .env with production values
+mkdir -p data/postgres data/redis data/minio
+docker compose up -d
+```
+
+---
+
+## 3. Environment Variables
+
+### 3.1 Application
+
+| Variable | Required | Default | Mô tả |
+|----------|----------|---------|--------|
+| `NODE_ENV` | Yes | development | Environment |
+| `PORT` | No | 3000 | Server port |
+| `DATABASE_URL` | Yes | — | PostgreSQL connection string |
+| `REDIS_URL` | No | redis://localhost:6379 | Redis connection |
+| `TYPEORM_SYNC` | No | false | Auto-sync schema (dev only!) |
+| `LOG_LEVEL` | No | info | Pino log level |
+| `CORS_ORIGINS` | No | http://localhost:3001 | Allowed origins (comma-separated) |
+| `FRONTEND_URL` | No | http://localhost:3001 | Frontend URL (for email links) |
+
+### 3.2 Authentication
+
+| Variable | Required | Default | Mô tả |
+|----------|----------|---------|--------|
+| `JWT_ACCESS_SECRET` | Yes | — | Access token signing key |
+| `JWT_REFRESH_SECRET` | Yes | — | Refresh token signing key |
+| `JWT_ACCESS_TTL_SECONDS` | No | 900 | Access token lifetime |
+| `JWT_REFRESH_TTL_SECONDS` | No | 604800 | Refresh token lifetime |
+| `OTP_TTL_MINUTES` | No | 10 | OTP expiry |
+| `OTP_LOG_PLAINTEXT` | No | 0 | Log OTP to console (dev) |
+| `COOKIE_SECURE` | No | false | Set secure flag on cookies |
+
+### 3.3 Storage (MinIO/S3)
+
+| Variable | Required | Default | Mô tả |
+|----------|----------|---------|--------|
+| `STORAGE_PROVIDER` | No | minio | minio or s3 |
+| `S3_ENDPOINT` | Yes | — | MinIO/S3 endpoint URL |
+| `S3_ACCESS_KEY` | Yes | — | Access key |
+| `S3_SECRET_KEY` | Yes | — | Secret key |
+| `S3_REGION` | No | us-east-1 | Region |
+| `S3_FORCE_PATH_STYLE` | No | true | Force path-style (MinIO) |
+| `STORAGE_BUCKET` | No | mq-shopping | Bucket name |
+| `STORAGE_PUBLIC_URL` | No | — | Public URL for assets |
+
+### 3.4 Mail
+
+| Variable | Required | Default | Mô tả |
+|----------|----------|---------|--------|
+| `MAIL_PROVIDER` | No | resend | Mail provider |
+| `RESEND_API_KEY` | Conditional | — | API key (if provider=resend) |
+| `MAIL_FROM` | No | MQ Shopping <noreply@localhost> | From address |
+
+### 3.5 Finance
+
+| Variable | Required | Default | Mô tả |
+|----------|----------|---------|--------|
+| `FINANCE_ENCRYPTION_KEY` | Yes (prod) | dev-fallback | 32-byte hex for AES-256-GCM |
+
+### 3.6 MLM
+
+| Variable | Required | Default | Mô tả |
+|----------|----------|---------|--------|
+| `MLM_RANK_QUALIFY_ORDER_STATUS` | No | DELIVERED | Status trigger rank qualification |
+
+---
+
+## 4. Infrastructure Services
+
+### 4.1 PostgreSQL
+
+| Config | Development | Production |
+|--------|-------------|-----------|
+| Version | 16-alpine | 16-alpine |
+| Port | 5432 (exposed) | Internal only |
+| Data | Docker volume | Bind mount `./data/postgres` |
+| Init scripts | `deploy/initdb/*.sql` | Same |
+| Healthcheck | pg_isready | pg_isready |
+
+### 4.2 Redis
+
+| Config | Development | Production |
+|--------|-------------|-----------|
+| Version | 7-alpine | 7-alpine |
+| Port | 6379 (exposed) | 6380 → 6379 |
+| Persistence | No | AOF + RDB (60s/1000 changes) |
+| Data | Docker volume | Bind mount `./data/redis` |
+
+**Dùng cho:**
+- OTP storage (with TTL)
+- JWT blacklist
+- Idempotency cache
+- BullMQ job queue
+- Rate limit counter
+- Maintenance mode flag
+
+### 4.3 MinIO
+
+| Config | Development | Production |
+|--------|-------------|-----------|
+| API Port | 9010 → 9000 | 9020 → 9000 |
+| Console Port | 9011 → 9001 | 9021 → 9001 |
+| Data | Docker volume | Bind mount `./data/minio` |
+| Init | Manual | Auto via `mq-minio-init` container |
+
+**Bucket**: `mq-shopping` (auto-created by init script)
+
+---
+
+## 5. Database Initialization
+
+### 5.1 Init Scripts (Production)
+
+Thứ tự chạy trong `deploy/initdb/`:
+
+| # | File | Mô tả |
+|---|------|--------|
+| 00 | extensions.sql | PostgreSQL extensions (uuid-ossp, pgcrypto) |
+| 01 | users_shops.sql | Users & shops tables |
+| 02 | categories_products.sql | Categories & products |
+| 03 | inventory.sql | Warehouse, inventory, stock ledger |
+| 04 | orders.sql | Orders, items, status history |
+| 05 | reviews.sql | Product reviews |
+| 06 | wallet_finance.sql | Wallet, transactions, finance config |
+| 07 | mlm_commission.sql | MLM closure, ranks, commission |
+| 08 | marketing.sql | Promotions, banners, assets |
+| 09 | notifications_misc.sql | Notifications, backups, audit |
+| 10 | seed.sql | Seed data |
+| 11 | rbac.sql | RBAC permission overrides |
+
+### 5.2 Seed Scripts
+
+```bash
+# Seed users (admin, demo users)
+pnpm seed:users
+
+# Seed demo data (products, categories, etc.)
+pnpm seed:demo
+```
+
+Production deploy uses `mq-seed` container:
+- Runs `seed-users.js` after DB is healthy
+- Creates admin account with `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`
+
+---
+
+## 6. Cron Jobs & Background Workers
+
+### 6.1 Scheduled Tasks (in-process via @nestjs/schedule)
+
+| Job | Schedule | Module | Mô tả |
+|-----|----------|--------|--------|
+| Monthly Commission | 1st of month, 00:00 | CommissionModule | Tính team/global/loyalty commission |
+| Rank Reconcile | Daily 02:00 | MlmModule | Kiểm tra & cập nhật rank |
+| Expired Promotions | Daily 00:00 | MarketingModule | Chuyển promotion hết hạn → EXPIRED |
+
+### 6.2 BullMQ Jobs (background queue)
+
+| Queue | Job | Mô tả |
+|-------|-----|--------|
+| commission | referral-commission | Tính hoa hồng referral khi order delivered |
+| notifications | send-notification | Gửi notification async |
+| backups | create-backup | Tạo DB backup |
+
+---
+
+## 7. Health Check
+
+```
+GET /api/v1/health
+```
+
+Response: `{ "status": "ok", "timestamp": "..." }`
+
+Dùng trong Docker healthcheck và load balancer probe.
+
+---
+
+## 8. Logging
+
+### Pino Configuration
+
+| Env | Format | Level |
+|-----|--------|-------|
+| development | Pretty print (pino-pretty) | debug |
+| production | JSON | info (or per LOG_LEVEL) |
+
+### Log Output
+
+```json
+{
+  "level": 30,
+  "time": 1234567890,
+  "pid": 1,
+  "hostname": "mq-backend",
+  "req": { "method": "POST", "url": "/api/v1/orders/checkout" },
+  "res": { "statusCode": 201 },
+  "responseTime": 45,
+  "msg": "request completed"
+}
+```
+
+---
+
+## 9. Production Deployment Checklist
+
+| # | Step | Command/Action |
+|---|------|----------------|
+| 1 | Prepare `.env` | Copy `.env.example`, fill all REQUIRED vars |
+| 2 | Create data dirs | `mkdir -p data/postgres data/redis data/minio` |
+| 3 | Set permissions | `sudo chown -R 1000:1000 data` |
+| 4 | Pull images | `docker compose pull` |
+| 5 | Start services | `docker compose up -d` |
+| 6 | Verify health | `curl http://localhost:4000/api/v1/health` |
+| 7 | Check logs | `docker logs mq-backend` |
+| 8 | Setup reverse proxy | Caddy/Nginx → :4000 (BE), :4001 (FE) |
+| 9 | Enable HTTPS | Via reverse proxy (Let's Encrypt) |
+
+---
+
+## 10. Scaling Notes
+
+### Horizontal Scaling
+
+- Backend stateless (JWT + Redis) → multiple instances behind load balancer
+- Redis: shared instance or cluster
+- MinIO: distributed mode cho HA
+- PostgreSQL: read replicas cho heavy reads
+
+### Vertical Considerations
+
+- BullMQ workers có thể chạy process riêng
+- Commission calculation CPU-intensive → dedicated worker recommended
+- File upload → stream to MinIO, không buffer full file in memory
+
+---
+
+## 11. Backup Strategy
+
+| Component | Method | Frequency |
+|-----------|--------|-----------|
+| PostgreSQL | pg_dump (via BackupsModule) | Daily / on-demand |
+| Redis | RDB snapshot | Every 60s/1000 changes |
+| MinIO | Object replication (optional) | — |
+| Application | Docker image versioning | Per release |
+
+Backups stored in MinIO bucket (configurable) hoặc local volume.
+
+---
+
+## 12. Monitoring (Recommended)
+
+| Aspect | Tool | Mô tả |
+|--------|------|--------|
+| Application logs | Pino → stdout → Docker logs | JSON structured |
+| Metrics | Prometheus (future) | Request count, latency |
+| Alerts | — | Error rate spike, health check failure |
+| DB | pgAdmin / CloudWatch | Connection pool, slow queries |
+| Redis | redis-cli monitor | Memory usage, key count |

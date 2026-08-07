@@ -1,0 +1,392 @@
+# API Reference — MQ Backend
+
+## 1. Tổng quan
+
+- **Base URL**: `http://localhost:3000/api/v1`
+- **Authentication**: Cookie-based JWT (httpOnly)
+- **Content-Type**: `application/json`
+- **Response Envelope**: `{ statusCode, data, meta?, message? }`
+- **Swagger UI**: `http://localhost:3000/docs`
+
+---
+
+## 2. Response Format
+
+### Success Response
+
+```json
+{
+  "statusCode": 200,
+  "data": { ... },
+  "meta": {
+    "page": 1,
+    "pageSize": 20,
+    "total": 100,
+    "totalPages": 5
+  }
+}
+```
+
+### Error Response
+
+```json
+{
+  "statusCode": 400,
+  "error": "BAD_REQUEST",
+  "message": "Validation failed",
+  "data": {
+    "code": "VALIDATION_ERROR",
+    "details": [...]
+  }
+}
+```
+
+---
+
+## 3. Authentication — `/auth`
+
+| Method | Endpoint | Mô tả | Auth | Rate Limit |
+|--------|----------|--------|------|-----------|
+| POST | `/auth/register` | Bắt đầu đăng ký — gửi OTP | No | 5/60s |
+| POST | `/auth/register/verify-otp` | Xác nhận OTP hoàn tất đăng ký | No | — |
+| POST | `/auth/register/resend-otp` | Gửi lại OTP đăng ký | No | 3/60s |
+| POST | `/auth/login` | Đăng nhập — set cookie | No | — |
+| POST | `/auth/refresh` | Refresh token từ cookie | Cookie | — |
+| POST | `/auth/logout` | Đăng xuất — clear cookie | JWT | — |
+| POST | `/auth/forgot-password/request-otp` | Yêu cầu OTP reset password | No | 5/60s |
+| POST | `/auth/forgot-password/reset` | Verify OTP + set password mới | No | — |
+
+### Ví dụ: Register
+
+**Request:**
+```json
+POST /api/v1/auth/register
+{
+  "email": "user@example.com",
+  "password": "SecureP@ss123",
+  "fullName": "Nguyen Van A",
+  "referrerCode": "ABC12345"
+}
+```
+
+**Response (200):**
+```json
+{
+  "statusCode": 200,
+  "data": {
+    "message": "OTP sent to email"
+  }
+}
+```
+
+### Ví dụ: Login
+
+**Request:**
+```json
+POST /api/v1/auth/login
+{
+  "email": "user@example.com",
+  "password": "SecureP@ss123"
+}
+```
+
+**Response (200):**
+```json
+{
+  "statusCode": 200,
+  "data": {
+    "id": "uuid",
+    "email": "user@example.com",
+    "fullName": "Nguyen Van A",
+    "roles": ["BUYER"],
+    "mlmRank": 0
+  }
+}
+```
+*Cookies `access_token` và `refresh_token` được set httpOnly.*
+
+---
+
+## 4. Users — `/users`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/users/me` | Lấy profile hiện tại | VIEW_PROFILE |
+| PATCH | `/users/me` | Cập nhật profile | EDIT_PROFILE |
+| POST | `/users/me/avatar` | Upload avatar | EDIT_PROFILE |
+| DELETE | `/users/me/avatar` | Xóa avatar | EDIT_PROFILE |
+| PATCH | `/users/me/password` | Đổi password | EDIT_PROFILE |
+| POST | `/users/me/wallet-pin` | Set/change wallet PIN | SET_WALLET_PIN |
+
+### Admin Users — `/admin/users`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/admin/users` | Danh sách users (paginated) | VIEW_USERS |
+| GET | `/admin/users/:id` | Chi tiết user | VIEW_USERS |
+| PATCH | `/admin/users/:id/status` | Lock/unlock user | DELETE_ACCOUNT |
+| PATCH | `/admin/users/:id/roles` | Gán role | ASSIGN_ROLES |
+
+### Staff — `/admin/staff`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/admin/staff` | Danh sách staff | MANAGE_STAFF |
+| POST | `/admin/staff` | Tạo staff account | MANAGE_STAFF |
+| PATCH | `/admin/staff/:id` | Cập nhật staff | MANAGE_STAFF |
+| DELETE | `/admin/staff/:id` | Khóa staff | MANAGE_STAFF |
+
+---
+
+## 5. Shops — `/shops`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| POST | `/shops` | Tạo shop (upgrade to seller) | UPGRADE_SELLER |
+| GET | `/shops/me` | Shop của mình | EDIT_SHOP |
+| PATCH | `/shops/me` | Cập nhật shop info | EDIT_SHOP |
+| POST | `/shops/me/logo` | Upload logo | EDIT_SHOP |
+| POST | `/shops/me/banner` | Upload banner | EDIT_SHOP |
+| GET | `/shops/storefront/:slug` | Public storefront | — (public) |
+
+### Admin Shops — `/admin/shops`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/admin/shops` | Danh sách shops | APPROVE_SELLER |
+| PATCH | `/admin/shops/:id/approve` | Duyệt shop | APPROVE_SELLER |
+| PATCH | `/admin/shops/:id/reject` | Từ chối shop | APPROVE_SELLER |
+| PATCH | `/admin/shops/:id/suspend` | Đình chỉ shop | SUSPEND_SHOP |
+
+---
+
+## 6. Products — `/products`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/products` | Catalog public (filter, search, paginate) | VIEW_PROD_PUB |
+| GET | `/products/:id` | Chi tiết sản phẩm | VIEW_PROD_PUB |
+| POST | `/products` | Tạo sản phẩm (seller) | CREATE_PRODUCT |
+| PATCH | `/products/:id` | Cập nhật sản phẩm | EDIT_PRODUCT |
+| DELETE | `/products/:id` | Xóa sản phẩm | DELETE_PRODUCT |
+| POST | `/products/:id/images` | Upload gallery images | EDIT_PRODUCT |
+
+### Admin Products
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/admin/products` | Tất cả products (backend view) | VIEW_PROD_BKG |
+| PATCH | `/admin/products/:id/approve` | Duyệt product | APPROVE_PRODUCT |
+| PATCH | `/admin/products/:id/reject` | Từ chối product | APPROVE_PRODUCT |
+
+---
+
+## 7. Inventory — `/inventory`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/inventory/warehouses` | Danh sách kho của shop | VIEW_INVENTORY |
+| POST | `/inventory/warehouses` | Tạo kho | ADD_INVENTORY |
+| GET | `/inventory/stock` | Tồn kho (by warehouse/variant) | VIEW_INVENTORY |
+| POST | `/inventory/slips` | Tạo phiếu nhập/xuất | ADD_INVENTORY |
+| GET | `/inventory/slips` | Danh sách phiếu | VIEW_INVENTORY |
+| POST | `/inventory/transfers` | Chuyển kho | SYNC_INVENTORY |
+| GET | `/inventory/ledger` | Stock ledger (audit trail) | VIEW_INVENTORY |
+
+---
+
+## 8. Orders — `/orders`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| POST | `/orders/shipping-quote` | Tính phí ship (preview) | CREATE_ORDER |
+| POST | `/orders/checkout` | Đặt hàng (idempotent) | CREATE_ORDER |
+| GET | `/orders` | Danh sách đơn (buyer/seller view) | VIEW_ORDER |
+| GET | `/orders/:id` | Chi tiết đơn hàng | VIEW_ORDER |
+| PATCH | `/orders/:id/status` | Cập nhật trạng thái (seller flow) | UPDATE_ORDER |
+| POST | `/orders/:id/cancel` | Hủy đơn | CANCEL_ORDER |
+| POST | `/orders/:id/rma` | Tạo yêu cầu trả hàng | PROCESS_RMA |
+
+### Checkout Request
+
+```json
+POST /api/v1/orders/checkout
+Headers: { "Idempotency-Key": "uuid-v4" }
+{
+  "items": [
+    { "variantId": "uuid", "quantity": 2 }
+  ],
+  "shippingAddress": {
+    "fullName": "Nguyen Van A",
+    "phone": "0912345678",
+    "address": "123 Nguyen Hue, Q1, HCM",
+    "city": "Ho Chi Minh",
+    "district": "Quan 1",
+    "ward": "Phuong Ben Nghe"
+  },
+  "paymentMethod": "COD",
+  "note": "Giao buổi sáng"
+}
+```
+
+---
+
+## 9. Wallet — `/wallet`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/wallet` | Xem ví (balance, frozen) | VIEW_WALLET |
+| GET | `/wallet/transactions` | Lịch sử giao dịch | VIEW_WALLET |
+| POST | `/wallet/transfer` | Chuyển P2P | TRANSFER_P2P |
+| POST | `/wallet/payout` | Yêu cầu rút tiền | CREATE_PAYOUT |
+
+### Admin Wallet
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/admin/wallet/payouts` | Danh sách yêu cầu rút | APPROVE_PAYOUT |
+| PATCH | `/admin/wallet/payouts/:id/approve` | Duyệt rút tiền | APPROVE_PAYOUT |
+| PATCH | `/admin/wallet/payouts/:id/reject` | Từ chối | APPROVE_PAYOUT |
+| POST | `/admin/wallet/payouts/:id/process` | Xử lý chuyển khoản | PROCESS_PAYOUT |
+| POST | `/admin/wallet/adjust` | Điều chỉnh số dư thủ công | ADJUST_POINTS |
+
+---
+
+## 10. MLM — `/mlm`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/mlm/referral-link` | Lấy link giới thiệu | GET_REF_LINK |
+| GET | `/mlm/network` | Cây downline (tree view) | VIEW_MLM_TREE |
+| GET | `/mlm/commissions` | Lịch sử hoa hồng | VIEW_MLM_COMSN |
+| GET | `/mlm/leaderboard` | Bảng xếp hạng | VIEW_LEADERBD |
+
+### Admin MLM
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/admin/mlm/rank-configs` | Cấu hình cấp bậc | CONFIG_MLM |
+| PUT | `/admin/mlm/rank-configs` | Cập nhật cấu hình rank | CONFIG_MLM |
+| GET | `/admin/mlm/promotion-rules` | Quy tắc thăng hạng | CONFIG_MLM |
+
+---
+
+## 11. Finance — `/finance`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/admin/finance/config` | Xem cấu hình phí sàn | CONFIG_FEE |
+| PATCH | `/admin/finance/config` | Cập nhật phí | CONFIG_FEE |
+| GET | `/admin/finance/payouts` | Danh sách seller payout | PAYOUT_SELLER |
+| POST | `/admin/finance/payouts/generate` | Tạo đợt payout | PAYOUT_SELLER |
+
+---
+
+## 12. Marketing — `/marketing`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/marketing/banners` | Danh sách banner (public) | — |
+| GET | `/marketing/promotions` | Active promotions | — |
+| POST | `/admin/marketing/banners` | Tạo banner | MANAGE_CONTENT |
+| POST | `/admin/marketing/promotions` | Tạo promotion | MANAGE_PROMO |
+| PATCH | `/admin/marketing/promotions/:id` | Sửa promotion | MANAGE_PROMO |
+
+---
+
+## 13. Reviews — `/reviews`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/products/:id/reviews` | Xem reviews sản phẩm | VIEW_REVIEW |
+| POST | `/products/:id/reviews` | Viết review | CREATE_REVIEW |
+| POST | `/reviews/:id/reply` | Shop reply review | REPLY_REVIEW |
+| PATCH | `/admin/reviews/:id/moderate` | Ẩn/hiện review | MODERATE_REVIEW |
+
+---
+
+## 14. Notifications — `/notifications`
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/notifications` | Danh sách notification | (authenticated) |
+| PATCH | `/notifications/:id/read` | Đánh dấu đã đọc | (authenticated) |
+| PATCH | `/notifications/read-all` | Đọc tất cả | (authenticated) |
+| GET | `/notifications/sse` | Server-Sent Events stream | (authenticated) |
+
+---
+
+## 15. Audit & System
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/admin/audit-logs` | Xem audit logs | VIEW_AUDIT_LOG |
+| POST | `/admin/backups` | Tạo backup | BACKUP_RESTORE |
+| GET | `/admin/backups` | Danh sách backup | BACKUP_RESTORE |
+| POST | `/admin/backups/:id/restore` | Restore backup | BACKUP_RESTORE |
+
+---
+
+## 16. Health Check
+
+| Method | Endpoint | Mô tả | Auth |
+|--------|----------|--------|------|
+| GET | `/health` | Kiểm tra hệ thống sống | No |
+
+---
+
+## 17. Idempotency
+
+Các endpoint có decorator `@Idempotent()` yêu cầu header:
+
+```
+Idempotency-Key: <uuid-v4>
+```
+
+- Cùng key + cùng body → trả lại response đã cache (trong 24h)
+- Khác body với cùng key → trả 409 Conflict
+- Áp dụng cho: `POST /orders/checkout`, các thao tác tài chính
+
+---
+
+## 18. Pagination
+
+Query params chuẩn cho list endpoints:
+
+| Param | Type | Default | Mô tả |
+|-------|------|---------|--------|
+| `page` | number | 1 | Trang hiện tại |
+| `pageSize` | number | 20 | Số item/trang (max 100) |
+
+Response meta:
+
+```json
+{
+  "meta": {
+    "page": 1,
+    "pageSize": 20,
+    "total": 150,
+    "totalPages": 8
+  }
+}
+```
+
+---
+
+## 19. Error Codes
+
+| Code | HTTP | Mô tả |
+|------|------|--------|
+| `VALIDATION_ERROR` | 400 | Input không hợp lệ |
+| `UNAUTHORIZED` | 401 | Chưa đăng nhập hoặc token hết hạn |
+| `FORBIDDEN` | 403 | Không có quyền |
+| `NOT_FOUND` | 404 | Resource không tồn tại |
+| `CONFLICT` | 409 | Duplicate hoặc idempotency conflict |
+| `INSUFFICIENT_STOCK` | 400 | Không đủ tồn kho |
+| `ORDER_NOT_CANCELLABLE` | 400 | Đơn không thể hủy (đã ship) |
+| `INVALID_STATUS_TRANSITION` | 400 | Chuyển trạng thái không hợp lệ |
+| `INSUFFICIENT_BALANCE` | 400 | Không đủ số dư ví |
+| `WALLET_PIN_REQUIRED` | 400 | Cần nhập PIN ví |
+| `RMA_EXPIRED` | 400 | Quá hạn trả hàng (>7 ngày) |
+| `RATE_LIMIT_EXCEEDED` | 429 | Quá nhiều request |
+| `INTERNAL_ERROR` | 500 | Lỗi hệ thống |

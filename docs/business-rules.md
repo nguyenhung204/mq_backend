@@ -1,0 +1,269 @@
+# Business Rules & Validation — MQ Backend
+
+## 1. User & Account
+
+### Business Rules
+
+| # | Rule | Mô tả |
+|---|------|--------|
+| U-01 | Đăng ký qua email + OTP | Phải xác thực email trước khi tạo account |
+| U-02 | Referrer code chỉ set 1 lần | Không thể thay đổi upline sau khi đăng ký |
+| U-03 | Mỗi email chỉ 1 account | Email là unique identifier |
+| U-04 | OTP có hiệu lực 10 phút | Hết hạn phải resend |
+| U-05 | Dual-control cho role assignment | Thay đổi role cần SUPER_ADMIN approve |
+| U-06 | User DELETED không thể login | Soft-delete, data vẫn tồn tại |
+| U-07 | Wallet PIN là level-2 auth | Giao dịch ví cần verify PIN |
+
+### Validation Rules
+
+| Field | Rule |
+|-------|------|
+| email | Required, max 320 chars, valid email format, unique |
+| password | Required, min 8 chars, must contain uppercase + lowercase + number |
+| fullName | Optional, max 200 chars |
+| referrerCode | Optional, exactly 8 chars alphanumeric, must exist in DB |
+| OTP | Required, 6 digits |
+
+---
+
+## 2. Shop
+
+### Business Rules
+
+| # | Rule |
+|---|------|
+| S-01 | Chỉ user có role BUYER mới có thể upgrade lên SELLER |
+| S-02 | Mỗi SELLER chỉ sở hữu 1 shop |
+| S-03 | Shop phải được ADMIN/SUPER_ADMIN approve trước khi bán hàng |
+| S-04 | Shop REJECTED có thể submit lại sau khi sửa thông tin |
+| S-05 | Shop bị SUSPEND → tất cả products bị ẩn khỏi catalog |
+| S-06 | Staff (WAREHOUSE/CS/ACCOUNTANT) thuộc 1 shop duy nhất |
+
+### Validation Rules
+
+| Field | Rule |
+|-------|------|
+| name | Required, max 200 chars |
+| slug | Auto-gen from name, unique |
+| phone | Optional, max 20 chars |
+| address | Optional, max text |
+| documents | JSONB, chứa URL giấy tờ kinh doanh |
+
+---
+
+## 3. Products
+
+### Business Rules
+
+| # | Rule |
+|---|------|
+| P-01 | Product lifecycle: DRAFT → PENDING → ACTIVE / REJECTED |
+| P-02 | Chỉ ACTIVE products hiển thị trên catalog public |
+| P-03 | Seller chỉ edit được product của shop mình |
+| P-04 | Admin có thể approve/reject bất kỳ product nào |
+| P-05 | Delete product = soft-archive, không xóa vĩnh viễn |
+| P-06 | Product phải thuộc 1 category |
+| P-07 | Giá tính bằng TWD (New Taiwan Dollar) |
+
+### Validation Rules
+
+| Field | Rule |
+|-------|------|
+| name | Required, max 500 chars |
+| price | Required, > 0, max 12 digits |
+| category_id | Required, must exist |
+| images | Array of URLs, max 10 |
+| sku | Optional, max 100 chars |
+
+---
+
+## 4. Inventory
+
+### Business Rules
+
+| # | Rule |
+|---|------|
+| I-01 | Tồn kho = available + reserved + damaged |
+| I-02 | Checkout: available → reserved (atomic) |
+| I-03 | Cancel/RMA: reserved → available |
+| I-04 | Delivered: reserved -= qty (stock consumed) |
+| I-05 | Mọi thay đổi tồn kho đều ghi StockLedger |
+| I-06 | Transfer giữa 2 kho: source OUT → dest IN |
+| I-07 | Không cho phép available < 0 |
+| I-08 | Inventory slip types: STOCK_IN, STOCK_OUT, ADJUSTMENT |
+
+### Edge Cases
+
+- **Race condition khi checkout**: Dùng optimistic lock hoặc `UPDATE ... WHERE available >= :qty`
+- **Concurrent transfer**: Serializable transaction cho transfer operations
+- **Negative stock**: Application-level check + DB constraint `available >= 0`
+
+---
+
+## 5. Orders
+
+### Business Rules
+
+| # | Rule |
+|---|------|
+| O-01 | Checkout chỉ cho items thuộc 1 shop duy nhất |
+| O-02 | COD → status bắt đầu PENDING; MOCK → bắt đầu PAID |
+| O-03 | Cancel chỉ được trước SHIPPED |
+| O-04 | Status flow phải tuân theo ORDER_STATUS_TRANSITIONS |
+| O-05 | Seller cancel → gửi email thông báo buyer |
+| O-06 | DELIVERED → trigger commission calculation |
+| O-07 | Settlement tạo khi order DELIVERED |
+| O-08 | Checkout là idempotent (Idempotency-Key header) |
+| O-09 | Shipping quote = preview, không reserve stock |
+
+### Order Status Transitions
+
+```
+PENDING → CONFIRMED (seller)
+PAID → CONFIRMED (seller)
+CONFIRMED → PACKED (seller)
+PACKED → SHIPPED (seller)
+SHIPPED → DELIVERED (seller)
+
+PENDING/PAID/CONFIRMED/PACKED → CANCELLED (buyer or seller)
+DELIVERED → RMA flow
+```
+
+### Validation Rules
+
+| Field | Rule |
+|-------|------|
+| items | Required, non-empty array |
+| items[].variantId | Required, valid UUID, must exist |
+| items[].quantity | Required, integer ≥ 1 |
+| shippingAddress | Required object |
+| shippingAddress.fullName | Required, max 200 chars |
+| shippingAddress.phone | Required, valid phone |
+| shippingAddress.address | Required |
+| paymentMethod | Required, enum: COD / MOCK |
+| Idempotency-Key | Required header, UUID v4 |
+
+---
+
+## 6. RMA (Trả hàng / Hoàn tiền)
+
+### Business Rules
+
+| # | Rule |
+|---|------|
+| R-01 | Chỉ tạo RMA khi order status = DELIVERED |
+| R-02 | Phải trong vòng 7 ngày kể từ delivered_at |
+| R-03 | Buyer upload evidence (ảnh/video) sau khi tạo RMA |
+| R-04 | Seller/Admin approve → trạng thái REFUND_APPROVED |
+| R-05 | Hoàn tiền xong → REFUNDED + release stock |
+
+---
+
+## 7. MLM & Commission
+
+### Business Rules — MLM Tree
+
+| # | Rule |
+|---|------|
+| M-01 | User đăng ký với referrerCode → upline (F1) |
+| M-02 | Closure table lưu toàn bộ ancestor-descendant |
+| M-03 | Max depth: 20 levels |
+| M-04 | Max nodes per tree query: 500 |
+| M-05 | Rank 0 = chưa trở thành NPP (Nhà phân phối) |
+| M-06 | Rank promotion dựa trên rules (cron monthly) |
+| M-07 | Khi user bị delete → remove từ MLM closure |
+
+### Business Rules — Commission
+
+| # | Rule |
+|---|------|
+| C-01 | Referral commission: khi F1 có order DELIVERED, subtotal ≥ 2000 TWD |
+| C-02 | Referral rate: theo rank config (hoặc per-user override), cap 10% |
+| C-03 | Team commission: cho upline rank cao hơn F1 (differential) |
+| C-04 | Global fund: 2% doanh số platform → chia cho top ranks |
+| C-05 | Loyalty bonus: 28,000 TWD nếu đạt ≥ 2000 TWD/tháng × 12 tháng liên tiếp |
+| C-06 | Commission PENDING → CREDITED (credit vào ví) |
+| C-07 | Commission có thể VOID nếu order bị cancel/refund |
+| C-08 | Monthly calculation chạy bằng cron job |
+
+### Commission Types
+
+| Type | Trigger | Công thức |
+|------|---------|-----------|
+| REFERRAL | Order delivered | `order.subtotal × referralRate` |
+| TEAM | Order delivered (F2+) | Differential engine (rank gap) |
+| GLOBAL | Monthly cron | `2% × platform_revenue / eligible_users` |
+| LOYALTY | Monthly cron | 28,000 TWD lump sum nếu đạt điều kiện |
+
+---
+
+## 8. Wallet
+
+### Business Rules
+
+| # | Rule |
+|---|------|
+| W-01 | Mỗi user có 1 wallet (auto-create khi cần) |
+| W-02 | Balance = tổng IN - tổng OUT |
+| W-03 | Rút tiền: balance → frozen (WITHDRAW_FREEZE) |
+| W-04 | Approve rút: frozen → 0 + OUT (WITHDRAW_COMPLETE) |
+| W-05 | Reject rút: frozen → balance (WITHDRAW_RELEASE) |
+| W-06 | P2P transfer: sender OUT, receiver IN |
+| W-07 | Commission credit: IN với reason tương ứng |
+| W-08 | Không được rút nếu balance < amount |
+| W-09 | Wallet PIN required cho rút tiền và P2P |
+| W-10 | Manual adjust (admin) — luôn ghi audit log |
+
+### Validation
+
+| Field | Rule |
+|-------|------|
+| amount | Required, > 0 |
+| walletPin | Required cho P2P và payout |
+| bankInfo | Required cho payout (JSONB: bank, account, name) |
+
+---
+
+## 9. Marketing & Promotions
+
+### Business Rules
+
+| # | Rule |
+|---|------|
+| MK-01 | Promotion có thời gian bắt đầu/kết thúc |
+| MK-02 | Chỉ 1 promotion per order (highest value) |
+| MK-03 | Promotion scope: PRODUCT / CATEGORY / ORDER |
+| MK-04 | Min order amount có thể set |
+| MK-05 | Max discount cap (cho PERCENT type) |
+| MK-06 | Banner sort_order quyết định thứ tự hiển thị |
+
+---
+
+## 10. Edge Cases Tổng hợp
+
+| Scenario | Xử lý |
+|----------|--------|
+| Duplicate checkout (cùng Idempotency-Key) | Trả lại response cũ, không tạo order mới |
+| Concurrent stock deduction | Optimistic lock / atomic UPDATE WHERE |
+| User đăng ký 2 lần cùng email | OTP flow chặn — email đã có pending registration |
+| Order cancel sau khi commission đã credit | Commission status → VOID, debit wallet |
+| Seller delete account khi có orders | Block delete, yêu cầu xử lý hết orders |
+| Transfer to self (P2P) | Validation block — sender ≠ receiver |
+| Payout request khi balance=0 | Reject với INSUFFICIENT_BALANCE |
+| RMA after 7 days | Reject với RMA_EXPIRED |
+| Referrer code invalid | Registration vẫn thành công, referrerId = null |
+| Multiple concurrent refresh token requests | Share lock — chỉ 1 refresh execute, others reuse result |
+
+---
+
+## 11. Finance — Platform Fee
+
+### Business Rules
+
+| # | Rule |
+|---|------|
+| F-01 | Platform fee (%) khấu trừ từ mỗi order khi settlement |
+| F-02 | FinanceConfig lưu fee hiện tại + lịch sử thay đổi |
+| F-03 | Seller payout = order total - platform fee - shipping |
+| F-04 | Payout batch: admin tạo đợt payout cho nhiều seller |
+| F-05 | Landing cost = giá sản phẩm + shipping + tax + platform fee |

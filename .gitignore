@@ -50,7 +50,6 @@ lerna-debug.log*
 
 # Local data
 /data/
-/docs/
 
 # Runtime data
 pids
