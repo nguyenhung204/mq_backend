@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsArray,
   IsObject,
   IsOptional,
   IsString,
@@ -34,4 +35,14 @@ export class UpdateProductDto {
   @IsOptional()
   @IsObject()
   attributes?: Record<string, unknown> | null;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'ISO country codes where this product is available',
+    example: ['VN', 'TW'],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  countryCodes?: string[];
 }

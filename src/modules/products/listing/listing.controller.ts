@@ -12,7 +12,7 @@ export class ListingController {
   @Get()
   @ApiOperation({
     summary:
-      'Customer browse — ACTIVE products from APPROVED shops (filters: q, categoryId, shopId, minPrice, maxPrice)',
+      'Customer browse — ACTIVE products from APPROVED shops (filters: q, categoryId, shopId, countryCode, minPrice, maxPrice)',
   })
   list(@Query() query: ListingQueryDto) {
     const pagination = normalizePagination(query.page, query.pageSize);
@@ -20,6 +20,7 @@ export class ListingController {
       q: query.q,
       categoryId: query.categoryId,
       shopId: query.shopId,
+      countryCode: query.countryCode,
       minPrice: query.minPrice,
       maxPrice: query.maxPrice,
       ...pagination,

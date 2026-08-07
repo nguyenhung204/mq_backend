@@ -143,6 +143,7 @@ export class ListingService {
       stock,
       ratingAvg: Number(product.ratingAvg ?? 0),
       reviewCount: product.reviewCount ?? 0,
+      countryCodes: product.countryCodes ?? ['VN'],
       displayMode: outOfStock
         ? ProductDisplayMode.OUT_OF_STOCK_WATERMARK
         : ProductDisplayMode.NORMAL,

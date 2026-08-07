@@ -45,6 +45,7 @@ export interface CreateProductInput {
   categoryId: string;
   attributes?: Record<string, unknown>;
   variants: CreateProductVariantInput[];
+  countryCodes?: string[];
 }
 
 export interface UpdateProductInput {
@@ -52,6 +53,7 @@ export interface UpdateProductInput {
   description?: string;
   categoryId?: string;
   attributes?: Record<string, unknown> | null;
+  countryCodes?: string[];
 }
 
 /** Product lifecycle: create / read / update / hide — not variants or images. */
@@ -96,6 +98,7 @@ export class ProductsService {
             categoryId: input.categoryId,
             images: [],
             attributes: input.attributes ?? null,
+            countryCodes: input.countryCodes,
           },
           manager,
         );
@@ -203,6 +206,11 @@ export class ProductsService {
 
     if (input.categoryId !== undefined) {
       await this.categoriesService.assertCategoryExists(input.categoryId);
+    }
+
+    // countryCodes update — non-sensitive, doesn't trigger re-review
+    if (input.countryCodes !== undefined) {
+      product.countryCodes = input.countryCodes;
     }
 
     const sensitiveChanged = this.applySensitiveUpdate(product, input);

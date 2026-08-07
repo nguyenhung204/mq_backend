@@ -51,6 +51,7 @@ export function toProductView(
     attributes: product.attributes,
     status: product.status,
     rejectionReason: product.rejectionReason,
+    countryCodes: product.countryCodes ?? ['VN'],
     variants: variants.map((v) =>
       toVariantView(v, stockMap?.get(v.id)),
     ),
@@ -111,6 +112,7 @@ export function toPublicProductDetail(
     stock: resolvedStock,
     images: product.images ?? [],
     attributes: product.attributes,
+    countryCodes: product.countryCodes ?? ['VN'],
     variants: variants.map((v) => toPublicVariantView(v, stockMap?.get(v.id))),
     ratingAvg: Number(product.ratingAvg ?? 0),
     reviewCount: product.reviewCount ?? 0,

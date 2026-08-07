@@ -118,7 +118,7 @@ export class UsersService {
       shopId: input.shopId ?? null,
       referrerId: input.referrerId ?? null,
       referralCode: input.referralCode ?? null,
-      mlmRank: input.mlmRank ?? 1,
+      mlmRank: input.mlmRank ?? 0,
     });
   }
 

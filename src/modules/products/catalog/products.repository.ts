@@ -17,6 +17,7 @@ export interface InsertProductData {
   categoryId: string;
   images?: string[];
   attributes: Record<string, unknown> | null;
+  countryCodes?: string[];
 }
 
 export interface ProductPriceRange {
@@ -34,6 +35,7 @@ export interface ListPublicProductsFilter extends PaginationInput {
   categoryId?: string;
   categoryIds?: string[];
   shopId?: string;
+  countryCode?: string;
   minPrice?: number;
   maxPrice?: number;
 }
@@ -63,6 +65,7 @@ export class ProductsRepository {
       attributes: data.attributes,
       status: ProductStatus.PENDING,
       rejectionReason: null,
+      countryCodes: data.countryCodes ?? ['VN'],
     });
     return repo.save(product);
   }
@@ -134,6 +137,12 @@ export class ProductsRepository {
 
     if (filter.shopId) {
       qb.andWhere('product.shopId = :shopId', { shopId: filter.shopId });
+    }
+
+    if (filter.countryCode) {
+      qb.andWhere(':countryCode = ANY(product.country_codes)', {
+        countryCode: filter.countryCode.toUpperCase(),
+      });
     }
 
     if (filter.minPrice != null || filter.maxPrice != null) {

@@ -35,6 +35,15 @@ export class ListingQueryDto extends PaginationQueryDto {
   shopId?: string;
 
   @ApiPropertyOptional({
+    description: 'Filter products available in this country (ISO 3166-1 alpha-2)',
+    example: 'VN',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2)
+  countryCode?: string;
+
+  @ApiPropertyOptional({
     minimum: 0,
     description:
       'At least one variant sellingPrice >= minPrice (same SKU as maxPrice when both set)',

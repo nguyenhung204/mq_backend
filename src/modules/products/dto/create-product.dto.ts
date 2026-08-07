@@ -37,6 +37,16 @@ export class CreateProductDto {
   @IsObject()
   attributes?: Record<string, unknown>;
 
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'ISO country codes where this product is available',
+    example: ['VN', 'TW'],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  countryCodes?: string[];
+
   @ApiProperty({ type: [CreateProductVariantDto], minItems: 1 })
   @IsArray()
   @ArrayMinSize(1)

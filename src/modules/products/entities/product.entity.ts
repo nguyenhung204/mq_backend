@@ -46,6 +46,15 @@ export class Product {
   })
   rejectionReason: string | null;
 
+  /** Country codes where this product is visible for browsing. */
+  @Column({
+    name: 'country_codes',
+    type: 'varchar',
+    array: true,
+    default: () => "ARRAY['VN']::varchar[]",
+  })
+  countryCodes: string[];
+
   /** Denormalized average of VISIBLE reviews only. */
   @Column({
     name: 'rating_avg',
