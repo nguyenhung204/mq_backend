@@ -2,6 +2,12 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
 
 export class AddMlmRankBuyer1723100000000 implements MigrationInterface {
   public async up(queryRunner: QueryRunner): Promise<void> {
+    // Ensure name_i18n column exists (may not exist on older prod DBs)
+    await queryRunner.query(`
+      ALTER TABLE mlm_rank_configs
+        ADD COLUMN IF NOT EXISTS name_i18n JSONB NOT NULL DEFAULT '{}';
+    `);
+
     // Upsert ALL rank configs with full i18n (vi, en, zh-TW)
     await queryRunner.query(`
       INSERT INTO mlm_rank_configs (rank, name, name_i18n, team_percent, referral_percent, global_fund_tier, is_active)
