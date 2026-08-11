@@ -1,9 +1,14 @@
 import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DataSource } from 'typeorm';
 import {
   RMA_EVIDENCE_MAX_COUNT,
   RMA_WINDOW_DAYS,
 } from '../../../common/constants/order.constants';
+import {
+  ORDER_REFUNDED_EVENT,
+  OrderRefundedPayload,
+} from '../../../common/constants/order-events';
 import { OrderStatus } from '../../../common/constants/order-status';
 import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission } from '../../../common/constants/permissions';
@@ -47,6 +52,7 @@ export class RmaService {
     private readonly access: OrderAccessService,
     private readonly audit: AuditLogger,
     private readonly shopsRepository: ShopsRepository,
+    private readonly events: EventEmitter2,
   ) {}
 
   async create(
@@ -450,6 +456,12 @@ export class RmaService {
       resourceId: rma.id,
       meta: { orderId: order.id, orderStatus: order.status },
     });
+
+    this.events.emit(ORDER_REFUNDED_EVENT, {
+      orderId: order.id,
+      buyerId: order.buyerId,
+      shopId: order.shopId,
+    } satisfies OrderRefundedPayload);
 
     return {
       message: 'Order marked as refunded successfully',

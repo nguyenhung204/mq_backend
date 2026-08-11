@@ -16,15 +16,22 @@ import { CommissionLedgerService } from './commission-ledger.service';
 import { CommissionReportService } from './commission-report.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { MonthlyVolumeSnapshot } from './entities/monthly-volume-snapshot.entity';
+import {
+  GlobalFundSettlement,
+  SettlementBatch,
+} from './entities/settlement-batch.entity';
 import { MlmCommissionsController } from './mlm-commissions.controller';
 import { MonthlyCommissionJob } from './monthly-commission.job';
 import { ReferralCommissionListener } from './referral-commission.listener';
+import { ReferralCommissionReversalListener } from './referral-commission-reversal.listener';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([
       CommissionLedger,
       MonthlyVolumeSnapshot,
+      SettlementBatch,
+      GlobalFundSettlement,
       MlmRankConfig,
       MlmClosure,
       Order,
@@ -42,6 +49,7 @@ import { ReferralCommissionListener } from './referral-commission.listener';
     CommissionLedgerService,
     CommissionReportService,
     ReferralCommissionListener,
+    ReferralCommissionReversalListener,
     MonthlyCommissionJob,
   ],
   exports: [CommissionLedgerService, CommissionReportService, MonthlyCommissionJob],

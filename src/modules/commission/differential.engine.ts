@@ -56,21 +56,16 @@ export function referralPercentForRank(
 
 /**
  * Effective referral rate as fraction (0–1).
- * `overridePercent` is percent points (7.5 → 7.5%), null uses rank table.
+ * Per-user override is ignored (CFG-EDGE-02 / REF-004): rate comes only from rank table.
  * Always capped at REFERRAL_RATE_CAP (10%).
  */
 export function resolveReferralRate(
   rank: number,
-  overridePercent: number | string | null | undefined,
+  _overridePercent: number | string | null | undefined,
   cap = 0.1,
   rateTable?: RateTable,
 ): number {
-  let rate: number;
-  if (overridePercent === null || overridePercent === undefined || overridePercent === '') {
-    rate = referralPercentForRank(rank, rateTable);
-  } else {
-    rate = Number(overridePercent) / 100;
-  }
+  const rate = referralPercentForRank(rank, rateTable);
   if (!Number.isFinite(rate) || rate < 0) return 0;
   return Math.min(rate, cap);
 }

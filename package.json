@@ -18,6 +18,8 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
+    "test:commission:gate": "jest --testPathPatterns=acceptance.conf.spec --runInBand",
+    "test:commission:conf": "pnpm test:commission:gate && cd ../handover-docs && .venv/bin/python scripts/generate_acceptance_excel.py",
     "infra:up": "docker compose up -d postgres redis minio",
     "infra:down": "docker compose down",
     "seed:users": "pnpm exec ts-node -r dotenv/config src/database/seed-users.ts",

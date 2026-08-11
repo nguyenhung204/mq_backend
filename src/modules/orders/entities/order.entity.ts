@@ -69,6 +69,13 @@ export class Order {
   @Column({ name: 'delivered_at', type: 'timestamptz', nullable: true })
   deliveredAt: Date | null;
 
+  /**
+   * True when this order is the buyer's joining (first qualifying) order for Referral.
+   * Set once in a transaction when eligibility is decided; never flipped back to true.
+   */
+  @Column({ name: 'is_joining', type: 'boolean', default: false })
+  isJoining: boolean;
+
   @Column({ type: 'varchar', length: 500, nullable: true })
   note: string | null;
 

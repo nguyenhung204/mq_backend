@@ -14,6 +14,10 @@ export type ReferralCommissionEntry = {
   buyerId: string | null;
   buyerEmail: string | null;
   buyerFullName: string | null;
+  /** AUDIT-001: order / ledger joining gate */
+  isJoining: boolean;
+  joiningOrderId: string | null;
+  policyVersion: string | null;
   creditedAt: Date | null;
 };
 
@@ -28,19 +32,38 @@ export type TeamCommissionEntry = {
   maxBelow: string;
   /** paidPercent = teamPercent − maxBelow */
   paidPercent: string;
-  /** Full chain from F1 up to beneficiary: [{mlmRank, teamPercent}] */
+  /** Full chain from leaf up to beneficiary: [{mlmRank, teamPercent}] */
   chainNodes: { mlmRank: number; teamPercent: number }[];
-  /** F1 branch root whose volume triggered this entry */
+  /** Leaf whose personal volume triggered this entry */
   branchRootUserId: string | null;
+  branchRootEmail: string | null;
+  branchRootFullName: string | null;
   creditedAt: Date | null;
 };
 
-// ── Generic entry for GLOBAL / LOYALTY ───────────────────────────────────────
+// ── Generic entry for GLOBAL ─────────────────────────────────────────────────
 export type GenericCommissionEntry = {
   ledgerId: string;
   payoutAmount: string;
   baseAmount: string;
   ratePercent: string;
+  meta: Record<string, unknown> | null;
+  creditedAt: Date | null;
+};
+
+/** LOYALTY payout row — max-order qualify + streak/cycle audit fields */
+export type LoyaltyCommissionEntry = {
+  ledgerId: string;
+  payoutAmount: string;
+  baseAmount: string;
+  /** Max single DELIVERED order amount used as qualify base */
+  maxOrderAmount: string;
+  qualifyingOrderId: string | null;
+  qualifyingOrderCode: string | null;
+  consecutiveMonths: number | null;
+  cycleNumber: number | null;
+  qualifyRule: 'MAX_SINGLE_ORDER';
+  gapResetBeforeThisMonth: boolean;
   meta: Record<string, unknown> | null;
   creditedAt: Date | null;
 };
@@ -105,17 +128,24 @@ export type CommissionReport = {
   referral: CommissionTypeSummary<ReferralCommissionEntry>;
   team: CommissionTypeSummary<TeamCommissionEntry>;
   global: CommissionTypeSummary<GenericCommissionEntry> & { tiers: GlobalFundTierReport[] };
-  loyalty: CommissionTypeSummary<GenericCommissionEntry>;
+  loyalty: CommissionTypeSummary<LoyaltyCommissionEntry>;
 };
 
 // ── Loyalty history ───────────────────────────────────────────────────────────
 export type LoyaltyMonthRow = {
   yearMonth: string;
+  /** Sum of DELIVERED subtotals (informational only — not used to qualify) */
   personalPv: string;
+  /** Max single DELIVERED order — LOY-001 qualify basis */
+  maxOrderAmount: string;
+  qualifyingOrderId: string | null;
+  qualifyingOrderCode: string | null;
+  deliveredOrderCount: number;
   qualified: boolean;
   /** Running streak after this month (resets to 0 on miss) */
   streakAfter: number;
   status: 'QUALIFIED' | 'RESET' | 'NO_DATA';
+  resetReason: 'below_max_order_threshold' | 'no_delivered_orders' | null;
 };
 
 export type LoyaltyHistoryReport = {
@@ -125,7 +155,11 @@ export type LoyaltyHistoryReport = {
   mlmRank: number;
   rankName: string;
   currentStreak: number;
+  lastLoyaltyQualifiedMonth: string | null;
+  completedCycles: number;
+  qualifyRule: 'MAX_SINGLE_ORDER';
+  thresholdTwd: number;
   months: LoyaltyMonthRow[];
   /** All credited loyalty bonus entries for this user */
-  bonusEntries: GenericCommissionEntry[];
+  bonusEntries: LoyaltyCommissionEntry[];
 };

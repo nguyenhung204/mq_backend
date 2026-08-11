@@ -1,20 +1,20 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import {
   CommissionLedgerStatus,
   CommissionType,
+  COMMISSION_POLICY_VERSION,
   LOYALTY_MONTHLY_THRESHOLD_TWD,
 } from '../../common/constants/commission.constants';
 import { OrderStatus } from '../../common/constants/order-status';
 import { FinanceConfigService } from '../finance/config/finance-config.service';
-import { MlmRankConfigService } from '../mlm/mlm-rank-config.service';
-import { DEFAULT_RANK_CONFIGS } from '../mlm/mlm-rank-config.service';
+import { MlmRankConfigService, DEFAULT_RANK_CONFIGS } from '../mlm/mlm-rank-config.service';
 import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
-import { MonthlyVolumeSnapshot } from './entities/monthly-volume-snapshot.entity';
+import { GlobalFundSettlement } from './entities/settlement-batch.entity';
 import {
   CommissionReport,
   CommissionReportKpi,
@@ -22,13 +22,14 @@ import {
   CommissionUserRow,
   GenericCommissionEntry,
   GlobalFundTierReport,
+  LoyaltyCommissionEntry,
   LoyaltyHistoryReport,
   LoyaltyMonthRow,
   ReferralCommissionEntry,
   TeamCommissionEntry,
 } from './dto/commission-report.types';
 
-const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 10];
+const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 8, 9, 10];
 
 function monthRangeUtc(yearMonth: string): { start: Date; end: Date } {
   const [y, m] = yearMonth.split('-').map(Number);
@@ -36,6 +37,23 @@ function monthRangeUtc(yearMonth: string): { start: Date; end: Date } {
     start: new Date(Date.UTC(y, m - 1, 1, 0, 0, 0)),
     end: new Date(Date.UTC(y, m, 1, 0, 0, 0)),
   };
+}
+
+/** Newest-first list of UTC year-months ending at current UTC month. */
+function listYearMonthsUtc(monthsBack: number): string[] {
+  const now = new Date();
+  let y = now.getUTCFullYear();
+  let m = now.getUTCMonth() + 1;
+  const out: string[] = [];
+  for (let i = 0; i < monthsBack; i++) {
+    out.push(`${y}-${String(m).padStart(2, '0')}`);
+    m -= 1;
+    if (m < 1) {
+      m = 12;
+      y -= 1;
+    }
+  }
+  return out;
 }
 
 @Injectable()
@@ -47,8 +65,8 @@ export class CommissionReportService {
     private readonly users: Repository<User>,
     @InjectRepository(CommissionLedger)
     private readonly ledger: Repository<CommissionLedger>,
-    @InjectRepository(MonthlyVolumeSnapshot)
-    private readonly snapshots: Repository<MonthlyVolumeSnapshot>,
+    @InjectRepository(GlobalFundSettlement)
+    private readonly globalSettlements: Repository<GlobalFundSettlement>,
     private readonly usersService: UsersService,
     private readonly financeConfig: FinanceConfigService,
     private readonly rankConfig: MlmRankConfigService,
@@ -124,12 +142,27 @@ export class CommissionReportService {
       byType.set(row.type, list);
     }
 
-    // ── Global tier breakdown ─────────────────────────────────────────────────
+    const loyaltyOrderIds = [
+      ...new Set(
+        (byType.get(CommissionType.LOYALTY) ?? [])
+          .map((r) => {
+            const id = r.meta?.qualifyingOrderId;
+            return typeof id === 'string' ? id : null;
+          })
+          .filter((id): id is string => !!id && !orderById.has(id)),
+      ),
+    ];
+    if (loyaltyOrderIds.length > 0) {
+      const fetched = await this.orders.findBy({ id: In(loyaltyOrderIds) });
+      for (const o of fetched) orderById.set(o.id, o);
+    }
+
+    // ── Global tier breakdown (COMPANY_KEPT only from settlement records) ─────
     const globalRows = byType.get(CommissionType.GLOBAL) ?? [];
-    const batchSettled = globalRows.some((r) => {
-      const t = r.meta?.tier;
-      return typeof t === 'number' || (typeof t === 'string' && t !== '');
+    const settlements = await this.globalSettlements.find({
+      where: { periodYearMonth: yearMonth },
     });
+    const settlementByTier = new Map(settlements.map((s) => [s.tier, s]));
     const byTier = new Map<number, CommissionLedger[]>();
     for (const r of globalRows) {
       const tier =
@@ -142,30 +175,36 @@ export class CommissionReportService {
     const globalTierBreakdown: GlobalFundTierReport[] = (globalFundTiers.length > 0 ? globalFundTiers : FALLBACK_GLOBAL_FUND_TIERS).map(
       (tier) => {
         const tierRows = byTier.get(tier) ?? [];
+        const settlement = settlementByTier.get(tier);
         const paidTotal = tierRows.reduce(
           (s, r) => s + Number(r.payoutAmount),
           0,
         );
         let status: GlobalFundTierReport['status'];
-        if (tierRows.length > 0) {
-          status = 'PAID';
-        } else if (batchSettled) {
+        if (settlement?.status === 'COMPANY_KEPT') {
           status = 'COMPANY_KEPT';
+        } else if (tierRows.length > 0 || settlement?.status === 'PAID') {
+          status = 'PAID';
         } else {
           status = 'NOT_RUN';
         }
-        const companyKept = status === 'COMPANY_KEPT' ? globalPoolPerTier : 0;
+        const companyKept =
+          status === 'COMPANY_KEPT'
+            ? Number(settlement?.poolAmount ?? globalPoolPerTier)
+            : 0;
         return {
           tier,
           poolAmount: globalPoolPerTier.toFixed(2),
           status,
           eligibleCount:
-            tierRows.length > 0
+            settlement?.eligibleCount ??
+            (tierRows.length > 0
               ? typeof tierRows[0]?.meta?.eligible === 'number'
                 ? tierRows[0].meta.eligible
                 : tierRows.length
-              : allUsers.filter((u) => u.mlmRank >= tier).length,
-          paidTotal: paidTotal.toFixed(2),
+              : allUsers.filter((u) => u.mlmRank >= tier).length),
+          paidTotal:
+            settlement?.paidTotal ?? paidTotal.toFixed(2),
           companyKept: companyKept.toFixed(2),
           users: this.buildGenericBreakdown(tierRows, userById),
         };
@@ -230,7 +269,7 @@ export class CommissionReportService {
       loyalty: this.buildTypeSummary(
         CommissionType.LOYALTY,
         loyaltyRows,
-        this.buildGenericBreakdown(loyaltyRows, userById),
+        this.buildLoyaltyBreakdown(loyaltyRows, userById, orderById),
       ),
     };
   }
@@ -247,39 +286,91 @@ export class CommissionReportService {
     if (!user) throw new Error(`User ${userId} not found`);
 
     const limit = Math.min(Math.max(monthsBack, 1), 36);
+    const yearMonthsNewestFirst = listYearMonthsUtc(limit);
+    const yearMonthsOldestFirst = [...yearMonthsNewestFirst].reverse();
 
-    const snaps = await this.snapshots
-      .createQueryBuilder('s')
-      .where('s.user_id = :userId', { userId })
-      .orderBy('s.year_month', 'DESC')
-      .limit(limit)
-      .getMany();
-
-    // Rebuild streak oldest → newest
-    const sorted = [...snaps].reverse();
     let streak = 0;
-    const months: LoyaltyMonthRow[] = sorted.map((s) => {
-      const personalPv = Number(s.personalPv);
-      const qualified = personalPv >= LOYALTY_MONTHLY_THRESHOLD_TWD;
-      streak = qualified ? streak + 1 : 0;
-      return {
-        yearMonth: s.yearMonth,
+    const monthsOldest: LoyaltyMonthRow[] = [];
+    for (const yearMonth of yearMonthsOldestFirst) {
+      const { start, end } = monthRangeUtc(yearMonth);
+      const orders = await this.orders
+        .createQueryBuilder('o')
+        .where('o.buyer_id = :buyerId', { buyerId: userId })
+        .andWhere('o.status = :status', { status: OrderStatus.DELIVERED })
+        .andWhere('o.delivered_at >= :start', { start })
+        .andWhere('o.delivered_at < :end', { end })
+        .getMany();
+
+      let personalPv = 0;
+      let maxOrderAmount = 0;
+      let qualifyingOrderId: string | null = null;
+      let qualifyingOrderCode: string | null = null;
+      for (const o of orders) {
+        const amt = Number(o.subtotal);
+        personalPv += amt;
+        if (amt > maxOrderAmount) {
+          maxOrderAmount = amt;
+          if (amt >= LOYALTY_MONTHLY_THRESHOLD_TWD) {
+            qualifyingOrderId = o.id;
+            qualifyingOrderCode = o.code ?? null;
+          }
+        }
+      }
+
+      const qualified = maxOrderAmount >= LOYALTY_MONTHLY_THRESHOLD_TWD;
+      let resetReason: LoyaltyMonthRow['resetReason'] = null;
+      let status: LoyaltyMonthRow['status'];
+      if (qualified) {
+        streak += 1;
+        status = 'QUALIFIED';
+      } else if (orders.length === 0) {
+        streak = 0;
+        status = 'NO_DATA';
+        resetReason = 'no_delivered_orders';
+      } else {
+        streak = 0;
+        status = 'RESET';
+        resetReason = 'below_max_order_threshold';
+      }
+
+      monthsOldest.push({
+        yearMonth,
         personalPv: personalPv.toFixed(2),
+        maxOrderAmount: maxOrderAmount.toFixed(2),
+        qualifyingOrderId,
+        qualifyingOrderCode,
+        deliveredOrderCount: orders.length,
         qualified,
         streakAfter: streak,
-        status: qualified ? 'QUALIFIED' : 'RESET',
-      };
-    });
-    months.reverse(); // newest first for UI
+        status,
+        resetReason,
+      });
+    }
+    const months = [...monthsOldest].reverse();
 
     const loyaltyEntries = await this.ledger.find({
       where: {
         beneficiaryUserId: userId,
         type: CommissionType.LOYALTY,
-        status: CommissionLedgerStatus.CREDITED,
+        status: In([
+          CommissionLedgerStatus.CREDITED,
+          CommissionLedgerStatus.PENDING,
+        ]),
       },
       order: { creditedAt: 'DESC' },
     });
+
+    const orderIds = loyaltyEntries
+      .map((l) => {
+        const id = l.meta?.qualifyingOrderId;
+        return typeof id === 'string' ? id : null;
+      })
+      .filter((id): id is string => !!id);
+    const orderById = new Map<string, Order>();
+    if (orderIds.length > 0) {
+      const found = await this.orders.findBy({ id: In(orderIds) });
+      for (const o of found) orderById.set(o.id, o);
+    }
 
     return {
       userId,
@@ -288,15 +379,16 @@ export class CommissionReportService {
       mlmRank: user.mlmRank,
       rankName: this.rankName(user.mlmRank),
       currentStreak: user.consecutiveQualifyingMonths,
+      lastLoyaltyQualifiedMonth: user.lastLoyaltyQualifiedMonth ?? null,
+      completedCycles: loyaltyEntries.filter(
+        (l) => l.status === CommissionLedgerStatus.CREDITED,
+      ).length,
+      qualifyRule: 'MAX_SINGLE_ORDER',
+      thresholdTwd: LOYALTY_MONTHLY_THRESHOLD_TWD,
       months,
-      bonusEntries: loyaltyEntries.map((l) => ({
-        ledgerId: l.id,
-        payoutAmount: Number(l.payoutAmount).toFixed(2),
-        baseAmount: Number(l.baseAmount).toFixed(2),
-        ratePercent: Number(l.ratePercent).toFixed(4),
-        meta: l.meta,
-        creditedAt: l.creditedAt,
-      })),
+      bonusEntries: loyaltyEntries.map((l) =>
+        this.mapLoyaltyEntry(l, orderById),
+      ),
     };
   }
 
@@ -345,6 +437,22 @@ export class CommissionReportService {
               ? orderById.get(l.sourceOrderId)
               : undefined;
             const buyer = order ? userById.get(order.buyerId) : undefined;
+            const meta = (l.meta ?? {}) as Record<string, unknown>;
+            const joiningFromMeta =
+              typeof meta.joiningOrderId === 'string'
+                ? meta.joiningOrderId
+                : null;
+            const isJoining =
+              meta.isJoining === true ||
+              order?.isJoining === true ||
+              (joiningFromMeta != null &&
+                joiningFromMeta === (l.sourceOrderId ?? order?.id));
+            const policyVersion =
+              typeof meta.policyVersion === 'string'
+                ? meta.policyVersion
+                : isJoining
+                  ? COMMISSION_POLICY_VERSION
+                  : null;
             return {
               ledgerId: l.id,
               payoutAmount: Number(l.payoutAmount).toFixed(2),
@@ -357,6 +465,9 @@ export class CommissionReportService {
               buyerId: order?.buyerId ?? l.sourceBuyerId ?? null,
               buyerEmail: buyer?.email ?? null,
               buyerFullName: buyer?.fullName ?? null,
+              isJoining,
+              joiningOrderId: joiningFromMeta ?? (isJoining ? l.sourceOrderId ?? null : null),
+              policyVersion,
               creditedAt: l.creditedAt,
             };
           })
@@ -397,6 +508,10 @@ export class CommissionReportService {
           const maxBelow = Number((teamPercent - paidPercent).toFixed(4));
           const chainRanks =
             (l.meta?.chainRanks as number[] | undefined) ?? [];
+          const leafId =
+            l.branchRootUserId ??
+            (typeof l.meta?.leafUserId === 'string' ? l.meta.leafUserId : null);
+          const leaf = leafId ? userById.get(leafId) : undefined;
           return {
             ledgerId: l.id,
             payoutAmount: Number(l.payoutAmount).toFixed(2),
@@ -411,7 +526,9 @@ export class CommissionReportService {
                   ?.teamPercent ?? 0,
               ),
             })),
-            branchRootUserId: l.branchRootUserId ?? null,
+            branchRootUserId: leafId,
+            branchRootEmail: leaf?.email ?? null,
+            branchRootFullName: leaf?.fullName ?? null,
             creditedAt: l.creditedAt,
           };
         });
@@ -459,6 +576,69 @@ export class CommissionReportService {
         };
       })
       .sort((a, b) => Number(b.totalPayout) - Number(a.totalPayout));
+  }
+
+  private buildLoyaltyBreakdown(
+    rows: CommissionLedger[],
+    userById: Map<string, User>,
+    orderById: Map<string, Order>,
+  ): CommissionUserRow<LoyaltyCommissionEntry>[] {
+    const byUser = this.groupByUser(rows);
+    return Array.from(byUser.entries())
+      .map(([userId, ledgers]) => {
+        const u = userById.get(userId);
+        const rank = ledgers[0]?.beneficiaryRank ?? u?.mlmRank ?? 0;
+        const totalPayout = ledgers.reduce(
+          (s, l) => s + Number(l.payoutAmount),
+          0,
+        );
+        return {
+          userId,
+          email: u?.email ?? '',
+          fullName: u?.fullName ?? null,
+          mlmRank: rank,
+          rankName: this.rankName(rank),
+          totalPayout: totalPayout.toFixed(2),
+          entries: ledgers.map((l) => this.mapLoyaltyEntry(l, orderById)),
+        };
+      })
+      .sort((a, b) => Number(b.totalPayout) - Number(a.totalPayout));
+  }
+
+  private mapLoyaltyEntry(
+    l: CommissionLedger,
+    orderById: Map<string, Order>,
+  ): LoyaltyCommissionEntry {
+    const meta = (l.meta ?? {}) as Record<string, unknown>;
+    const qualifyingOrderId =
+      typeof meta.qualifyingOrderId === 'string' ? meta.qualifyingOrderId : null;
+    const order = qualifyingOrderId ? orderById.get(qualifyingOrderId) : undefined;
+    const maxFromMeta =
+      typeof meta.maxOrderAmount === 'number'
+        ? meta.maxOrderAmount
+        : typeof meta.maxOrderAmount === 'string'
+          ? Number(meta.maxOrderAmount)
+          : Number(l.baseAmount);
+    return {
+      ledgerId: l.id,
+      payoutAmount: Number(l.payoutAmount).toFixed(2),
+      baseAmount: Number(l.baseAmount).toFixed(2),
+      maxOrderAmount: Number.isFinite(maxFromMeta)
+        ? maxFromMeta.toFixed(2)
+        : Number(l.baseAmount).toFixed(2),
+      qualifyingOrderId,
+      qualifyingOrderCode: order?.code ?? null,
+      consecutiveMonths:
+        typeof meta.consecutiveMonths === 'number'
+          ? meta.consecutiveMonths
+          : null,
+      cycleNumber:
+        typeof meta.cycleNumber === 'number' ? meta.cycleNumber : null,
+      qualifyRule: 'MAX_SINGLE_ORDER',
+      gapResetBeforeThisMonth: meta.gapResetBeforeThisMonth === true,
+      meta: l.meta,
+      creditedAt: l.creditedAt,
+    };
   }
 
   /** Group ledger rows by beneficiaryUserId. */

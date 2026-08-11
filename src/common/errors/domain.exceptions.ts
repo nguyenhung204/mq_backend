@@ -862,6 +862,19 @@ export class MlmReferralRateInvalidException extends DomainException {
   }
 }
 
+/** REF-002: per-user override writes disabled — engine always uses rank table. */
+export class MlmReferralRateOverrideDisabledException extends DomainException {
+  constructor(
+    message = 'Per-user referral rate override is disabled; rate follows rank table only',
+  ) {
+    super(
+      ErrorCode.MLM_REFERRAL_RATE_OVERRIDE_DISABLED,
+      message,
+      HttpStatus.GONE,
+    );
+  }
+}
+
 export class WalletAdjustInvalidException extends DomainException {
   constructor(message = 'Adjust amount must be non-zero') {
     super(

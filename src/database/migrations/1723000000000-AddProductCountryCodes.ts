@@ -4,6 +4,12 @@ export class AddProductCountryCodes1723000000000
   implements MigrationInterface
 {
   public async up(queryRunner: QueryRunner): Promise<void> {
+    // Empty/local DBs may not have baseline tables yet (sync runs after migrationsRun).
+    const products = await queryRunner.getTable('products');
+    if (!products) {
+      return;
+    }
+
     // Add country_codes array column to products table
     await queryRunner.query(`
       ALTER TABLE products
@@ -17,6 +23,10 @@ export class AddProductCountryCodes1723000000000
     `);
 
     // Backfill existing products: inherit the shop's country_code
+    const shops = await queryRunner.getTable('shops');
+    if (!shops) {
+      return;
+    }
     await queryRunner.query(`
       UPDATE products p
       SET country_codes = ARRAY[s.country_code]

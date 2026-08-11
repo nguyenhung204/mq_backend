@@ -88,7 +88,7 @@ export const DEFAULT_RANK_CONFIGS: Array<{
     nameI18n: { vi: 'Hoàng quan 1 sao', en: 'Hoang Quan 1-Star', 'zh-TW': '皇冠一星' },
     teamPercent: '11.0000',
     referralPercent: '10.0000',
-    globalFundTier: 7,
+    globalFundTier: 8,
   },
   {
     rank: 9,
@@ -96,7 +96,7 @@ export const DEFAULT_RANK_CONFIGS: Array<{
     nameI18n: { vi: 'Hoàng quan 2 sao', en: 'Hoang Quan 2-Star', 'zh-TW': '皇冠二星' },
     teamPercent: '12.0000',
     referralPercent: '10.0000',
-    globalFundTier: 7,
+    globalFundTier: 9,
   },
   {
     rank: 10,
@@ -141,11 +141,15 @@ export class MlmRankConfigService {
       );
       return;
     }
-    // Keep display names in sync with product ladder (idempotent).
+    // Keep display names + global fund tiers in sync with product ladder (idempotent).
     for (const cfg of DEFAULT_RANK_CONFIGS) {
       await this.ranks.update(
         { rank: cfg.rank },
-        { name: cfg.name, nameI18n: cfg.nameI18n },
+        {
+          name: cfg.name,
+          nameI18n: cfg.nameI18n,
+          globalFundTier: cfg.globalFundTier,
+        },
       );
     }
   }

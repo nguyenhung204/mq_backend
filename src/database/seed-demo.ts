@@ -28,6 +28,7 @@ import {
 import {
   CommissionLedgerStatus,
   CommissionType,
+  isCommissionPayoutHeld,
   REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
 } from '../common/constants/commission.constants';
 import { resolveReferralRate } from '../modules/commission/differential.engine';
@@ -546,7 +547,7 @@ async function seed(): Promise<void> {
       variants: [{ sku: 'SEED-TEE-PEND', sellingPrice: '155.00' }] },
     // MLM enrollment SKU
     { title: 'Gold Enrollment Package',  desc: 'MLM membership enrollment SKU',     cat: 'cat-computers-peripherals', status: ProductStatus.ACTIVE,   attrs: { mlm: true },
-      variants: [{ sku: 'PKG-GOLD', sellingPrice: '1990.00', isEnrollmentPackage: true }] },
+      variants: [{ sku: 'PKG-GOLD', sellingPrice: '2000.00', isEnrollmentPackage: true }] },
   ];
 
   const skuToVariant = new Map<string, Variant>();
@@ -1029,8 +1030,7 @@ async function seed(): Promise<void> {
 
   // ── Step 13: Commission ledger — referral for delivered orders ────────────
   console.log('\n=== 13) Commission ledger (referral demo) ===');
-  // buyer's referrerId = mlmRoot; ORD-SEED-REFERRAL subtotal = 1990 TWD (PKG-GOLD)
-  // Seed commission as already CREDITED (simulates post-delivery trigger)
+  // buyer's referrerId = mlmRoot; ORD-SEED-REFERRAL subtotal = 2000 TWD (PKG-GOLD)
   const refOrder = await ordersRepo.findOne({ where: { code: 'ORD-SEED-REFERRAL' } });
   if (refOrder) {
     const base = Number(refOrder.subtotal);
@@ -1040,29 +1040,49 @@ async function seed(): Promise<void> {
       const ikey = `REFERRAL:${refOrder.id}`;
       const existing = await commRepo.findOne({ where: { idempotencyKey: ikey } });
       if (!existing && payout > 0) {
-        const rootWallet = await walletsRepo.findOne({ where: { userId: mlmRoot.id } });
-        if (rootWallet) {
-          rootWallet.availableBalance = money(Number(rootWallet.availableBalance) + payout);
-          await walletsRepo.save(rootWallet);
-          const tx = await txsRepo.save(txsRepo.create({
-            walletId: rootWallet.id, userId: mlmRoot.id, direction: WalletTxDirection.IN,
-            reason: WalletTxReason.REFERRAL, amount: money(payout),
-            availableAfter: rootWallet.availableBalance, frozenAfter: rootWallet.frozenBalance,
-            counterpartyUserId: null, refType: 'commission_ledger', refId: null,
-            meta: { seed: true, orderId: refOrder.id },
-          }));
-          const comm = await commRepo.save(commRepo.create({
+        const hold = isCommissionPayoutHeld();
+        if (hold) {
+          await commRepo.save(commRepo.create({
             type: CommissionType.REFERRAL, beneficiaryUserId: mlmRoot.id,
             beneficiaryRank: mlmRoot.mlmRank, sourceOrderId: refOrder.id, sourceBuyerId: buyer.id,
             branchRootUserId: null, periodYearMonth: null,
             baseAmount: money(base), ratePercent: money(rate * 100),
-            payoutAmount: money(payout), status: CommissionLedgerStatus.CREDITED,
-            walletTxId: tx.id, idempotencyKey: ikey,
-            meta: { gate: 'order_subtotal', minSubtotal: REFERRAL_MIN_ORDER_SUBTOTAL_TWD },
-            creditedAt: new Date(),
+            payoutAmount: money(payout), status: CommissionLedgerStatus.PENDING,
+            walletTxId: null, idempotencyKey: ikey,
+            meta: {
+              gate: 'order_subtotal',
+              minSubtotal: REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
+              reason: 'COMMISSION_PAYOUT_HOLD',
+              seed: true,
+            },
+            creditedAt: null,
           }));
-          tx.refId = comm.id; await txsRepo.save(tx);
-          console.log(`  CREDITED REFERRAL ${money(payout)} TWD → mlm-root (rate=${(rate*100).toFixed(1)}% of ${base})`);
+          console.log(`  PENDING REFERRAL ${money(payout)} TWD → mlm-root (HOLD=true, rate=${(rate*100).toFixed(1)}% of ${base})`);
+        } else {
+          const rootWallet = await walletsRepo.findOne({ where: { userId: mlmRoot.id } });
+          if (rootWallet) {
+            rootWallet.availableBalance = money(Number(rootWallet.availableBalance) + payout);
+            await walletsRepo.save(rootWallet);
+            const tx = await txsRepo.save(txsRepo.create({
+              walletId: rootWallet.id, userId: mlmRoot.id, direction: WalletTxDirection.IN,
+              reason: WalletTxReason.REFERRAL, amount: money(payout),
+              availableAfter: rootWallet.availableBalance, frozenAfter: rootWallet.frozenBalance,
+              counterpartyUserId: null, refType: 'commission_ledger', refId: null,
+              meta: { seed: true, orderId: refOrder.id },
+            }));
+            const comm = await commRepo.save(commRepo.create({
+              type: CommissionType.REFERRAL, beneficiaryUserId: mlmRoot.id,
+              beneficiaryRank: mlmRoot.mlmRank, sourceOrderId: refOrder.id, sourceBuyerId: buyer.id,
+              branchRootUserId: null, periodYearMonth: null,
+              baseAmount: money(base), ratePercent: money(rate * 100),
+              payoutAmount: money(payout), status: CommissionLedgerStatus.CREDITED,
+              walletTxId: tx.id, idempotencyKey: ikey,
+              meta: { gate: 'order_subtotal', minSubtotal: REFERRAL_MIN_ORDER_SUBTOTAL_TWD },
+              creditedAt: new Date(),
+            }));
+            tx.refId = comm.id; await txsRepo.save(tx);
+            console.log(`  CREDITED REFERRAL ${money(payout)} TWD → mlm-root (rate=${(rate*100).toFixed(1)}% of ${base})`);
+          }
         }
       } else if (existing) {
         console.log(`  REFERRAL already credited — skip`);

@@ -88,6 +88,23 @@ export class User {
   })
   consecutiveQualifyingMonths: number;
 
+  /**
+   * Last calendar month (UTC `YYYY-MM`) that counted toward loyalty streak.
+   * Used to make monthly job idempotent and to reset on gaps.
+   */
+  @Column({
+    name: 'last_loyalty_qualified_month',
+    type: 'varchar',
+    length: 7,
+    nullable: true,
+  })
+  lastLoyaltyQualifiedMonth: string | null;
+
+  /** First joining order id for referral gate (one per buyer). */
+  @Index({ unique: true })
+  @Column({ name: 'joining_order_id', type: 'uuid', nullable: true })
+  joiningOrderId: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

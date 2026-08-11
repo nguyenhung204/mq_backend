@@ -23,6 +23,11 @@ import { CommissionLedgerService } from './commission-ledger.service';
 import { calcDifferential } from './differential.engine';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { MonthlyVolumeSnapshot } from './entities/monthly-volume-snapshot.entity';
+import {
+  GlobalFundSettlement,
+  SettlementBatch,
+} from './entities/settlement-batch.entity';
+import { allocateEvenlyMoney, previousYearMonthUtc } from './money-alloc';
 
 // ── Types used by listMonthlyOverview / buildGlobalFundOverview ───────────────
 
@@ -82,7 +87,20 @@ export type MonthlyCommissionOverviewRow = {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** @deprecated Fallback only — prefer dynamic tiers from MlmRankConfigService.getGlobalFundTiers() */
-const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 10];
+const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 8, 9, 10];
+const SETTLEMENT_POLICY_KEY = 'monthly-commission-v1';
+/** Documented settlement calendar — customer TZ sign-off tracked under TIME-001. */
+export const SETTLEMENT_TIMEZONE = 'UTC' as const;
+
+export type RunMonthlyResult = {
+  yearMonth: string;
+  timezone: typeof SETTLEMENT_TIMEZONE;
+  policyKey: string;
+  periodStart: string;
+  periodEnd: string;
+  batchId: string | null;
+  status: 'COMPLETED' | 'SKIPPED_ALREADY_COMPLETED';
+};
 
 function previousYearMonth(d = new Date()): string {
   const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
@@ -112,6 +130,10 @@ export class MonthlyCommissionJob {
     private readonly snapshots: Repository<MonthlyVolumeSnapshot>,
     @InjectRepository(CommissionLedger)
     private readonly ledger: Repository<CommissionLedger>,
+    @InjectRepository(SettlementBatch)
+    private readonly batches: Repository<SettlementBatch>,
+    @InjectRepository(GlobalFundSettlement)
+    private readonly globalSettlements: Repository<GlobalFundSettlement>,
     private readonly usersService: UsersService,
     private readonly commissions: CommissionLedgerService,
     private readonly rankConfig: MlmRankConfigService,
@@ -215,7 +237,10 @@ export class MonthlyCommissionJob {
         where: {
           periodYearMonth: In(yearMonths),
           type: CommissionType.GLOBAL,
-          status: CommissionLedgerStatus.CREDITED,
+          status: In([
+            CommissionLedgerStatus.CREDITED,
+            CommissionLedgerStatus.PENDING,
+          ]),
         },
       });
       for (const row of globalLedgers) {
@@ -229,6 +254,19 @@ export class MonthlyCommissionJob {
 
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
     const globalFundTiers = await this.rankConfig.getGlobalFundTiers();
+
+    const settlementRows =
+      yearMonths.length > 0
+        ? await this.globalSettlements.find({
+            where: { periodYearMonth: In(yearMonths) },
+          })
+        : [];
+    const settlementsByMonth = new Map<string, Map<number, GlobalFundSettlement>>();
+    for (const s of settlementRows) {
+      const m = settlementsByMonth.get(s.periodYearMonth) ?? new Map();
+      m.set(s.tier, s);
+      settlementsByMonth.set(s.periodYearMonth, m);
+    }
 
     return gmvRows.map((r) => {
       const gmv = Number(r.gmv);
@@ -247,10 +285,7 @@ export class MonthlyCommissionJob {
 
       const poolPerTier = Number((gmv * globalFundPercent).toFixed(2));
       const monthGlobalRows = globalRowsByMonth.get(r.yearMonth) ?? [];
-      const settledByJob = monthGlobalRows.some((row) => {
-        const t = row.meta?.tier;
-        return typeof t === 'number' || (typeof t === 'string' && t !== '');
-      });
+      const monthSettlements = settlementsByMonth.get(r.yearMonth) ?? new Map();
 
       return {
         yearMonth: r.yearMonth,
@@ -263,7 +298,7 @@ export class MonthlyCommissionJob {
           globalRows: monthGlobalRows,
           users: allUsers,
           userById,
-          settledByJob,
+          settlementsByTier: monthSettlements,
           globalFundTiers,
         }),
         hasDeliveredVolume: hasVolume,
@@ -286,7 +321,7 @@ export class MonthlyCommissionJob {
     globalRows: CommissionLedger[];
     users: User[];
     userById: Map<string, User>;
-    settledByJob: boolean;
+    settlementsByTier: Map<number, GlobalFundSettlement>;
     globalFundTiers?: number[];
   }): GlobalFundOverview {
     const pool = input.poolPerTier;
@@ -323,36 +358,45 @@ export class MonthlyCommissionJob {
 
     const tiers: GlobalFundTierBreakdown[] = (input.globalFundTiers ?? FALLBACK_GLOBAL_FUND_TIERS).map((tier) => {
       const rows = byTier.get(tier) ?? [];
+      const settlement = input.settlementsByTier.get(tier);
       const currentEligible = input.users.filter((u) => u.mlmRank >= tier);
 
-      if (rows.length > 0) {
+      if (settlement?.status === 'COMPANY_KEPT') {
+        return {
+          tier,
+          status: 'COMPANY_KEPT' as const,
+          eligibleCount: settlement.eligibleCount ?? 0,
+          paidTotal: settlement.paidTotal ?? '0.00',
+          companyKept: settlement.poolAmount ?? pool.toFixed(2),
+          beneficiaries: [],
+        };
+      }
+
+      if (rows.length > 0 || settlement?.status === 'PAID') {
         const beneficiaries = rows.map(toBeneficiary);
-        const paidTotal = rows.reduce((s, r) => s + Number(r.payoutAmount), 0);
+        const paidTotal =
+          settlement?.paidTotal ??
+          rows.reduce((s, r) => s + Number(r.payoutAmount), 0).toFixed(2);
         return {
           tier,
           status: 'PAID' as const,
           eligibleCount:
-            typeof rows[0]?.meta?.eligible === 'number'
+            settlement?.eligibleCount ??
+            (typeof rows[0]?.meta?.eligible === 'number'
               ? rows[0].meta.eligible
-              : beneficiaries.length,
-          paidTotal: paidTotal.toFixed(2),
+              : beneficiaries.length),
+          paidTotal:
+            typeof paidTotal === 'string' ? paidTotal : Number(paidTotal).toFixed(2),
           companyKept: '0.00',
           beneficiaries,
         };
       }
 
-      if (input.settledByJob || currentEligible.length === 0) {
-        return {
-          tier,
-          status: 'COMPANY_KEPT' as const,
-          eligibleCount: 0,
-          paidTotal: '0.00',
-          companyKept: pool.toFixed(2),
-          beneficiaries: [],
-        };
-      }
-
-      const share = Number((pool / currentEligible.length).toFixed(2));
+      // No settlement record → not run (do not infer COMPANY_KEPT from other tiers)
+      const share =
+        currentEligible.length > 0
+          ? Number((pool / currentEligible.length).toFixed(2))
+          : 0;
       return {
         tier,
         status: 'PENDING' as const,
@@ -388,32 +432,100 @@ export class MonthlyCommissionJob {
       },
       totalPaidToUsers: totalPaidToUsers.toFixed(2),
       totalCompanyKept: totalCompanyKept.toFixed(2),
-      note: 'Mỗi tier chia full pool 2% GMV (stack). Tier không có ai rank đủ → công ty giữ đúng 1 pool.',
+      note: 'Mỗi tier chia full pool 2% GMV (stack). COMPANY_KEPT chỉ khi có settlement record tier trống.',
     };
   }
 
   // ── Settlement ────────────────────────────────────────────────────────────────
 
-  async runForMonth(yearMonth: string): Promise<void> {
+  async runForMonth(yearMonth: string): Promise<RunMonthlyResult> {
+    const { start, end } = monthRangeUtc(yearMonth);
+    const periodMeta = {
+      timezone: SETTLEMENT_TIMEZONE,
+      policyKey: SETTLEMENT_POLICY_KEY,
+      periodStart: start.toISOString(),
+      periodEnd: end.toISOString(),
+    };
+
     this.audit.info({
       action: 'commission.monthly.start',
       outcome: 'success',
       resourceType: 'period',
       resourceId: yearMonth,
+      meta: periodMeta,
     });
+
+    // SETTLEMENT batch lock (SETTLE-001)
+    const existing = await this.batches.findOne({
+      where: { periodYearMonth: yearMonth, policyKey: SETTLEMENT_POLICY_KEY },
+    });
+    if (existing?.status === 'COMPLETED') {
+      this.audit.info({
+        action: 'commission.monthly.skip',
+        outcome: 'success',
+        resourceType: 'period',
+        resourceId: yearMonth,
+        meta: { reason: 'batch_already_completed', batchId: existing.id },
+      });
+      return {
+        yearMonth,
+        ...periodMeta,
+        batchId: existing.id,
+        status: 'SKIPPED_ALREADY_COMPLETED',
+      };
+    }
+    if (existing?.status === 'RUNNING') {
+      throw new Error(`Settlement batch already RUNNING for ${yearMonth}`);
+    }
+
+    const batch =
+      existing ??
+      (await this.batches.save(
+        this.batches.create({
+          periodYearMonth: yearMonth,
+          policyKey: SETTLEMENT_POLICY_KEY,
+          status: 'RUNNING',
+          lockedAt: new Date(),
+          meta: { ...periodMeta },
+        }),
+      ));
+    if (existing) {
+      existing.status = 'RUNNING';
+      existing.lockedAt = new Date();
+      existing.meta = { ...(existing.meta ?? {}), ...periodMeta };
+      await this.batches.save(existing);
+    }
+
     try {
       await this.computeSnapshots(yearMonth);
       await this.payTeamBonuses(yearMonth);
       await this.payLoyalty(yearMonth);
       await this.payGlobalFunds(yearMonth);
+      batch.status = 'COMPLETED';
+      batch.meta = {
+        ...(batch.meta ?? {}),
+        ...periodMeta,
+        completedAt: new Date().toISOString(),
+      };
+      await this.batches.save(batch);
       this.audit.info({
         action: 'commission.monthly.complete',
         outcome: 'success',
         resourceType: 'period',
         resourceId: yearMonth,
+        meta: { batchId: batch.id, ...periodMeta },
       });
+      return {
+        yearMonth,
+        ...periodMeta,
+        batchId: batch.id,
+        status: 'COMPLETED',
+      };
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
+      batch.status = 'FAILED';
+      batch.meta = { ...(batch.meta ?? {}), ...periodMeta, error: reason };
+      await this.batches.save(batch);
       this.audit.error({
         action: 'commission.monthly',
         outcome: 'failure',
@@ -441,8 +553,14 @@ export class MonthlyCommissionJob {
       .getMany();
 
     const personal = new Map<string, number>();
+    const maxOrder = new Map<string, { amount: number; orderId: string }>();
     for (const o of delivered) {
-      personal.set(o.buyerId, (personal.get(o.buyerId) ?? 0) + Number(o.subtotal));
+      const amt = Number(o.subtotal);
+      personal.set(o.buyerId, (personal.get(o.buyerId) ?? 0) + amt);
+      const prev = maxOrder.get(o.buyerId);
+      if (!prev || amt > prev.amount) {
+        maxOrder.set(o.buyerId, { amount: amt, orderId: o.id });
+      }
     }
 
     const allUsers = await this.users.find();
@@ -455,6 +573,7 @@ export class MonthlyCommissionJob {
         if (row.depth <= 0) continue;
         downlinePv += personal.get(row.descendantId) ?? 0;
       }
+      const max = maxOrder.get(u.id);
       await this.snapshots.save(
         this.snapshots.create({
           userId: u.id,
@@ -462,11 +581,43 @@ export class MonthlyCommissionJob {
           personalPv: personalPv.toFixed(2),
           downlinePv: downlinePv.toFixed(2),
           computedAt: now,
+          // stash qualify hint in unused path via note-less: downlinePv only numeric —
+          // qualifyingOrderId tracked in payLoyalty from maxOrder map reloaded
         }),
       );
+      // Attach ephemeral qualify data on user meta via map consumed in payLoyalty
+      (u as User & { _qualifyingOrderId?: string; _maxOrderAmount?: number })._qualifyingOrderId =
+        max && max.amount >= LOYALTY_MONTHLY_THRESHOLD_TWD ? max.orderId : undefined;
+      (u as User & { _maxOrderAmount?: number })._maxOrderAmount = max?.amount ?? 0;
     }
+    // stash for payLoyalty in same process
+    this._qualifyCache = new Map(
+      allUsers.map((u) => {
+        const ext = u as User & {
+          _qualifyingOrderId?: string;
+          _maxOrderAmount?: number;
+        };
+        return [
+          u.id,
+          {
+            qualifyingOrderId: ext._qualifyingOrderId ?? null,
+            maxOrderAmount: ext._maxOrderAmount ?? 0,
+          },
+        ];
+      }),
+    );
   }
 
+  private _qualifyCache = new Map<
+    string,
+    { qualifyingOrderId: string | null; maxOrderAmount: number }
+  >();
+
+  /**
+   * TEAM + A3: for each member with personal PV, walk the full upline chain.
+   * Volume = personal purchases of the leaf; the leaf does NOT earn Team on
+   * their own orders (includeSelf=false). Uplines compress against the leaf's %.
+   */
   async payTeamBonuses(yearMonth: string): Promise<void> {
     const snaps = await this.snapshots.find({ where: { yearMonth } });
     const snapByUser = new Map(snaps.map((s) => [s.userId, s]));
@@ -474,50 +625,46 @@ export class MonthlyCommissionJob {
     const byId = new Map(users.map((u) => [u.id, u]));
     const rateTable = await this.rankConfig.getRateTable();
 
-    for (const user of users) {
-      const f1s = await this.closure.find({
-        where: { ancestorId: user.id, depth: 1 },
+    for (const leaf of users) {
+      const personalPv = Number(snapByUser.get(leaf.id)?.personalPv ?? 0);
+      if (personalPv <= 0) continue;
+
+      const chain: User[] = [];
+      let cur: User | undefined = leaf;
+      const guard = new Set<string>();
+      while (cur && !guard.has(cur.id)) {
+        guard.add(cur.id);
+        chain.push(cur);
+        cur = cur.referrerId ? byId.get(cur.referrerId) : undefined;
+      }
+      if (chain.length < 1) continue;
+
+      const ranks = chain.map((c) => c.mlmRank);
+      const results = calcDifferential(ranks, personalPv, {
+        includeSelf: false, // A3: no Team on own purchases
+        rateTable,
       });
-      for (const f1 of f1s) {
-        const f1User = byId.get(f1.descendantId);
-        if (!f1User) continue;
-        const branchVolume =
-          Number(snapByUser.get(f1.descendantId)?.personalPv ?? 0) +
-          Number(snapByUser.get(f1.descendantId)?.downlinePv ?? 0);
-        if (branchVolume <= 0) continue;
-
-        const chain: User[] = [];
-        let cur: User | undefined = f1User;
-        const guard = new Set<string>();
-        while (cur && !guard.has(cur.id)) {
-          guard.add(cur.id);
-          chain.push(cur);
-          if (cur.id === user.id) break;
-          cur = cur.referrerId ? byId.get(cur.referrerId) : undefined;
-        }
-        if (!chain.length || chain[chain.length - 1]?.id !== user.id) continue;
-
-        const ranks = chain.map((c) => c.mlmRank);
-        const results = calcDifferential(ranks, branchVolume, {
-          includeSelf: false,
-          rateTable,
+      for (const r of results) {
+        if (r.pay <= 0) continue;
+        const beneficiary = chain[r.index];
+        await this.commissions.creditIdempotent({
+          type: CommissionType.TEAM,
+          beneficiaryUserId: beneficiary.id,
+          beneficiaryRank: beneficiary.mlmRank,
+          payoutAmount: r.pay,
+          baseAmount: personalPv,
+          ratePercent: r.differential * 100,
+          idempotencyKey: `TEAM:${yearMonth}:${beneficiary.id}:leaf:${leaf.id}`,
+          branchRootUserId: leaf.id,
+          periodYearMonth: yearMonth,
+          meta: {
+            differential: r.differential,
+            chainRanks: ranks,
+            leafUserId: leaf.id,
+            includeSelf: false,
+            policy: 'A3_exclude_self_purchase',
+          },
         });
-        for (const r of results) {
-          if (r.pay <= 0) continue;
-          const beneficiary = chain[r.index];
-          await this.commissions.creditIdempotent({
-            type: CommissionType.TEAM,
-            beneficiaryUserId: beneficiary.id,
-            beneficiaryRank: beneficiary.mlmRank,
-            payoutAmount: r.pay,
-            baseAmount: branchVolume,
-            ratePercent: r.differential * 100,
-            idempotencyKey: `TEAM:${yearMonth}:${beneficiary.id}:${f1.descendantId}`,
-            branchRootUserId: f1.descendantId,
-            periodYearMonth: yearMonth,
-            meta: { differential: r.differential, chainRanks: ranks },
-          });
-        }
       }
     }
   }
@@ -527,28 +674,101 @@ export class MonthlyCommissionJob {
     for (const snap of snaps) {
       const user = await this.usersService.findById(snap.userId);
       if (!user) continue;
-      const personal = Number(snap.personalPv);
-      let next = user.consecutiveQualifyingMonths;
-      if (personal >= LOYALTY_MONTHLY_THRESHOLD_TWD) {
-        next += 1;
-      } else {
-        next = 0;
+
+      // Idempotent: already processed this month
+      if (user.lastLoyaltyQualifiedMonth === yearMonth) {
+        continue;
       }
-      if (next >= LOYALTY_MONTHS_REQUIRED) {
+
+      const qualify = this._qualifyCache.get(user.id) ?? {
+        qualifyingOrderId: null,
+        maxOrderAmount: 0,
+      };
+
+      // If cache cold (re-entry), recompute max order from DB
+      let maxOrderAmount = qualify.maxOrderAmount;
+      let qualifyingOrderId = qualify.qualifyingOrderId;
+      if (!this._qualifyCache.has(user.id)) {
+        const { start, end } = monthRangeUtc(yearMonth);
+        const orders = await this.orders
+          .createQueryBuilder('o')
+          .where('o.buyer_id = :buyerId', { buyerId: user.id })
+          .andWhere('o.status = :status', { status: OrderStatus.DELIVERED })
+          .andWhere('o.delivered_at >= :start', { start })
+          .andWhere('o.delivered_at < :end', { end })
+          .getMany();
+        maxOrderAmount = 0;
+        qualifyingOrderId = null;
+        for (const o of orders) {
+          const amt = Number(o.subtotal);
+          if (amt > maxOrderAmount) {
+            maxOrderAmount = amt;
+            if (amt >= LOYALTY_MONTHLY_THRESHOLD_TWD) qualifyingOrderId = o.id;
+          }
+        }
+      }
+
+      // LOY-001: qualify only if a single order >= threshold (not SUM)
+      const qualified = maxOrderAmount >= LOYALTY_MONTHLY_THRESHOLD_TWD;
+
+      let next = user.consecutiveQualifyingMonths;
+      let gapResetBeforeThisMonth = false;
+      if (!qualified) {
+        next = 0;
+      } else {
+        const prevMonth = previousYearMonthUtc(yearMonth);
+        if (
+          user.lastLoyaltyQualifiedMonth &&
+          user.lastLoyaltyQualifiedMonth !== prevMonth &&
+          user.lastLoyaltyQualifiedMonth !== yearMonth
+        ) {
+          // gap → reset then count this month
+          next = 1;
+          gapResetBeforeThisMonth = true;
+        } else {
+          next = next + 1;
+        }
+      }
+
+      if (qualified && next >= LOYALTY_MONTHS_REQUIRED) {
+        const priorCycles = await this.ledger.count({
+          where: {
+            beneficiaryUserId: user.id,
+            type: CommissionType.LOYALTY,
+            status: In([
+              CommissionLedgerStatus.CREDITED,
+              CommissionLedgerStatus.PENDING,
+            ]),
+          },
+        });
         await this.commissions.creditIdempotent({
           type: CommissionType.LOYALTY,
           beneficiaryUserId: user.id,
           beneficiaryRank: user.mlmRank,
           payoutAmount: LOYALTY_BONUS_TWD,
-          baseAmount: personal,
+          baseAmount: maxOrderAmount,
           ratePercent: 0,
           idempotencyKey: `LOYALTY:${yearMonth}:${user.id}`,
           periodYearMonth: yearMonth,
-          meta: { consecutiveMonths: next },
+          meta: {
+            consecutiveMonths: next,
+            qualifyingOrderId,
+            maxOrderAmount,
+            qualifyRule: 'MAX_SINGLE_ORDER',
+            thresholdTwd: LOYALTY_MONTHLY_THRESHOLD_TWD,
+            cycleNumber: priorCycles + 1,
+            gapResetBeforeThisMonth,
+          },
         });
         next = 0;
       }
-      await this.usersService.updateConsecutiveQualifyingMonths(user.id, next);
+
+      await this.usersService.updateLoyaltyProgress(user.id, {
+        consecutiveQualifyingMonths: next,
+        lastLoyaltyQualifiedMonth: qualified
+          ? yearMonth
+          : user.lastLoyaltyQualifiedMonth,
+      });
     }
   }
 
@@ -567,26 +787,73 @@ export class MonthlyCommissionJob {
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
     const fundAmount = Number((gmv * globalFundPercent).toFixed(2));
     const users = await this.users.find();
-    const globalFundTiers = await this.rankConfig.getGlobalFundTiers();
+    // GBL-004: snapshot ranks at cutoff (current ranks frozen into settlement meta)
+    const rankSnapshot = new Map(users.map((u) => [u.id, u.mlmRank]));
+    const globalFundTiers =
+      (await this.rankConfig.getGlobalFundTiers()) ?? FALLBACK_GLOBAL_FUND_TIERS;
 
     for (const tier of globalFundTiers) {
-      const eligible = users.filter((u) => u.mlmRank >= tier);
-      if (eligible.length === 0) continue; // company keeps
-      const share = Number((fundAmount / eligible.length).toFixed(2));
-      if (share <= 0) continue;
-      for (const u of eligible) {
+      const existingSettle = await this.globalSettlements.findOne({
+        where: { periodYearMonth: yearMonth, tier },
+      });
+      if (existingSettle) continue;
+
+      const eligible = users
+        .filter((u) => (rankSnapshot.get(u.id) ?? 0) >= tier)
+        .sort((a, b) => a.id.localeCompare(b.id));
+
+      if (eligible.length === 0) {
+        await this.globalSettlements.save(
+          this.globalSettlements.create({
+            periodYearMonth: yearMonth,
+            tier,
+            status: 'COMPANY_KEPT',
+            poolAmount: fundAmount.toFixed(2),
+            paidTotal: '0.00',
+            eligibleCount: 0,
+            reason: 'no_eligible_members',
+          }),
+        );
+        continue;
+      }
+
+      const shares = allocateEvenlyMoney(fundAmount, eligible.length);
+      let paidTotal = 0;
+      for (let i = 0; i < eligible.length; i++) {
+        const u = eligible[i];
+        const share = shares[i];
+        if (share <= 0) continue;
+        paidTotal += share;
         await this.commissions.creditIdempotent({
           type: CommissionType.GLOBAL,
           beneficiaryUserId: u.id,
-          beneficiaryRank: u.mlmRank,
+          beneficiaryRank: rankSnapshot.get(u.id) ?? u.mlmRank,
           payoutAmount: share,
           baseAmount: fundAmount,
           ratePercent: globalFundPercent * 100,
           idempotencyKey: `GLOBAL:${yearMonth}:${tier}:${u.id}`,
           periodYearMonth: yearMonth,
-          meta: { tier, gmv, fundAmount, eligible: eligible.length },
+          meta: {
+            tier,
+            gmv,
+            fundAmount,
+            eligible: eligible.length,
+            rankSnapshot: rankSnapshot.get(u.id),
+          },
         });
       }
+
+      await this.globalSettlements.save(
+        this.globalSettlements.create({
+          periodYearMonth: yearMonth,
+          tier,
+          status: 'PAID',
+          poolAmount: fundAmount.toFixed(2),
+          paidTotal: paidTotal.toFixed(2),
+          eligibleCount: eligible.length,
+          reason: null,
+        }),
+      );
     }
   }
 }

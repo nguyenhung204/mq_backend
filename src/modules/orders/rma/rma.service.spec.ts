@@ -48,6 +48,7 @@ describe('RmaService', () => {
   const shopsRepository = {
     findByIds: jest.fn().mockResolvedValue([]),
   };
+  const events = { emit: jest.fn() };
 
   const service = new RmaService(
     dataSource as never,
@@ -60,6 +61,7 @@ describe('RmaService', () => {
     access as never,
     audit as never,
     shopsRepository as never,
+    events as never,
   );
 
   const deliveredOrder = {

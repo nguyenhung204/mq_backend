@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiCookieAuth,
+  ApiHeader,
   ApiOperation,
   ApiProperty,
   ApiPropertyOptional,
@@ -37,12 +38,14 @@ import {
 import { Permission } from '../../common/constants/permissions';
 import { UserStatus } from '../../common/constants/user-status';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Idempotent } from '../../common/decorators/idempotent.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MonthlyCommissionJob } from '../commission/monthly-commission.job';
 import { CommissionReportService } from '../commission/commission-report.service';
+import { CommissionLedgerService } from '../commission/commission-ledger.service';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { UsersService } from '../users/users.service';
 import { MlmOpsService } from './mlm-ops.service';
@@ -125,6 +128,28 @@ class RunMonthlyCommissionDto {
   yearMonth?: string;
 }
 
+class FlushPendingCommissionsDto {
+  @ApiPropertyOptional({
+    example: '2026-06',
+    description:
+      'Optional period filter. When omitted, flushes all PENDING commission rows (batch).',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, {
+    message: 'yearMonth must be yyyy-mm',
+  })
+  yearMonth?: string;
+
+  @ApiPropertyOptional({ description: 'Max rows to flush this call (1–2000)', default: 500 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(2000)
+  limit?: number;
+}
+
 class CommissionReportQueryDto {
   @ApiPropertyOptional({
     example: '2026-07',
@@ -167,37 +192,39 @@ class UpdateRankConfigDto {
   nameI18n?: Record<string, string>;
 
   @ApiPropertyOptional({
-    description: 'Team commission percent (0–20)',
+    description: 'Team commission percent (0–13)',
     minimum: 0,
-    maximum: 20,
+    maximum: 13,
   })
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
-  @Max(20)
+  @Max(13)
   teamPercent?: number;
 
   @ApiPropertyOptional({
-    description: 'Referral commission percent (0–20)',
+    description: 'Referral commission percent (0–10)',
     minimum: 0,
-    maximum: 20,
+    maximum: 10,
   })
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
-  @Max(20)
+  @Max(10)
   referralPercent?: number;
 
   @ApiPropertyOptional({
     nullable: true,
-    description: 'Global fund tier (5/6/7/10) or null',
+    description: 'Global fund tier (5–10) or null',
   })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
   @Type(() => Number)
   @IsInt()
+  @Min(5)
+  @Max(10)
   globalFundTier?: number | null;
 
   @ApiPropertyOptional({ description: 'Whether this rank is active' })
@@ -206,10 +233,11 @@ class UpdateRankConfigDto {
 }
 
 class CreateRankConfigDto {
-  @ApiProperty({ description: 'Rank number (must not exist yet)', minimum: 1 })
+  @ApiProperty({ description: 'Rank number 0–10 (must not exist yet)', minimum: 0, maximum: 10 })
   @Type(() => Number)
   @IsInt()
-  @Min(1)
+  @Min(0)
+  @Max(10)
   rank: number;
 
   @ApiProperty({ description: 'Display name (fallback / default)' })
@@ -225,51 +253,56 @@ class CreateRankConfigDto {
   @IsObject()
   nameI18n?: Record<string, string>;
 
-  @ApiProperty({ description: 'Team commission percent (0–20)', minimum: 0, maximum: 20 })
+  @ApiProperty({ description: 'Team commission percent (0–13)', minimum: 0, maximum: 13 })
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
-  @Max(20)
+  @Max(13)
   teamPercent: number;
 
-  @ApiProperty({ description: 'Referral commission percent (0–20)', minimum: 0, maximum: 20 })
+  @ApiProperty({ description: 'Referral commission percent (0–10)', minimum: 0, maximum: 10 })
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
-  @Max(20)
+  @Max(10)
   referralPercent: number;
 
-  @ApiPropertyOptional({ nullable: true, description: 'Global fund tier or null' })
+  @ApiPropertyOptional({ nullable: true, description: 'Global fund tier 5–10 or null' })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
   @Type(() => Number)
   @IsInt()
+  @Min(5)
+  @Max(10)
   globalFundTier?: number | null;
 }
 
 class CreatePromotionRuleDto {
-  @ApiProperty({ minimum: 0 })
+  @ApiProperty({ minimum: 0, maximum: 10 })
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(10)
   fromRank: number;
 
-  @ApiProperty({ minimum: 1 })
+  @ApiProperty({ minimum: 0, maximum: 10 })
   @Type(() => Number)
   @IsInt()
-  @Min(1)
+  @Min(0)
+  @Max(10)
   toRank: number;
 
   @ApiProperty({ enum: ['qualify_orders', 'f1_rank', 'seller_granted'] })
   @IsString()
   mode: 'qualify_orders' | 'f1_rank' | 'seller_granted';
 
-  @ApiPropertyOptional({ nullable: true, minimum: 0 })
+  @ApiPropertyOptional({ nullable: true, minimum: 0, maximum: 10 })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(10)
   requiredF1Rank?: number | null;
 
   @ApiPropertyOptional({ minimum: 0, default: 0 })
@@ -281,18 +314,20 @@ class CreatePromotionRuleDto {
 }
 
 class UpdatePromotionRuleDto {
-  @ApiPropertyOptional({ minimum: 0 })
+  @ApiPropertyOptional({ minimum: 0, maximum: 10 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(10)
   fromRank?: number;
 
-  @ApiPropertyOptional({ minimum: 1 })
+  @ApiPropertyOptional({ minimum: 0, maximum: 10 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1)
+  @Min(0)
+  @Max(10)
   toRank?: number;
 
   @ApiPropertyOptional({ enum: ['qualify_orders', 'f1_rank', 'seller_granted'] })
@@ -300,12 +335,13 @@ class UpdatePromotionRuleDto {
   @IsString()
   mode?: 'qualify_orders' | 'f1_rank' | 'seller_granted';
 
-  @ApiPropertyOptional({ nullable: true, minimum: 0 })
+  @ApiPropertyOptional({ nullable: true, minimum: 0, maximum: 10 })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(10)
   requiredF1Rank?: number | null;
 
   @ApiPropertyOptional({ minimum: 0 })
@@ -332,6 +368,7 @@ export class AdminMlmController {
     private readonly mlm: MlmService,
     private readonly monthlyJob: MonthlyCommissionJob,
     private readonly commissionReport: CommissionReportService,
+    private readonly commissionLedger: CommissionLedgerService,
     private readonly promotion: MlmRankPromotionService,
     private readonly ruleRepo: MlmRankPromotionRuleRepository,
     private readonly usersService: UsersService,
@@ -580,7 +617,10 @@ export class AdminMlmController {
   @Patch('users/:userId/referral-rate')
   @RequirePermissions(Permission.CONFIG_MLM)
   @ApiOperation({
-    summary: 'Set per-user referral % override (0–10), null clears',
+    summary: 'DEPRECATED — per-user referral % override writes are disabled (REF-002)',
+    description:
+      'Always returns 410 Gone. Referral % is taken from the rank table only; ' +
+      'resolveReferralRate ignores any legacy referralRateOverride column.',
   })
   setReferralRate(
     @CurrentUser() actor: AuthUser,
@@ -700,10 +740,11 @@ export class AdminMlmController {
   @Get('commissions/loyalty-history/:userId')
   @RequirePermissions(Permission.APPROVE_MLM)
   @ApiOperation({
-    summary: 'Loyalty reward history for a user — monthly PV + streak',
+    summary: 'Loyalty reward history for a user — max-order qualify + streak',
     description:
-      'Returns up to 36 months of volume snapshots with qualified/reset status and ' +
-      'running streak per month. Useful for auditing why a user did or did not receive the loyalty bonus.',
+      'Returns up to 36 UTC months of max-single-order qualification (LOY-001), ' +
+      'running streak / reset reasons (LOY-002), lastLoyaltyQualifiedMonth, completedCycles, ' +
+      'and credited/pending loyalty bonus entries with cycleNumber.',
   })
   async loyaltyHistory(
     @Param('userId', ParseUUIDPipe) userId: string,
@@ -730,19 +771,27 @@ export class AdminMlmController {
 
   @Post('commissions/run-monthly')
   @HttpCode(HttpStatus.OK)
+  @Idempotent()
   @RequirePermissions(Permission.APPROVE_MLM)
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description:
+      'Client UUID; same key + body replays cached response. Prefer stable key per yearMonth for retries.',
+  })
   @ApiOperation({
     summary:
       'Manually run monthly TEAM / LOYALTY / GLOBAL settlement (demo + ops)',
     description:
-      'Same work as cron `0 2 1 * *` UTC. Idempotent per ledger key — safe to re-run the same yearMonth.',
+      'Same work as cron `0 2 1 * *` UTC. Period boundaries are UTC half-open [monthStart, nextMonthStart). ' +
+      'DB batch lock (settlement_batches) + ledger idempotency keys; HTTP Idempotency-Key for transport retries.',
   })
   async runMonthly(
     @CurrentUser() actor: AuthUser,
     @Body() dto: RunMonthlyCommissionDto,
   ) {
     const yearMonth = dto.yearMonth ?? previousYearMonth();
-    await this.monthlyJob.runForMonth(yearMonth);
+    const result = await this.monthlyJob.runForMonth(yearMonth);
     this.audit.info({
       action: 'admin.mlm.commissions.run_monthly',
       outcome: 'success',
@@ -750,10 +799,42 @@ export class AdminMlmController {
       actorEmail: actor.email,
       resourceType: 'period',
       resourceId: yearMonth,
+      meta: result,
     });
     return {
       message: 'Monthly commission job completed',
-      data: { yearMonth },
+      data: result,
+    };
+  }
+
+  @Post('commissions/flush-pending')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.APPROVE_MLM)
+  @ApiOperation({
+    summary: 'Flush PENDING commission ledgers to CREDITED + wallet',
+    description:
+      'Requires COMMISSION_PAYOUT_HOLD=false. Idempotent per ledger row. Use after customer sign-off to release held payouts.',
+  })
+  async flushPending(
+    @CurrentUser() actor: AuthUser,
+    @Body() dto: FlushPendingCommissionsDto,
+  ) {
+    const data = await this.commissionLedger.flushPendingCredits({
+      periodYearMonth: dto.yearMonth ?? null,
+      limit: dto.limit,
+    });
+    this.audit.info({
+      action: 'admin.mlm.commissions.flush_pending',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'period',
+      resourceId: dto.yearMonth ?? 'all',
+      meta: data,
+    });
+    return {
+      message: 'Flush pending commissions completed',
+      data: { yearMonth: dto.yearMonth ?? null, ...data },
     };
   }
 }
