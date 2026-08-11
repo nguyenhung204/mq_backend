@@ -17,22 +17,23 @@ import { UserStatus } from '../../common/constants/user-status';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MlmRankConfigService } from '../mlm/mlm-rank-config.service';
 import { Order } from '../orders/entities/order.entity';
+import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { CommissionLedgerService } from './commission-ledger.service';
 import { resolveReferralRate } from './differential.engine';
 
 /**
- * PNG flow-01: DELIVERED + order subtotal >= 2000 → credit direct upline (F1).
- * Referrer must have SELLER role (has an approved shop).
- * When the referred buyer's order is delivered and meets the subtotal gate,
- * the referrer (seller) earns referral commission.
+ * PNG flow-01: DELIVERED + joining order + subtotal >= 2000 → credit direct upline (F1).
+ * Referrer must have SELLER role. Repurchase orders do not earn referral (REF-001).
  */
 @Injectable()
 export class ReferralCommissionListener {
   constructor(
     @InjectRepository(Order)
     private readonly orders: Repository<Order>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
     private readonly users: UsersService,
     private readonly commissions: CommissionLedgerService,
     private readonly rankConfig: MlmRankConfigService,
@@ -74,13 +75,24 @@ export class ReferralCommissionListener {
     const buyer = await this.users.findById(order.buyerId);
     if (!buyer?.referrerId) return;
 
+    // Joining marker: first qualifying delivered order only (REF-001)
+    const isJoining = await this.ensureJoiningOrder(buyer, order);
+    if (!isJoining) {
+      this.audit.info({
+        action: 'commission.referral.skip',
+        outcome: 'success',
+        resourceType: 'order',
+        resourceId: order.id,
+        meta: { reason: 'not_joining_order', joiningOrderId: buyer.joiningOrderId },
+      });
+      return;
+    }
+
     const referrer = await this.users.findById(buyer.referrerId);
     if (!referrer) return;
 
-    // Skip commission if referrer account has been deleted
     if (referrer.status === UserStatus.DELETED) return;
 
-    // Referrer must be a SELLER (has a shop) to earn referral commission
     if (!referrer.roles?.includes(UserRole.SELLER)) {
       this.audit.info({
         action: 'commission.referral.skip',
@@ -90,6 +102,7 @@ export class ReferralCommissionListener {
         meta: {
           reason: 'referrer_not_seller',
           referrerId: referrer.id,
+          referrerMustBeSeller: true,
         },
       });
       return;
@@ -98,7 +111,7 @@ export class ReferralCommissionListener {
     const rateTable = await this.rankConfig.getRateTable();
     const rate = resolveReferralRate(
       referrer.mlmRank,
-      referrer.referralRateOverride,
+      null, // override ignored (CFG-EDGE-02)
       REFERRAL_RATE_CAP,
       rateTable,
     );
@@ -117,10 +130,42 @@ export class ReferralCommissionListener {
       sourceBuyerId: buyer.id,
       meta: {
         minSubtotal: REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
-        gate: 'order_subtotal',
-        rateOverride: referrer.referralRateOverride,
-        referrerMustBeSeller: false,
+        gate: 'joining_order',
+        isJoining: true,
+        joiningOrderId: order.id,
+        referrerMustBeSeller: true,
       },
+    });
+  }
+
+  /** Returns true if this order is (or becomes) the buyer's joining order. */
+  private async ensureJoiningOrder(buyer: User, order: Order): Promise<boolean> {
+    if (buyer.joiningOrderId) {
+      return buyer.joiningOrderId === order.id;
+    }
+    if (order.isJoining) {
+      if (!buyer.joiningOrderId) {
+        buyer.joiningOrderId = order.id;
+        await this.userRepo.save(buyer);
+      }
+      return true;
+    }
+
+    return this.orders.manager.transaction(async (em) => {
+      const lockedBuyer = await em.getRepository(User).findOne({
+        where: { id: buyer.id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!lockedBuyer) return false;
+      if (lockedBuyer.joiningOrderId) {
+        return lockedBuyer.joiningOrderId === order.id;
+      }
+      lockedBuyer.joiningOrderId = order.id;
+      await em.getRepository(User).save(lockedBuyer);
+      order.isJoining = true;
+      await em.getRepository(Order).save(order);
+      buyer.joiningOrderId = order.id;
+      return true;
     });
   }
 }

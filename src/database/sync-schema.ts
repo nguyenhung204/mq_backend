@@ -31,6 +31,17 @@ import { Shop } from '../modules/shops/entities/shop.entity';
 import { DsarRequest } from '../modules/users/entities/dsar-request.entity';
 import { User } from '../modules/users/entities/user.entity';
 import { Notification } from '../modules/notifications/entities/notification.entity';
+import { CommissionLedger } from '../modules/commission/entities/commission-ledger.entity';
+import { MonthlyVolumeSnapshot } from '../modules/commission/entities/monthly-volume-snapshot.entity';
+import {
+  GlobalFundSettlement,
+  SettlementBatch,
+} from '../modules/commission/entities/settlement-batch.entity';
+import { MlmClosure } from '../modules/mlm/entities/mlm-closure.entity';
+import { MlmRankConfig } from '../modules/mlm/entities/mlm-rank-config.entity';
+import { Wallet } from '../modules/wallet/entities/wallet.entity';
+import { WalletTransaction } from '../modules/wallet/entities/wallet-transaction.entity';
+
 
 async function main(): Promise<void> {
   const databaseUrl = process.env.DATABASE_URL;
@@ -49,6 +60,14 @@ async function main(): Promise<void> {
     entities: [
       User,
       Notification,
+    CommissionLedger,
+    MonthlyVolumeSnapshot,
+    SettlementBatch,
+    GlobalFundSettlement,
+    MlmClosure,
+    MlmRankConfig,
+    Wallet,
+    WalletTransaction,
       Shop,
       Product,
       Category,

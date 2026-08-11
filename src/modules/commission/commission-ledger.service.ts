@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import {
   CommissionLedgerStatus,
   CommissionType,
+  isCommissionPayoutHeld,
 } from '../../common/constants/commission.constants';
 import { NotificationType } from '../../common/constants/notification-type';
 import { WalletTxReason } from '../../common/constants/wallet.constants';
@@ -43,7 +44,10 @@ export class CommissionLedgerService {
       where: { idempotencyKey: input.idempotencyKey },
     });
     if (existing) {
-      if (existing.status === CommissionLedgerStatus.CREDITED) {
+      if (
+        existing.status === CommissionLedgerStatus.CREDITED ||
+        existing.status === CommissionLedgerStatus.PENDING
+      ) {
         return existing;
       }
       throw new CommissionAlreadyCreditedException();
@@ -71,6 +75,47 @@ export class CommissionLedgerService {
       return this.ledger.save(row);
     }
 
+    const hold = isCommissionPayoutHeld();
+    const meta = {
+      ...(input.meta ?? {}),
+      payoutHold: hold,
+    };
+
+    if (hold) {
+      const pending = await this.ledger.save(
+        this.ledger.create({
+          type: input.type,
+          beneficiaryUserId: input.beneficiaryUserId,
+          beneficiaryRank: input.beneficiaryRank,
+          sourceOrderId: input.sourceOrderId ?? null,
+          sourceBuyerId: input.sourceBuyerId ?? null,
+          branchRootUserId: input.branchRootUserId ?? null,
+          periodYearMonth: input.periodYearMonth ?? null,
+          baseAmount: Number(input.baseAmount).toFixed(2),
+          ratePercent: Number(input.ratePercent).toFixed(4),
+          payoutAmount: amount.toFixed(2),
+          status: CommissionLedgerStatus.PENDING,
+          walletTxId: null,
+          idempotencyKey: input.idempotencyKey,
+          meta,
+          creditedAt: null,
+        }),
+      );
+      this.audit.info({
+        action: `commission.${input.type.toLowerCase()}.hold`,
+        outcome: 'success',
+        resourceType: 'commission_ledger',
+        resourceId: pending.id,
+        meta: {
+          beneficiaryUserId: pending.beneficiaryUserId,
+          amount: pending.payoutAmount,
+          reason: 'COMMISSION_PAYOUT_HOLD',
+          idempotencyKey: pending.idempotencyKey,
+        },
+      });
+      return pending;
+    }
+
     const saved = await this.ledger.manager.transaction(async (em) => {
       const row = em.getRepository(CommissionLedger).create({
         type: input.type,
@@ -86,7 +131,7 @@ export class CommissionLedgerService {
         status: CommissionLedgerStatus.PENDING,
         walletTxId: null,
         idempotencyKey: input.idempotencyKey,
-        meta: input.meta ?? null,
+        meta,
         creditedAt: null,
       });
       const pending = await em.getRepository(CommissionLedger).save(row);
@@ -142,6 +187,82 @@ export class CommissionLedgerService {
     );
 
     return saved;
+  }
+
+  /**
+   * Idempotent reversal for a credited/pending commission tied to an order (REF-002).
+   * Creates a VOID marker keyed by REVERSE:<originalKey>; does not invent amounts.
+   */
+  async reverseBySourceOrderIdempotent(
+    sourceOrderId: string,
+    type: CommissionType = CommissionType.REFERRAL,
+  ): Promise<CommissionLedger | null> {
+    const originals = await this.ledger.find({
+      where: { sourceOrderId, type },
+    });
+    const active = originals.filter(
+      (r) =>
+        r.status === CommissionLedgerStatus.CREDITED ||
+        r.status === CommissionLedgerStatus.PENDING,
+    );
+    if (!active.length) return null;
+
+    let last: CommissionLedger | null = null;
+    for (const original of active) {
+      const reverseKey = `REVERSE:${original.idempotencyKey}`;
+      const existing = await this.ledger.findOne({
+        where: { idempotencyKey: reverseKey },
+      });
+      if (existing) {
+        last = existing;
+        continue;
+      }
+
+      if (original.status === CommissionLedgerStatus.PENDING) {
+        original.status = CommissionLedgerStatus.VOID;
+        original.meta = {
+          ...(original.meta ?? {}),
+          voidReason: 'order_refunded',
+          reversedAt: new Date().toISOString(),
+        };
+        last = await this.ledger.save(original);
+        continue;
+      }
+
+      // CREDITED: mark void + record reverse row for audit (wallet debit left to ops hold)
+      original.status = CommissionLedgerStatus.VOID;
+      original.meta = {
+        ...(original.meta ?? {}),
+        voidReason: 'order_refunded',
+        reversedAt: new Date().toISOString(),
+      };
+      await this.ledger.save(original);
+
+      last = await this.ledger.save(
+        this.ledger.create({
+          type: original.type,
+          beneficiaryUserId: original.beneficiaryUserId,
+          beneficiaryRank: original.beneficiaryRank,
+          sourceOrderId: original.sourceOrderId,
+          sourceBuyerId: original.sourceBuyerId,
+          branchRootUserId: original.branchRootUserId,
+          periodYearMonth: original.periodYearMonth,
+          baseAmount: original.baseAmount,
+          ratePercent: original.ratePercent,
+          payoutAmount: original.payoutAmount,
+          status: CommissionLedgerStatus.VOID,
+          walletTxId: null,
+          idempotencyKey: reverseKey,
+          meta: {
+            originalLedgerId: original.id,
+            reversal: true,
+            voidReason: 'order_refunded',
+          },
+          creditedAt: null,
+        }),
+      );
+    }
+    return last;
   }
 
   private titleFor(type: CommissionType): string {

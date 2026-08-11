@@ -4,11 +4,13 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { Permission } from '../constants/permissions';
+import { Permission, PermissionScope } from '../constants/permissions';
 import { ForbiddenActionException } from '../errors/domain.exceptions';
 import { RbacService } from '../rbac/rbac.service';
 import { AuthUser } from '../../modules/auth/strategies/jwt.strategy';
 import { PERMISSIONS_KEY } from '../decorators/require-permissions.decorator';
+
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 @Injectable()
 export class PermissionsGuard implements CanActivate {
@@ -26,15 +28,24 @@ export class PermissionsGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest<{ user?: AuthUser }>();
+    const request = context.switchToHttp().getRequest<{
+      user?: AuthUser;
+      method?: string;
+    }>();
     const user = request.user;
     if (!user) {
       throw new ForbiddenActionException();
     }
 
-    const allowed = required.every((permission) =>
-      this.rbac.can(user.roles, permission),
-    );
+    const mutating = MUTATING_METHODS.has((request.method ?? 'GET').toUpperCase());
+
+    const allowed = required.every((permission) => {
+      const scope = this.rbac.getScope(user.roles, permission);
+      if (scope === PermissionScope.NONE) return false;
+      // SEC-EDGE-01: APPROVE alone is maker/checker — not direct mutation.
+      if (mutating && scope === PermissionScope.APPROVE) return false;
+      return true;
+    });
     if (!allowed) {
       throw new ForbiddenActionException();
     }

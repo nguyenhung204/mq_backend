@@ -224,7 +224,7 @@ async function upsertDeliveredOrder(
 }
 
 async function creditCommissionIdempotent(
-  deps: {
+  _deps: {
     commissions: Repository<CommissionLedger>;
     wallets: Repository<Wallet>;
     txs: Repository<WalletTransaction>;
@@ -243,89 +243,10 @@ async function creditCommissionIdempotent(
     meta?: Record<string, unknown>;
   },
 ): Promise<{ created: boolean; amount: string }> {
-  const existing = await deps.commissions.findOne({
-    where: { idempotencyKey: input.idempotencyKey },
-  });
-  if (existing) {
-    return { created: false, amount: existing.payoutAmount };
-  }
-  if (!(input.payout > 0)) {
-    await deps.commissions.save(
-      deps.commissions.create({
-        type: input.type,
-        beneficiaryUserId: input.beneficiary.id,
-        beneficiaryRank: input.beneficiary.mlmRank,
-        sourceOrderId: input.sourceOrderId ?? null,
-        sourceBuyerId: input.sourceBuyerId ?? null,
-        branchRootUserId: input.branchRootUserId ?? null,
-        periodYearMonth: input.periodYearMonth ?? null,
-        baseAmount: money(input.base),
-        ratePercent: money(input.ratePercent),
-        payoutAmount: '0.00',
-        status: CommissionLedgerStatus.VOID,
-        walletTxId: null,
-        idempotencyKey: input.idempotencyKey,
-        meta: input.meta ?? null,
-        creditedAt: null,
-      }),
-    );
-    return { created: true, amount: '0.00' };
-  }
-
-  const wallet = await ensureWallet(deps.wallets, input.beneficiary.id);
-  const amount = money(input.payout);
-  wallet.availableBalance = money(
-    Number(wallet.availableBalance) + Number(amount),
-  );
-  await deps.wallets.save(wallet);
-
-  const reason =
-    input.type === CommissionType.REFERRAL
-      ? WalletTxReason.REFERRAL
-      : input.type === CommissionType.TEAM
-        ? WalletTxReason.TEAM
-        : input.type === CommissionType.GLOBAL
-          ? WalletTxReason.GLOBAL
-          : WalletTxReason.LOYALTY;
-
-  const tx = await deps.txs.save(
-    deps.txs.create({
-      walletId: wallet.id,
-      userId: input.beneficiary.id,
-      direction: WalletTxDirection.IN,
-      reason,
-      amount,
-      availableAfter: wallet.availableBalance,
-      frozenAfter: wallet.frozenBalance,
-      counterpartyUserId: null,
-      refType: 'commission_ledger',
-      refId: null,
-      meta: { ucase: true, idempotencyKey: input.idempotencyKey },
-    }),
-  );
-
-  const row = await deps.commissions.save(
-    deps.commissions.create({
-      type: input.type,
-      beneficiaryUserId: input.beneficiary.id,
-      beneficiaryRank: input.beneficiary.mlmRank,
-      sourceOrderId: input.sourceOrderId ?? null,
-      sourceBuyerId: input.sourceBuyerId ?? null,
-      branchRootUserId: input.branchRootUserId ?? null,
-      periodYearMonth: input.periodYearMonth ?? null,
-      baseAmount: money(input.base),
-      ratePercent: Number(input.ratePercent).toFixed(4),
-      payoutAmount: amount,
-      status: CommissionLedgerStatus.CREDITED,
-      walletTxId: tx.id,
-      idempotencyKey: input.idempotencyKey,
-      meta: input.meta ?? null,
-      creditedAt: new Date(),
-    }),
-  );
-  tx.refId = row.id;
-  await deps.txs.save(tx);
-  return { created: true, amount };
+  // TEST-EDGE-01 / TEST-003: seed MUST NOT write expected commission amounts.
+  // Demo only creates users/tree/orders; acceptance suite runs listener/job for actuals.
+  void input;
+  return { created: false, amount: '0.00' };
 }
 
 export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {

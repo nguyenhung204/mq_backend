@@ -11,6 +11,16 @@ export enum CommissionLedgerStatus {
   VOID = 'VOID',
 }
 
+/**
+ * When true (default until customer accepts Excel nghiệm thu), commission
+ * rows stay PENDING and do not credit the wallet. Set COMMISSION_PAYOUT_HOLD=false
+ * only after Gate 1–3 pass and customer sign-off.
+ */
+export function isCommissionPayoutHeld(): boolean {
+  const raw = (process.env.COMMISSION_PAYOUT_HOLD ?? 'true').toLowerCase();
+  return raw !== 'false' && raw !== '0' && raw !== 'off';
+}
+
 export const LOYALTY_MONTHLY_THRESHOLD_TWD = 2000;
 export const LOYALTY_MONTHS_REQUIRED = 12;
 export const LOYALTY_BONUS_TWD = 28000;

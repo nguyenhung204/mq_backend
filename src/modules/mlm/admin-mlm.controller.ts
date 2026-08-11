@@ -167,37 +167,39 @@ class UpdateRankConfigDto {
   nameI18n?: Record<string, string>;
 
   @ApiPropertyOptional({
-    description: 'Team commission percent (0–20)',
+    description: 'Team commission percent (0–13)',
     minimum: 0,
-    maximum: 20,
+    maximum: 13,
   })
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
-  @Max(20)
+  @Max(13)
   teamPercent?: number;
 
   @ApiPropertyOptional({
-    description: 'Referral commission percent (0–20)',
+    description: 'Referral commission percent (0–10)',
     minimum: 0,
-    maximum: 20,
+    maximum: 10,
   })
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
-  @Max(20)
+  @Max(10)
   referralPercent?: number;
 
   @ApiPropertyOptional({
     nullable: true,
-    description: 'Global fund tier (5/6/7/10) or null',
+    description: 'Global fund tier (5–10) or null',
   })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
   @Type(() => Number)
   @IsInt()
+  @Min(5)
+  @Max(10)
   globalFundTier?: number | null;
 
   @ApiPropertyOptional({ description: 'Whether this rank is active' })
@@ -206,10 +208,11 @@ class UpdateRankConfigDto {
 }
 
 class CreateRankConfigDto {
-  @ApiProperty({ description: 'Rank number (must not exist yet)', minimum: 1 })
+  @ApiProperty({ description: 'Rank number 0–10 (must not exist yet)', minimum: 0, maximum: 10 })
   @Type(() => Number)
   @IsInt()
-  @Min(1)
+  @Min(0)
+  @Max(10)
   rank: number;
 
   @ApiProperty({ description: 'Display name (fallback / default)' })
@@ -225,25 +228,27 @@ class CreateRankConfigDto {
   @IsObject()
   nameI18n?: Record<string, string>;
 
-  @ApiProperty({ description: 'Team commission percent (0–20)', minimum: 0, maximum: 20 })
+  @ApiProperty({ description: 'Team commission percent (0–13)', minimum: 0, maximum: 13 })
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
-  @Max(20)
+  @Max(13)
   teamPercent: number;
 
-  @ApiProperty({ description: 'Referral commission percent (0–20)', minimum: 0, maximum: 20 })
+  @ApiProperty({ description: 'Referral commission percent (0–10)', minimum: 0, maximum: 10 })
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0)
-  @Max(20)
+  @Max(10)
   referralPercent: number;
 
-  @ApiPropertyOptional({ nullable: true, description: 'Global fund tier or null' })
+  @ApiPropertyOptional({ nullable: true, description: 'Global fund tier 5–10 or null' })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
   @Type(() => Number)
   @IsInt()
+  @Min(5)
+  @Max(10)
   globalFundTier?: number | null;
 }
 

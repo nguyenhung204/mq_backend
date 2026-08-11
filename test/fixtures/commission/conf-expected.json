@@ -1,0 +1,495 @@
+{
+  "volume": 100000000,
+  "team_percent": {
+    "0": 0.0,
+    "1": 0.0,
+    "2": 0.0,
+    "3": 0.02,
+    "4": 0.04,
+    "5": 0.06,
+    "6": 0.08,
+    "7": 0.1,
+    "8": 0.11,
+    "9": 0.12,
+    "10": 0.13
+  },
+  "referral_percent": {
+    "0": 0.05,
+    "1": 0.05,
+    "2": 0.05,
+    "3": 0.07,
+    "4": 0.08,
+    "5": 0.09,
+    "6": 0.1,
+    "7": 0.1,
+    "8": 0.1,
+    "9": 0.1,
+    "10": 0.1
+  },
+  "conf": {
+    "CONF-01": {
+      "hand": 2000000.0,
+      "formula": "100,000,000 × (2% − 0%) = 2,000,000",
+      "note": "Team 2 tầng: Tôi R3 vs F1 R1, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-02": {
+      "hand": 4000000.0,
+      "formula": "100,000,000 × (4% − 0%) = 4,000,000",
+      "note": "Team 2 tầng: Tôi R4 vs F1 R1, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-03": {
+      "hand": 2000000.0,
+      "formula": "100,000,000 × (4% − 2%) = 2,000,000",
+      "note": "Team 2 tầng: Tôi R4 vs F1 R3, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-04": {
+      "hand": 4000000.0,
+      "formula": "100,000,000 × (6% − 2%) = 4,000,000",
+      "note": "Team 2 tầng: Tôi R5 vs F1 R3, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-05": {
+      "hand": 2000000.0,
+      "formula": "100,000,000 × (6% − 4%) = 2,000,000",
+      "note": "Team 2 tầng: Tôi R5 vs F1 R4, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-06": {
+      "hand": 4000000.0,
+      "formula": "100,000,000 × (8% − 4%) = 4,000,000",
+      "note": "Team 2 tầng: Tôi R6 vs F1 R4, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-07": {
+      "hand": 8000000.0,
+      "formula": "100,000,000 × (10% − 2%) = 8,000,000",
+      "note": "Team 2 tầng: Tôi R7 vs F1 R3, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-08": {
+      "hand": 4000000.0,
+      "formula": "100,000,000 × (10% − 6%) = 4,000,000",
+      "note": "Team 2 tầng: Tôi R7 vs F1 R5, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-09": {
+      "hand": 1000000.0,
+      "formula": "100,000,000 × (11% − 10%) = 1,000,000",
+      "note": "Team 2 tầng: Tôi R8 vs F1 R7, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-10": {
+      "hand": 1000000.0,
+      "formula": "100,000,000 × (12% − 11%) = 1,000,000",
+      "note": "Team 2 tầng: Tôi R9 vs F1 R8, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-11": {
+      "hand": 1000000.0,
+      "formula": "100,000,000 × (13% − 12%) = 1,000,000",
+      "note": "Team 2 tầng: Tôi R10 vs F1 R9, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-12": {
+      "hand": 3000000.0,
+      "formula": "100,000,000 × (13% − 10%) = 3,000,000",
+      "note": "Team 2 tầng: Tôi R10 vs F1 R7, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-13": {
+      "hand": 0.0,
+      "formula": "100,000,000 × (2% − 2%) = 0",
+      "note": "Team 2 tầng: Tôi R3 vs F1 R3, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-14": {
+      "hand": 0.0,
+      "formula": "100,000,000 × (6% − 6%) = 0",
+      "note": "Team 2 tầng: Tôi R5 vs F1 R5, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-15": {
+      "hand": 0.0,
+      "formula": "100,000,000 × (13% − 13%) = 0",
+      "note": "Team 2 tầng: Tôi R10 vs F1 R10, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-16": {
+      "hand": 0.0,
+      "formula": "100,000,000 × (4% − 6%) = 0",
+      "note": "Team 2 tầng: Tôi R4 vs F1 R5, volume=100,000,000",
+      "detail_pays": null
+    },
+    "CONF-17": {
+      "hand": 2000000.0,
+      "formula": "A3: volume=đơn của C; nhánh C R3(2%)→B R4(4%)→Tôi R5(6%); C=0 (tự mua Diff=0%), B=2,000,000 (Diff 2%), Tôi=2,000,000 (Diff 2%)",
+      "note": "A3: C=0; B=2,000,000; Tôi=2,000,000; tổng=4,000,000",
+      "detail_pays": {
+        "C": 0.0,
+        "B": 2000000.0,
+        "Toi": 2000000.0
+      }
+    },
+    "CONF-18": {
+      "hand": 4000000.0,
+      "formula": "A3: volume=đơn của C; nhánh C R3(2%)→B R5(6%)→Tôi R7(10%); C=0 (tự mua Diff=0%), B=4,000,000 (Diff 4%), Tôi=4,000,000 (Diff 4%)",
+      "note": "A3: C=0; B=4,000,000; Tôi=4,000,000; tổng=8,000,000",
+      "detail_pays": {
+        "C": 0.0,
+        "B": 4000000.0,
+        "Toi": 4000000.0
+      }
+    },
+    "CONF-19": {
+      "hand": 4000000.0,
+      "formula": "A3: volume=đơn của C; nhánh C R3(2%)→B R3(2%)→Tôi R5(6%); C=0 (tự mua Diff=0%), B=0 (Diff 0%), Tôi=4,000,000 (Diff 4%)",
+      "note": "A3: C=0; B=0; Tôi=4,000,000; tổng=4,000,000",
+      "detail_pays": {
+        "C": 0.0,
+        "B": 0.0,
+        "Toi": 4000000.0
+      }
+    },
+    "CONF-20": {
+      "hand": 0.0,
+      "formula": "A3: volume=đơn của C; nhánh C R5(6%)→B R7(10%)→Tôi R7(10%); C=0 (tự mua Diff=0%), B=4,000,000 (Diff 4%), Tôi=0 (Diff 0%)",
+      "note": "A3: C=0; B=4,000,000; Tôi=0; tổng=4,000,000",
+      "detail_pays": {
+        "C": 0.0,
+        "B": 4000000.0,
+        "Toi": 0.0
+      }
+    },
+    "CONF-21": {
+      "hand": 4000000.0,
+      "formula": "A3: volume=đơn của C; nhánh C R3(2%)→B R5(6%)→Tôi R7(10%); C=0 (tự mua Diff=0%), B=4,000,000 (Diff 4%), Tôi=4,000,000 (Diff 4%)",
+      "note": "A3: C=0; B=4,000,000; Tôi=4,000,000; tổng=8,000,000",
+      "detail_pays": {
+        "C": 0.0,
+        "B": 4000000.0,
+        "Toi": 4000000.0
+      }
+    },
+    "CONF-22": {
+      "hand": 0.0,
+      "formula": "A3: volume=đơn của C; nhánh C R3(2%)→B R5(6%)→Tôi R5(6%); C=0 (tự mua Diff=0%), B=4,000,000 (Diff 4%), Tôi=0 (Diff 0%)",
+      "note": "A3: C=0; B=4,000,000; Tôi=0; tổng=4,000,000",
+      "detail_pays": {
+        "C": 0.0,
+        "B": 4000000.0,
+        "Toi": 0.0
+      }
+    },
+    "CONF-23": {
+      "hand": 4000000.0,
+      "formula": "A3: volume=đơn của C; nhánh C R5(6%)→B R5(6%)→Tôi R7(10%); C=0 (tự mua Diff=0%), B=0 (Diff 0%), Tôi=4,000,000 (Diff 4%)",
+      "note": "A3: C=0; B=0; Tôi=4,000,000; tổng=4,000,000",
+      "detail_pays": {
+        "C": 0.0,
+        "B": 0.0,
+        "Toi": 4000000.0
+      }
+    },
+    "CONF-24": {
+      "hand": 0.0,
+      "formula": "A3: volume=đơn của C; nhánh C R5(6%)→B R5(6%)→Tôi R5(6%); C=0 (tự mua Diff=0%), B=0 (Diff 0%), Tôi=0 (Diff 0%)",
+      "note": "A3: C=0; B=0; Tôi=0; tổng=0",
+      "detail_pays": {
+        "C": 0.0,
+        "B": 0.0,
+        "Toi": 0.0
+      }
+    },
+    "CONF-25": {
+      "hand": 4000000.0,
+      "formula": "A3: volume=đơn của C; nhánh C R5(6%)→B R3(2%)→Tôi R7(10%); C=0 (tự mua Diff=0%), B=0 (Diff 0%), Tôi=4,000,000 (Diff 4%)",
+      "note": "A3: C=0; B=0; Tôi=4,000,000; tổng=4,000,000",
+      "detail_pays": {
+        "C": 0.0,
+        "B": 0.0,
+        "Toi": 4000000.0
+      }
+    },
+    "CONF-26": {
+      "hand": 0.0,
+      "formula": "A3: volume=đơn của C; nhánh C R3(2%)→B R5(6%)→Tôi R4(4%); C=0 (tự mua Diff=0%), B=4,000,000 (Diff 4%), Tôi=0 (Diff 0%)",
+      "note": "A3: C=0; B=4,000,000; Tôi=0; tổng=4,000,000",
+      "detail_pays": {
+        "C": 0.0,
+        "B": 4000000.0,
+        "Toi": 0.0
+      }
+    },
+    "CONF-27": {
+      "hand": 0.0,
+      "formula": "A3: volume=đơn của C; nhánh C R7(10%)→B R5(6%)→Tôi R3(2%); C=0 (tự mua Diff=0%), B=0 (Diff 0%), Tôi=0 (Diff 0%)",
+      "note": "A3: C=0; B=0; Tôi=0; tổng=0",
+      "detail_pays": {
+        "C": 0.0,
+        "B": 0.0,
+        "Toi": 0.0
+      }
+    },
+    "CONF-28": {
+      "hand": 0.0,
+      "formula": "A3: volume=đơn của C; nhánh C R7(10%)→B R3(2%)→Tôi R7(10%); C=0 (tự mua Diff=0%), B=0 (Diff 0%), Tôi=0 (Diff 0%)",
+      "note": "A3: C=0; B=0; Tôi=0; tổng=0",
+      "detail_pays": {
+        "C": 0.0,
+        "B": 0.0,
+        "Toi": 0.0
+      }
+    },
+    "CONF-29": {
+      "hand": 5000000.0,
+      "formula": "Đơn gia nhập F1 × 5% = 100,000,000 × 0.05 = 5,000,000",
+      "note": "Chỉ đơn gia nhập F1; tái mua = 0; referrer phải SELLER",
+      "detail_pays": null
+    },
+    "CONF-30": {
+      "hand": 7000000.0,
+      "formula": "Đơn gia nhập F1 × 7% = 100,000,000 × 0.07 = 7,000,000",
+      "note": "Chỉ đơn gia nhập F1; tái mua = 0; referrer phải SELLER",
+      "detail_pays": null
+    },
+    "CONF-31": {
+      "hand": 10000000.0,
+      "formula": "Đơn gia nhập F1 × 10% = 100,000,000 × 0.1 = 10,000,000",
+      "note": "Chỉ đơn gia nhập F1; tái mua = 0; referrer phải SELLER",
+      "detail_pays": null
+    },
+    "CONF-32": {
+      "hand": 10000000.0,
+      "formula": "Đơn gia nhập F1 × 10% = 100,000,000 × 0.1 = 10,000,000",
+      "note": "Chỉ đơn gia nhập F1; tái mua = 0; referrer phải SELLER",
+      "detail_pays": null
+    },
+    "CONF-33": {
+      "hand": 0.0,
+      "formula": "F2 đặt hàng (không phải F1 trực tiếp) → Referral = 0",
+      "note": "Chỉ đơn gia nhập F1; tái mua = 0; referrer phải SELLER",
+      "detail_pays": null
+    },
+    "CONF-34": {
+      "hand": 9000000.0,
+      "formula": "Đơn gia nhập F1 × 9% = 100,000,000 × 0.09 = 9,000,000",
+      "note": "Chỉ đơn gia nhập F1; tái mua = 0; referrer phải SELLER",
+      "detail_pays": null
+    },
+    "CONF-35": {
+      "hand": 2500000,
+      "formula": "GMV×2%/8 người đủ ĐK tier Giám đốc (R≥5) = 20,000,000/8 = 2,500,000",
+      "note": "6 quỹ độc lập; mỗi tier 2% GMV",
+      "detail_pays": null
+    },
+    "CONF-36": {
+      "hand": 5000000,
+      "formula": "20,000,000 / 4 người (R≥6) = 5,000,000",
+      "note": "Tier Chủ tịch",
+      "detail_pays": null
+    },
+    "CONF-37": {
+      "hand": 17500000,
+      "formula": "Thành viên R7 nhận stack 3 quỹ; tổng theo workbook = 17,500,000",
+      "note": "Stack đa tier",
+      "detail_pays": null
+    },
+    "CONF-38": {
+      "hand": 20000000,
+      "formula": "Tier R10 không ai đủ ĐK → COMPANY_KEPT = 20,000,000 (ghi settlement thật)",
+      "note": "Không suy luận từ report thiếu row",
+      "detail_pays": null
+    },
+    "CONF-39": {
+      "hand": 28000,
+      "formula": "12 tháng liên tiếp mỗi tháng ≥1 đơn ≥2,000 → Loyalty = 28,000",
+      "note": "Không cộng dồn nhiều đơn nhỏ",
+      "detail_pays": null
+    },
+    "CONF-40": {
+      "hand": 0,
+      "formula": "Tháng miss → streak = 0",
+      "note": "Reset khi gián đoạn",
+      "detail_pays": null
+    },
+    "CONF-41": {
+      "hand": 0,
+      "formula": "Tháng chỉ có tổng 1,500 hoặc 5×500 → không qualify (cần 1 đơn ≥2,000)",
+      "note": "LOY-001",
+      "detail_pays": null
+    },
+    "CONF-42": {
+      "hand": 0,
+      "formula": "Sau khi nhận 28,000 → bắt đầu chu kỳ 12 tháng mới (streak=0 sau payout)",
+      "note": "Cycle reset after payout",
+      "detail_pays": null
+    }
+  },
+  "edge": {
+    "REF-EDGE-01": {
+      "hand": 0,
+      "formula": "Đơn1 gia nhập → credit; Đơn2 tái mua → 0",
+      "note": "Chỉ so khớp đơn tái mua = 0 (đơn1 theo rank)"
+    },
+    "REF-EDGE-02": {
+      "hand": 0,
+      "formula": "Referrer không SELLER → 0 (policy đã khóa)",
+      "note": "referrerMustBeSeller=true"
+    },
+    "REF-EDGE-03": {
+      "hand": 0,
+      "formula": "DELIVERED credit rồi REFUNDED → đúng 1 reversal; net=0",
+      "note": "Reversal idempotent"
+    },
+    "LOY-EDGE-01": {
+      "hand": 0,
+      "formula": "5×500 < 2000 từng đơn → tháng không đạt",
+      "note": "Không SUM"
+    },
+    "LOY-EDGE-02": {
+      "hand": 6,
+      "formula": "Retry cùng tháng: streak 5→6 một lần, lần 2 không đổi",
+      "note": "Idempotent period"
+    },
+    "LOY-EDGE-03": {
+      "hand": 1,
+      "formula": "Qualify Jan, skip Feb, Mar → streak=1 (không =2)",
+      "note": "lastQualifiedMonth gap reset"
+    },
+    "GBL-EDGE-01": {
+      "hand": 6,
+      "formula": "Tiers = [5,6,7,8,9,10] (6 quỹ)",
+      "note": "Rank 8/9 độc lập"
+    },
+    "GBL-EDGE-02": {
+      "hand": 100.0,
+      "formula": "Pool 100.00 chia 6 → tổng credit = 100.00 (largest remainder)",
+      "note": "Không 100.02"
+    },
+    "GBL-EDGE-03": {
+      "hand": 1,
+      "formula": "COMPANY_KEPT chỉ khi có settlement record tier trống",
+      "note": "1 = có record thật"
+    },
+    "BATCH-EDGE-01": {
+      "hand": 1,
+      "formula": "Retry cùng kỳ: không đổi streak/snapshot; 1 batch",
+      "note": "SettlementBatch lock"
+    },
+    "CFG-EDGE-01": {
+      "hand": 400,
+      "formula": "Rank>10 / Team>13% / Referral>10% / tier ngoài 5–10 → HTTP 400",
+      "note": "Server bounds"
+    },
+    "CFG-EDGE-02": {
+      "hand": 0,
+      "formula": "2 user cùng rank → cùng referral rate (ignore personal override)",
+      "note": "No override in calculator"
+    },
+    "SEC-EDGE-01": {
+      "hand": 403,
+      "formula": "ACCOUNTANT CONFIG_MLM=APPROVE không được PATCH trực tiếp",
+      "note": "Maker-checker / action scope"
+    },
+    "DB-EDGE-01": {
+      "hand": 0,
+      "formula": "Fresh DB: migrate up thành công (exit 0)",
+      "note": "Baseline migration"
+    },
+    "TEST-EDGE-01": {
+      "hand": 0,
+      "formula": "Seed không gọi creditCommission với số expected",
+      "note": "Seed chỉ input data"
+    },
+    "TEAM-EDGE-MULTI": {
+      "hand": 4800000,
+      "formula": "A3: nhánh C R5(6%)→B R3(2%)→Me R7(10%); C=80tr→Me Diff4%=3.2tr; B=20tr→Me Diff8%=1.6tr; Me=4.8tr (C/B tự mua Diff=0%)",
+      "note": "Không gộp 100tr; lá không nhận trên đơn mình"
+    },
+    "TEAM-EDGE-A3-SELF": {
+      "hand": 0,
+      "formula": "A3: lá R5(6%)→upline R7(10%); includeSelf=false → lá Diff=0% nhận 0; upline Diff4% trên volume lá",
+      "note": "Policy đã khóa: C không nhận Team trên đơn tự mua"
+    },
+    "TEAM-DEEP-4A": {
+      "hand": 4000000.0,
+      "formula": "A3 V=100tr; nhánh D R3(2%)→C R4(4%)→B R5(6%)→Me R7(10%). D R3(2%) Diff=0% → 0 | C R4(4%) Diff=2% → 2,000,000 | B R5(6%) Diff=2% → 2,000,000 | Me R7(10%) Diff=4% → 4,000,000 | tổng chi=8,000,000",
+      "note": "4 tầng tăng dần"
+    },
+    "TEAM-DEEP-4B": {
+      "hand": 3000000.0,
+      "formula": "A3 V=100tr; nhánh D R5(6%)→C R3(2%)→B R7(10%)→Me R10(13%). D R5(6%) Diff=0% → 0 | C R3(2%) Diff=0% → 0 | B R7(10%) Diff=4% → 4,000,000 | Me R10(13%) Diff=3% → 3,000,000 | tổng chi=7,000,000",
+      "note": "4 tầng có nén / vượt cấp giữa D và C"
+    },
+    "TEAM-DEEP-4C": {
+      "hand": 3000000.0,
+      "formula": "A3 V=100tr; nhánh D R1(0%)→C R3(2%)→B R7(10%)→Me R10(13%). D R1(0%) Diff=0% → 0 | C R3(2%) Diff=2% → 2,000,000 | B R7(10%) Diff=8% → 8,000,000 | Me R10(13%) Diff=3% → 3,000,000 | tổng chi=13,000,000",
+      "note": "Lá rank thấp (Team 0%)"
+    },
+    "TEAM-DEEP-4D": {
+      "hand": 2000000.0,
+      "formula": "A3 V=100tr; nhánh D R4(4%)→C R6(8%)→B R8(11%)→Me R10(13%). D R4(4%) Diff=0% → 0 | C R6(8%) Diff=4% → 4,000,000 | B R8(11%) Diff=3% → 3,000,000 | Me R10(13%) Diff=2% → 2,000,000 | tổng chi=9,000,000",
+      "note": "4 tầng cao cấp"
+    },
+    "TEAM-DEEP-5A": {
+      "hand": 3000000.0,
+      "formula": "A3 V=100tr; nhánh E R1(0%)→D R3(2%)→C R5(6%)→B R7(10%)→Me R10(13%). E R1(0%) Diff=0% → 0 | D R3(2%) Diff=2% → 2,000,000 | C R5(6%) Diff=4% → 4,000,000 | B R7(10%) Diff=4% → 4,000,000 | Me R10(13%) Diff=3% → 3,000,000 | tổng chi=13,000,000",
+      "note": "5 tầng tăng dần đủ %"
+    },
+    "TEAM-DEEP-5B": {
+      "hand": 0.0,
+      "formula": "A3 V=100tr; nhánh E R7(10%)→D R5(6%)→C R3(2%)→B R4(4%)→Me R6(8%). E R7(10%) Diff=0% → 0 | D R5(6%) Diff=0% → 0 | C R3(2%) Diff=0% → 0 | B R4(4%) Diff=0% → 0 | Me R6(8%) Diff=0% → 0 | tổng chi=0",
+      "note": "5 tầng vượt cấp: lá Team% cao nhất → Diff toàn chuỗi = 0"
+    },
+    "TEAM-DEEP-5C": {
+      "hand": 4000000.0,
+      "formula": "A3 V=100tr; nhánh E R3(2%)→D R3(2%)→C R5(6%)→B R5(6%)→Me R7(10%). E R3(2%) Diff=0% → 0 | D R3(2%) Diff=0% → 0 | C R5(6%) Diff=4% → 4,000,000 | B R5(6%) Diff=0% → 0 | Me R7(10%) Diff=4% → 4,000,000 | tổng chi=8,000,000",
+      "note": "5 tầng có đồng cấp"
+    },
+    "REF-EDGE-THRESHOLD": {
+      "hand": 2000,
+      "formula": "subtotal 1999.99 → 0; 2000 → credit",
+      "note": "Boundary Referral"
+    },
+    "TIME-EDGE-UTC": {
+      "hand": 1,
+      "formula": "2026-06: [2026-06-01T00:00Z, 2026-07-01T00:00Z)",
+      "note": "Timezone kỳ = UTC"
+    },
+    "LOY-EDGE-QUALIFY-ORDER": {
+      "hand": 1,
+      "formula": "max(đơn)≥2000 mới qualify; SUM không đủ",
+      "note": "qualifying_order_id"
+    },
+    "GBL-EDGE-ODD": {
+      "hand": 100.0,
+      "formula": "Pool 100 / 3 và / 7 → tổng đúng 100.00",
+      "note": "Largest remainder N lẻ"
+    },
+    "HOLD-EDGE-01": {
+      "hand": 1,
+      "formula": "COMMISSION_PAYOUT_HOLD=true → status PENDING, không credit ví",
+      "note": "Chặn payout thật"
+    },
+    "HOLD-EDGE-02": {
+      "hand": 1,
+      "formula": "COMMISSION_PAYOUT_HOLD=false → CREDITED + wallet",
+      "note": "Chỉ bật sau khách ký"
+    },
+    "REF-REV-PENDING": {
+      "hand": 1,
+      "formula": "Refund khi commission PENDING → VOID original",
+      "note": "Reversal trước khi vào ví"
+    },
+    "REF-REV-IDEMPOTENT": {
+      "hand": 1,
+      "formula": "Reverse lần 2 cùng order → giữ 1 REVERSE key",
+      "note": "Không double reverse"
+    }
+  },
+  "baseline_sha16": "1b32681d6137ae56",
+  "generated_at": "2026-08-11"
+}
