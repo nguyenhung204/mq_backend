@@ -9,24 +9,29 @@ export class CommissionAcceptanceGates1723200000000 implements MigrationInterfac
   name = 'CommissionAcceptanceGates1723200000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`
-      ALTER TABLE "users"
-        ADD COLUMN IF NOT EXISTS "last_loyalty_qualified_month" varchar(7) NULL
-    `);
-    await queryRunner.query(`
-      ALTER TABLE "users"
-        ADD COLUMN IF NOT EXISTS "joining_order_id" uuid NULL
-    `);
-    await queryRunner.query(`
-      CREATE UNIQUE INDEX IF NOT EXISTS "UQ_users_joining_order_id"
-        ON "users" ("joining_order_id")
-        WHERE "joining_order_id" IS NOT NULL
-    `);
+    // Empty/local DBs may not have baseline tables yet (sync runs after migrationsRun).
+    if (await queryRunner.getTable('users')) {
+      await queryRunner.query(`
+        ALTER TABLE "users"
+          ADD COLUMN IF NOT EXISTS "last_loyalty_qualified_month" varchar(7) NULL
+      `);
+      await queryRunner.query(`
+        ALTER TABLE "users"
+          ADD COLUMN IF NOT EXISTS "joining_order_id" uuid NULL
+      `);
+      await queryRunner.query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS "UQ_users_joining_order_id"
+          ON "users" ("joining_order_id")
+          WHERE "joining_order_id" IS NOT NULL
+      `);
+    }
 
-    await queryRunner.query(`
-      ALTER TABLE "orders"
-        ADD COLUMN IF NOT EXISTS "is_joining" boolean NOT NULL DEFAULT false
-    `);
+    if (await queryRunner.getTable('orders')) {
+      await queryRunner.query(`
+        ALTER TABLE "orders"
+          ADD COLUMN IF NOT EXISTS "is_joining" boolean NOT NULL DEFAULT false
+      `);
+    }
 
     await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS "settlement_batches" (
@@ -59,12 +64,14 @@ export class CommissionAcceptanceGates1723200000000 implements MigrationInterfac
       )
     `);
 
-    await queryRunner.query(`
-      UPDATE "mlm_rank_configs" SET "global_fund_tier" = 8 WHERE "rank" = 8
-    `);
-    await queryRunner.query(`
-      UPDATE "mlm_rank_configs" SET "global_fund_tier" = 9 WHERE "rank" = 9
-    `);
+    if (await queryRunner.getTable('mlm_rank_configs')) {
+      await queryRunner.query(`
+        UPDATE "mlm_rank_configs" SET "global_fund_tier" = 8 WHERE "rank" = 8
+      `);
+      await queryRunner.query(`
+        UPDATE "mlm_rank_configs" SET "global_fund_tier" = 9 WHERE "rank" = 9
+      `);
+    }
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {

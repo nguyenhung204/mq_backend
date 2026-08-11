@@ -4,6 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
   CommissionType,
+  COMMISSION_POLICY_VERSION,
   REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
   REFERRAL_RATE_CAP,
 } from '../../common/constants/commission.constants';
@@ -134,6 +135,7 @@ export class ReferralCommissionListener {
         isJoining: true,
         joiningOrderId: order.id,
         referrerMustBeSeller: true,
+        policyVersion: COMMISSION_POLICY_VERSION,
       },
     });
   }

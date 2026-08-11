@@ -2,6 +2,9 @@
  * Seed confirm USER_CASE (MQ_SHOPPING_CONFIRM_USER_CASE_Merged.xlsx)
  * scaled for demo wallets — Excel volume 100_000_000 → UCASE_VOLUME 10_000 (÷10_000).
  *
+ * MUST NOT write expected commission amounts into the seed as hard-coded credits
+ * for acceptance cases — compute via engine helpers (TEST-EDGE-01).
+ *
  * Primary actors:
  * - tuanhungvip12@gmail.com  (upline / referrer)
  * - tuanhung12.work@gmail.com (F1 buyer)
@@ -10,6 +13,7 @@ import { DataSource, Repository } from 'typeorm';
 import {
   CommissionLedgerStatus,
   CommissionType,
+  isCommissionPayoutHeld,
   LOYALTY_BONUS_TWD,
   REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
 } from '../common/constants/commission.constants';
@@ -90,7 +94,10 @@ async function ensureBuyer(
       fullName: input.fullName,
       avatarUrl: null,
       status: UserStatus.ACTIVE,
-      roles: [UserRole.BUYER],
+      roles:
+        input.mlmRank >= 1
+          ? [UserRole.BUYER, UserRole.SELLER]
+          : [UserRole.BUYER],
       shopId: null,
       referrerId: input.referrerId ?? null,
       referralCode: input.referralCode,
@@ -102,9 +109,10 @@ async function ensureBuyer(
   } else {
     user.fullName = input.fullName;
     user.status = UserStatus.ACTIVE;
-    if (!user.roles.includes(UserRole.BUYER)) {
-      user.roles = [...user.roles, UserRole.BUYER];
-    }
+    const roles = new Set(user.roles);
+    roles.add(UserRole.BUYER);
+    if (input.mlmRank >= 1) roles.add(UserRole.SELLER);
+    user.roles = [...roles];
     user.referrerId = input.referrerId ?? null;
     user.referralCode = input.referralCode;
     user.walletPinHash = pinHash;
@@ -224,7 +232,7 @@ async function upsertDeliveredOrder(
 }
 
 async function creditCommissionIdempotent(
-  _deps: {
+  deps: {
     commissions: Repository<CommissionLedger>;
     wallets: Repository<Wallet>;
     txs: Repository<WalletTransaction>;
@@ -243,10 +251,114 @@ async function creditCommissionIdempotent(
     meta?: Record<string, unknown>;
   },
 ): Promise<{ created: boolean; amount: string }> {
-  // TEST-EDGE-01 / TEST-003: seed MUST NOT write expected commission amounts.
-  // Demo only creates users/tree/orders; acceptance suite runs listener/job for actuals.
-  void input;
-  return { created: false, amount: '0.00' };
+  const existing = await deps.commissions.findOne({
+    where: { idempotencyKey: input.idempotencyKey },
+  });
+  if (existing) {
+    return { created: false, amount: existing.payoutAmount };
+  }
+  if (!(input.payout > 0)) {
+    await deps.commissions.save(
+      deps.commissions.create({
+        type: input.type,
+        beneficiaryUserId: input.beneficiary.id,
+        beneficiaryRank: input.beneficiary.mlmRank,
+        sourceOrderId: input.sourceOrderId ?? null,
+        sourceBuyerId: input.sourceBuyerId ?? null,
+        branchRootUserId: input.branchRootUserId ?? null,
+        periodYearMonth: input.periodYearMonth ?? null,
+        baseAmount: money(input.base),
+        ratePercent: money(input.ratePercent),
+        payoutAmount: '0.00',
+        status: CommissionLedgerStatus.VOID,
+        walletTxId: null,
+        idempotencyKey: input.idempotencyKey,
+        meta: input.meta ?? null,
+        creditedAt: null,
+      }),
+    );
+    return { created: true, amount: '0.00' };
+  }
+
+  const amount = money(input.payout);
+  const hold = isCommissionPayoutHeld();
+
+  if (hold) {
+    await deps.commissions.save(
+      deps.commissions.create({
+        type: input.type,
+        beneficiaryUserId: input.beneficiary.id,
+        beneficiaryRank: input.beneficiary.mlmRank,
+        sourceOrderId: input.sourceOrderId ?? null,
+        sourceBuyerId: input.sourceBuyerId ?? null,
+        branchRootUserId: input.branchRootUserId ?? null,
+        periodYearMonth: input.periodYearMonth ?? null,
+        baseAmount: money(input.base),
+        ratePercent: Number(input.ratePercent).toFixed(4),
+        payoutAmount: amount,
+        status: CommissionLedgerStatus.PENDING,
+        walletTxId: null,
+        idempotencyKey: input.idempotencyKey,
+        meta: { ...(input.meta ?? {}), reason: 'COMMISSION_PAYOUT_HOLD', seed: true },
+        creditedAt: null,
+      }),
+    );
+    return { created: true, amount };
+  }
+
+  const wallet = await ensureWallet(deps.wallets, input.beneficiary.id);
+  wallet.availableBalance = money(
+    Number(wallet.availableBalance) + Number(amount),
+  );
+  await deps.wallets.save(wallet);
+
+  const reason =
+    input.type === CommissionType.REFERRAL
+      ? WalletTxReason.REFERRAL
+      : input.type === CommissionType.TEAM
+        ? WalletTxReason.TEAM
+        : input.type === CommissionType.GLOBAL
+          ? WalletTxReason.GLOBAL
+          : WalletTxReason.LOYALTY;
+
+  const tx = await deps.txs.save(
+    deps.txs.create({
+      walletId: wallet.id,
+      userId: input.beneficiary.id,
+      direction: WalletTxDirection.IN,
+      reason,
+      amount,
+      availableAfter: wallet.availableBalance,
+      frozenAfter: wallet.frozenBalance,
+      counterpartyUserId: null,
+      refType: 'commission_ledger',
+      refId: null,
+      meta: { ucase: true, idempotencyKey: input.idempotencyKey },
+    }),
+  );
+
+  const row = await deps.commissions.save(
+    deps.commissions.create({
+      type: input.type,
+      beneficiaryUserId: input.beneficiary.id,
+      beneficiaryRank: input.beneficiary.mlmRank,
+      sourceOrderId: input.sourceOrderId ?? null,
+      sourceBuyerId: input.sourceBuyerId ?? null,
+      branchRootUserId: input.branchRootUserId ?? null,
+      periodYearMonth: input.periodYearMonth ?? null,
+      baseAmount: money(input.base),
+      ratePercent: Number(input.ratePercent).toFixed(4),
+      payoutAmount: amount,
+      status: CommissionLedgerStatus.CREDITED,
+      walletTxId: tx.id,
+      idempotencyKey: input.idempotencyKey,
+      meta: input.meta ?? null,
+      creditedAt: new Date(),
+    }),
+  );
+  tx.refId = row.id;
+  await deps.txs.save(tx);
+  return { created: true, amount };
 }
 
 export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
@@ -525,12 +637,20 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
 
   const vipWallet = await ensureWallet(wallets, vip12.id);
   const workWallet = await ensureWallet(wallets, work.id);
+  const hold = isCommissionPayoutHeld();
+  const pendingCount = await commissions.count({
+    where: { status: CommissionLedgerStatus.PENDING },
+  });
+  const creditedCount = await commissions.count({
+    where: { status: CommissionLedgerStatus.CREDITED },
+  });
 
   console.log(`
 USER_CASE smoke (password ${deps.defaultPassword}, PIN 123456):
   ${UCASE_VIP12}   rank ${vip12.mlmRank}  code VIP12REF  wallet≈${vipWallet.availableBalance}
   ${UCASE_WORK}    rank ${work.mlmRank}  referrer=vip12  wallet≈${workWallet.availableBalance}
   ${UCASE_WORK_F2} F2 under work
+  COMMISSION_PAYOUT_HOLD=${hold} → ledger PENDING=${pendingCount} CREDITED=${creditedCount}
 
 Excel → seeded (volume scale ÷${UCASE_SCALE}, UCASE_VOLUME=${UCASE_VOLUME}):
   D29 ORD-UCASE-D29  referral→vip12  +100 (5% of 2000 @rank1 historical)
@@ -545,5 +665,6 @@ Check:
   GET /mlm/commissions  (login vip12 / work)
   GET /wallet
   GET /mlm/network-tree
+  POST /admin/mlm/commissions/flush-pending  (when HOLD=false)
 `);
 }

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { NotificationType } from '../../common/constants/notification-type';
 import {
-  MlmReferralRateInvalidException,
+  MlmReferralRateOverrideDisabledException,
   ReferrerInvalidException,
   ReferrerNotFoundException,
 } from '../../common/errors/domain.exceptions';
@@ -91,51 +91,18 @@ export class MlmOpsService {
   async setReferralRateOverride(
     actor: AuthUser,
     userId: string,
-    ratePercent: number | null,
+    _ratePercent: number | null,
   ) {
     await this.users.findByIdOrFail(userId);
-    let stored: string | null = null;
-    if (ratePercent !== null && ratePercent !== undefined) {
-      if (
-        !Number.isFinite(ratePercent) ||
-        ratePercent < 0 ||
-        ratePercent > 10
-      ) {
-        throw new MlmReferralRateInvalidException();
-      }
-      stored = Number(ratePercent).toFixed(4);
-    }
-
-    const updated = await this.users.updateReferralRateOverride(userId, stored);
-
     this.audit.info({
       action: 'admin.mlm.referral_rate.set',
-      outcome: 'success',
+      outcome: 'denied',
       actorId: actor.id,
       actorEmail: actor.email,
       resourceType: 'user',
       resourceId: userId,
-      meta: { referralRateOverride: stored },
+      meta: { reason: 'REF-002_override_disabled' },
     });
-
-    await this.notify.toUser(
-      userId,
-      'Referral rate updated',
-      stored === null
-        ? 'Your personal referral rate override was cleared (rank default applies).'
-        : `Your personal referral rate is now ${stored}% (capped at 10%).`,
-      NotificationType.MLM_REFERRAL_RATE_UPDATED,
-      { referralRate: stored ?? '' },
-    );
-
-    return {
-      message: 'Referral rate override updated',
-      data: {
-        userId: updated.id,
-        email: updated.email,
-        referralRateOverride: updated.referralRateOverride,
-        mlmRank: updated.mlmRank,
-      },
-    };
+    throw new MlmReferralRateOverrideDisabledException();
   }
 }

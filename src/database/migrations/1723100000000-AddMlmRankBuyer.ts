@@ -2,6 +2,11 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
 
 export class AddMlmRankBuyer1723100000000 implements MigrationInterface {
   public async up(queryRunner: QueryRunner): Promise<void> {
+    // Empty/local DBs may not have baseline tables yet (sync runs after migrationsRun).
+    if (!(await queryRunner.getTable('mlm_rank_configs'))) {
+      return;
+    }
+
     // Ensure name_i18n column exists (may not exist on older prod DBs)
     await queryRunner.query(`
       ALTER TABLE mlm_rank_configs
@@ -33,12 +38,14 @@ export class AddMlmRankBuyer1723100000000 implements MigrationInterface {
     `);
 
     // Reset existing users with rank 1 who do NOT have SELLER role back to rank 0
-    await queryRunner.query(`
-      UPDATE users
-      SET mlm_rank = 0
-      WHERE mlm_rank = 1
-        AND roles NOT LIKE '%SELLER%';
-    `);
+    if (await queryRunner.getTable('users')) {
+      await queryRunner.query(`
+        UPDATE users
+        SET mlm_rank = 0
+        WHERE mlm_rank = 1
+          AND roles NOT LIKE '%SELLER%';
+      `);
+    }
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {

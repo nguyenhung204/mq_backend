@@ -89,6 +89,18 @@ export type MonthlyCommissionOverviewRow = {
 /** @deprecated Fallback only — prefer dynamic tiers from MlmRankConfigService.getGlobalFundTiers() */
 const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 8, 9, 10];
 const SETTLEMENT_POLICY_KEY = 'monthly-commission-v1';
+/** Documented settlement calendar — customer TZ sign-off tracked under TIME-001. */
+export const SETTLEMENT_TIMEZONE = 'UTC' as const;
+
+export type RunMonthlyResult = {
+  yearMonth: string;
+  timezone: typeof SETTLEMENT_TIMEZONE;
+  policyKey: string;
+  periodStart: string;
+  periodEnd: string;
+  batchId: string | null;
+  status: 'COMPLETED' | 'SKIPPED_ALREADY_COMPLETED';
+};
 
 function previousYearMonth(d = new Date()): string {
   const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
@@ -426,12 +438,21 @@ export class MonthlyCommissionJob {
 
   // ── Settlement ────────────────────────────────────────────────────────────────
 
-  async runForMonth(yearMonth: string): Promise<void> {
+  async runForMonth(yearMonth: string): Promise<RunMonthlyResult> {
+    const { start, end } = monthRangeUtc(yearMonth);
+    const periodMeta = {
+      timezone: SETTLEMENT_TIMEZONE,
+      policyKey: SETTLEMENT_POLICY_KEY,
+      periodStart: start.toISOString(),
+      periodEnd: end.toISOString(),
+    };
+
     this.audit.info({
       action: 'commission.monthly.start',
       outcome: 'success',
       resourceType: 'period',
       resourceId: yearMonth,
+      meta: periodMeta,
     });
 
     // SETTLEMENT batch lock (SETTLE-001)
@@ -446,7 +467,12 @@ export class MonthlyCommissionJob {
         resourceId: yearMonth,
         meta: { reason: 'batch_already_completed', batchId: existing.id },
       });
-      return;
+      return {
+        yearMonth,
+        ...periodMeta,
+        batchId: existing.id,
+        status: 'SKIPPED_ALREADY_COMPLETED',
+      };
     }
     if (existing?.status === 'RUNNING') {
       throw new Error(`Settlement batch already RUNNING for ${yearMonth}`);
@@ -460,12 +486,13 @@ export class MonthlyCommissionJob {
           policyKey: SETTLEMENT_POLICY_KEY,
           status: 'RUNNING',
           lockedAt: new Date(),
-          meta: {},
+          meta: { ...periodMeta },
         }),
       ));
     if (existing) {
       existing.status = 'RUNNING';
       existing.lockedAt = new Date();
+      existing.meta = { ...(existing.meta ?? {}), ...periodMeta };
       await this.batches.save(existing);
     }
 
@@ -475,18 +502,29 @@ export class MonthlyCommissionJob {
       await this.payLoyalty(yearMonth);
       await this.payGlobalFunds(yearMonth);
       batch.status = 'COMPLETED';
-      batch.meta = { ...(batch.meta ?? {}), completedAt: new Date().toISOString() };
+      batch.meta = {
+        ...(batch.meta ?? {}),
+        ...periodMeta,
+        completedAt: new Date().toISOString(),
+      };
       await this.batches.save(batch);
       this.audit.info({
         action: 'commission.monthly.complete',
         outcome: 'success',
         resourceType: 'period',
         resourceId: yearMonth,
+        meta: { batchId: batch.id, ...periodMeta },
       });
+      return {
+        yearMonth,
+        ...periodMeta,
+        batchId: batch.id,
+        status: 'COMPLETED',
+      };
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       batch.status = 'FAILED';
-      batch.meta = { ...(batch.meta ?? {}), error: reason };
+      batch.meta = { ...(batch.meta ?? {}), ...periodMeta, error: reason };
       await this.batches.save(batch);
       this.audit.error({
         action: 'commission.monthly',
@@ -674,6 +712,7 @@ export class MonthlyCommissionJob {
       const qualified = maxOrderAmount >= LOYALTY_MONTHLY_THRESHOLD_TWD;
 
       let next = user.consecutiveQualifyingMonths;
+      let gapResetBeforeThisMonth = false;
       if (!qualified) {
         next = 0;
       } else {
@@ -685,12 +724,23 @@ export class MonthlyCommissionJob {
         ) {
           // gap → reset then count this month
           next = 1;
+          gapResetBeforeThisMonth = true;
         } else {
           next = next + 1;
         }
       }
 
       if (qualified && next >= LOYALTY_MONTHS_REQUIRED) {
+        const priorCycles = await this.ledger.count({
+          where: {
+            beneficiaryUserId: user.id,
+            type: CommissionType.LOYALTY,
+            status: In([
+              CommissionLedgerStatus.CREDITED,
+              CommissionLedgerStatus.PENDING,
+            ]),
+          },
+        });
         await this.commissions.creditIdempotent({
           type: CommissionType.LOYALTY,
           beneficiaryUserId: user.id,
@@ -704,6 +754,10 @@ export class MonthlyCommissionJob {
             consecutiveMonths: next,
             qualifyingOrderId,
             maxOrderAmount,
+            qualifyRule: 'MAX_SINGLE_ORDER',
+            thresholdTwd: LOYALTY_MONTHLY_THRESHOLD_TWD,
+            cycleNumber: priorCycles + 1,
+            gapResetBeforeThisMonth,
           },
         });
         next = 0;

@@ -7,6 +7,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { LoggerModule } from 'nestjs-pino';
+import { DataSource } from 'typeorm';
 import configuration from './config/configuration';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { HealthController } from './health.controller';
@@ -70,6 +71,10 @@ import { MlmRankPromotionRule } from './modules/mlm/entities/mlm-rank-promotion-
 import { CommissionModule } from './modules/commission/commission.module';
 import { CommissionLedger } from './modules/commission/entities/commission-ledger.entity';
 import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-volume-snapshot.entity';
+import {
+  GlobalFundSettlement,
+  SettlementBatch,
+} from './modules/commission/entities/settlement-batch.entity';
 import { ReviewsModule } from './modules/reviews/reviews.module';
 import { AdminDashboardModule } from './modules/admin-dashboard/admin-dashboard.module';
 import { SellerDashboardModule } from './modules/seller-dashboard/seller-dashboard.module';
@@ -139,15 +144,33 @@ import { RbacPermissionOverride } from './modules/rbac-admin/entities/rbac-permi
           MlmRankPromotionRule,
           CommissionLedger,
           MonthlyVolumeSnapshot,
+          SettlementBatch,
+          GlobalFundSettlement,
           ProductReview,
           ProductReviewReply,
           RbacPermissionOverride,
         ],
-        synchronize: config.get<boolean>('typeormSync') ?? false,
-        migrationsRun: true,
+        // Dev empty DBs: TypeORM default runs migrations *before* synchronize,
+        // which breaks incremental ALTERs. We reorder in dataSourceFactory.
+        synchronize: false,
+        migrationsRun: false,
         migrations: [__dirname + '/database/migrations/*{.ts,.js}'],
         logging: ['error', 'warn'],
       }),
+      dataSourceFactory: async (options) => {
+        const shouldSync = process.env.TYPEORM_SYNC === 'true';
+        const dataSource = new DataSource({
+          ...options!,
+          synchronize: false,
+          migrationsRun: false,
+        });
+        await dataSource.initialize();
+        if (shouldSync) {
+          await dataSource.synchronize();
+        }
+        await dataSource.runMigrations({ transaction: 'each' });
+        return dataSource;
+      },
     }),
     ThrottlerModule.forRoot([
       {
