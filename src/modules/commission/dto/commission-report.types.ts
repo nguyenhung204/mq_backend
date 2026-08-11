@@ -32,10 +32,12 @@ export type TeamCommissionEntry = {
   maxBelow: string;
   /** paidPercent = teamPercent − maxBelow */
   paidPercent: string;
-  /** Full chain from F1 up to beneficiary: [{mlmRank, teamPercent}] */
+  /** Full chain from leaf up to beneficiary: [{mlmRank, teamPercent}] */
   chainNodes: { mlmRank: number; teamPercent: number }[];
-  /** F1 branch root whose volume triggered this entry */
+  /** Leaf whose personal volume triggered this entry */
   branchRootUserId: string | null;
+  branchRootEmail: string | null;
+  branchRootFullName: string | null;
   creditedAt: Date | null;
 };
 

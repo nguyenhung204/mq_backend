@@ -508,6 +508,10 @@ export class CommissionReportService {
           const maxBelow = Number((teamPercent - paidPercent).toFixed(4));
           const chainRanks =
             (l.meta?.chainRanks as number[] | undefined) ?? [];
+          const leafId =
+            l.branchRootUserId ??
+            (typeof l.meta?.leafUserId === 'string' ? l.meta.leafUserId : null);
+          const leaf = leafId ? userById.get(leafId) : undefined;
           return {
             ledgerId: l.id,
             payoutAmount: Number(l.payoutAmount).toFixed(2),
@@ -522,7 +526,9 @@ export class CommissionReportService {
                   ?.teamPercent ?? 0,
               ),
             })),
-            branchRootUserId: l.branchRootUserId ?? null,
+            branchRootUserId: leafId,
+            branchRootEmail: leaf?.email ?? null,
+            branchRootFullName: leaf?.fullName ?? null,
             creditedAt: l.creditedAt,
           };
         });
