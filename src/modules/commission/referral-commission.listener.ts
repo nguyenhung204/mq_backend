@@ -75,19 +75,6 @@ export class ReferralCommissionListener {
     const buyer = await this.users.findById(order.buyerId);
     if (!buyer?.referrerId) return;
 
-    // Joining marker: first qualifying delivered order only (REF-001)
-    const isJoining = await this.ensureJoiningOrder(buyer, order);
-    if (!isJoining) {
-      this.audit.info({
-        action: 'commission.referral.skip',
-        outcome: 'success',
-        resourceType: 'order',
-        resourceId: order.id,
-        meta: { reason: 'not_joining_order', joiningOrderId: buyer.joiningOrderId },
-      });
-      return;
-    }
-
     const referrer = await this.users.findById(buyer.referrerId);
     if (!referrer) return;
 
@@ -104,6 +91,19 @@ export class ReferralCommissionListener {
           referrerId: referrer.id,
           referrerMustBeSeller: true,
         },
+      });
+      return;
+    }
+
+    // Joining marker only after SELLER gate — avoid burning joining on ineligible referrer
+    const isJoining = await this.ensureJoiningOrder(buyer, order);
+    if (!isJoining) {
+      this.audit.info({
+        action: 'commission.referral.skip',
+        outcome: 'success',
+        resourceType: 'order',
+        resourceId: order.id,
+        meta: { reason: 'not_joining_order', joiningOrderId: buyer.joiningOrderId },
       });
       return;
     }

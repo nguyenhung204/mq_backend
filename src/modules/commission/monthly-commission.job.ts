@@ -225,7 +225,10 @@ export class MonthlyCommissionJob {
         where: {
           periodYearMonth: In(yearMonths),
           type: CommissionType.GLOBAL,
-          status: CommissionLedgerStatus.CREDITED,
+          status: In([
+            CommissionLedgerStatus.CREDITED,
+            CommissionLedgerStatus.PENDING,
+          ]),
         },
       });
       for (const row of globalLedgers) {
@@ -239,6 +242,19 @@ export class MonthlyCommissionJob {
 
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
     const globalFundTiers = await this.rankConfig.getGlobalFundTiers();
+
+    const settlementRows =
+      yearMonths.length > 0
+        ? await this.globalSettlements.find({
+            where: { periodYearMonth: In(yearMonths) },
+          })
+        : [];
+    const settlementsByMonth = new Map<string, Map<number, GlobalFundSettlement>>();
+    for (const s of settlementRows) {
+      const m = settlementsByMonth.get(s.periodYearMonth) ?? new Map();
+      m.set(s.tier, s);
+      settlementsByMonth.set(s.periodYearMonth, m);
+    }
 
     return gmvRows.map((r) => {
       const gmv = Number(r.gmv);
@@ -257,10 +273,7 @@ export class MonthlyCommissionJob {
 
       const poolPerTier = Number((gmv * globalFundPercent).toFixed(2));
       const monthGlobalRows = globalRowsByMonth.get(r.yearMonth) ?? [];
-      const settledByJob = monthGlobalRows.some((row) => {
-        const t = row.meta?.tier;
-        return typeof t === 'number' || (typeof t === 'string' && t !== '');
-      });
+      const monthSettlements = settlementsByMonth.get(r.yearMonth) ?? new Map();
 
       return {
         yearMonth: r.yearMonth,
@@ -273,7 +286,7 @@ export class MonthlyCommissionJob {
           globalRows: monthGlobalRows,
           users: allUsers,
           userById,
-          settledByJob,
+          settlementsByTier: monthSettlements,
           globalFundTiers,
         }),
         hasDeliveredVolume: hasVolume,
@@ -296,7 +309,7 @@ export class MonthlyCommissionJob {
     globalRows: CommissionLedger[];
     users: User[];
     userById: Map<string, User>;
-    settledByJob: boolean;
+    settlementsByTier: Map<number, GlobalFundSettlement>;
     globalFundTiers?: number[];
   }): GlobalFundOverview {
     const pool = input.poolPerTier;
@@ -333,36 +346,45 @@ export class MonthlyCommissionJob {
 
     const tiers: GlobalFundTierBreakdown[] = (input.globalFundTiers ?? FALLBACK_GLOBAL_FUND_TIERS).map((tier) => {
       const rows = byTier.get(tier) ?? [];
+      const settlement = input.settlementsByTier.get(tier);
       const currentEligible = input.users.filter((u) => u.mlmRank >= tier);
 
-      if (rows.length > 0) {
+      if (settlement?.status === 'COMPANY_KEPT') {
+        return {
+          tier,
+          status: 'COMPANY_KEPT' as const,
+          eligibleCount: settlement.eligibleCount ?? 0,
+          paidTotal: settlement.paidTotal ?? '0.00',
+          companyKept: settlement.poolAmount ?? pool.toFixed(2),
+          beneficiaries: [],
+        };
+      }
+
+      if (rows.length > 0 || settlement?.status === 'PAID') {
         const beneficiaries = rows.map(toBeneficiary);
-        const paidTotal = rows.reduce((s, r) => s + Number(r.payoutAmount), 0);
+        const paidTotal =
+          settlement?.paidTotal ??
+          rows.reduce((s, r) => s + Number(r.payoutAmount), 0).toFixed(2);
         return {
           tier,
           status: 'PAID' as const,
           eligibleCount:
-            typeof rows[0]?.meta?.eligible === 'number'
+            settlement?.eligibleCount ??
+            (typeof rows[0]?.meta?.eligible === 'number'
               ? rows[0].meta.eligible
-              : beneficiaries.length,
-          paidTotal: paidTotal.toFixed(2),
+              : beneficiaries.length),
+          paidTotal:
+            typeof paidTotal === 'string' ? paidTotal : Number(paidTotal).toFixed(2),
           companyKept: '0.00',
           beneficiaries,
         };
       }
 
-      if (input.settledByJob || currentEligible.length === 0) {
-        return {
-          tier,
-          status: 'COMPANY_KEPT' as const,
-          eligibleCount: 0,
-          paidTotal: '0.00',
-          companyKept: pool.toFixed(2),
-          beneficiaries: [],
-        };
-      }
-
-      const share = Number((pool / currentEligible.length).toFixed(2));
+      // No settlement record → not run (do not infer COMPANY_KEPT from other tiers)
+      const share =
+        currentEligible.length > 0
+          ? Number((pool / currentEligible.length).toFixed(2))
+          : 0;
       return {
         tier,
         status: 'PENDING' as const,
@@ -398,7 +420,7 @@ export class MonthlyCommissionJob {
       },
       totalPaidToUsers: totalPaidToUsers.toFixed(2),
       totalCompanyKept: totalCompanyKept.toFixed(2),
-      note: 'Mỗi tier chia full pool 2% GMV (stack). Tier không có ai rank đủ → công ty giữ đúng 1 pool.',
+      note: 'Mỗi tier chia full pool 2% GMV (stack). COMPANY_KEPT chỉ khi có settlement record tier trống.',
     };
   }
 

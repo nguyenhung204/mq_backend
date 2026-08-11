@@ -162,7 +162,7 @@ describe('CommissionLedgerService hold + reversal', () => {
     save: jest.fn(async (x: unknown) => ({ id: 'led-1', ...(x as object) })),
     manager: { transaction: jest.fn() },
   };
-  const walletLedger = { credit: jest.fn() };
+  const walletLedger = { credit: jest.fn(), debitAvailable: jest.fn() };
   const notify = { toUser: jest.fn() };
   const audit = { info: jest.fn(), error: jest.fn() };
 
@@ -290,5 +290,126 @@ describe('CommissionLedgerService hold + reversal', () => {
 
     const reversed = await svc.reverseBySourceOrderIdempotent('ord-8');
     expect(reversed?.id).toBe('led-rev');
+  });
+
+  it('HOLD flush: hold=true → no-op', async () => {
+    process.env.COMMISSION_PAYOUT_HOLD = 'true';
+    ledgerRepo.createQueryBuilder = jest.fn(() => ({
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([{ id: 'p1' }]),
+    }));
+    const result = await svc.flushPendingCredits();
+    expect(result).toEqual({ flushed: 0, skipped: 0 });
+    expect(walletLedger.credit).not.toHaveBeenCalled();
+  });
+
+  it('HOLD flush: hold=false → credits PENDING rows', async () => {
+    process.env.COMMISSION_PAYOUT_HOLD = 'false';
+    ledgerRepo.createQueryBuilder = jest.fn(() => ({
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([
+        {
+          id: 'p1',
+          type: CommissionType.TEAM,
+          beneficiaryUserId: 'u1',
+          payoutAmount: '1000.00',
+          status: CommissionLedgerStatus.PENDING,
+          walletTxId: null,
+          idempotencyKey: 'TEAM:flush:1',
+          meta: {},
+        },
+      ]),
+    }));
+    ledgerRepo.manager.transaction.mockImplementation(async (fn: (em: unknown) => unknown) => {
+      const em = {
+        getRepository: () => ({
+          findOne: async () => ({
+            id: 'p1',
+            type: CommissionType.TEAM,
+            beneficiaryUserId: 'u1',
+            payoutAmount: '1000.00',
+            status: CommissionLedgerStatus.PENDING,
+            walletTxId: null,
+            idempotencyKey: 'TEAM:flush:1',
+            meta: {},
+          }),
+          save: async (x: Record<string, unknown>) => x,
+        }),
+      };
+      walletLedger.credit.mockResolvedValue({ id: 'tx-flush' });
+      return fn(em);
+    });
+
+    const result = await svc.flushPendingCredits();
+    expect(result.flushed).toBe(1);
+    expect(walletLedger.credit).toHaveBeenCalled();
+  });
+
+  it('REF-REV-CREDITED: debits wallet once for CREDITED reverse', async () => {
+    process.env.COMMISSION_PAYOUT_HOLD = 'false';
+    ledgerRepo.find.mockResolvedValue([
+      {
+        id: 'led-c',
+        type: CommissionType.REFERRAL,
+        status: CommissionLedgerStatus.CREDITED,
+        idempotencyKey: 'REFERRAL:ord-debit',
+        sourceOrderId: 'ord-debit',
+        beneficiaryUserId: 'u1',
+        beneficiaryRank: 5,
+        baseAmount: '100.00',
+        ratePercent: '9.0000',
+        payoutAmount: '9.00',
+        walletTxId: 'tx-orig',
+        meta: {},
+      },
+    ]);
+    ledgerRepo.findOne.mockResolvedValue(null);
+    ledgerRepo.manager.transaction.mockImplementation(async (fn: (em: unknown) => unknown) => {
+      const saved: Record<string, unknown>[] = [];
+      const em = {
+        getRepository: () => ({
+          findOne: async ({ where }: { where: Record<string, unknown> }) => {
+            if (where.id === 'led-c') {
+              return {
+                id: 'led-c',
+                type: CommissionType.REFERRAL,
+                status: CommissionLedgerStatus.CREDITED,
+                idempotencyKey: 'REFERRAL:ord-debit',
+                sourceOrderId: 'ord-debit',
+                beneficiaryUserId: 'u1',
+                beneficiaryRank: 5,
+                baseAmount: '100.00',
+                ratePercent: '9.0000',
+                payoutAmount: '9.00',
+                walletTxId: 'tx-orig',
+                meta: {},
+              };
+            }
+            if (where.idempotencyKey) {
+              return saved.find((s) => s.idempotencyKey === where.idempotencyKey) ?? null;
+            }
+            return null;
+          },
+          create: (x: unknown) => x,
+          save: async (x: Record<string, unknown>) => {
+            if (!x.id) x.id = `rev-${saved.length}`;
+            saved.push(x);
+            return x;
+          },
+        }),
+      };
+      walletLedger.debitAvailable.mockResolvedValue({ id: 'tx-debit' });
+      return fn(em);
+    });
+
+    const reversed = await svc.reverseBySourceOrderIdempotent('ord-debit');
+    expect(walletLedger.debitAvailable).toHaveBeenCalledTimes(1);
+    expect(reversed?.walletTxId).toBe('tx-debit');
   });
 });

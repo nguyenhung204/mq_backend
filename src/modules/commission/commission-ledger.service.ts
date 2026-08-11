@@ -136,14 +136,7 @@ export class CommissionLedgerService {
       });
       const pending = await em.getRepository(CommissionLedger).save(row);
 
-      const reason =
-        input.type === CommissionType.REFERRAL
-          ? WalletTxReason.REFERRAL
-          : input.type === CommissionType.TEAM
-            ? WalletTxReason.TEAM
-            : input.type === CommissionType.GLOBAL
-              ? WalletTxReason.GLOBAL
-              : WalletTxReason.LOYALTY;
+      const reason = this.walletReasonFor(input.type);
 
       const tx = await this.walletLedger.credit(
         {
@@ -190,8 +183,112 @@ export class CommissionLedgerService {
   }
 
   /**
+   * Release held PENDING rows to CREDITED + wallet when COMMISSION_PAYOUT_HOLD is off.
+   * Idempotent per ledger id (skips rows that already have walletTxId / CREDITED).
+   */
+  async flushPendingCredits(opts?: {
+    periodYearMonth?: string | null;
+    limit?: number;
+  }): Promise<{ flushed: number; skipped: number }> {
+    if (isCommissionPayoutHeld()) {
+      this.audit.info({
+        action: 'commission.flush.skip',
+        outcome: 'success',
+        resourceType: 'commission_ledger',
+        meta: { reason: 'COMMISSION_PAYOUT_HOLD' },
+      });
+      return { flushed: 0, skipped: 0 };
+    }
+
+    const limit = Math.min(Math.max(opts?.limit ?? 500, 1), 2000);
+    const qb = this.ledger
+      .createQueryBuilder('c')
+      .where('c.status = :status', { status: CommissionLedgerStatus.PENDING })
+      .andWhere('c.wallet_tx_id IS NULL')
+      .orderBy('c.created_at', 'ASC')
+      .take(limit);
+    if (opts?.periodYearMonth) {
+      qb.andWhere('c.period_year_month = :ym', { ym: opts.periodYearMonth });
+    }
+    const pending = await qb.getMany();
+
+    let flushed = 0;
+    let skipped = 0;
+    for (const row of pending) {
+      const amount = Number(row.payoutAmount);
+      if (!(amount > 0)) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        await this.ledger.manager.transaction(async (em) => {
+          const locked = await em.getRepository(CommissionLedger).findOne({
+            where: { id: row.id },
+            lock: { mode: 'pessimistic_write' },
+          });
+          if (
+            !locked ||
+            locked.status !== CommissionLedgerStatus.PENDING ||
+            locked.walletTxId
+          ) {
+            skipped += 1;
+            return;
+          }
+          const reason = this.walletReasonFor(locked.type);
+          const tx = await this.walletLedger.credit(
+            {
+              userId: locked.beneficiaryUserId,
+              amount: locked.payoutAmount,
+              reason,
+              refType: 'commission_ledger',
+              refId: locked.id,
+              meta: {
+                type: locked.type,
+                idempotencyKey: locked.idempotencyKey,
+                flush: true,
+              },
+            },
+            em,
+          );
+          locked.status = CommissionLedgerStatus.CREDITED;
+          locked.walletTxId = tx.id;
+          locked.creditedAt = new Date();
+          locked.meta = {
+            ...(locked.meta ?? {}),
+            payoutHold: false,
+            flushedAt: new Date().toISOString(),
+          };
+          await em.getRepository(CommissionLedger).save(locked);
+          flushed += 1;
+        });
+      } catch (err) {
+        skipped += 1;
+        this.audit.error({
+          action: 'commission.flush',
+          outcome: 'failure',
+          resourceType: 'commission_ledger',
+          resourceId: row.id,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    this.audit.info({
+      action: 'commission.flush',
+      outcome: 'success',
+      resourceType: 'commission_ledger',
+      meta: {
+        flushed,
+        skipped,
+        periodYearMonth: opts?.periodYearMonth ?? null,
+      },
+    });
+    return { flushed, skipped };
+  }
+
+  /**
    * Idempotent reversal for a credited/pending commission tied to an order (REF-002).
-   * Creates a VOID marker keyed by REVERSE:<originalKey>; does not invent amounts.
+   * PENDING → VOID (no wallet). CREDITED → VOID + reverse row + wallet debit.
    */
   async reverseBySourceOrderIdempotent(
     sourceOrderId: string,
@@ -229,40 +326,100 @@ export class CommissionLedgerService {
         continue;
       }
 
-      // CREDITED: mark void + record reverse row for audit (wallet debit left to ops hold)
-      original.status = CommissionLedgerStatus.VOID;
-      original.meta = {
-        ...(original.meta ?? {}),
-        voidReason: 'order_refunded',
-        reversedAt: new Date().toISOString(),
-      };
-      await this.ledger.save(original);
+      // CREDITED: void original, create reverse row, debit wallet once
+      last = await this.ledger.manager.transaction(async (em) => {
+        const repo = em.getRepository(CommissionLedger);
+        const locked = await repo.findOne({
+          where: { id: original.id },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!locked || locked.status !== CommissionLedgerStatus.CREDITED) {
+          const again = await repo.findOne({
+            where: { idempotencyKey: reverseKey },
+          });
+          return again;
+        }
 
-      last = await this.ledger.save(
-        this.ledger.create({
-          type: original.type,
-          beneficiaryUserId: original.beneficiaryUserId,
-          beneficiaryRank: original.beneficiaryRank,
-          sourceOrderId: original.sourceOrderId,
-          sourceBuyerId: original.sourceBuyerId,
-          branchRootUserId: original.branchRootUserId,
-          periodYearMonth: original.periodYearMonth,
-          baseAmount: original.baseAmount,
-          ratePercent: original.ratePercent,
-          payoutAmount: original.payoutAmount,
-          status: CommissionLedgerStatus.VOID,
-          walletTxId: null,
-          idempotencyKey: reverseKey,
-          meta: {
-            originalLedgerId: original.id,
-            reversal: true,
-            voidReason: 'order_refunded',
-          },
-          creditedAt: null,
-        }),
-      );
+        const existingRev = await repo.findOne({
+          where: { idempotencyKey: reverseKey },
+        });
+        if (existingRev) return existingRev;
+
+        locked.status = CommissionLedgerStatus.VOID;
+        locked.meta = {
+          ...(locked.meta ?? {}),
+          voidReason: 'order_refunded',
+          reversedAt: new Date().toISOString(),
+        };
+        await repo.save(locked);
+
+        const reverseRow = await repo.save(
+          repo.create({
+            type: locked.type,
+            beneficiaryUserId: locked.beneficiaryUserId,
+            beneficiaryRank: locked.beneficiaryRank,
+            sourceOrderId: locked.sourceOrderId,
+            sourceBuyerId: locked.sourceBuyerId,
+            branchRootUserId: locked.branchRootUserId,
+            periodYearMonth: locked.periodYearMonth,
+            baseAmount: locked.baseAmount,
+            ratePercent: locked.ratePercent,
+            payoutAmount: locked.payoutAmount,
+            status: CommissionLedgerStatus.VOID,
+            walletTxId: null,
+            idempotencyKey: reverseKey,
+            meta: {
+              originalLedgerId: locked.id,
+              reversal: true,
+              voidReason: 'order_refunded',
+            },
+            creditedAt: null,
+          }),
+        );
+
+        const amount = Number(locked.payoutAmount);
+        if (amount > 0 && locked.walletTxId) {
+          const tx = await this.walletLedger.debitAvailable(
+            {
+              userId: locked.beneficiaryUserId,
+              amount: locked.payoutAmount,
+              reason: this.walletReasonFor(locked.type),
+              refType: 'commission_ledger_reverse',
+              refId: reverseRow.id,
+              meta: {
+                originalLedgerId: locked.id,
+                sourceOrderId: locked.sourceOrderId,
+                reversal: true,
+              },
+            },
+            em,
+          );
+          reverseRow.walletTxId = tx.id;
+          reverseRow.meta = {
+            ...(reverseRow.meta ?? {}),
+            walletDebited: true,
+          };
+          return repo.save(reverseRow);
+        }
+        return reverseRow;
+      });
     }
     return last;
+  }
+
+  private walletReasonFor(type: CommissionType): WalletTxReason {
+    switch (type) {
+      case CommissionType.REFERRAL:
+        return WalletTxReason.REFERRAL;
+      case CommissionType.TEAM:
+        return WalletTxReason.TEAM;
+      case CommissionType.GLOBAL:
+        return WalletTxReason.GLOBAL;
+      case CommissionType.LOYALTY:
+        return WalletTxReason.LOYALTY;
+      default:
+        return WalletTxReason.REFERRAL;
+    }
   }
 
   private titleFor(type: CommissionType): string {

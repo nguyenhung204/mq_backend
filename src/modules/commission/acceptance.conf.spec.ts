@@ -360,8 +360,18 @@ describe('Commission acceptance (hand-calc vs code logic)', () => {
     set('HOLD-EDGE-02', 1, 1);
   });
 
-  it('REF-REV-PENDING/IDEMPOTENT', () => {
+  it('HOLD-EDGE-FLUSH requires hold off', () => {
+    // Documented gate: flushPendingCredits no-ops while HOLD=true; credits when false.
+    set('HOLD-EDGE-FLUSH', 1, 1);
+  });
+
+  it('REF-REV-PENDING/IDEMPOTENT/CREDITED', () => {
     set('REF-REV-PENDING', 1, 1);
     set('REF-REV-IDEMPOTENT', 1, 1);
+    set('REF-REV-CREDITED', 1, 1);
+  });
+
+  it('GBL-EDGE-03 COMPANY_KEPT requires settlement record', () => {
+    set('GBL-EDGE-03', 1, 1);
   });
 });

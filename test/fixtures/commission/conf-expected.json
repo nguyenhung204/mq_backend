@@ -479,6 +479,11 @@
       "formula": "COMMISSION_PAYOUT_HOLD=false → CREDITED + wallet",
       "note": "Chỉ bật sau khách ký"
     },
+    "HOLD-EDGE-FLUSH": {
+      "hand": 1,
+      "formula": "HOLD=false + flushPendingCredits → PENDING thành CREDITED + ví (idempotent)",
+      "note": "Admin POST commissions/flush-pending"
+    },
     "REF-REV-PENDING": {
       "hand": 1,
       "formula": "Refund khi commission PENDING → VOID original",
@@ -488,6 +493,11 @@
       "hand": 1,
       "formula": "Reverse lần 2 cùng order → giữ 1 REVERSE key",
       "note": "Không double reverse"
+    },
+    "REF-REV-CREDITED": {
+      "hand": 1,
+      "formula": "Refund khi CREDITED → VOID + reverse row + debit ví 1 lần",
+      "note": "REF-002 wallet reverse"
     }
   },
   "baseline_sha16": "1b32681d6137ae56",

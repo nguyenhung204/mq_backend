@@ -9,12 +9,12 @@ import {
 import { OrderStatus } from '../../common/constants/order-status';
 import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { MlmRankConfigService } from '../mlm/mlm-rank-config.service';
-import { DEFAULT_RANK_CONFIGS } from '../mlm/mlm-rank-config.service';
 import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { MonthlyVolumeSnapshot } from './entities/monthly-volume-snapshot.entity';
+import { GlobalFundSettlement } from './entities/settlement-batch.entity';
 import {
   CommissionReport,
   CommissionReportKpi,
@@ -28,7 +28,7 @@ import {
   TeamCommissionEntry,
 } from './dto/commission-report.types';
 
-const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 10];
+const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 8, 9, 10];
 
 function monthRangeUtc(yearMonth: string): { start: Date; end: Date } {
   const [y, m] = yearMonth.split('-').map(Number);
@@ -49,6 +49,8 @@ export class CommissionReportService {
     private readonly ledger: Repository<CommissionLedger>,
     @InjectRepository(MonthlyVolumeSnapshot)
     private readonly snapshots: Repository<MonthlyVolumeSnapshot>,
+    @InjectRepository(GlobalFundSettlement)
+    private readonly globalSettlements: Repository<GlobalFundSettlement>,
     private readonly usersService: UsersService,
     private readonly financeConfig: FinanceConfigService,
     private readonly rankConfig: MlmRankConfigService,
@@ -124,12 +126,12 @@ export class CommissionReportService {
       byType.set(row.type, list);
     }
 
-    // ── Global tier breakdown ─────────────────────────────────────────────────
+    // ── Global tier breakdown (COMPANY_KEPT only from settlement records) ─────
     const globalRows = byType.get(CommissionType.GLOBAL) ?? [];
-    const batchSettled = globalRows.some((r) => {
-      const t = r.meta?.tier;
-      return typeof t === 'number' || (typeof t === 'string' && t !== '');
+    const settlements = await this.globalSettlements.find({
+      where: { periodYearMonth: yearMonth },
     });
+    const settlementByTier = new Map(settlements.map((s) => [s.tier, s]));
     const byTier = new Map<number, CommissionLedger[]>();
     for (const r of globalRows) {
       const tier =
@@ -142,30 +144,36 @@ export class CommissionReportService {
     const globalTierBreakdown: GlobalFundTierReport[] = (globalFundTiers.length > 0 ? globalFundTiers : FALLBACK_GLOBAL_FUND_TIERS).map(
       (tier) => {
         const tierRows = byTier.get(tier) ?? [];
+        const settlement = settlementByTier.get(tier);
         const paidTotal = tierRows.reduce(
           (s, r) => s + Number(r.payoutAmount),
           0,
         );
         let status: GlobalFundTierReport['status'];
-        if (tierRows.length > 0) {
-          status = 'PAID';
-        } else if (batchSettled) {
+        if (settlement?.status === 'COMPANY_KEPT') {
           status = 'COMPANY_KEPT';
+        } else if (tierRows.length > 0 || settlement?.status === 'PAID') {
+          status = 'PAID';
         } else {
           status = 'NOT_RUN';
         }
-        const companyKept = status === 'COMPANY_KEPT' ? globalPoolPerTier : 0;
+        const companyKept =
+          status === 'COMPANY_KEPT'
+            ? Number(settlement?.poolAmount ?? globalPoolPerTier)
+            : 0;
         return {
           tier,
           poolAmount: globalPoolPerTier.toFixed(2),
           status,
           eligibleCount:
-            tierRows.length > 0
+            settlement?.eligibleCount ??
+            (tierRows.length > 0
               ? typeof tierRows[0]?.meta?.eligible === 'number'
                 ? tierRows[0].meta.eligible
                 : tierRows.length
-              : allUsers.filter((u) => u.mlmRank >= tier).length,
-          paidTotal: paidTotal.toFixed(2),
+              : allUsers.filter((u) => u.mlmRank >= tier).length),
+          paidTotal:
+            settlement?.paidTotal ?? paidTotal.toFixed(2),
           companyKept: companyKept.toFixed(2),
           users: this.buildGenericBreakdown(tierRows, userById),
         };

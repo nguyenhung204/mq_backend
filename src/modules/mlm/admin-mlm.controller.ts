@@ -43,6 +43,7 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MonthlyCommissionJob } from '../commission/monthly-commission.job';
 import { CommissionReportService } from '../commission/commission-report.service';
+import { CommissionLedgerService } from '../commission/commission-ledger.service';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { UsersService } from '../users/users.service';
 import { MlmOpsService } from './mlm-ops.service';
@@ -123,6 +124,28 @@ class RunMonthlyCommissionDto {
     message: 'yearMonth must be yyyy-mm',
   })
   yearMonth?: string;
+}
+
+class FlushPendingCommissionsDto {
+  @ApiPropertyOptional({
+    example: '2026-06',
+    description:
+      'Optional period filter. When omitted, flushes all PENDING commission rows (batch).',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, {
+    message: 'yearMonth must be yyyy-mm',
+  })
+  yearMonth?: string;
+
+  @ApiPropertyOptional({ description: 'Max rows to flush this call (1–2000)', default: 500 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(2000)
+  limit?: number;
 }
 
 class CommissionReportQueryDto {
@@ -337,6 +360,7 @@ export class AdminMlmController {
     private readonly mlm: MlmService,
     private readonly monthlyJob: MonthlyCommissionJob,
     private readonly commissionReport: CommissionReportService,
+    private readonly commissionLedger: CommissionLedgerService,
     private readonly promotion: MlmRankPromotionService,
     private readonly ruleRepo: MlmRankPromotionRuleRepository,
     private readonly usersService: UsersService,
@@ -759,6 +783,37 @@ export class AdminMlmController {
     return {
       message: 'Monthly commission job completed',
       data: { yearMonth },
+    };
+  }
+
+  @Post('commissions/flush-pending')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.APPROVE_MLM)
+  @ApiOperation({
+    summary: 'Flush PENDING commission ledgers to CREDITED + wallet',
+    description:
+      'Requires COMMISSION_PAYOUT_HOLD=false. Idempotent per ledger row. Use after customer sign-off to release held payouts.',
+  })
+  async flushPending(
+    @CurrentUser() actor: AuthUser,
+    @Body() dto: FlushPendingCommissionsDto,
+  ) {
+    const data = await this.commissionLedger.flushPendingCredits({
+      periodYearMonth: dto.yearMonth ?? null,
+      limit: dto.limit,
+    });
+    this.audit.info({
+      action: 'admin.mlm.commissions.flush_pending',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'period',
+      resourceId: dto.yearMonth ?? 'all',
+      meta: data,
+    });
+    return {
+      message: 'Flush pending commissions completed',
+      data: { yearMonth: dto.yearMonth ?? null, ...data },
     };
   }
 }
