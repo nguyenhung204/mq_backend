@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Query,
+  UploadedFiles,
   UseGuards,
 } from '@nestjs/common';
 import { ApiCookieAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -24,10 +25,15 @@ import { CheckoutService } from './checkout/checkout.service';
 import { CheckoutDto } from './dto/checkout.dto';
 import { CancelOrderDto } from './dto/cancel-order.dto';
 import { CreateRmaDto } from './dto/create-rma.dto';
+import { CreateFulfillmentComplaintDto } from './dto/fulfillment-complaint.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
+import { RejectPaymentDto } from './dto/off-platform-payment.dto';
 import { ShippingQuoteDto } from './dto/shipping-quote.dto';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
 import { OrderCancelService } from './cancel/order-cancel.service';
+import { OrderFulfillmentComplaintsService } from './fulfillment/order-fulfillment-complaints.service';
+import { OffPlatformPaymentService } from './payment/off-platform-payment.service';
+import { PaymentProofUpload } from './payment/payment-proof-upload.decorator';
 import { OrderStatusService } from './status/order-status.service';
 import { OrdersService } from './orders.service';
 import { RmaService } from './rma/rma.service';
@@ -43,6 +49,8 @@ export class OrdersController {
     private readonly orderStatusService: OrderStatusService,
     private readonly orderCancelService: OrderCancelService,
     private readonly rmaService: RmaService,
+    private readonly offPlatformPayment: OffPlatformPaymentService,
+    private readonly fulfillmentComplaints: OrderFulfillmentComplaintsService,
   ) {}
 
   @Post('shipping-quote')
@@ -74,7 +82,7 @@ export class OrdersController {
   })
   @ApiOperation({
     summary:
-      'Place order (single shop) — reserve stock; COD→PENDING, MOCK→PAID',
+      'Place order (single shop) — reserve stock; OFF_PLATFORM/COD→PENDING, MOCK→PAID',
   })
   checkout(@CurrentUser() user: AuthUser, @Body() dto: CheckoutDto) {
     return this.checkoutService.checkout(user.id, user.roles, {
@@ -168,5 +176,71 @@ export class OrdersController {
       reason: dto.reason,
       bankInfo: dto.bankInfo,
     });
+  }
+
+  @Post(':orderId/payment-proof')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.CREATE_ORDER)
+  @PaymentProofUpload()
+  @ApiOperation({
+    summary:
+      'Buyer upload off-platform payment proof (PENDING OFF_PLATFORM/COD)',
+  })
+  uploadPaymentProof(
+    @CurrentUser() user: AuthUser,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @UploadedFiles() files: Express.Multer.File[],
+  ) {
+    return this.offPlatformPayment.uploadPaymentProof(
+      user.id,
+      orderId,
+      files?.[0],
+    );
+  }
+
+  @Post(':orderId/payment/confirm')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.CONFIRM_ORDER_PAYMENT)
+  @ApiOperation({
+    summary: 'Seller confirm off-platform payment (requires proof) → PAID',
+  })
+  confirmPayment(
+    @CurrentUser() user: AuthUser,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    return this.offPlatformPayment.sellerConfirmPaid(user, orderId);
+  }
+
+  @Post(':orderId/payment/reject')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.CONFIRM_ORDER_PAYMENT)
+  @ApiOperation({
+    summary: 'Seller reject payment proof — order stays PENDING',
+  })
+  rejectPayment(
+    @CurrentUser() user: AuthUser,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: RejectPaymentDto,
+  ) {
+    return this.offPlatformPayment.sellerRejectPaid(user, orderId, dto.reason);
+  }
+
+  @Post(':orderId/fulfillment-complaint')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermissions(Permission.VIEW_ORDER)
+  @ApiOperation({
+    summary: 'Buyer report paid order with no shipping progress',
+  })
+  createFulfillmentComplaint(
+    @CurrentUser() user: AuthUser,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: CreateFulfillmentComplaintDto,
+  ) {
+    return this.fulfillmentComplaints.createBuyerComplaint(
+      user.id,
+      user.roles,
+      orderId,
+      dto.reason,
+    );
   }
 }

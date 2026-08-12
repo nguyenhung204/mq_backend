@@ -51,7 +51,14 @@ describe('ShopsService', () => {
     audit as unknown as AuditLogger,
   );
 
-  const applyInput = { name: 'My Shop', taxId: '123456789', countryCode: 'VN' };
+  const applyInput = {
+    name: 'My Shop',
+    taxId: '123456789',
+    countryCode: 'VN',
+    bankName: 'Vietcombank',
+    accountNumber: '0011004012345',
+    accountName: 'NGUYEN VAN A',
+  };
   const documentFile = {
     buffer: Buffer.from('img'),
     size: 100,

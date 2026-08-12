@@ -21,7 +21,7 @@ import { ShopStatus } from '../common/constants/shop-status';
 import { UserRole } from '../common/constants/user-role';
 import { UserStatus } from '../common/constants/user-status';
 import {
-  WALLET_CURRENCY_TWD,
+  WALLET_CURRENCY_PTS,
   WalletTxDirection,
   WalletTxReason,
 } from '../common/constants/wallet.constants';
@@ -31,10 +31,17 @@ import {
   isCommissionPayoutHeld,
   REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
 } from '../common/constants/commission.constants';
+import { FX_SEED_RATES } from '../common/constants/currency.constants';
 import { resolveReferralRate } from '../modules/commission/differential.engine';
+import {
+  convertCommissionTwdToPoints,
+  POINT_USD_VALUE,
+} from '../modules/commission/points-conversion';
 import { CommissionLedger } from '../modules/commission/entities/commission-ledger.entity';
+import { CommissionPeriodMark } from '../modules/commission/entities/commission-period-mark.entity';
 import { MonthlyVolumeSnapshot } from '../modules/commission/entities/monthly-volume-snapshot.entity';
 import { FinanceConfig } from '../modules/finance/entities/finance-config.entity';
+import { PlatformFeePeriodMark } from '../modules/finance/entities/platform-fee-period-mark.entity';
 import { FxRate } from '../modules/fx/entities/fx-rate.entity';
 import { SellerPayoutItem } from '../modules/finance/entities/seller-payout-item.entity';
 import { SellerPayout } from '../modules/finance/entities/seller-payout.entity';
@@ -144,9 +151,17 @@ async function upsertUser(repo: Repository<User>, item: {
   }));
 }
 
+const SEED_SHOP_BANK = {
+  bankName: 'Vietcombank',
+  accountNumber: '0011004012345',
+  accountName: 'SEED ELECTRONICS STORE',
+  qrUrl: null as string | null,
+};
+
 async function upsertShop(repo: Repository<Shop>, data: Partial<Shop> & {
   ownerId: string; name: string; taxId: string; countryCode: string;
   documentUrl: string; status: ShopStatus;
+  bankInfo?: Shop['bankInfo'];
 }): Promise<Shop> {
   const existing = await repo.findOne({ where: { ownerId: data.ownerId } });
   const fields = {
@@ -156,6 +171,7 @@ async function upsertShop(repo: Repository<Shop>, data: Partial<Shop> & {
     violationFlag: data.violationFlag ?? false,
     isSuspended: data.isSuspended ?? false,
     logoUrl: data.logoUrl ?? null, bannerUrl: data.bannerUrl ?? null,
+    bankInfo: data.bankInfo ?? SEED_SHOP_BANK,
   };
   if (existing) return repo.save(Object.assign(existing, fields));
   return repo.save(repo.create({ ownerId: data.ownerId, ...fields }));
@@ -220,8 +236,9 @@ async function setWhInv(repo: Repository<WarehouseInventory>, warehouseId: strin
 
 async function ensureWallet(repo: Repository<Wallet>, userId: string, balance = '0.00'): Promise<Wallet> {
   let w = await repo.findOne({ where: { userId } });
-  if (!w) w = repo.create({ userId, availableBalance: '0.00', frozenBalance: '0.00', currency: WALLET_CURRENCY_TWD });
+  if (!w) w = repo.create({ userId, availableBalance: '0.00', frozenBalance: '0.00', currency: WALLET_CURRENCY_PTS });
   w.availableBalance = balance;
+  w.currency = WALLET_CURRENCY_PTS;
   return repo.save(w);
 }
 
@@ -304,12 +321,41 @@ async function seed(): Promise<void> {
         AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'order_items' AND column_name = 'image_snapshot')
       THEN ALTER TABLE order_items ADD COLUMN image_snapshot varchar(2048) NULL; END IF;
     END $$;
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'shops')
+        AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'shops' AND column_name = 'bank_info')
+      THEN ALTER TABLE shops ADD COLUMN bank_info jsonb NULL; END IF;
+    END $$;
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'orders') THEN
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_proof_url VARCHAR(2048) NULL;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_proof_uploaded_at TIMESTAMPTZ NULL;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_rejected_reason VARCHAR(500) NULL;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_escalated_at TIMESTAMPTZ NULL;
+      END IF;
+    END $$;
+    CREATE TABLE IF NOT EXISTS commission_period_marks (
+      year_month VARCHAR(7) PRIMARY KEY,
+      marked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      marked_by UUID NOT NULL,
+      note VARCHAR(500) NULL
+    );
+    CREATE TABLE IF NOT EXISTS platform_fee_period_marks (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      shop_id UUID NOT NULL,
+      year_month VARCHAR(7) NOT NULL,
+      marked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      marked_by UUID NOT NULL,
+      note VARCHAR(500) NULL,
+      UNIQUE (shop_id, year_month)
+    );
   `);
   // Full truncate — order matters (child tables first)
   await bootstrap.query(`
     DO $$ DECLARE t text; BEGIN
       FOR t IN SELECT unnest(ARRAY[
-        'commission_ledger','monthly_volume_snapshots','mlm_closure',
+        'commission_ledger','commission_period_marks','platform_fee_period_marks',
+        'monthly_volume_snapshots','mlm_closure',
         'payout_requests','wallet_transactions','wallets',
         'seller_payout_items','seller_payouts','finance_configs',
         'marketing_assets','marketing_folders','promotions','banners',
@@ -337,9 +383,10 @@ async function seed(): Promise<void> {
       InventorySlip, InventorySlipItem, InventoryTransfer, InventoryTransferItem, StockLedger,
       Order, OrderItem, OrderStatusHistory, SellerSettlement, RmaRequest,
       AuditLog, Backup, DsarRequest, Promotion, Banner, MarketingFolder, MarketingAsset,
-      FinanceConfig, SellerPayout, SellerPayoutItem, FxRate,
+      FinanceConfig, SellerPayout, SellerPayoutItem, FxRate, PlatformFeePeriodMark,
       Wallet, WalletTransaction, PayoutRequest, MlmClosure, MlmRankConfig,
-      CommissionLedger, MonthlyVolumeSnapshot, ProductReview, ProductReviewReply,
+      CommissionLedger, CommissionPeriodMark, MonthlyVolumeSnapshot,
+      ProductReview, ProductReviewReply,
     ],
     synchronize: process.env.TYPEORM_SYNC === 'true',
   });
@@ -380,6 +427,8 @@ async function seed(): Promise<void> {
   const closureRepo      = dataSource.getRepository(MlmClosure);
   const ranksRepo        = dataSource.getRepository(MlmRankConfig);
   const commRepo         = dataSource.getRepository(CommissionLedger);
+  const commissionPeriodMarksRepo = dataSource.getRepository(CommissionPeriodMark);
+  const platformFeePeriodMarksRepo = dataSource.getRepository(PlatformFeePeriodMark);
 
   // ── Step 1: Users ─────────────────────────────────────────────────────────
   console.log('=== 1) Users ===');
@@ -449,21 +498,45 @@ async function seed(): Promise<void> {
     ownerId: seller.id, name: 'Seed Electronics Store', taxId: '0101234567',
     countryCode: 'VN', documentUrl: PLACEHOLDER_IMG('shop-doc'),
     logoUrl: PLACEHOLDER_IMG('logo'), status: ShopStatus.APPROVED,
+    bankInfo: {
+      bankName: 'Vietcombank',
+      accountNumber: '0011004012345',
+      accountName: 'SEED ELECTRONICS STORE',
+      qrUrl: PLACEHOLDER_IMG('shop-qr'),
+    },
   });
   await upsertShop(shopsRepo, {
     ownerId: buyerPending.id, name: 'Pending Fashion Shop', taxId: '0101234568',
     countryCode: 'VN', documentUrl: PLACEHOLDER_IMG('pending-doc'), status: ShopStatus.PENDING,
+    bankInfo: {
+      bankName: 'Techcombank',
+      accountNumber: '19036581234567',
+      accountName: 'PENDING FASHION SHOP',
+      qrUrl: null,
+    },
   });
   await upsertShop(shopsRepo, {
     ownerId: buyerRejected.id, name: 'Rejected Beauty Shop', taxId: '0101234569',
     countryCode: 'VN', documentUrl: PLACEHOLDER_IMG('rejected-doc'), status: ShopStatus.REJECTED,
     rejectionReason: 'Document unclear — please resubmit',
+    bankInfo: {
+      bankName: 'MB Bank',
+      accountNumber: '0123456789012',
+      accountName: 'REJECTED BEAUTY SHOP',
+      qrUrl: null,
+    },
   });
   await upsertShop(shopsRepo, {
     ownerId: sellerSuspended.id, name: 'Suspended Toys Shop', taxId: '0101234570',
     countryCode: 'VN', documentUrl: PLACEHOLDER_IMG('suspended-doc'),
     status: ShopStatus.REJECTED, rejectionReason: 'Policy violation',
     violationFlag: true, isSuspended: true,
+    bankInfo: {
+      bankName: 'BIDV',
+      accountNumber: '21110000123456',
+      accountName: 'SUSPENDED TOYS SHOP',
+      qrUrl: null,
+    },
   });
   // Bind staff to approved shop
   warehouseStaff.shopId = approvedShop.id; await usersRepo.save(warehouseStaff);
@@ -756,11 +829,22 @@ async function seed(): Promise<void> {
     items: { variant: Variant; qty: number }[];
     addHistory?: boolean; withRma?: boolean; withSettlement?: boolean;
     paidAgo?: number; deliveredAgo?: number;
+    /** Buyer bill uploaded (OFF_PLATFORM). */
+    withProof?: boolean;
+    proofUploadedAgoHours?: number;
+    escalated?: boolean;
+    rejectedReason?: string | null;
   }): Promise<Order> {
     const sf = opts.shippingFee ?? '50.00';
     let subtotal = 0;
     for (const i of opts.items) subtotal += Number(i.variant.sellingPrice) * i.qty;
     const total = subtotal + Number(sf);
+
+    const proofAgoH = opts.proofUploadedAgoHours ?? 2;
+    const proofAt =
+      opts.withProof || opts.escalated || opts.rejectedReason
+        ? new Date(Date.now() - proofAgoH * 3600_000)
+        : null;
 
     const order = await ordersRepo.save(ordersRepo.create({
       code: opts.code, buyerId: opts.buyerId, shopId: approvedShop.id,
@@ -769,6 +853,10 @@ async function seed(): Promise<void> {
       cancelReason: null,
       paidAt: opts.paidAgo != null ? days(-opts.paidAgo) : null,
       deliveredAt: opts.deliveredAgo != null ? days(-opts.deliveredAgo) : null,
+      paymentProofUrl: proofAt ? PLACEHOLDER_IMG(`proof-${opts.code}`) : null,
+      paymentProofUploadedAt: proofAt,
+      paymentRejectedReason: opts.rejectedReason ?? null,
+      paymentEscalatedAt: opts.escalated ? new Date(Date.now() - 1 * 3600_000) : null,
     }));
 
     for (const i of opts.items) {
@@ -818,40 +906,116 @@ async function seed(): Promise<void> {
     }
 
     const itemsDesc = opts.items.map(i => `${i.variant.sku}×${i.qty}`).join('+');
-    console.log(`  ${opts.status.padEnd(12)} ${opts.code}  [${itemsDesc}]${opts.withRma ? ' +RMA' : ''}${opts.withSettlement ? ' +settlement' : ''}`);
+    const proofTag = opts.withProof || opts.escalated ? ' +proof' : '';
+    const escTag = opts.escalated ? ' +escalated' : '';
+    console.log(`  ${opts.status.padEnd(12)} ${opts.code}  [${itemsDesc}]${opts.withRma ? ' +RMA' : ''}${opts.withSettlement ? ' +settlement' : ''}${proofTag}${escTag}`);
     return order;
   }
 
-  // Core buyer orders
-  await createOrder({ code: 'ORD-SEED-PENDING',   buyerId: buyer.id, status: OrderStatus.PENDING,   pm: PaymentMethod.COD,  note: '[SEED] pending COD — cancel demo', items: [{ variant: mouseVariant, qty: 1 }] });
-  await createOrder({ code: 'ORD-SEED-PAID',      buyerId: buyer.id, status: OrderStatus.PAID,      pm: PaymentMethod.MOCK, note: '[SEED] paid MOCK — seller confirm', items: [{ variant: mouseVariant, qty: 1 }], paidAgo: 1 });
-  await createOrder({ code: 'ORD-SEED-CONFIRMED', buyerId: buyer.id, status: OrderStatus.CONFIRMED,  pm: PaymentMethod.MOCK, note: '[SEED] confirmed — pack next',        items: [{ variant: kbVariant,    qty: 1 }], paidAgo: 2 });
-  await createOrder({ code: 'ORD-SEED-SHIPPED',   buyerId: buyer.id, status: OrderStatus.SHIPPED,    pm: PaymentMethod.MOCK, note: '[SEED] shipped — deliver next',      items: [{ variant: mouseVariant, qty: 2 }], paidAgo: 4 });
-  // Multi-item order
-  await createOrder({ code: 'ORD-SEED-MULTI',     buyerId: buyer.id, status: OrderStatus.PAID,       pm: PaymentMethod.MOCK, note: '[SEED] multi-item order',            items: [{ variant: mouseVariant, qty: 1 }, { variant: kbVariant, qty: 1 }], paidAgo: 1 });
-  // Delivered — with RMA and settlement (for payout demo)
-  const deliveredOrder = await createOrder({ code: 'ORD-SEED-DELIVERED', buyerId: buyer.id, status: OrderStatus.DELIVERED, pm: PaymentMethod.MOCK,
-    note: '[SEED] delivered — RMA window open', items: [{ variant: mouseVariant, qty: 1 }],
-    withRma: true, withSettlement: true, paidAgo: 10, deliveredAgo: 3 });
-  // Extra delivered orders for payout flows
-  await createOrder({ code: 'ORD-SEED-PAYOUT-PEND', buyerId: buyer.id, status: OrderStatus.DELIVERED, pm: PaymentMethod.MOCK,
-    note: '[SEED] delivered — for PENDING payout', items: [{ variant: mouseVariant, qty: 2 }],
-    withSettlement: true, paidAgo: 15, deliveredAgo: 7 });
-  await createOrder({ code: 'ORD-SEED-PAYOUT-DONE', buyerId: buyer.id, status: OrderStatus.DELIVERED, pm: PaymentMethod.MOCK,
-    note: '[SEED] delivered — for COMPLETED payout', items: [{ variant: earVariant, qty: 1 }],
-    withSettlement: true, paidAgo: 30, deliveredAgo: 20 });
-  // Referral commission test: buyer referred by mlm-root, subtotal >= 2000 TWD, DELIVERED → triggers referral
-  await createOrder({ code: 'ORD-SEED-REFERRAL', buyerId: buyer.id, status: OrderStatus.DELIVERED, pm: PaymentMethod.MOCK,
-    note: '[SEED] referral trigger — subtotal>=2000, buyer has referrerId', items: [{ variant: pkgVariant, qty: 1 }],
-    withSettlement: true, paidAgo: 20, deliveredAgo: 10 });
-  // Enrollment package order
-  await createOrder({ code: 'ORD-SEED-PKG', buyerId: buyer.id, status: OrderStatus.DELIVERED, pm: PaymentMethod.MOCK,
-    note: '[SEED] enrollment package delivered', items: [{ variant: pkgVariant, qty: 1 }],
-    withSettlement: false, paidAgo: 25, deliveredAgo: 15 });
-  // Cancelled order
-  await createOrder({ code: 'ORD-SEED-CANCELLED', buyerId: buyer.id, status: OrderStatus.CANCELLED, pm: PaymentMethod.COD,
-    note: '[SEED] cancelled by buyer', items: [{ variant: mouseVariant, qty: 1 }] });
+  // Core buyer orders — OFF_PLATFORM primary (MOCK kept only for rare instant-pay demos)
+  await createOrder({
+    code: 'ORD-SEED-PENDING', buyerId: buyer.id, status: OrderStatus.PENDING,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] pending OFF_PLATFORM no bill — 3-day cancel demo',
+    items: [{ variant: mouseVariant, qty: 1 }],
+  });
+  await createOrder({
+    code: 'ORD-SEED-PROOF', buyerId: buyer.id, status: OrderStatus.PENDING,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] bill uploaded — seller confirm/reject',
+    items: [{ variant: mouseVariant, qty: 1 }],
+    withProof: true, proofUploadedAgoHours: 6,
+  });
+  await createOrder({
+    code: 'ORD-SEED-ESCALATED', buyerId: buyer.id, status: OrderStatus.PENDING,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] bill waiting >48h — admin force-paid',
+    items: [{ variant: kbVariant, qty: 1 }],
+    withProof: true, proofUploadedAgoHours: 60, escalated: true,
+  });
+  await createOrder({
+    code: 'ORD-SEED-PROOF-REJECT', buyerId: buyer.id, status: OrderStatus.PENDING,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] seller rejected bill — buyer can re-upload',
+    items: [{ variant: mouseVariant, qty: 1 }],
+    withProof: true, proofUploadedAgoHours: 12,
+    rejectedReason: '[SEED] Amount mismatch — please re-upload',
+  });
+  await createOrder({
+    code: 'ORD-SEED-PAID', buyerId: buyer.id, status: OrderStatus.PAID,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] paid OFF_PLATFORM — seller confirm → pack',
+    items: [{ variant: mouseVariant, qty: 1 }], paidAgo: 1, withProof: true,
+  });
+  await createOrder({
+    code: 'ORD-SEED-CONFIRMED', buyerId: buyer.id, status: OrderStatus.CONFIRMED,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] confirmed — pack next',
+    items: [{ variant: kbVariant, qty: 1 }], paidAgo: 2, withProof: true,
+  });
+  await createOrder({
+    code: 'ORD-SEED-SHIPPED', buyerId: buyer.id, status: OrderStatus.SHIPPED,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] shipped — deliver next',
+    items: [{ variant: mouseVariant, qty: 2 }], paidAgo: 4, withProof: true,
+  });
+  await createOrder({
+    code: 'ORD-SEED-MULTI', buyerId: buyer.id, status: OrderStatus.PAID,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] multi-item order',
+    items: [{ variant: mouseVariant, qty: 1 }, { variant: kbVariant, qty: 1 }],
+    paidAgo: 1, withProof: true,
+  });
+  const deliveredOrder = await createOrder({
+    code: 'ORD-SEED-DELIVERED', buyerId: buyer.id, status: OrderStatus.DELIVERED,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] delivered — RMA window open',
+    items: [{ variant: mouseVariant, qty: 1 }],
+    withRma: true, withSettlement: true, paidAgo: 10, deliveredAgo: 3, withProof: true,
+  });
+  await createOrder({
+    code: 'ORD-SEED-PAYOUT-PEND', buyerId: buyer.id, status: OrderStatus.DELIVERED,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] delivered — for PENDING reconcile payout (no wallet credit)',
+    items: [{ variant: mouseVariant, qty: 2 }],
+    withSettlement: true, paidAgo: 15, deliveredAgo: 7, withProof: true,
+  });
+  await createOrder({
+    code: 'ORD-SEED-PAYOUT-DONE', buyerId: buyer.id, status: OrderStatus.DELIVERED,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] delivered — COMPLETED payout (accounting only)',
+    items: [{ variant: earVariant, qty: 1 }],
+    withSettlement: true, paidAgo: 30, deliveredAgo: 20, withProof: true,
+  });
+  await createOrder({
+    code: 'ORD-SEED-REFERRAL', buyerId: buyer.id, status: OrderStatus.DELIVERED,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] referral trigger — subtotal>=2000, buyer has referrerId',
+    items: [{ variant: pkgVariant, qty: 1 }],
+    withSettlement: true, paidAgo: 20, deliveredAgo: 10, withProof: true,
+  });
+  await createOrder({
+    code: 'ORD-SEED-PKG', buyerId: buyer.id, status: OrderStatus.DELIVERED,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] enrollment package delivered',
+    items: [{ variant: pkgVariant, qty: 1 }],
+    withSettlement: false, paidAgo: 25, deliveredAgo: 15, withProof: true,
+  });
+  await createOrder({
+    code: 'ORD-SEED-CANCELLED', buyerId: buyer.id, status: OrderStatus.CANCELLED,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] cancelled — unpaid / no bill',
+    items: [{ variant: mouseVariant, qty: 1 }],
+  });
+  // Keep one MOCK order for legacy instant-pay path smoke
+  await createOrder({
+    code: 'ORD-SEED-MOCK', buyerId: buyer.id, status: OrderStatus.PAID,
+    pm: PaymentMethod.MOCK,
+    note: '[SEED] legacy MOCK instant PAID',
+    items: [{ variant: mouseVariant, qty: 1 }], paidAgo: 1,
+  });
 
+  void deliveredOrder;
   // ── Step 8: Product Reviews ───────────────────────────────────────────────
   console.log('\n=== 8) Product reviews ===');
   const reviewSpecs: { email: string; sku: string; orderCode: string; rating: number; comment: string; reply?: boolean }[] = [
@@ -875,8 +1039,12 @@ async function seed(): Promise<void> {
       order = await ordersRepo.save(ordersRepo.create({
         code: rs.orderCode, buyerId: revBuyer.id, shopId: approvedShop.id,
         status: OrderStatus.DELIVERED, subtotal: lt, shippingFee: '50.00', total: money(Number(lt)+50),
-        currency: 'TWD', paymentMethod: PaymentMethod.MOCK, shippingAddress: seedAddr,
+        currency: 'TWD', paymentMethod: PaymentMethod.OFF_PLATFORM, shippingAddress: seedAddr,
         note: '[SEED] review eligibility order', cancelReason: null, paidAt: new Date(), deliveredAt: new Date(),
+        paymentProofUrl: PLACEHOLDER_IMG(`proof-${rs.orderCode}`),
+        paymentProofUploadedAt: new Date(),
+        paymentRejectedReason: null,
+        paymentEscalatedAt: null,
       }));
       await orderItemsRepo.save(orderItemsRepo.create({
         orderId: order.id, variantId: variant.id, warehouseId: whHn.id,
@@ -994,6 +1162,30 @@ async function seed(): Promise<void> {
   await attachPayout('ORD-SEED-PAYOUT-DONE', PayoutStatus.COMPLETED, SettlementStatus.PAID_OUT, 'STUB-SEED-001');
   const pendingReconcile = await settlementsRepo.count({ where: { shopId: approvedShop.id, status: SettlementStatus.PENDING_RECONCILE } });
   console.log(`  settlements PENDING_RECONCILE remaining=${pendingReconcile}`);
+  console.log('  note: seller payout approve = accounting only (no wallet credit)');
+
+  // Period marks (commission paid + platform fee collected) — accounting flags
+  const prev = new Date();
+  prev.setUTCMonth(prev.getUTCMonth() - 1);
+  const prevYm = `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, '0')}`;
+  await commissionPeriodMarksRepo.save(
+    commissionPeriodMarksRepo.create({
+      yearMonth: prevYm,
+      markedAt: days(-2),
+      markedBy: accountant.id,
+      note: '[SEED] commission period marked paid (accounting only)',
+    }),
+  );
+  await platformFeePeriodMarksRepo.save(
+    platformFeePeriodMarksRepo.create({
+      shopId: approvedShop.id,
+      yearMonth: prevYm,
+      markedAt: days(-2),
+      markedBy: accountant.id,
+      note: '[SEED] platform fee collected for shop + period',
+    }),
+  );
+  console.log(`  period marks: commission ${prevYm} + fee shop=${approvedShop.name}`);
 
   // ── Step 11: MLM tree + Wallets ───────────────────────────────────────────
   console.log('\n=== 11) MLM tree + Wallets ===');
@@ -1032,59 +1224,67 @@ async function seed(): Promise<void> {
   console.log(`  seeded ${DEFAULT_RANK_CONFIGS.length} rank configs`);
 
   // ── Step 13: Commission ledger — referral for delivered orders ────────────
-  console.log('\n=== 13) Commission ledger (referral demo) ===');
+  console.log('\n=== 13) Commission ledger (referral demo → PTS) ===');
   // buyer's referrerId = mlmRoot; ORD-SEED-REFERRAL subtotal = 2000 TWD (PKG-GOLD)
+  const fxUsd = FX_SEED_RATES.USD;
   const refOrder = await ordersRepo.findOne({ where: { code: 'ORD-SEED-REFERRAL' } });
   if (refOrder) {
     const base = Number(refOrder.subtotal);
     if (base >= REFERRAL_MIN_ORDER_SUBTOTAL_TWD) {
       const rate = resolveReferralRate(mlmRoot.mlmRank, mlmRoot.referralRateOverride);
-      const payout = Number((base * rate).toFixed(2));
+      const payoutTwd = Number((base * rate).toFixed(2));
+      const points = convertCommissionTwdToPoints(payoutTwd, fxUsd);
       const ikey = `REFERRAL:${refOrder.id}`;
       const existing = await commRepo.findOne({ where: { idempotencyKey: ikey } });
-      if (!existing && payout > 0) {
+      if (!existing && payoutTwd > 0) {
         const hold = isCommissionPayoutHeld();
+        const pointsMeta = {
+          gate: 'order_subtotal',
+          minSubtotal: REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
+          seed: true,
+          payoutAmountTwd: payoutTwd,
+          points,
+          fxRateTwdUsd: fxUsd,
+          pointUsdValue: POINT_USD_VALUE,
+          currency: 'PTS' as const,
+        };
         if (hold) {
           await commRepo.save(commRepo.create({
             type: CommissionType.REFERRAL, beneficiaryUserId: mlmRoot.id,
             beneficiaryRank: mlmRoot.mlmRank, sourceOrderId: refOrder.id, sourceBuyerId: buyer.id,
             branchRootUserId: null, periodYearMonth: null,
             baseAmount: money(base), ratePercent: money(rate * 100),
-            payoutAmount: money(payout), status: CommissionLedgerStatus.PENDING,
+            payoutAmount: money(payoutTwd), status: CommissionLedgerStatus.PENDING,
             walletTxId: null, idempotencyKey: ikey,
-            meta: {
-              gate: 'order_subtotal',
-              minSubtotal: REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
-              reason: 'COMMISSION_PAYOUT_HOLD',
-              seed: true,
-            },
+            meta: { ...pointsMeta, reason: 'COMMISSION_PAYOUT_HOLD' },
             creditedAt: null,
           }));
-          console.log(`  PENDING REFERRAL ${money(payout)} TWD → mlm-root (HOLD=true, rate=${(rate*100).toFixed(1)}% of ${base})`);
+          console.log(`  PENDING REFERRAL ${money(payoutTwd)} TWD → ${points} PTS → mlm-root (HOLD=true)`);
         } else {
           const rootWallet = await walletsRepo.findOne({ where: { userId: mlmRoot.id } });
           if (rootWallet) {
-            rootWallet.availableBalance = money(Number(rootWallet.availableBalance) + payout);
+            rootWallet.availableBalance = money(Number(rootWallet.availableBalance) + points);
+            rootWallet.currency = WALLET_CURRENCY_PTS;
             await walletsRepo.save(rootWallet);
             const tx = await txsRepo.save(txsRepo.create({
               walletId: rootWallet.id, userId: mlmRoot.id, direction: WalletTxDirection.IN,
-              reason: WalletTxReason.REFERRAL, amount: money(payout),
+              reason: WalletTxReason.REFERRAL, amount: money(points),
               availableAfter: rootWallet.availableBalance, frozenAfter: rootWallet.frozenBalance,
               counterpartyUserId: null, refType: 'commission_ledger', refId: null,
-              meta: { seed: true, orderId: refOrder.id },
+              meta: { ...pointsMeta, orderId: refOrder.id },
             }));
             const comm = await commRepo.save(commRepo.create({
               type: CommissionType.REFERRAL, beneficiaryUserId: mlmRoot.id,
               beneficiaryRank: mlmRoot.mlmRank, sourceOrderId: refOrder.id, sourceBuyerId: buyer.id,
               branchRootUserId: null, periodYearMonth: null,
               baseAmount: money(base), ratePercent: money(rate * 100),
-              payoutAmount: money(payout), status: CommissionLedgerStatus.CREDITED,
+              payoutAmount: money(payoutTwd), status: CommissionLedgerStatus.CREDITED,
               walletTxId: tx.id, idempotencyKey: ikey,
-              meta: { gate: 'order_subtotal', minSubtotal: REFERRAL_MIN_ORDER_SUBTOTAL_TWD },
+              meta: pointsMeta,
               creditedAt: new Date(),
             }));
             tx.refId = comm.id; await txsRepo.save(tx);
-            console.log(`  CREDITED REFERRAL ${money(payout)} TWD → mlm-root (rate=${(rate*100).toFixed(1)}% of ${base})`);
+            console.log(`  CREDITED REFERRAL ${money(payoutTwd)} TWD → ${points} PTS → mlm-root`);
           }
         }
       } else if (existing) {
@@ -1151,24 +1351,27 @@ async function seed(): Promise<void> {
 │ cs@example.com                 CS → Seed Electronics Store                │
 │ accountant@example.com         ACCOUNTANT                                 │
 │ superadmin@example.com         SUPER_ADMIN                                │
-│ mlm-root@example.com           rank=5  code=MLMROOT1  wallet=500+referral │
-│ mlm-f1a@example.com            rank=3  under mlm-root wallet=250          │
-│ mlm-f1b@example.com            rank=1  under mlm-root wallet=50           │
-│ mlm-f2@example.com             rank=1  under f1a                          │
+│ mlm-root@example.com           rank=5  code=MLMROOT1  wallet=500 PTS+referral │
+│ mlm-f1a@example.com            rank=3  under mlm-root wallet=250 PTS          │
+│ mlm-f1b@example.com            rank=1  under mlm-root wallet=50 PTS           │
+│ mlm-f2@example.com             rank=1  under f1a                              │
 └───────────────────────────────────────────────────────────────────────────┘
 
-┌─ Orders smoke ─────────────────────────────────────────────────────────────┐
-│ ORD-SEED-PENDING    PENDING    COD  — cancel / expiry demo                 │
-│ ORD-SEED-PAID       PAID       MOCK — seller confirm → pack                │
-│ ORD-SEED-CONFIRMED  CONFIRMED  MOCK — pack next                            │
-│ ORD-SEED-SHIPPED    SHIPPED    MOCK — deliver next                         │
-│ ORD-SEED-MULTI      PAID       MOCK — mouse+kb multi-item                  │
-│ ORD-SEED-DELIVERED  DELIVERED  MOCK — RMA PENDING + settlement PENDING     │
-│ ORD-SEED-PAYOUT-PEND DELIVERED MOCK — settlement INCLUDED_IN_PAYOUT       │
-│ ORD-SEED-PAYOUT-DONE DELIVERED MOCK — settlement PAID_OUT                 │
-│ ORD-SEED-REFERRAL   DELIVERED  MOCK — PKG-GOLD, commission credited        │
-│ ORD-SEED-PKG        DELIVERED  MOCK — enrollment package delivered         │
-│ ORD-SEED-CANCELLED  CANCELLED  COD  — cancelled flow                       │
+┌─ Orders smoke (OFF_PLATFORM) ──────────────────────────────────────────────┐
+│ ORD-SEED-PENDING       PENDING no bill — 3-day cancel demo                 │
+│ ORD-SEED-PROOF         PENDING +bill — seller confirm/reject               │
+│ ORD-SEED-ESCALATED     PENDING +bill escalated — admin force-paid          │
+│ ORD-SEED-PROOF-REJECT  PENDING rejected bill — re-upload                   │
+│ ORD-SEED-PAID          PAID — pack next                                    │
+│ ORD-SEED-CONFIRMED     CONFIRMED — pack next                               │
+│ ORD-SEED-SHIPPED       SHIPPED — deliver next                              │
+│ ORD-SEED-MULTI         PAID multi-item                                     │
+│ ORD-SEED-DELIVERED     DELIVERED +RMA +settlement                          │
+│ ORD-SEED-PAYOUT-*      reconcile / accounting payout (no wallet credit)    │
+│ ORD-SEED-REFERRAL      referral commission → PTS                           │
+│ ORD-SEED-MOCK          legacy MOCK instant PAID                            │
+│ Shop bankInfo          required on all seed shops (checkout STK)           │
+│ Period marks           prev month commission + fee for approved shop       │
 └───────────────────────────────────────────────────────────────────────────┘
 
 ┌─ Inventory quick-test ─────────────────────────────────────────────────────┐
@@ -1181,8 +1384,9 @@ async function seed(): Promise<void> {
 
 ┌─ Finance smoke ────────────────────────────────────────────────────────────┐
 │ GET  /admin/finance/configs          → ACTIVE + PENDING_APPROVAL + REJECTED│
-│ GET  /admin/payouts                  → PENDING + COMPLETED                 │
-│ POST /admin/payouts                  → use ORD-SEED-DELIVERED settlement   │
+│ GET  /admin/payouts                  → PENDING + COMPLETED (recon only)    │
+│ GET  /admin/commission/periods       → prev month marked paid              │
+│ GET  /admin/finance/fee-periods      → shop fee collected                  │
 └───────────────────────────────────────────────────────────────────────────┘
 
 ┌─ Marketing smoke ──────────────────────────────────────────────────────────┐
@@ -1196,7 +1400,7 @@ async function seed(): Promise<void> {
 │ GET  /products/:id/reviews                                                 │
 │ GET  /reviews/featured?minRating=4   → 5★ reviews with seller replies      │
 │ POST /products/:id/reviews           → verified purchase only              │
-│ Wallet PIN (all MLM users): 123456                                         │
+│ Wallet PIN (all MLM users): 123456 — balances in PTS                       │
 └───────────────────────────────────────────────────────────────────────────┘
 `);
 

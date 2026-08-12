@@ -91,6 +91,12 @@ describe('OrderStatusService', () => {
     ).toBe(true);
   });
 
+  it('rejects PENDING → CONFIRMED (must be PAID first for OFF_PLATFORM)', () => {
+    expect(
+      canTransitionOrderStatus(OrderStatus.PENDING, OrderStatus.CONFIRMED),
+    ).toBe(false);
+  });
+
   it('rejects skipping PACKED → DELIVERED', () => {
     expect(
       canTransitionOrderStatus(OrderStatus.PACKED, OrderStatus.DELIVERED),

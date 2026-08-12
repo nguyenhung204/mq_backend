@@ -18,6 +18,7 @@ import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { RemoveRmaEvidenceDto } from '../dto/remove-rma-evidence.dto';
+import { MarkRefundedDto } from '../dto/review-rma.dto';
 import { RmaEvidenceUpload } from './rma-evidence-upload.decorator';
 import { RmaService } from './rma.service';
 
@@ -63,6 +64,69 @@ export class RmaController {
       user.roles,
       rmaId,
       dto.urls,
+    );
+  }
+
+  @Post(':rmaId/return-shipped')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({ summary: 'Buyer/seller mark approved RMA return shipped' })
+  markReturnShipped(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: MarkRefundedDto,
+  ) {
+    return this.rmaService.markReturnShipped(
+      user.id,
+      user.roles,
+      rmaId,
+      dto.note,
+    );
+  }
+
+  @Post(':rmaId/return-received')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({ summary: 'Seller mark RMA return received; refund pending' })
+  markReturnReceived(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: MarkRefundedDto,
+  ) {
+    return this.rmaService.markReturnReceived(
+      user.id,
+      user.roles,
+      rmaId,
+      dto.note,
+    );
+  }
+
+  @Post(':rmaId/refund-sent')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({ summary: 'Seller mark RMA refund sent' })
+  markRefundSent(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: MarkRefundedDto,
+  ) {
+    return this.rmaService.markRefundSent(user.id, user.roles, rmaId, dto.note);
+  }
+
+  @Post(':rmaId/confirm-completed')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({ summary: 'Buyer confirm RMA completed' })
+  confirmCompleted(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: MarkRefundedDto,
+  ) {
+    return this.rmaService.confirmCompleted(
+      user.id,
+      user.roles,
+      rmaId,
+      dto.note,
     );
   }
 }

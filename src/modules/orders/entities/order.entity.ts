@@ -80,6 +80,28 @@ export class Order {
   @Column({ name: 'paid_at', type: 'timestamptz', nullable: true })
   paidAt: Date | null;
 
+  /** Buyer-uploaded bank-transfer proof (OFF_PLATFORM / legacy COD). */
+  @Column({ name: 'payment_proof_url', type: 'varchar', length: 2048, nullable: true })
+  paymentProofUrl: string | null;
+
+  @Column({ name: 'payment_proof_uploaded_at', type: 'timestamptz', nullable: true })
+  paymentProofUploadedAt: Date | null;
+
+  @Column({ name: 'payment_rejected_reason', type: 'varchar', length: 500, nullable: true })
+  paymentRejectedReason: string | null;
+
+  /** Set when proof awaits seller review past ORDER_BILL_SELLER_REVIEW_HOURS. */
+  @Column({ name: 'payment_escalated_at', type: 'timestamptz', nullable: true })
+  paymentEscalatedAt: Date | null;
+
+  /** Set when paid fulfillment is escalated for no shipment progress. */
+  @Column({
+    name: 'fulfillment_escalated_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  fulfillmentEscalatedAt: Date | null;
+
   @Column({ name: 'delivered_at', type: 'timestamptz', nullable: true })
   deliveredAt: Date | null;
 

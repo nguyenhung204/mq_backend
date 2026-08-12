@@ -55,7 +55,13 @@ export class Shop {
   isSuspended: boolean;
 
   @Column({ name: 'bank_info', type: 'jsonb', nullable: true })
-  bankInfo: { bankName: string; accountNumber: string; accountName: string } | null;
+  bankInfo: {
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    /** Optional payment QR image URL for buyer checkout. */
+    qrUrl?: string | null;
+  } | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;

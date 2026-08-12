@@ -15,4 +15,13 @@ export class ShopStorefrontController {
   getStorefront(@Param('shopId', ParseUUIDPipe) shopId: string) {
     return this.shopsService.getStorefront(shopId);
   }
+
+  @Get(':shopId/payment-profile')
+  @ApiOperation({
+    summary:
+      'Public bank transfer profile for checkout (no tax) — APPROVED shops only',
+  })
+  getPaymentProfile(@Param('shopId', ParseUUIDPipe) shopId: string) {
+    return this.shopsService.getPaymentProfile(shopId);
+  }
 }

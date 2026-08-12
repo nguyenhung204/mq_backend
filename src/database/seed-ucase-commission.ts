@@ -22,10 +22,15 @@ import { PaymentMethod } from '../common/constants/payment-method';
 import { UserRole } from '../common/constants/user-role';
 import { UserStatus } from '../common/constants/user-status';
 import {
-  WALLET_CURRENCY_TWD,
+  WALLET_CURRENCY_PTS,
   WalletTxDirection,
   WalletTxReason,
 } from '../common/constants/wallet.constants';
+import { FX_SEED_RATES } from '../common/constants/currency.constants';
+import {
+  convertCommissionTwdToPoints,
+  POINT_USD_VALUE,
+} from '../modules/commission/points-conversion';
 import {
   calcTwoNodeTeamPay,
   resolveReferralRate,
@@ -133,9 +138,10 @@ async function ensureWallet(
       userId,
       availableBalance: '0.00',
       frozenBalance: '0.00',
-      currency: WALLET_CURRENCY_TWD,
+      currency: WALLET_CURRENCY_PTS,
     });
   }
+  w.currency = WALLET_CURRENCY_PTS;
   return wallets.save(w);
 }
 
@@ -202,7 +208,7 @@ async function upsertDeliveredOrder(
       shippingFee,
       total: subtotal,
       currency: 'TWD',
-      paymentMethod: PaymentMethod.MOCK,
+      paymentMethod: PaymentMethod.OFF_PLATFORM,
       shippingAddress: {
         fullName: 'UCASE Buyer',
         phone: '0900000000',
@@ -214,6 +220,10 @@ async function upsertDeliveredOrder(
       cancelReason: null,
       paidAt: input.deliveredAt,
       deliveredAt: input.deliveredAt,
+      paymentProofUrl: 'https://placehold.co/400x600?text=UCASE-PROOF',
+      paymentProofUploadedAt: input.deliveredAt,
+      paymentRejectedReason: null,
+      paymentEscalatedAt: null,
     }),
   );
   await items.save(
@@ -282,7 +292,17 @@ async function creditCommissionIdempotent(
     return { created: true, amount: '0.00' };
   }
 
-  const amount = money(input.payout);
+  const amountTwd = money(input.payout);
+  const fxUsd = FX_SEED_RATES.USD;
+  const points = convertCommissionTwdToPoints(input.payout, fxUsd);
+  const amountPts = money(points);
+  const pointsMeta = {
+    payoutAmountTwd: input.payout,
+    points,
+    fxRateTwdUsd: fxUsd,
+    pointUsdValue: POINT_USD_VALUE,
+    currency: 'PTS' as const,
+  };
   const hold = isCommissionPayoutHeld();
 
   if (hold) {
@@ -297,20 +317,25 @@ async function creditCommissionIdempotent(
         periodYearMonth: input.periodYearMonth ?? null,
         baseAmount: money(input.base),
         ratePercent: Number(input.ratePercent).toFixed(4),
-        payoutAmount: amount,
+        payoutAmount: amountTwd,
         status: CommissionLedgerStatus.PENDING,
         walletTxId: null,
         idempotencyKey: input.idempotencyKey,
-        meta: { ...(input.meta ?? {}), reason: 'COMMISSION_PAYOUT_HOLD', seed: true },
+        meta: {
+          ...(input.meta ?? {}),
+          ...pointsMeta,
+          reason: 'COMMISSION_PAYOUT_HOLD',
+          seed: true,
+        },
         creditedAt: null,
       }),
     );
-    return { created: true, amount };
+    return { created: true, amount: amountTwd };
   }
 
   const wallet = await ensureWallet(deps.wallets, input.beneficiary.id);
   wallet.availableBalance = money(
-    Number(wallet.availableBalance) + Number(amount),
+    Number(wallet.availableBalance) + points,
   );
   await deps.wallets.save(wallet);
 
@@ -329,13 +354,17 @@ async function creditCommissionIdempotent(
       userId: input.beneficiary.id,
       direction: WalletTxDirection.IN,
       reason,
-      amount,
+      amount: amountPts,
       availableAfter: wallet.availableBalance,
       frozenAfter: wallet.frozenBalance,
       counterpartyUserId: null,
       refType: 'commission_ledger',
       refId: null,
-      meta: { ucase: true, idempotencyKey: input.idempotencyKey },
+      meta: {
+        ucase: true,
+        idempotencyKey: input.idempotencyKey,
+        ...pointsMeta,
+      },
     }),
   );
 
@@ -350,17 +379,17 @@ async function creditCommissionIdempotent(
       periodYearMonth: input.periodYearMonth ?? null,
       baseAmount: money(input.base),
       ratePercent: Number(input.ratePercent).toFixed(4),
-      payoutAmount: amount,
+      payoutAmount: amountTwd,
       status: CommissionLedgerStatus.CREDITED,
       walletTxId: tx.id,
       idempotencyKey: input.idempotencyKey,
-      meta: input.meta ?? null,
+      meta: { ...(input.meta ?? {}), ...pointsMeta },
       creditedAt: new Date(),
     }),
   );
   tx.refId = row.id;
   await deps.txs.save(tx);
-  return { created: true, amount };
+  return { created: true, amount: amountTwd };
 }
 
 export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {

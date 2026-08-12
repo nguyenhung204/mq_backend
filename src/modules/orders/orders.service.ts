@@ -64,13 +64,18 @@ export class OrdersService {
   /** Cross-shop inbox — VIEW_ORDER ALL (admin / CS / warehouse / accountant). */
   async listAdmin(
     actorRoles: UserRole[],
-    input: PaginationInput & { status?: OrderStatus; shopId?: string },
+    input: PaginationInput & {
+      status?: OrderStatus;
+      shopId?: string;
+      paymentEscalated?: boolean;
+    },
   ) {
     this.access.requireAllScope(actorRoles, Permission.VIEW_ORDER);
 
     const result = await this.orderRepo.list({
       shopId: input.shopId,
       status: input.status,
+      paymentEscalated: input.paymentEscalated,
       page: input.page,
       pageSize: input.pageSize,
     });

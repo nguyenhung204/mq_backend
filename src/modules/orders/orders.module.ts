@@ -11,6 +11,7 @@ import { AdminOrdersController } from './admin-orders.controller';
 import { AdminRmaController } from './rma/admin-rma.controller';
 import { AdminSettlementsController } from './settlements/admin-settlements.controller';
 import { CheckoutService } from './checkout/checkout.service';
+import { OrderFulfillmentComplaint } from './entities/order-fulfillment-complaint.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderStatusHistory } from './entities/order-status-history.entity';
 import { Order } from './entities/order.entity';
@@ -18,6 +19,9 @@ import { RmaRequest } from './entities/rma-request.entity';
 import { SellerSettlement } from './entities/seller-settlement.entity';
 import { OrderCancelService } from './cancel/order-cancel.service';
 import { OrderExpiryJob } from './cancel/order-expiry.job';
+import { OrderFulfillmentComplaintsService } from './fulfillment/order-fulfillment-complaints.service';
+import { OffPlatformPaymentService } from './payment/off-platform-payment.service';
+import { PaymentProofImageService } from './payment/payment-proof-image.service';
 import { OrderAccessService } from './shared/order-access.service';
 import { OrderItemRepository } from './shared/order-item.repository';
 import { OrderNotifyService } from './shared/order-notify.service';
@@ -42,6 +46,7 @@ import { FxModule } from '../fx/fx.module';
   imports: [
     TypeOrmModule.forFeature([
       Order,
+      OrderFulfillmentComplaint,
       OrderItem,
       OrderStatusHistory,
       RmaRequest,
@@ -82,6 +87,9 @@ import { FxModule } from '../fx/fx.module';
     OrderCancelService,
     RmaEvidenceImageService,
     RmaService,
+    PaymentProofImageService,
+    OffPlatformPaymentService,
+    OrderFulfillmentComplaintsService,
     OrderExpiryJob,
   ],
   exports: [
@@ -92,6 +100,7 @@ import { FxModule } from '../fx/fx.module';
     OrdersService,
     OrderStatusService,
     OrderCancelService,
+    OrderFulfillmentComplaintsService,
     RmaService,
     SellerSettlementService,
     SellerSettlementRepository,

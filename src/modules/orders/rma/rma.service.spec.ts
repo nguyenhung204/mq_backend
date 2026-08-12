@@ -43,6 +43,7 @@ describe('RmaService', () => {
   const access = {
     requirePermission: jest.fn(),
     requireReviewScope: jest.fn(),
+    assertResourceAccess: jest.fn(),
   };
   const audit = { info: jest.fn(), error: jest.fn() };
   const shopsRepository = {
@@ -338,6 +339,42 @@ describe('RmaService', () => {
         shopId: 'shop-1',
         rmaId: 'rma-1',
       }),
+    );
+  });
+
+  it('advances approved RMA through return shipped', async () => {
+    const approvedRma = { ...pendingRma, status: RmaStatus.APPROVED };
+    rmaRepo.findById.mockResolvedValue(approvedRma);
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({ ...approvedRma }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const result = await service.markReturnShipped(
+      'buyer-1',
+      [UserRole.BUYER],
+      'rma-1',
+      'Tracking ABC',
+    );
+
+    expect(result.data.status).toBe(RmaStatus.RETURN_SHIPPED);
+    expect(access.assertResourceAccess).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorId: 'buyer-1',
+        buyerId: 'buyer-1',
+        shopId: 'shop-1',
+      }),
+    );
+    expect(rmaRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: RmaStatus.RETURN_SHIPPED,
+        reviewNote: 'Tracking ABC',
+      }),
+      expect.anything(),
     );
   });
 

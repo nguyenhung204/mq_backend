@@ -72,7 +72,7 @@ export class FinanceReportsService {
 
   async list(actor: AuthUser, query: ListFinanceTransactionsQueryDto) {
     this.assertCanView(actor);
-    const scope = await this.resolveScope(actor, query.shopId);
+    const scope = await this.resolveScope(actor, query.shopId, query.view);
     const type = query.type ?? 'ALL';
     const rows = await this.collect(scope, query.startDate, query.endDate, type);
     rows.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
@@ -216,23 +216,46 @@ export class FinanceReportsService {
   private async resolveScope(
     actor: AuthUser,
     shopId?: string,
+    view?: 'buyer' | 'shop',
   ): Promise<{ buyerId?: string; shopId?: string }> {
-    const viewScope = resolvePermissionScope(
-      actor.roles,
-      Permission.VIEW_TRANSACT,
-    );
-    if (viewScope === PermissionScope.ALL) {
-      return { shopId };
+    const scopes = this.collectGrantedScopes(actor.roles);
+    const hasSelf = scopes.has(PermissionScope.SELF);
+    const hasShop = scopes.has(PermissionScope.SHOP);
+    const hasAll = scopes.has(PermissionScope.ALL);
+
+    if (view === 'buyer') {
+      if (!hasSelf && !hasAll) throw new ForbiddenActionException();
+      return { buyerId: actor.id };
     }
-    if (viewScope === PermissionScope.SHOP) {
+    if (view === 'shop') {
+      if (hasAll) return { shopId };
+      if (!hasShop) throw new ForbiddenActionException();
       const shop = await this.shopsRepo.findByOwnerId(actor.id);
       if (!shop) throw new ForbiddenActionException();
       return { shopId: shop.id };
     }
-    if (viewScope === PermissionScope.SELF) {
+
+    if (hasAll) {
+      return { shopId };
+    }
+    if (hasShop) {
+      const shop = await this.shopsRepo.findByOwnerId(actor.id);
+      if (!shop) throw new ForbiddenActionException();
+      return { shopId: shop.id };
+    }
+    if (hasSelf) {
       return { buyerId: actor.id };
     }
     throw new ForbiddenActionException();
+  }
+
+  private collectGrantedScopes(roles: AuthUser['roles']): Set<PermissionScope> {
+    const scopes = new Set<PermissionScope>();
+    for (const role of roles) {
+      const scope = resolvePermissionScope([role], Permission.VIEW_TRANSACT);
+      if (scope !== PermissionScope.NONE) scopes.add(scope);
+    }
+    return scopes;
   }
 
   private assertCanView(actor: AuthUser): void {

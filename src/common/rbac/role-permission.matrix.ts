@@ -92,6 +92,9 @@ export const ROLE_PERMISSION_MATRIX: Record<Permission, RoleScopeMap> = {
   [Permission.VIEW_ORDER]: row(N, S, H, A, A, A, A, A),
   [Permission.CREATE_ORDER]: row(N, S, S, N, N, N, A, A),
   [Permission.UPDATE_ORDER]: row(N, N, H, A, A, N, A, A),
+  // Seller SHOP + Admin/SuperAdmin ALL — Warehouse/CS must not confirm TT
+  [Permission.CONFIRM_ORDER_PAYMENT]: row(N, N, H, N, N, N, A, A),
+  [Permission.FORCE_ORDER_PAYMENT]: row(N, N, N, N, N, N, A, A),
   [Permission.CANCEL_ORDER]: row(N, S, H, N, P, N, A, A),
   [Permission.DELETE_ORDER]: row(N, N, N, N, N, N, P, A),
   [Permission.PROCESS_RMA]: row(N, S, H, A, A, P, A, A),

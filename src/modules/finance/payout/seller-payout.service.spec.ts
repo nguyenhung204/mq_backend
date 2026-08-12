@@ -7,7 +7,6 @@ import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { SellerSettlementRepository } from '../../orders/settlements/seller-settlement.repository';
 import { ShopsRepository } from '../../shops/shops.repository';
-import { WalletLedgerService } from '../../wallet/wallet-ledger.service';
 import { FinanceConfigService } from '../config/finance-config.service';
 import { SellerPayoutRepository } from './seller-payout.repository';
 import { SellerPayoutService } from './seller-payout.service';
@@ -28,7 +27,6 @@ describe('SellerPayoutService', () => {
     requireActive: jest.fn(),
   };
   const shopsRepo = { findById: jest.fn() };
-  const walletLedger = { credit: jest.fn() };
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   const orders = { find: jest.fn() };
   const notifications = { create: jest.fn() };
@@ -45,7 +43,6 @@ describe('SellerPayoutService', () => {
     settlementRepo as unknown as SellerSettlementRepository,
     financeConfig as unknown as FinanceConfigService,
     shopsRepo as unknown as ShopsRepository,
-    walletLedger as unknown as WalletLedgerService,
     audit as unknown as AuditLogger,
     notifications as never,
     mailService as never,
@@ -63,7 +60,15 @@ describe('SellerPayoutService', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('throws when no settlements in period', async () => {
-    shopsRepo.findById.mockResolvedValue({ id: 'shop-1', ownerId: 'owner-1' });
+    shopsRepo.findById.mockResolvedValue({
+      id: 'shop-1',
+      ownerId: 'owner-1',
+      bankInfo: {
+        bankName: 'VCB',
+        accountNumber: '1234567890',
+        accountName: 'SHOP OWNER',
+      },
+    });
     settlementRepo.findPendingReconcileForShopInPeriod.mockResolvedValue([]);
     await expect(
       service.create(accountant, {
@@ -75,7 +80,15 @@ describe('SellerPayoutService', () => {
   });
 
   it('creates payout and marks settlements INCLUDED_IN_PAYOUT', async () => {
-    shopsRepo.findById.mockResolvedValue({ id: 'shop-1', ownerId: 'owner-1' });
+    shopsRepo.findById.mockResolvedValue({
+      id: 'shop-1',
+      ownerId: 'owner-1',
+      bankInfo: {
+        bankName: 'VCB',
+        accountNumber: '1234567890',
+        accountName: 'SHOP OWNER',
+      },
+    });
     financeConfig.requireActive.mockResolvedValue({
       platformFeePercent: '10',
     });

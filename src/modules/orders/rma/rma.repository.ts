@@ -25,8 +25,14 @@ export interface ListRmaFilter extends PaginationInput {
 
 const ACTIVE_RMA_STATUSES: RmaStatus[] = [
   RmaStatus.PENDING,
+  RmaStatus.REQUESTED,
   RmaStatus.APPROVED,
+  RmaStatus.RETURN_SHIPPED,
+  RmaStatus.RETURN_RECEIVED,
+  RmaStatus.REFUND_PENDING,
+  RmaStatus.REFUND_SENT,
   RmaStatus.CLOSED,
+  RmaStatus.COMPLETED,
 ];
 
 @Injectable()

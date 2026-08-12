@@ -35,7 +35,7 @@ const CRON_JOBS_REGISTRY: CronJobRegistryEntry[] = [
     id: 'order-expiry',
     name: 'Order Expiry',
     description:
-      'Auto-cancel PENDING orders unpaid for 30+ days. Processes up to 100 orders per run.',
+      'Auto-cancel PENDING orders unpaid for 3+ days and escalate stale payment/fulfillment reviews. Processes up to 100 orders per queue per run.',
     cronExpression: '0 3 * * *',
     schedule: `Daily at 03:00 ${SETTLEMENT_TIMEZONE}`,
     timezone: CRON_TZ,

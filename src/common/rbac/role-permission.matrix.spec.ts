@@ -88,6 +88,27 @@ describe('ROLE_PERMISSION_MATRIX', () => {
     );
   });
 
+  it('scopes off-platform payment confirmation roles', () => {
+    expect(
+      getRolePermissionScope(UserRole.SELLER, Permission.CONFIRM_ORDER_PAYMENT),
+    ).toBe(PermissionScope.SHOP);
+    expect(
+      getRolePermissionScope(
+        UserRole.WAREHOUSE,
+        Permission.CONFIRM_ORDER_PAYMENT,
+      ),
+    ).toBe(PermissionScope.NONE);
+    expect(
+      getRolePermissionScope(UserRole.CS, Permission.CONFIRM_ORDER_PAYMENT),
+    ).toBe(PermissionScope.NONE);
+    expect(
+      getRolePermissionScope(UserRole.ADMIN, Permission.FORCE_ORDER_PAYMENT),
+    ).toBe(PermissionScope.ALL);
+    expect(
+      getRolePermissionScope(UserRole.WAREHOUSE, Permission.FORCE_ORDER_PAYMENT),
+    ).toBe(PermissionScope.NONE);
+  });
+
   it('applies runtime overrides over defaults and clears back', () => {
     expect(
       getDefaultRolePermissionScope(UserRole.BUYER, Permission.CREATE_PRODUCT),

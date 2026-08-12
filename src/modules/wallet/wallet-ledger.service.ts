@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { EntityManager, Repository } from 'typeorm';
 import {
-  WALLET_CURRENCY_TWD,
+  WALLET_CURRENCY_PTS,
   WalletTxDirection,
   WalletTxReason,
 } from '../../common/constants/wallet.constants';
@@ -57,7 +57,7 @@ export class WalletLedgerService {
       userId,
       availableBalance: money(0),
       frozenBalance: money(0),
-      currency: WALLET_CURRENCY_TWD,
+      currency: WALLET_CURRENCY_PTS,
     });
     return repo.save(created);
   }
