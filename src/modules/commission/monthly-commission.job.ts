@@ -779,12 +779,17 @@ export class MonthlyCommissionJob {
     if (gmv <= 0) return;
 
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
+    // Six independent global funds (R5–R10): each fund = GMV × percent (e.g. 2%).
+    // Eligible for tier T = all members with rank ≥ T; share = fundAmount ÷ eligible count.
+    // Max company payout = numTiers × fundAmount when every tier has claimants.
     const fundAmount = Number((gmv * globalFundPercent).toFixed(2));
     const users = await this.users.find();
     // GBL-004: snapshot ranks at cutoff (current ranks frozen into settlement meta)
     const rankSnapshot = new Map(users.map((u) => [u.id, u.mlmRank]));
     const globalFundTiers =
       (await this.rankConfig.getGlobalFundTiers()) ?? FALLBACK_GLOBAL_FUND_TIERS;
+
+    if (globalFundTiers.length === 0) return;
 
     for (const tier of globalFundTiers) {
       const existingSettle = await this.globalSettlements.findOne({
