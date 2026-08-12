@@ -83,19 +83,19 @@ export class AdminDashboardRepository {
 
   async countSettlementsPendingReconcile(): Promise<{
     count: number;
-    amountUsd: string;
+    amount: string;
   }> {
     const row = await this.settlements
       .createQueryBuilder('s')
       .select('COUNT(*)', 'count')
-      .addSelect('COALESCE(SUM(s.amount::numeric), 0)', 'amountUsd')
+      .addSelect('COALESCE(SUM(s.amount::numeric), 0)', 'amount')
       .where('s.status = :status', {
         status: SettlementStatus.PENDING_RECONCILE,
       })
-      .getRawOne<{ count: string; amountUsd: string }>();
+      .getRawOne<{ count: string; amount: string }>();
     return {
       count: Number(row?.count ?? 0),
-      amountUsd: Number(row?.amountUsd ?? 0).toFixed(2),
+      amount: Number(row?.amount ?? 0).toFixed(2),
     };
   }
 
@@ -105,17 +105,17 @@ export class AdminDashboardRepository {
 
   async countWalletPayoutsPending(): Promise<{
     count: number;
-    amountUsd: string;
+    amount: string;
   }> {
     const row = await this.walletPayouts
       .createQueryBuilder('p')
       .select('COUNT(*)', 'count')
-      .addSelect('COALESCE(SUM(p.amount::numeric), 0)', 'amountUsd')
+      .addSelect('COALESCE(SUM(p.amount::numeric), 0)', 'amount')
       .where('p.status = :status', { status: PayoutRequestStatus.PENDING })
-      .getRawOne<{ count: string; amountUsd: string }>();
+      .getRawOne<{ count: string; amount: string }>();
     return {
       count: Number(row?.count ?? 0),
-      amountUsd: Number(row?.amountUsd ?? 0).toFixed(2),
+      amount: Number(row?.amount ?? 0).toFixed(2),
     };
   }
 

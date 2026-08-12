@@ -31,6 +31,10 @@ import {
   resolveReferralRate,
 } from '../modules/commission/differential.engine';
 import { CommissionLedger } from '../modules/commission/entities/commission-ledger.entity';
+import {
+  midPreviousMonthSettlement,
+  previousYearMonthSettlement,
+} from '../modules/commission/settlement-time';
 import { Variant } from '../modules/inventory/entities/variant.entity';
 import { MlmClosure } from '../modules/mlm/entities/mlm-closure.entity';
 import { OrderItem } from '../modules/orders/entities/order-item.entity';
@@ -54,13 +58,11 @@ function money(n: number): string {
 }
 
 function previousYearMonth(d = new Date()): string {
-  const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
-  return `${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, '0')}`;
+  return previousYearMonthSettlement(d);
 }
 
 function midOfPreviousMonth(): Date {
-  const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15, 12));
+  return midPreviousMonthSettlement();
 }
 
 export type UcaseSeedDeps = {

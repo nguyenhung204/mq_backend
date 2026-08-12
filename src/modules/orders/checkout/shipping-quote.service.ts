@@ -15,9 +15,9 @@ export interface ShippingQuoteResult {
 /** Flat-fee stub — replace with carrier API later. */
 @Injectable()
 export class ShippingQuoteService {
-  private readonly flatFeeUsd = '5.00';
+  private readonly flatFeeTwd = '5.00';
 
   async quote(_input: ShippingQuoteInput): Promise<ShippingQuoteResult> {
-    return { fee: this.flatFeeUsd };
+    return { fee: this.flatFeeTwd };
   }
 }

@@ -36,6 +36,7 @@ import { SellerSettlementRepository } from './settlements/seller-settlement.repo
 import { SellerSettlementService } from './settlements/seller-settlement.service';
 import { SettlementsController } from './settlements/settlements.controller';
 import { ShippingQuoteService } from './checkout/shipping-quote.service';
+import { FxModule } from '../fx/fx.module';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { ShippingQuoteService } from './checkout/shipping-quote.service';
     NotificationsModule,
     RbacModule,
     LoggingModule,
+    FxModule,
   ],
   controllers: [
     OrdersController,

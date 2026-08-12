@@ -35,6 +35,7 @@ import { resolveReferralRate } from '../modules/commission/differential.engine';
 import { CommissionLedger } from '../modules/commission/entities/commission-ledger.entity';
 import { MonthlyVolumeSnapshot } from '../modules/commission/entities/monthly-volume-snapshot.entity';
 import { FinanceConfig } from '../modules/finance/entities/finance-config.entity';
+import { FxRate } from '../modules/fx/entities/fx-rate.entity';
 import { SellerPayoutItem } from '../modules/finance/entities/seller-payout-item.entity';
 import { SellerPayout } from '../modules/finance/entities/seller-payout.entity';
 import { InventorySlipItem } from '../modules/inventory/entities/inventory-slip-item.entity';
@@ -70,6 +71,7 @@ import { Wallet } from '../modules/wallet/entities/wallet.entity';
 import { AuditLog } from '../infra/logging/audit-log.entity';
 import { Backup, BackupStatus, BackupType } from '../modules/backups/entities/backup.entity';
 import { seedUcaseCommission } from './seed-ucase-commission';
+import { seedFxRates } from './seed-fx-rates';
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -335,13 +337,14 @@ async function seed(): Promise<void> {
       InventorySlip, InventorySlipItem, InventoryTransfer, InventoryTransferItem, StockLedger,
       Order, OrderItem, OrderStatusHistory, SellerSettlement, RmaRequest,
       AuditLog, Backup, DsarRequest, Promotion, Banner, MarketingFolder, MarketingAsset,
-      FinanceConfig, SellerPayout, SellerPayoutItem,
+      FinanceConfig, SellerPayout, SellerPayoutItem, FxRate,
       Wallet, WalletTransaction, PayoutRequest, MlmClosure, MlmRankConfig,
       CommissionLedger, MonthlyVolumeSnapshot, ProductReview, ProductReviewReply,
     ],
     synchronize: process.env.TYPEORM_SYNC === 'true',
   });
   await dataSource.initialize();
+  await seedFxRates(dataSource);
 
   const usersRepo        = dataSource.getRepository(User);
   const shopsRepo        = dataSource.getRepository(Shop);

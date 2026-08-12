@@ -4,6 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Not, Repository } from 'typeorm';
 import { UserStatus } from '../../common/constants/user-status';
 import { AuditLogger } from '../../infra/logging/audit-logger';
+import { SETTLEMENT_IANA_TZ } from '../commission/settlement-time';
 import { User } from '../users/entities/user.entity';
 import { MlmRankConfigService } from './mlm-rank-config.service';
 import { MlmRankPromotionService } from './mlm-rank-promotion.service';
@@ -13,7 +14,7 @@ import { MlmRankPromotionService } from './mlm-rank-promotion.service';
  * rank promotion for anyone who qualifies but was missed by
  * the realtime event-driven promotion (e.g. downtime, bugs).
  *
- * Runs at 04:00 UTC daily. Idempotent: tryPromote is a no-op
+ * Runs at 04:00 GMT+8 daily. Idempotent: tryPromote is a no-op
  * if user doesn't meet the criteria.
  */
 @Injectable()
@@ -26,7 +27,7 @@ export class RankReconcileJob {
     private readonly audit: AuditLogger,
   ) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_4AM)
+  @Cron(CronExpression.EVERY_DAY_AT_4AM, { timeZone: SETTLEMENT_IANA_TZ })
   async reconcile(): Promise<void> {
     const startedAt = Date.now();
     let promoted = 0;

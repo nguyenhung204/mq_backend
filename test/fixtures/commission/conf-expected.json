@@ -454,10 +454,10 @@
       "formula": "subtotal 1999.99 → 0; 2000 → credit",
       "note": "Boundary Referral"
     },
-    "TIME-EDGE-UTC": {
+    "TIME-EDGE-GMT8": {
       "hand": 1,
-      "formula": "2026-06: [2026-06-01T00:00Z, 2026-07-01T00:00Z)",
-      "note": "Timezone kỳ = UTC"
+      "formula": "2026-06: [2026-05-31T16:00Z, 2026-06-30T16:00Z) = GMT+8 half-open",
+      "note": "Timezone kỳ = GMT+8 (Asia/Taipei); khách ký TIME-001"
     },
     "LOY-EDGE-QUALIFY-ORDER": {
       "hand": 1,

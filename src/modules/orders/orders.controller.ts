@@ -82,6 +82,8 @@ export class OrdersController {
       shippingAddress: dto.shippingAddress,
       paymentMethod: dto.paymentMethod,
       note: dto.note,
+      displayCurrency: dto.displayCurrency,
+      fxAsOf: dto.fxAsOf,
     });
   }
 

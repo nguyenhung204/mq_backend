@@ -36,4 +36,4 @@ export const REFERRAL_RATE_CAP = 0.1;
  * Policy version stamped on commission ledger meta for audit (AUDIT-001).
  * Bump when acceptance gates / Excel policy change.
  */
-export const COMMISSION_POLICY_VERSION = '2026-08-acceptance-v1';
+export const COMMISSION_POLICY_VERSION = '2026-08-acceptance-v2-gmt8';

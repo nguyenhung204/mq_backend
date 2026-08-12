@@ -1053,3 +1053,19 @@ export class RbacMatrixLockoutException extends DomainException {
     super(ErrorCode.RBAC_MATRIX_LOCKOUT, message, HttpStatus.BAD_REQUEST);
   }
 }
+
+/** Checkout display FX stale — admin updated rates after buyer loaded checkout. */
+export class FxRateChangedException extends DomainException {
+  constructor(details: {
+    asOf: string;
+    rates: Record<string, number>;
+    displayCurrency?: string;
+  }) {
+    super(
+      ErrorCode.FX_RATE_CHANGED,
+      'Display FX rates were updated. Please review prices and try again.',
+      HttpStatus.CONFLICT,
+      details,
+    );
+  }
+}

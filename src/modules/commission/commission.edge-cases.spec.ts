@@ -1,3 +1,4 @@
+import { monthRangeSettlement } from './settlement-time';
 import {
   calcDifferential,
   teamPercentForRank,
@@ -11,15 +12,6 @@ import {
   REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
 } from '../../common/constants/commission.constants';
 import { CommissionLedgerService } from './commission-ledger.service';
-
-/** Mirror of monthRangeUtc in monthly-commission.job.ts */
-function monthRangeUtc(yearMonth: string): { start: Date; end: Date } {
-  const [y, m] = yearMonth.split('-').map(Number);
-  return {
-    start: new Date(Date.UTC(y, m - 1, 1, 0, 0, 0)),
-    end: new Date(Date.UTC(y, m, 1, 0, 0, 0)),
-  };
-}
 
 /**
  * Simulate payTeamBonuses under A3: each leaf personalPv walks upline;
@@ -109,14 +101,14 @@ describe('Commission extra edge cases', () => {
     });
   });
 
-  describe('TIME-EDGE-UTC — biên tháng', () => {
-    it('orders at last ms of month belong to that month; first ms next month excluded', () => {
-      const { start, end } = monthRangeUtc('2026-06');
-      expect(start.toISOString()).toBe('2026-06-01T00:00:00.000Z');
-      expect(end.toISOString()).toBe('2026-07-01T00:00:00.000Z');
+  describe('TIME-EDGE-GMT8 — biên tháng GMT+8', () => {
+    it('orders at last ms of GMT+8 month belong; first ms next month excluded', () => {
+      const { start, end } = monthRangeSettlement('2026-06');
+      expect(start.toISOString()).toBe('2026-05-31T16:00:00.000Z');
+      expect(end.toISOString()).toBe('2026-06-30T16:00:00.000Z');
 
-      const lastIn = new Date('2026-06-30T23:59:59.999Z');
-      const firstOut = new Date('2026-07-01T00:00:00.000Z');
+      const lastIn = new Date('2026-06-30T15:59:59.999Z'); // 23:59:59.999 GMT+8
+      const firstOut = new Date('2026-06-30T16:00:00.000Z'); // 00:00 GMT+8 Jul 1
       expect(lastIn >= start && lastIn < end).toBe(true);
       expect(firstOut >= start && firstOut < end).toBe(false);
     });

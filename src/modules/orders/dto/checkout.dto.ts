@@ -94,4 +94,23 @@ export class CheckoutDto {
   @IsString()
   @MaxLength(500)
   note?: string;
+
+  @ApiPropertyOptional({
+    description: 'Buyer region display currency (TWD/MYR/VND/SGD/USD); charge remains TWD',
+    example: 'MYR',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(3)
+  displayCurrency?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'asOf from GET /fx/rates when buyer confirmed display prices; required for non-TWD display lock',
+    example: '2026-08-12T06:50:55.915Z',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  fxAsOf?: string;
 }

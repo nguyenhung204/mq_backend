@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { ORDER_PENDING_EXPIRE_DAYS } from '../../../common/constants/order.constants';
+import { SETTLEMENT_IANA_TZ } from '../../commission/settlement-time';
 import { OrderCancelService } from './order-cancel.service';
 import { OrderRepository } from '../shared/order.repository';
 
@@ -14,7 +15,8 @@ export class OrderExpiryJob {
     private readonly logger: PinoLogger,
   ) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_3AM)
+  /** 03:00 GMT+8 daily — matches admin cron registry. */
+  @Cron(CronExpression.EVERY_DAY_AT_3AM, { timeZone: SETTLEMENT_IANA_TZ })
   async expirePendingOrders(): Promise<void> {
     const before = new Date();
     before.setUTCDate(before.getUTCDate() - ORDER_PENDING_EXPIRE_DAYS);
