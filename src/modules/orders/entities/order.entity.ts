@@ -54,6 +54,20 @@ export class Order {
   @Column({ type: 'varchar', length: 3, default: ORDER_CURRENCY_TWD })
   currency: string;
 
+  /** Buyer display currency at checkout (FX snapshot; ledger stays TWD). */
+  @Column({ name: 'display_currency', type: 'varchar', length: 3, nullable: true })
+  displayCurrency: string | null;
+
+  /** 1 TWD = fxRate display_currency at checkout time. */
+  @Column({ name: 'fx_rate', type: 'numeric', precision: 18, scale: 8, nullable: true })
+  fxRate: string | null;
+
+  @Column({ name: 'fx_as_of', type: 'timestamptz', nullable: true })
+  fxAsOf: Date | null;
+
+  @Column({ name: 'display_total', type: 'numeric', precision: 12, scale: 2, nullable: true })
+  displayTotal: string | null;
+
   @Column({ name: 'payment_method', type: 'varchar', length: 20 })
   paymentMethod: PaymentMethod;
 

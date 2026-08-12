@@ -19,6 +19,10 @@ export interface InsertOrderData {
   shippingFee: string;
   total: string;
   currency: string;
+  displayCurrency?: string | null;
+  fxRate?: string | null;
+  fxAsOf?: Date | null;
+  displayTotal?: string | null;
   paymentMethod: PaymentMethod;
   shippingAddress: OrderShippingAddress;
   note?: string | null;
@@ -58,6 +62,10 @@ export class OrderRepository {
       shippingFee: data.shippingFee,
       total: data.total,
       currency: data.currency,
+      displayCurrency: data.displayCurrency ?? null,
+      fxRate: data.fxRate ?? null,
+      fxAsOf: data.fxAsOf ?? null,
+      displayTotal: data.displayTotal ?? null,
       paymentMethod: data.paymentMethod,
       shippingAddress: data.shippingAddress,
       note: data.note ?? null,

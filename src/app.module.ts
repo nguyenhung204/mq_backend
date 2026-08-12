@@ -82,6 +82,8 @@ import { ProductReview } from './modules/reviews/entities/product-review.entity'
 import { ProductReviewReply } from './modules/reviews/entities/product-review-reply.entity';
 import { RbacAdminModule } from './modules/rbac-admin/rbac-admin.module';
 import { RbacPermissionOverride } from './modules/rbac-admin/entities/rbac-permission-override.entity';
+import { FxRate } from './modules/fx/entities/fx-rate.entity';
+import { FxModule } from './modules/fx/fx.module';
 
 @Module({
   imports: [
@@ -149,6 +151,7 @@ import { RbacPermissionOverride } from './modules/rbac-admin/entities/rbac-permi
           ProductReview,
           ProductReviewReply,
           RbacPermissionOverride,
+          FxRate,
         ],
         // Dev empty DBs: TypeORM default runs migrations *before* synchronize,
         // which breaks incremental ALTERs. We reorder in dataSourceFactory.
@@ -203,6 +206,7 @@ import { RbacPermissionOverride } from './modules/rbac-admin/entities/rbac-permi
     AdminDashboardModule,
     SellerDashboardModule,
     RbacAdminModule,
+    FxModule,
   ],
   controllers: [HealthController],
   providers: [

@@ -42,12 +42,15 @@ import {
   toMoneyString,
 } from '../shared/order.util';
 import { ShippingQuoteService } from './shipping-quote.service';
+import { FxService } from '../../fx/fx.service';
 
 export interface CheckoutInput {
   items: Array<{ variantId: string; quantity: number }>;
   shippingAddress: OrderShippingAddress;
   paymentMethod: PaymentMethod;
   note?: string;
+  displayCurrency?: string;
+  fxAsOf?: string;
 }
 
 export interface ShippingQuoteRequest {
@@ -75,6 +78,7 @@ export class CheckoutService {
     private readonly mailService: MailService,
     private readonly rbac: RbacService,
     private readonly audit: AuditLogger,
+    private readonly fxService: FxService,
   ) {}
 
   /** Preview fee only — same cart/shop rules as checkout, no stock reserve. */
@@ -232,6 +236,11 @@ export class CheckoutService {
     });
     const total = moneyAdd(subtotal, shippingFee);
     const paymentResult = this.payment.resolveInitialStatus(input.paymentMethod);
+    const fxSnapshot = await this.fxService.resolveSnapshot(
+      input.displayCurrency,
+      total,
+      input.fxAsOf,
+    );
 
     const order = await this.dataSource.transaction(async (manager) => {
       await this.stock.reserve(
@@ -253,6 +262,10 @@ export class CheckoutService {
           shippingFee,
           total,
           currency: ORDER_CURRENCY_TWD,
+          displayCurrency: fxSnapshot.displayCurrency,
+          fxRate: fxSnapshot.fxRate,
+          fxAsOf: fxSnapshot.fxAsOf,
+          displayTotal: fxSnapshot.displayTotal,
           paymentMethod: input.paymentMethod,
           shippingAddress,
           note: input.note ?? null,

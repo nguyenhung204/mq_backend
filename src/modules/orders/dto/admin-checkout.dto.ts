@@ -46,6 +46,21 @@ export class AdminCheckoutDto {
   @IsString()
   @MaxLength(500)
   note?: string;
+
+  @ApiPropertyOptional({
+    description: 'Buyer region display currency snapshot',
+    example: 'MYR',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(3)
+  displayCurrency?: string;
+
+  @ApiPropertyOptional({ description: 'FX asOf from GET /fx/rates at checkout confirm' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  fxAsOf?: string;
 }
 
 /** Admin preview shipping for a buyer cart. */

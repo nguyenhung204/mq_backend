@@ -49,6 +49,23 @@ describe('CheckoutService', () => {
     getScope: jest.fn().mockReturnValue(PermissionScope.ALL),
   };
   const audit = { info: jest.fn(), error: jest.fn() };
+  const fxService = {
+    resolveSnapshot: jest.fn().mockResolvedValue({
+      displayCurrency: 'TWD',
+      fxRate: '1',
+      fxAsOf: new Date(),
+      displayTotal: '34.99',
+    }),
+  };
+
+  const warehouseInvRepo = {
+    findByWarehouseAndVariant: jest.fn().mockResolvedValue({
+      availableStock: 100,
+    }),
+  };
+  const warehouseRepo = {
+    findAllByShop: jest.fn().mockResolvedValue([{ id: 'wh-1' }]),
+  };
 
   const service = new CheckoutService(
     dataSource as never,
@@ -56,8 +73,8 @@ describe('CheckoutService', () => {
     itemRepo as never,
     historyRepo as never,
     variantRepo as never,
-    {} as never, // warehouseInvRepo
-    {} as never, // warehouseRepo
+    warehouseInvRepo as never,
+    warehouseRepo as never,
     productsRepo as never,
     shopsRepo as never,
     usersService as never,
@@ -68,6 +85,7 @@ describe('CheckoutService', () => {
     mailService as never,
     rbac as never,
     audit as never,
+    fxService as never,
   );
 
   const address = {
@@ -206,7 +224,7 @@ describe('CheckoutService', () => {
     });
 
     expect(stock.reserve).toHaveBeenCalledWith(
-      [{ variantId: 'v1', quantity: 2 }],
+      [{ variantId: 'v1', warehouseId: 'wh-1', quantity: 2 }],
       expect.anything(),
     );
     expect(orderRepo.insert).toHaveBeenCalled();
