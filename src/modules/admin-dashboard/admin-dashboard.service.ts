@@ -16,7 +16,7 @@ import { AdminDashboardSection } from './dto/admin-dashboard-query.dto';
 export type DashboardCountTile = {
   count: number;
   href?: string;
-  amountUsd?: string;
+  amount?: string;
 };
 
 export type AdminDashboardQueues = {
@@ -37,7 +37,7 @@ export type AdminDashboardQueues = {
 export type AdminDashboardSnapshot = {
   ordersToday: number;
   ordersThisWeek: number;
-  gmvDeliveredThisMonthUsd: string;
+  gmvDeliveredThisMonth: string;
   activeShops: number;
   activeProducts: number;
   suspendedShops: number;
@@ -132,11 +132,11 @@ export class AdminDashboardService {
       tasks.push({
         key: 'settlementsPendingReconcile',
         run: async () => {
-          const { count, amountUsd } =
+          const { count, amount } =
             await this.repo.countSettlementsPendingReconcile();
           return {
             count,
-            amountUsd,
+            amount,
             href: '/admin/settlements?status=PENDING_RECONCILE',
           };
         },
@@ -157,11 +157,11 @@ export class AdminDashboardService {
       tasks.push({
         key: 'walletPayoutsPending',
         run: async () => {
-          const { count, amountUsd } =
+          const { count, amount } =
             await this.repo.countWalletPayoutsPending();
           return {
             count,
-            amountUsd,
+            amount,
             href: '/admin/wallet/payouts?status=PENDING',
           };
         },
@@ -256,7 +256,7 @@ export class AdminDashboardService {
       this.hasAnyScope(roles, Permission.CONFIG_MLM)
     ) {
       tasks.push({
-        key: 'gmvDeliveredThisMonthUsd',
+        key: 'gmvDeliveredThisMonth',
         run: () => this.repo.sumGmvDeliveredThisMonthUtc(),
       });
     }

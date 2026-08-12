@@ -67,11 +67,11 @@ describe('AdminDashboardService', () => {
     );
     repo.countSettlementsPendingReconcile.mockResolvedValue({
       count: 5,
-      amountUsd: '1234.56',
+      amount: '1234.56',
     });
     repo.countWalletPayoutsPending.mockResolvedValue({
       count: 1,
-      amountUsd: '500.00',
+      amount: '500.00',
     });
 
     const result = await service.build(
@@ -81,12 +81,12 @@ describe('AdminDashboardService', () => {
 
     expect(result.data.queues?.settlementsPendingReconcile).toEqual({
       count: 5,
-      amountUsd: '1234.56',
+      amount: '1234.56',
       href: '/admin/settlements?status=PENDING_RECONCILE',
     });
     expect(result.data.queues?.walletPayoutsPending).toEqual({
       count: 1,
-      amountUsd: '500.00',
+      amount: '500.00',
       href: '/admin/wallet/payouts?status=PENDING',
     });
   });
@@ -99,12 +99,12 @@ describe('AdminDashboardService', () => {
     repo.countRmaPending.mockResolvedValue(0);
     repo.countSettlementsPendingReconcile.mockResolvedValue({
       count: 0,
-      amountUsd: '0.00',
+      amount: '0.00',
     });
     repo.countSellerPayoutsPending.mockResolvedValue(0);
     repo.countWalletPayoutsPending.mockResolvedValue({
       count: 0,
-      amountUsd: '0.00',
+      amount: '0.00',
     });
     repo.countPromotionsPending.mockResolvedValue(0);
     repo.countDsarSubmitted.mockResolvedValue(0);
@@ -130,12 +130,12 @@ describe('AdminDashboardService', () => {
     repo.countRmaPending.mockResolvedValue(0);
     repo.countSettlementsPendingReconcile.mockResolvedValue({
       count: 0,
-      amountUsd: '0.00',
+      amount: '0.00',
     });
     repo.countSellerPayoutsPending.mockResolvedValue(0);
     repo.countWalletPayoutsPending.mockResolvedValue({
       count: 0,
-      amountUsd: '0.00',
+      amount: '0.00',
     });
     repo.countPromotionsPending.mockResolvedValue(0);
     repo.countDsarSubmitted.mockResolvedValue(0);
@@ -156,7 +156,7 @@ describe('AdminDashboardService', () => {
     expect(result.data.snapshot).toEqual({
       ordersToday: 23,
       ordersThisWeek: 156,
-      gmvDeliveredThisMonthUsd: '45000.00',
+      gmvDeliveredThisMonth: '45000.00',
       activeShops: 120,
       activeProducts: 890,
       suspendedShops: 3,
