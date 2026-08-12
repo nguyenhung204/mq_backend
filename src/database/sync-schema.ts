@@ -20,8 +20,15 @@ import { WarehouseInventory } from '../modules/inventory/entities/warehouse-inve
 import { OrderItem } from '../modules/orders/entities/order-item.entity';
 import { OrderStatusHistory } from '../modules/orders/entities/order-status-history.entity';
 import { Order } from '../modules/orders/entities/order.entity';
+import { OrderFulfillmentComplaint } from '../modules/orders/entities/order-fulfillment-complaint.entity';
 import { RmaRequest } from '../modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from '../modules/orders/entities/seller-settlement.entity';
+import { SellerPayout } from '../modules/finance/entities/seller-payout.entity';
+import { SellerPayoutItem } from '../modules/finance/entities/seller-payout-item.entity';
+import { FinanceConfig } from '../modules/finance/entities/finance-config.entity';
+import { FxRate } from '../modules/fx/entities/fx-rate.entity';
+import { PayoutRequest } from '../modules/wallet/entities/payout-request.entity';
+import { WalletTransaction } from '../modules/wallet/entities/wallet-transaction.entity';
 import { Category } from '../modules/products/entities/category.entity';
 import { Product } from '../modules/products/entities/product.entity';
 import { ProductReview } from '../modules/reviews/entities/product-review.entity';
@@ -41,7 +48,6 @@ import {
 import { MlmClosure } from '../modules/mlm/entities/mlm-closure.entity';
 import { MlmRankConfig } from '../modules/mlm/entities/mlm-rank-config.entity';
 import { Wallet } from '../modules/wallet/entities/wallet.entity';
-import { WalletTransaction } from '../modules/wallet/entities/wallet-transaction.entity';
 import { PlatformFeePeriodMark } from '../modules/finance/entities/platform-fee-period-mark.entity';
 
 
@@ -85,9 +91,15 @@ async function main(): Promise<void> {
       Order,
       OrderItem,
       OrderStatusHistory,
+      OrderFulfillmentComplaint,
       RmaRequest,
       SellerSettlement,
+      SellerPayout,
+      SellerPayoutItem,
+      FinanceConfig,
+      FxRate,
       PlatformFeePeriodMark,
+      PayoutRequest,
       AuditLog,
       Backup,
       DsarRequest,

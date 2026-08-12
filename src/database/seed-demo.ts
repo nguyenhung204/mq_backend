@@ -332,6 +332,7 @@ async function seed(): Promise<void> {
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_proof_uploaded_at TIMESTAMPTZ NULL;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_rejected_reason VARCHAR(500) NULL;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_escalated_at TIMESTAMPTZ NULL;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment_escalated_at TIMESTAMPTZ NULL;
       END IF;
     END $$;
     CREATE TABLE IF NOT EXISTS commission_period_marks (
@@ -349,6 +350,25 @@ async function seed(): Promise<void> {
       note VARCHAR(500) NULL,
       UNIQUE (shop_id, year_month)
     );
+    CREATE TABLE IF NOT EXISTS order_fulfillment_complaints (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      order_id UUID NOT NULL,
+      buyer_id UUID NOT NULL,
+      shop_id UUID NOT NULL,
+      reason VARCHAR(500) NOT NULL,
+      status VARCHAR(20) NOT NULL DEFAULT 'OPEN',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'wallets') THEN
+        ALTER TABLE wallets ALTER COLUMN currency SET DEFAULT 'PTS';
+      END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'payout_requests') THEN
+        ALTER TABLE payout_requests ADD COLUMN IF NOT EXISTS fiat_amount NUMERIC(14,2) NULL;
+        ALTER TABLE payout_requests ALTER COLUMN currency SET DEFAULT 'PTS';
+      END IF;
+    END $$;
   `);
   // Full truncate — order matters (child tables first)
   await bootstrap.query(`
@@ -360,6 +380,7 @@ async function seed(): Promise<void> {
         'seller_payout_items','seller_payouts','finance_configs',
         'marketing_assets','marketing_folders','promotions','banners',
         'product_review_replies','product_reviews',
+        'order_fulfillment_complaints',
         'rma_requests','seller_settlements','order_status_history','order_items','orders',
         'stock_ledger','inventory_transfer_items','inventory_transfers',
         'inventory_slip_items','inventory_slips',
