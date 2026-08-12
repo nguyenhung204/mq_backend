@@ -29,32 +29,12 @@ import {
   TeamCommissionEntry,
 } from './dto/commission-report.types';
 
+import {
+  listYearMonthsSettlement,
+  monthRangeSettlement,
+} from './settlement-time';
+
 const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 8, 9, 10];
-
-function monthRangeUtc(yearMonth: string): { start: Date; end: Date } {
-  const [y, m] = yearMonth.split('-').map(Number);
-  return {
-    start: new Date(Date.UTC(y, m - 1, 1, 0, 0, 0)),
-    end: new Date(Date.UTC(y, m, 1, 0, 0, 0)),
-  };
-}
-
-/** Newest-first list of UTC year-months ending at current UTC month. */
-function listYearMonthsUtc(monthsBack: number): string[] {
-  const now = new Date();
-  let y = now.getUTCFullYear();
-  let m = now.getUTCMonth() + 1;
-  const out: string[] = [];
-  for (let i = 0; i < monthsBack; i++) {
-    out.push(`${y}-${String(m).padStart(2, '0')}`);
-    m -= 1;
-    if (m < 1) {
-      m = 12;
-      y -= 1;
-    }
-  }
-  return out;
-}
 
 @Injectable()
 export class CommissionReportService {
@@ -77,7 +57,7 @@ export class CommissionReportService {
   // ─────────────────────────────────────────────────────────────────────────
 
   async getCommissionReport(yearMonth: string): Promise<CommissionReport> {
-    const { start, end } = monthRangeUtc(yearMonth);
+    const { start, end } = monthRangeSettlement(yearMonth);
 
     // ── GMV ──────────────────────────────────────────────────────────────────
     const gmvRow = await this.orders
@@ -286,13 +266,13 @@ export class CommissionReportService {
     if (!user) throw new Error(`User ${userId} not found`);
 
     const limit = Math.min(Math.max(monthsBack, 1), 36);
-    const yearMonthsNewestFirst = listYearMonthsUtc(limit);
+    const yearMonthsNewestFirst = listYearMonthsSettlement(limit);
     const yearMonthsOldestFirst = [...yearMonthsNewestFirst].reverse();
 
     let streak = 0;
     const monthsOldest: LoyaltyMonthRow[] = [];
     for (const yearMonth of yearMonthsOldestFirst) {
-      const { start, end } = monthRangeUtc(yearMonth);
+      const { start, end } = monthRangeSettlement(yearMonth);
       const orders = await this.orders
         .createQueryBuilder('o')
         .where('o.buyer_id = :buyerId', { buyerId: userId })

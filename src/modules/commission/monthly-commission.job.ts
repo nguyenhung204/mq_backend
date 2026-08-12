@@ -28,6 +28,12 @@ import {
   SettlementBatch,
 } from './entities/settlement-batch.entity';
 import { allocateEvenlyMoney, previousYearMonthUtc } from './money-alloc';
+import {
+  monthRangeSettlement,
+  previousYearMonthSettlement,
+  SETTLEMENT_IANA_TZ,
+  SETTLEMENT_TIMEZONE,
+} from './settlement-time';
 
 // ── Types used by listMonthlyOverview / buildGlobalFundOverview ───────────────
 
@@ -89,12 +95,11 @@ export type MonthlyCommissionOverviewRow = {
 /** @deprecated Fallback only — prefer dynamic tiers from MlmRankConfigService.getGlobalFundTiers() */
 const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 8, 9, 10];
 const SETTLEMENT_POLICY_KEY = 'monthly-commission-v1';
-/** Documented settlement calendar — customer TZ sign-off tracked under TIME-001. */
-export const SETTLEMENT_TIMEZONE = 'UTC' as const;
 
 export type RunMonthlyResult = {
   yearMonth: string;
   timezone: typeof SETTLEMENT_TIMEZONE;
+  ianaTimezone: typeof SETTLEMENT_IANA_TZ;
   policyKey: string;
   periodStart: string;
   periodEnd: string;
@@ -102,20 +107,8 @@ export type RunMonthlyResult = {
   status: 'COMPLETED' | 'SKIPPED_ALREADY_COMPLETED';
 };
 
-function previousYearMonth(d = new Date()): string {
-  const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
-  const y = x.getUTCFullYear();
-  const m = String(x.getUTCMonth() + 1).padStart(2, '0');
-  return `${y}-${m}`;
-}
-
-function monthRangeUtc(yearMonth: string): { start: Date; end: Date } {
-  const [y, m] = yearMonth.split('-').map(Number);
-  return {
-    start: new Date(Date.UTC(y, m - 1, 1, 0, 0, 0)),
-    end: new Date(Date.UTC(y, m, 1, 0, 0, 0)),
-  };
-}
+/** Re-export for callers that imported SETTLEMENT_TIMEZONE from this module. */
+export { SETTLEMENT_TIMEZONE, SETTLEMENT_IANA_TZ };
 
 @Injectable()
 export class MonthlyCommissionJob {
@@ -144,16 +137,16 @@ export class MonthlyCommissionJob {
 
   // ── Cron ─────────────────────────────────────────────────────────────────────
 
-  /** 02:00 UTC on the 1st — settle previous calendar month. */
-  @Cron('0 2 1 * *')
+  /** 02:00 GMT+8 on the 1st — settle previous settlement calendar month. */
+  @Cron('0 2 1 * *', { timeZone: SETTLEMENT_IANA_TZ })
   async runScheduled(): Promise<void> {
-    await this.runForMonth(previousYearMonth());
+    await this.runForMonth(previousYearMonthSettlement());
   }
 
   // ── Admin overview ────────────────────────────────────────────────────────────
 
   /**
-   * DELIVERED GMV by UTC calendar month + monthly ledger totals.
+   * DELIVERED GMV by GMT+8 calendar month + monthly ledger totals.
    * Used by admin UI to pick yearMonth for run-monthly.
    */
   async listMonthlyOverview(
@@ -164,7 +157,7 @@ export class MonthlyCommissionJob {
     const gmvRows = await this.orders
       .createQueryBuilder('o')
       .select(
-        `to_char(date_trunc('month', o.delivered_at AT TIME ZONE 'UTC'), 'YYYY-MM')`,
+        `to_char(date_trunc('month', o.delivered_at AT TIME ZONE '${SETTLEMENT_IANA_TZ}'), 'YYYY-MM')`,
         'yearMonth',
       )
       .addSelect('COUNT(*)', 'orderCount')
@@ -172,7 +165,7 @@ export class MonthlyCommissionJob {
       .where('o.status = :status', { status: OrderStatus.DELIVERED })
       .andWhere('o.delivered_at IS NOT NULL')
       .groupBy(
-        `to_char(date_trunc('month', o.delivered_at AT TIME ZONE 'UTC'), 'YYYY-MM')`,
+        `to_char(date_trunc('month', o.delivered_at AT TIME ZONE '${SETTLEMENT_IANA_TZ}'), 'YYYY-MM')`,
       )
       .orderBy('"yearMonth"', 'DESC')
       .limit(limit)
@@ -439,9 +432,10 @@ export class MonthlyCommissionJob {
   // ── Settlement ────────────────────────────────────────────────────────────────
 
   async runForMonth(yearMonth: string): Promise<RunMonthlyResult> {
-    const { start, end } = monthRangeUtc(yearMonth);
+    const { start, end } = monthRangeSettlement(yearMonth);
     const periodMeta = {
       timezone: SETTLEMENT_TIMEZONE,
+      ianaTimezone: SETTLEMENT_IANA_TZ,
       policyKey: SETTLEMENT_POLICY_KEY,
       periodStart: start.toISOString(),
       periodEnd: end.toISOString(),
@@ -544,7 +538,7 @@ export class MonthlyCommissionJob {
   }
 
   async computeSnapshots(yearMonth: string): Promise<void> {
-    const { start, end } = monthRangeUtc(yearMonth);
+    const { start, end } = monthRangeSettlement(yearMonth);
     const delivered = await this.orders
       .createQueryBuilder('o')
       .where('o.status = :status', { status: OrderStatus.DELIVERED })
@@ -689,7 +683,7 @@ export class MonthlyCommissionJob {
       let maxOrderAmount = qualify.maxOrderAmount;
       let qualifyingOrderId = qualify.qualifyingOrderId;
       if (!this._qualifyCache.has(user.id)) {
-        const { start, end } = monthRangeUtc(yearMonth);
+        const { start, end } = monthRangeSettlement(yearMonth);
         const orders = await this.orders
           .createQueryBuilder('o')
           .where('o.buyer_id = :buyerId', { buyerId: user.id })
@@ -773,7 +767,7 @@ export class MonthlyCommissionJob {
   }
 
   async payGlobalFunds(yearMonth: string): Promise<void> {
-    const { start, end } = monthRangeUtc(yearMonth);
+    const { start, end } = monthRangeSettlement(yearMonth);
     const row = await this.orders
       .createQueryBuilder('o')
       .select('COALESCE(SUM(o.subtotal),0)', 'gmv')

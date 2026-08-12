@@ -46,6 +46,7 @@ import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MonthlyCommissionJob } from '../commission/monthly-commission.job';
 import { CommissionReportService } from '../commission/commission-report.service';
 import { CommissionLedgerService } from '../commission/commission-ledger.service';
+import { previousYearMonthSettlement } from '../commission/settlement-time';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { UsersService } from '../users/users.service';
 import { MlmOpsService } from './mlm-ops.service';
@@ -53,11 +54,6 @@ import { MlmRankConfigService } from './mlm-rank-config.service';
 import { MlmRankPromotionRuleRepository } from './mlm-rank-promotion-rule.repository';
 import { MlmRankPromotionService } from './mlm-rank-promotion.service';
 import { MlmService } from './mlm.service';
-
-function previousYearMonth(d = new Date()): string {
-  const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1));
-  return `${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, '0')}`;
-}
 
 class SetRankDto {
   @ApiProperty({ minimum: 1 })
@@ -118,7 +114,7 @@ class RunMonthlyCommissionDto {
   @ApiPropertyOptional({
     example: '2026-06',
     description:
-      'UTC calendar month `yyyy-mm` to settle (TEAM / LOYALTY / GLOBAL). Defaults to previous UTC month.',
+      'GMT+8 (Asia/Taipei) calendar month `yyyy-mm` to settle (TEAM / LOYALTY / GLOBAL). Defaults to previous GMT+8 month.',
   })
   @IsOptional()
   @IsString()
@@ -153,7 +149,7 @@ class FlushPendingCommissionsDto {
 class CommissionReportQueryDto {
   @ApiPropertyOptional({
     example: '2026-07',
-    description: 'UTC calendar month `yyyy-mm`. Defaults to previous UTC month.',
+    description: 'GMT+8 calendar month `yyyy-mm`. Defaults to previous GMT+8 month.',
   })
   @IsOptional()
   @IsString()
@@ -166,7 +162,7 @@ class MonthlyOverviewQueryDto {
     minimum: 1,
     maximum: 36,
     default: 12,
-    description: 'How many recent UTC months with DELIVERED volume to return',
+    description: 'How many recent GMT+8 months with DELIVERED volume to return',
   })
   @IsOptional()
   @Type(() => Number)
@@ -728,7 +724,7 @@ export class AdminMlmController {
     summary:
       'Monthly DELIVERED GMV + global fund paid vs company-kept by tier',
     description:
-      'Groups DELIVERED subtotals by UTC month. `globalFund.tiers` shows who was paid (rank ≥5/6/7/10) vs company-kept empty tiers. Use `suggestedAction=RUN` months for demo trigger.',
+      'Groups DELIVERED subtotals by GMT+8 month. `globalFund.tiers` shows who was paid (rank ≥5/6/7/10) vs company-kept empty tiers. Use `suggestedAction=RUN` months for demo trigger.',
   })
   async monthlyOverview(@Query() query: MonthlyOverviewQueryDto) {
     const data = await this.monthlyJob.listMonthlyOverview(
@@ -742,7 +738,7 @@ export class AdminMlmController {
   @ApiOperation({
     summary: 'Loyalty reward history for a user — max-order qualify + streak',
     description:
-      'Returns up to 36 UTC months of max-single-order qualification (LOY-001), ' +
+      'Returns up to 36 GMT+8 months of max-single-order qualification (LOY-001), ' +
       'running streak / reset reasons (LOY-002), lastLoyaltyQualifiedMonth, completedCycles, ' +
       'and credited/pending loyalty bonus entries with cycleNumber.',
   })
@@ -761,10 +757,10 @@ export class AdminMlmController {
     summary: 'Full commission report for a given period — all 4 types',
     description:
       'Returns GMV, global fund pool, and per-type breakdown (REFERRAL / TEAM / GLOBAL / LOYALTY) ' +
-      'with per-user detail rows. yearMonth defaults to the previous UTC month.',
+      'with per-user detail rows. yearMonth defaults to the previous GMT+8 month.',
   })
   async getCommissionReport(@Query() query: CommissionReportQueryDto) {
-    const yearMonth = query.yearMonth ?? previousYearMonth();
+    const yearMonth = query.yearMonth ?? previousYearMonthSettlement();
     const data = await this.commissionReport.getCommissionReport(yearMonth);
     return { message: 'OK', data };
   }
@@ -783,14 +779,14 @@ export class AdminMlmController {
     summary:
       'Manually run monthly TEAM / LOYALTY / GLOBAL settlement (demo + ops)',
     description:
-      'Same work as cron `0 2 1 * *` UTC. Period boundaries are UTC half-open [monthStart, nextMonthStart). ' +
+      'Same work as cron `0 2 1 * *` Asia/Taipei (GMT+8). Period boundaries are GMT+8 half-open [monthStart, nextMonthStart). ' +
       'DB batch lock (settlement_batches) + ledger idempotency keys; HTTP Idempotency-Key for transport retries.',
   })
   async runMonthly(
     @CurrentUser() actor: AuthUser,
     @Body() dto: RunMonthlyCommissionDto,
   ) {
-    const yearMonth = dto.yearMonth ?? previousYearMonth();
+    const yearMonth = dto.yearMonth ?? previousYearMonthSettlement();
     const result = await this.monthlyJob.runForMonth(yearMonth);
     this.audit.info({
       action: 'admin.mlm.commissions.run_monthly',

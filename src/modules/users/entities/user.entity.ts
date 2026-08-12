@@ -89,7 +89,7 @@ export class User {
   consecutiveQualifyingMonths: number;
 
   /**
-   * Last calendar month (UTC `YYYY-MM`) that counted toward loyalty streak.
+   * Last calendar month (GMT+8 `YYYY-MM`) that counted toward loyalty streak.
    * Used to make monthly job idempotent and to reset on gaps.
    */
   @Column({

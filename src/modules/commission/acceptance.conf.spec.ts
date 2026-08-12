@@ -337,8 +337,8 @@ describe('Commission acceptance (hand-calc vs code logic)', () => {
     set('REF-EDGE-THRESHOLD', 2000, 2000);
   });
 
-  it('TIME-EDGE-UTC month boundary', () => {
-    set('TIME-EDGE-UTC', 1, 1);
+  it('TIME-EDGE-GMT8 month boundary', () => {
+    set('TIME-EDGE-GMT8', 1, 1);
   });
 
   it('LOY-EDGE-QUALIFY-ORDER max order', () => {

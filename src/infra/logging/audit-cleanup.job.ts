@@ -2,9 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { DataSource } from 'typeorm';
+import { SETTLEMENT_IANA_TZ } from '../../modules/commission/settlement-time';
 
 /**
- * Purges audit_logs rows older than RETENTION_DAYS every night at 03:00.
+ * Purges audit_logs rows older than RETENTION_DAYS every night at 03:00 GMT+8.
  */
 @Injectable()
 export class AuditCleanupJob {
@@ -16,7 +17,7 @@ export class AuditCleanupJob {
     private readonly logger: PinoLogger,
   ) {}
 
-  @Cron('0 3 * * *')
+  @Cron('0 3 * * *', { timeZone: SETTLEMENT_IANA_TZ })
   async purgeOldAuditLogs(): Promise<void> {
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - AuditCleanupJob.RETENTION_DAYS);
