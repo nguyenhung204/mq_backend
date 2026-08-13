@@ -60,9 +60,13 @@ export class OpenDisputeDto {
 }
 
 export class ResolveDisputeDto {
-  @ApiProperty({ enum: ['REFUND_PENDING', 'CLOSED'] })
-  @IsIn(['REFUND_PENDING', 'CLOSED'])
-  decision: 'REFUND_PENDING' | 'CLOSED';
+  @ApiProperty({
+    enum: ['REFUND_PENDING', 'GOODS_RETURN_PENDING', 'CLOSED'],
+    description:
+      'REFUND_PENDING = side with buyer. GOODS_RETURN_PENDING = uphold seller reject (seller ships goods back). CLOSED is a legacy alias for GOODS_RETURN_PENDING.',
+  })
+  @IsIn(['REFUND_PENDING', 'GOODS_RETURN_PENDING', 'CLOSED'])
+  decision: 'REFUND_PENDING' | 'GOODS_RETURN_PENDING' | 'CLOSED';
 
   @ApiPropertyOptional({ maxLength: 500 })
   @IsOptional()

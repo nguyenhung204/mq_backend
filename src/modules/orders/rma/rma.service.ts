@@ -47,8 +47,6 @@ const FORCE_COMPLETE_FROM: RmaStatus[] = [
   RmaStatus.REFUND_SENT,
   RmaStatus.REFUND_PENDING,
   RmaStatus.DISPUTED,
-  RmaStatus.GOODS_RETURN_PENDING,
-  RmaStatus.GOODS_RETURN_SHIPPED,
 ];
 
 @Injectable()
@@ -746,11 +744,15 @@ export class RmaService {
     }
 
     const canFromRejected = existing.status === RmaStatus.RETURN_REJECTED;
+    // Goods-return CLOSED (buyer confirmed / admin force-close) sets
+    // goodsReturnConfirmedAt — do not reopen into DISPUTED after that.
     const canFromClosed =
-      existing.status === RmaStatus.CLOSED && Boolean(existing.inspectionNote);
+      existing.status === RmaStatus.CLOSED &&
+      Boolean(existing.inspectionNote) &&
+      !existing.goodsReturnConfirmedAt;
     if (!canFromRejected && !canFromClosed) {
       throw new RmaNotPendingException(
-        'Reopen dispute only from RETURN_REJECTED or CLOSED after inspection reject',
+        'Reopen dispute only from RETURN_REJECTED or CLOSED after inspection reject (not after goods returned)',
       );
     }
 
@@ -762,10 +764,12 @@ export class RmaService {
       if (!locked) throw new RmaNotFoundException();
       const okRejected = locked.status === RmaStatus.RETURN_REJECTED;
       const okClosed =
-        locked.status === RmaStatus.CLOSED && Boolean(locked.inspectionNote);
+        locked.status === RmaStatus.CLOSED &&
+        Boolean(locked.inspectionNote) &&
+        !locked.goodsReturnConfirmedAt;
       if (!okRejected && !okClosed) {
         throw new RmaNotPendingException(
-          'Reopen dispute only from RETURN_REJECTED or CLOSED after inspection reject',
+          'Reopen dispute only from RETURN_REJECTED or CLOSED after inspection reject (not after goods returned)',
         );
       }
       this.applyStatus(locked, RmaStatus.DISPUTED);
@@ -821,7 +825,7 @@ export class RmaService {
     actorId: string,
     actorRoles: UserRole[],
     rmaId: string,
-    decision: 'REFUND_PENDING' | 'CLOSED',
+    decision: 'REFUND_PENDING' | 'GOODS_RETURN_PENDING' | 'CLOSED',
     note?: string,
   ) {
     this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
@@ -830,7 +834,7 @@ export class RmaService {
       throw new RmaNotPendingException('RMA must be DISPUTED');
     }
 
-    // CLOSED decision = uphold seller reject → seller must return goods (not terminal yet).
+    // CLOSED is a legacy alias for uphold-reject → goods return (not terminal).
     const next =
       decision === 'REFUND_PENDING'
         ? RmaStatus.REFUND_PENDING
@@ -986,6 +990,19 @@ export class RmaService {
       );
     }
 
+    const alreadyReported = Boolean(existing.goodsReturnIssueAt);
+    const sameNote =
+      alreadyReported &&
+      (existing.goodsReturnIssueNote ?? '').trim() === note;
+
+    // Idempotent: identical re-report returns current state without spam.
+    if (sameNote) {
+      return {
+        message: 'Issue already reported — support and seller were notified',
+        data: toRmaView(existing),
+      };
+    }
+
     const rma = await this.dataSource.transaction(async (manager) => {
       const locked = await manager.findOne(RmaRequest, {
         where: { id: rmaId },
@@ -997,14 +1014,18 @@ export class RmaService {
           'Report issue only while GOODS_RETURN_SHIPPED',
         );
       }
+      // Update note; keep first issue timestamp / escalate for audit trail.
       locked.goodsReturnIssueNote = note;
-      locked.goodsReturnIssueAt = new Date();
+      locked.goodsReturnIssueAt = locked.goodsReturnIssueAt ?? new Date();
       locked.escalatedAt = locked.escalatedAt ?? new Date();
       locked.statusChangedAt = new Date();
       return this.rmaRepo.save(locked, manager);
     });
 
-    const order = await this.orderRepo.findById(rma.orderId);
+    // Only notify on the first report — later note edits stay silent.
+    const order = alreadyReported
+      ? null
+      : await this.orderRepo.findById(rma.orderId);
     if (order) {
       await this.orderNotify.toShopOwner(
         order.shopId,
@@ -1030,11 +1051,13 @@ export class RmaService {
       actorId,
       resourceType: 'rma',
       resourceId: rma.id,
-      meta: { note },
+      meta: { note, alreadyReported, notified: !alreadyReported },
     });
 
     return {
-      message: 'Issue reported — support and seller have been notified',
+      message: alreadyReported
+        ? 'Issue note updated (support already notified)'
+        : 'Issue reported — support and seller have been notified',
       data: toRmaView(rma),
     };
   }
@@ -1062,7 +1085,7 @@ export class RmaService {
       );
     }
 
-    const rma = await this.dataSource.transaction(async (manager) => {
+    const saved = await this.dataSource.transaction(async (manager) => {
       const locked = await manager.findOne(RmaRequest, {
         where: { id: rmaId },
         lock: { mode: 'pessimistic_write' },
@@ -1077,19 +1100,26 @@ export class RmaService {
         );
       }
       const wasPending = locked.status === RmaStatus.GOODS_RETURN_PENDING;
+      const notifyCsTrackingFix =
+        !wasPending && Boolean(locked.escalatedAt);
       if (wasPending) {
         this.applyStatus(locked, RmaStatus.GOODS_RETURN_SHIPPED);
         locked.goodsReturnShippedAt = new Date();
       } else {
+        // Keep escalatedAt if buyer already reported an issue — CS can still
+        // force-close until the case is resolved.
         locked.statusChangedAt = new Date();
-        locked.escalatedAt = null;
       }
       locked.goodsReturnTrackingCode = tracking;
       locked.goodsReturnCarrier = input.carrier?.trim() || null;
       if (input.note?.trim()) locked.reviewNote = input.note.trim();
-      return this.rmaRepo.save(locked, manager);
+      return {
+        rma: await this.rmaRepo.save(locked, manager),
+        notifyCsTrackingFix,
+      };
     });
 
+    const { rma, notifyCsTrackingFix } = saved;
     const order = await this.orderRepo.findById(rma.orderId);
     if (order) {
       await this.orderNotify.toUser(
@@ -1099,6 +1129,16 @@ export class RmaService {
         NotificationType.RMA_GOODS_RETURN_SHIPPED,
         { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
       );
+      if (notifyCsTrackingFix) {
+        await this.notifyAdminsCs(
+          order,
+          rma,
+          'Seller updated goods-return tracking',
+          `Order ${order.code}: seller corrected tracking to ${tracking}. Case remains escalated until buyer confirms or CS closes.`,
+          NotificationType.RMA_GOODS_RETURN_SHIPPED,
+          actorId,
+        );
+      }
     }
 
     this.audit.info({
@@ -1107,7 +1147,7 @@ export class RmaService {
       actorId,
       resourceType: 'rma',
       resourceId: rma.id,
-      meta: { tracking },
+      meta: { tracking, notifyCsTrackingFix },
     });
 
     return {

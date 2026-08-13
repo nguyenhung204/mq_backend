@@ -86,7 +86,7 @@ export class AdminRmaController {
   @RequirePermissions(Permission.PROCESS_RMA)
   @ApiOperation({
     summary:
-      'Resolve DISPUTED → REFUND_PENDING (side buyer) or GOODS_RETURN_PENDING (uphold reject)',
+      'Resolve DISPUTED → REFUND_PENDING (side buyer) or GOODS_RETURN_PENDING (uphold reject; CLOSED = legacy alias)',
   })
   resolveDispute(
     @CurrentUser() user: AuthUser,

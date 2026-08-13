@@ -640,8 +640,35 @@ describe('RmaService (seller-first)', () => {
       'cs-1',
       [UserRole.CS],
       'rma-1',
-      'CLOSED',
+      'GOODS_RETURN_PENDING',
       'Uphold seller',
+    );
+    expect(upheld.data.status).toBe(RmaStatus.GOODS_RETURN_PENDING);
+  });
+
+  it('resolveDispute accepts legacy CLOSED as GOODS_RETURN_PENDING alias', async () => {
+    access.requireReviewScope.mockReturnValue(undefined);
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.DISPUTED,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.DISPUTED,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    const upheld = await service.resolveDispute(
+      'cs-1',
+      [UserRole.CS],
+      'rma-1',
+      'CLOSED',
+      'Legacy alias',
     );
     expect(upheld.data.status).toBe(RmaStatus.GOODS_RETURN_PENDING);
   });
@@ -767,7 +794,78 @@ describe('RmaService (seller-first)', () => {
       { trackingCode: 'FIXED-999', carrier: 'VNPost' },
     );
     expect(updated.data.goodsReturnTrackingCode).toBe('FIXED-999');
-    expect(updated.data.escalatedAt).toBeNull();
+    expect(updated.data.escalatedAt).toBeTruthy();
+  });
+
+  it('reportGoodsReturnIssue is idempotent — no re-notify on same/updated note', async () => {
+    access.requirePermission.mockReturnValue(undefined);
+    const issueAt = new Date('2026-08-01T00:00:00Z');
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.GOODS_RETURN_SHIPPED,
+      goodsReturnIssueNote: 'Wrong tracking',
+      goodsReturnIssueAt: issueAt,
+      escalatedAt: issueAt,
+    });
+    const same = await service.reportGoodsReturnIssue(
+      'buyer-1',
+      [UserRole.BUYER],
+      'rma-1',
+      'Wrong tracking',
+    );
+    expect(same.data.goodsReturnIssueNote).toBe('Wrong tracking');
+    expect(orderNotify.toShopOwner).not.toHaveBeenCalled();
+
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.GOODS_RETURN_SHIPPED,
+            goodsReturnIssueNote: 'Wrong tracking',
+            goodsReturnIssueAt: issueAt,
+            escalatedAt: issueAt,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    orderNotify.toShopOwner.mockClear();
+    const updated = await service.reportGoodsReturnIssue(
+      'buyer-1',
+      [UserRole.BUYER],
+      'rma-1',
+      'Still not received — different note',
+    );
+    expect(updated.data.goodsReturnIssueNote).toContain('Still not received');
+    expect(orderNotify.toShopOwner).not.toHaveBeenCalled();
+  });
+
+  it('forceComplete rejects goods-return path; reopen blocked after goods returned', async () => {
+    access.requireReviewScope.mockReturnValue(undefined);
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.GOODS_RETURN_SHIPPED,
+      escalatedAt: new Date(),
+    });
+    await expect(
+      service.forceComplete('admin-1', [UserRole.ADMIN], 'rma-1', 'oops'),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.CLOSED,
+      inspectionNote: 'Damaged by buyer',
+      goodsReturnConfirmedAt: new Date(),
+    });
+    await expect(
+      service.reopenDispute(
+        'admin-1',
+        [UserRole.ADMIN],
+        'rma-1',
+        'Should not reopen after goods returned',
+      ),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
   });
 
   it('seller markRefundSent requires refund proof; succeeds with proof', async () => {
