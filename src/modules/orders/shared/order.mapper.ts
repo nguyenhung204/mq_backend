@@ -30,7 +30,12 @@ export function toOrderView(
   items: OrderItem[],
   history?: OrderStatusHistory[],
   rma?: RmaRequest | null,
-  meta?: { buyerName?: string | null; shopName?: string | null },
+  meta?: {
+    buyerName?: string | null;
+    shopName?: string | null;
+    /** Only on goods-return path so buyer can email the shop. */
+    shopOwnerEmail?: string | null;
+  },
 ) {
   return {
     id: order.id,
@@ -40,6 +45,7 @@ export function toOrderView(
     buyerName: meta?.buyerName ?? null,
     shopId: order.shopId,
     shopName: meta?.shopName ?? null,
+    shopOwnerEmail: meta?.shopOwnerEmail ?? null,
     status: order.status,
     subtotal: Number(order.subtotal),
     shippingFee: Number(order.shippingFee),

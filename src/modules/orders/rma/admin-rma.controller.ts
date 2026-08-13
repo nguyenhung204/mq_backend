@@ -84,7 +84,10 @@ export class AdminRmaController {
   @Post(':rmaId/resolve-dispute')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.PROCESS_RMA)
-  @ApiOperation({ summary: 'Resolve DISPUTED → REFUND_PENDING or CLOSED' })
+  @ApiOperation({
+    summary:
+      'Resolve DISPUTED → REFUND_PENDING (side buyer) or GOODS_RETURN_PENDING (uphold reject)',
+  })
   resolveDispute(
     @CurrentUser() user: AuthUser,
     @Param('rmaId', ParseUUIDPipe) rmaId: string,
@@ -167,6 +170,26 @@ export class AdminRmaController {
     return this.rmaService.markRefundSent(user.id, user.roles, rmaId, dto.note, {
       force: true,
     });
+  }
+
+  @Post(':rmaId/force-close-goods-returned')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary:
+      'Force CLOSE goods-return path + order DELIVERED (escalate; audit note required)',
+  })
+  forceCloseGoodsReturned(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: MarkRefundedDto,
+  ) {
+    return this.rmaService.forceCloseGoodsReturned(
+      user.id,
+      user.roles,
+      rmaId,
+      dto.note,
+    );
   }
 
   @Post(':rmaId/force-complete')

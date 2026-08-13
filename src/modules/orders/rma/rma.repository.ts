@@ -102,6 +102,12 @@ export class RmaRepository {
       escalatedAt: null,
       refundProofUrl: null,
       refundProofUploadedAt: null,
+      goodsReturnTrackingCode: null,
+      goodsReturnCarrier: null,
+      goodsReturnShippedAt: null,
+      goodsReturnConfirmedAt: null,
+      goodsReturnIssueNote: null,
+      goodsReturnIssueAt: null,
     });
     return repo.save(row);
   }

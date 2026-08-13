@@ -36,6 +36,11 @@ describe('ShopsService', () => {
   };
   const usersService = {
     findActiveByRole: jest.fn(),
+    findById: jest.fn().mockResolvedValue({
+      id: 'user-1',
+      email: 'seller@example.com',
+      fullName: 'Seller',
+    }),
   };
   const notificationsService = {
     create: jest.fn(),

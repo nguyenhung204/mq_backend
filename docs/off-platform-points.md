@@ -29,8 +29,13 @@ Wallet credit dùng số điểm; meta lưu TWD gốc + FX.
 ## Seller payout
 `approve` **không** `walletLedger.credit` — chỉ đối soát / bookkeeping.
 
-## Known follow-ups (phase 2)
-- RMA status names đầy đủ theo plan (RETURN_SHIPPED, REFUND_SENT, …)
-- Wallet `currency` column → PTS
-- SLA không ship + auto cảnh cáo shop
-- T17/T18/T21 automation
+## Known follow-ups
+- T17/T18/T21 automation sâu hơn (công nợ điểm sau RMA, force-complete edge)
+- Điều chỉnh phí sàn báo cáo sau RMA full (T19)
+
+## RMA (đã triển khai trên nhánh)
+Seller-first: `REQUESTED`…`COMPLETED` / `GOODS_RETURN_*`→`CLOSED`.  
+Refund proof bắt buộc trước `REFUND_SENT`.  
+Uphold reject / hết hạn dispute → seller gửi hàng lại buyer rồi mới đóng.  
+Migrations: `172350` seller-first, `172360` refund proof, `172370` goods return.  
+Plan: `rma_seller-first_flow_201a7262`.

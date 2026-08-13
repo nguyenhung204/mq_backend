@@ -33,6 +33,12 @@ export function toRmaView(rma: RmaRequest, meta?: RmaViewMeta) {
     escalatedAt: rma.escalatedAt,
     refundProofUrl: rma.refundProofUrl,
     refundProofUploadedAt: rma.refundProofUploadedAt,
+    goodsReturnTrackingCode: rma.goodsReturnTrackingCode,
+    goodsReturnCarrier: rma.goodsReturnCarrier,
+    goodsReturnShippedAt: rma.goodsReturnShippedAt,
+    goodsReturnConfirmedAt: rma.goodsReturnConfirmedAt,
+    goodsReturnIssueNote: rma.goodsReturnIssueNote,
+    goodsReturnIssueAt: rma.goodsReturnIssueAt,
     createdAt: rma.createdAt,
     updatedAt: rma.updatedAt,
   };

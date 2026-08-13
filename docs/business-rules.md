@@ -147,15 +147,20 @@ DELIVERED → RMA flow
 
 ## 6. RMA (Trả hàng / Hoàn tiền)
 
+Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_flow_201a7262`.
+
 ### Business Rules
 
 | # | Rule |
 |---|------|
 | R-01 | Chỉ tạo RMA khi order status = DELIVERED |
-| R-02 | Phải trong vòng 7 ngày kể từ delivered_at |
-| R-03 | Buyer upload evidence (ảnh/video) sau khi tạo RMA |
-| R-04 | Seller/Admin approve → trạng thái REFUND_APPROVED |
-| R-05 | Hoàn tiền xong → REFUNDED + release stock |
+| R-02 | Trong vòng 7 ngày kể từ `delivered_at` |
+| R-03 | Evidence lúc tạo: optional (max 5 ảnh) |
+| R-04 | Seller approve → RMA `APPROVED` + order `REFUND_APPROVED` |
+| R-05 | Accept return → `REFUND_PENDING` → refund proof → `REFUND_SENT` → buyer confirm → `COMPLETED` + order `REFUNDED` + emit `ORDER_REFUNDED` |
+| R-06 | Reject return → `RETURN_REJECTED` → dispute hoặc hết hạn → `GOODS_RETURN_*` → buyer confirm hàng → `CLOSED` + order `DELIVERED` |
+| R-07 | Admin uphold reject = `GOODS_RETURN_PENDING` (không đóng thẳng — tránh mất tiền+hàng) |
+| R-08 | Tồn kho: không auto-restock; seller tự cập nhật nếu bán lại |
 
 ---
 

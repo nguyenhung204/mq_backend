@@ -199,6 +199,80 @@ export class RmaController {
     return this.rmaService.openDispute(user.id, user.roles, rmaId, dto.reason);
   }
 
+  @Post(':rmaId/goods-return-shipped')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary:
+      'Seller ship rejected goods back to buyer (GOODS_RETURN_PENDING → SHIPPED)',
+  })
+  shipGoodsToBuyer(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: ReturnShippedDto,
+  ) {
+    return this.rmaService.shipGoodsToBuyer(user.id, user.roles, rmaId, dto);
+  }
+
+  @Post(':rmaId/goods-return-tracking')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary:
+      'Seller update / correct goods-return tracking (PENDING or SHIPPED)',
+  })
+  updateGoodsReturnTracking(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: ReturnShippedDto,
+  ) {
+    return this.rmaService.updateGoodsReturnTracking(
+      user.id,
+      user.roles,
+      rmaId,
+      dto,
+    );
+  }
+
+  @Post(':rmaId/goods-return-issue')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary:
+      'Buyer report not received / wrong tracking → escalate CS + notify seller',
+  })
+  reportGoodsReturnIssue(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: OpenDisputeDto,
+  ) {
+    return this.rmaService.reportGoodsReturnIssue(
+      user.id,
+      user.roles,
+      rmaId,
+      dto.reason,
+    );
+  }
+
+  @Post(':rmaId/confirm-goods-received')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary: 'Buyer confirm goods received back → CLOSED + order DELIVERED',
+  })
+  confirmGoodsReceived(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: MarkRefundedDto,
+  ) {
+    return this.rmaService.confirmGoodsReceived(
+      user.id,
+      user.roles,
+      rmaId,
+      dto.note,
+    );
+  }
+
   @Post(':rmaId/refund-proof')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.PROCESS_RMA)

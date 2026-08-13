@@ -22,6 +22,10 @@ export const RMA_SLA_BUYER_DISPUTE_HOURS = 7 * 24;
 export const RMA_SLA_ADMIN_DISPUTE_HOURS = 48;
 export const RMA_SLA_SELLER_REFUND_HOURS = 72;
 export const RMA_SLA_BUYER_CONFIRM_HOURS = 7 * 24;
+/** Seller must ship rejected goods back to buyer */
+export const RMA_SLA_SELLER_GOODS_RETURN_HOURS = 7 * 24;
+/** Buyer confirm receipt of goods returned by seller */
+export const RMA_SLA_BUYER_GOODS_CONFIRM_HOURS = 7 * 24;
 
 /**
  * Legacy unpaid PENDING expiry (COD without bill / older jobs).

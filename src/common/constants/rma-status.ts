@@ -12,9 +12,16 @@ export enum RmaStatus {
   DISPUTED = 'DISPUTED',
   REFUND_PENDING = 'REFUND_PENDING',
   REFUND_SENT = 'REFUND_SENT',
+  /**
+   * No refund — seller must ship goods back to buyer
+   * (admin upheld reject, or dispute window expired).
+   */
+  GOODS_RETURN_PENDING = 'GOODS_RETURN_PENDING',
+  /** Seller shipped goods back; awaiting buyer confirm */
+  GOODS_RETURN_SHIPPED = 'GOODS_RETURN_SHIPPED',
   /** Successful refund path closed by buyer confirm or admin force */
   COMPLETED = 'COMPLETED',
-  /** Terminal: no refund (buyer abandoned, admin upheld reject, etc.) */
+  /** Terminal: no refund; goods confirmed back with buyer (or abandoned before ship) */
   CLOSED = 'CLOSED',
 }
 
@@ -29,6 +36,8 @@ export const ACTIVE_RMA_STATUSES: RmaStatus[] = [
   RmaStatus.DISPUTED,
   RmaStatus.REFUND_PENDING,
   RmaStatus.REFUND_SENT,
+  RmaStatus.GOODS_RETURN_PENDING,
+  RmaStatus.GOODS_RETURN_SHIPPED,
 ];
 /** Terminal — do not block a new RMA if order is still eligible (e.g. CLOSED after abandon). */
 export const TERMINAL_RMA_STATUSES: RmaStatus[] = [

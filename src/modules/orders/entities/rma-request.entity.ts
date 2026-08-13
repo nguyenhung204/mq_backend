@@ -113,6 +113,45 @@ export class RmaRequest {
   @Column({ name: 'refund_proof_uploaded_at', type: 'timestamptz', nullable: true })
   refundProofUploadedAt: Date | null;
 
+  /** Seller → buyer: ship rejected goods back after uphold / no-dispute close. */
+  @Column({
+    name: 'goods_return_tracking_code',
+    type: 'varchar',
+    length: 120,
+    nullable: true,
+  })
+  goodsReturnTrackingCode: string | null;
+
+  @Column({
+    name: 'goods_return_carrier',
+    type: 'varchar',
+    length: 120,
+    nullable: true,
+  })
+  goodsReturnCarrier: string | null;
+
+  @Column({ name: 'goods_return_shipped_at', type: 'timestamptz', nullable: true })
+  goodsReturnShippedAt: Date | null;
+
+  @Column({
+    name: 'goods_return_confirmed_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  goodsReturnConfirmedAt: Date | null;
+
+  /** Buyer reported not received / wrong tracking while GOODS_RETURN_SHIPPED. */
+  @Column({
+    name: 'goods_return_issue_note',
+    type: 'varchar',
+    length: 500,
+    nullable: true,
+  })
+  goodsReturnIssueNote: string | null;
+
+  @Column({ name: 'goods_return_issue_at', type: 'timestamptz', nullable: true })
+  goodsReturnIssueAt: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

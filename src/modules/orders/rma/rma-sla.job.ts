@@ -6,6 +6,8 @@ import {
   RMA_SLA_BUYER_CONFIRM_HOURS,
   RMA_SLA_BUYER_DISPUTE_HOURS,
   RMA_SLA_BUYER_SHIP_HOURS,
+  RMA_SLA_SELLER_GOODS_RETURN_HOURS,
+  RMA_SLA_BUYER_GOODS_CONFIRM_HOURS,
   RMA_SLA_SELLER_INSPECT_HOURS,
   RMA_SLA_SELLER_RECEIVE_HOURS,
   RMA_SLA_SELLER_REFUND_HOURS,
@@ -62,6 +64,16 @@ export class RmaSlaJob {
       [RmaStatus.REFUND_SENT],
       RMA_SLA_BUYER_CONFIRM_HOURS,
       'Buyer has not confirmed refund receipt',
+    );
+    await this.escalateBatch(
+      [RmaStatus.GOODS_RETURN_PENDING],
+      RMA_SLA_SELLER_GOODS_RETURN_HOURS,
+      'Seller has not shipped rejected goods back to buyer',
+    );
+    await this.escalateBatch(
+      [RmaStatus.GOODS_RETURN_SHIPPED],
+      RMA_SLA_BUYER_GOODS_CONFIRM_HOURS,
+      'Buyer has not confirmed goods returned',
     );
     await this.autoCloseReturnRejected();
   }

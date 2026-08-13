@@ -151,6 +151,8 @@ export class DsarService {
                 RmaStatus.DISPUTED,
                 RmaStatus.REFUND_PENDING,
                 RmaStatus.REFUND_SENT,
+                RmaStatus.GOODS_RETURN_PENDING,
+                RmaStatus.GOODS_RETURN_SHIPPED,
               ]),
             },
           })

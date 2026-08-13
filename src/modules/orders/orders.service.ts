@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { OrderStatus } from '../../common/constants/order-status';
 import { Permission } from '../../common/constants/permissions';
+import { RmaStatus } from '../../common/constants/rma-status';
 import { UserRole } from '../../common/constants/user-role';
 import { OrderNotFoundException } from '../../common/errors/domain.exceptions';
 import { PaginationInput, toPaginatedData } from '../../common/pagination';
@@ -136,7 +137,26 @@ export class OrdersService {
       this.historyRepo.findByOrderId(order.id),
       this.rmaRepo.findLatestByOrderId(order.id),
     ]);
-    return toOrderView(order, items, history, rma);
+
+    let shopName: string | null = null;
+    let shopOwnerEmail: string | null = null;
+    const goodsReturnPath =
+      rma?.status === RmaStatus.GOODS_RETURN_PENDING ||
+      rma?.status === RmaStatus.GOODS_RETURN_SHIPPED;
+
+    if (goodsReturnPath) {
+      const shop = await this.shopsRepository.findById(order.shopId);
+      shopName = shop?.name ?? null;
+      if (shop?.ownerId) {
+        const owner = await this.usersService.findById(shop.ownerId);
+        shopOwnerEmail = owner?.email ?? null;
+      }
+    }
+
+    return toOrderView(order, items, history, rma, {
+      shopName,
+      shopOwnerEmail,
+    });
   }
 
   private async groupItems(

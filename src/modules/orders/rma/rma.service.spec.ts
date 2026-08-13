@@ -104,6 +104,12 @@ describe('RmaService (seller-first)', () => {
     escalatedAt: null as Date | null,
     refundProofUrl: null as string | null,
     refundProofUploadedAt: null as Date | null,
+    goodsReturnTrackingCode: null as string | null,
+    goodsReturnCarrier: null as string | null,
+    goodsReturnShippedAt: null as Date | null,
+    goodsReturnConfirmedAt: null as Date | null,
+    goodsReturnIssueNote: null as string | null,
+    goodsReturnIssueAt: null as Date | null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -604,7 +610,7 @@ describe('RmaService (seller-first)', () => {
     ).rejects.toBeInstanceOf(RmaNotPendingException);
   });
 
-  it('rejectReturn requires reason; dispute → CLOSED uphold', async () => {
+  it('rejectReturn requires reason; dispute → GOODS_RETURN_PENDING uphold', async () => {
     access.assertResourceAccess.mockResolvedValue(undefined);
     rmaRepo.findById.mockResolvedValue({
       ...baseRma,
@@ -630,14 +636,138 @@ describe('RmaService (seller-first)', () => {
       },
     );
 
-    const closed = await service.resolveDispute(
+    const upheld = await service.resolveDispute(
       'cs-1',
       [UserRole.CS],
       'rma-1',
       'CLOSED',
       'Uphold seller',
     );
-    expect(closed.data.status).toBe(RmaStatus.CLOSED);
+    expect(upheld.data.status).toBe(RmaStatus.GOODS_RETURN_PENDING);
+  });
+
+  it('goods return: seller ship → buyer confirm closes + restores DELIVERED', async () => {
+    access.assertResourceAccess.mockResolvedValue(undefined);
+    access.requirePermission.mockReturnValue(undefined);
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.GOODS_RETURN_PENDING,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.GOODS_RETURN_PENDING,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    const shipped = await service.shipGoodsToBuyer(
+      'seller-1',
+      [UserRole.SELLER],
+      'rma-1',
+      { trackingCode: 'BACK-123' },
+    );
+    expect(shipped.data.status).toBe(RmaStatus.GOODS_RETURN_SHIPPED);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.GOODS_RETURN_SHIPPED,
+      goodsReturnTrackingCode: 'BACK-123',
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({
+              ...baseRma,
+              status: RmaStatus.GOODS_RETURN_SHIPPED,
+              goodsReturnTrackingCode: 'BACK-123',
+            })
+            .mockResolvedValueOnce({
+              id: 'order-1',
+              code: 'ORD-1',
+              status: OrderStatus.REFUND_APPROVED,
+              buyerId: 'buyer-1',
+              shopId: 'shop-1',
+            }),
+        };
+        return fn(manager);
+      },
+    );
+    const done = await service.confirmGoodsReceived(
+      'buyer-1',
+      [UserRole.BUYER],
+      'rma-1',
+    );
+    expect(done.data.status).toBe(RmaStatus.CLOSED);
+    expect(orderRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ status: OrderStatus.DELIVERED }),
+      expect.anything(),
+    );
+  });
+
+  it('buyer report goods-return issue escalates; seller can update tracking', async () => {
+    access.requirePermission.mockReturnValue(undefined);
+    access.assertResourceAccess.mockResolvedValue(undefined);
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.GOODS_RETURN_SHIPPED,
+      goodsReturnTrackingCode: 'BAD-1',
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.GOODS_RETURN_SHIPPED,
+            goodsReturnTrackingCode: 'BAD-1',
+            escalatedAt: null,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    const reported = await service.reportGoodsReturnIssue(
+      'buyer-1',
+      [UserRole.BUYER],
+      'rma-1',
+      'Wrong tracking / not received',
+    );
+    expect(reported.data.goodsReturnIssueNote).toContain('Wrong tracking');
+    expect(reported.data.escalatedAt).toBeTruthy();
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.GOODS_RETURN_SHIPPED,
+      goodsReturnTrackingCode: 'BAD-1',
+      goodsReturnIssueNote: 'Wrong tracking',
+      escalatedAt: new Date(),
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.GOODS_RETURN_SHIPPED,
+            goodsReturnTrackingCode: 'BAD-1',
+            escalatedAt: new Date(),
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    const updated = await service.updateGoodsReturnTracking(
+      'seller-1',
+      [UserRole.SELLER],
+      'rma-1',
+      { trackingCode: 'FIXED-999', carrier: 'VNPost' },
+    );
+    expect(updated.data.goodsReturnTrackingCode).toBe('FIXED-999');
+    expect(updated.data.escalatedAt).toBeNull();
   });
 
   it('seller markRefundSent requires refund proof; succeeds with proof', async () => {
@@ -804,7 +934,7 @@ describe('RmaService (seller-first)', () => {
     );
   });
 
-  it('autoCloseReturnRejected closes past dispute window; no-op if status changed', async () => {
+  it('autoCloseReturnRejected → GOODS_RETURN_PENDING; no-op if status changed', async () => {
     dataSource.transaction.mockImplementation(
       async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
         const manager = {
@@ -817,8 +947,8 @@ describe('RmaService (seller-first)', () => {
         return fn(manager);
       },
     );
-    const closed = await service.autoCloseReturnRejected('rma-1');
-    expect(closed.status).toBe(RmaStatus.CLOSED);
+    const pending = await service.autoCloseReturnRejected('rma-1');
+    expect(pending.status).toBe(RmaStatus.GOODS_RETURN_PENDING);
 
     dataSource.transaction.mockImplementation(
       async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
