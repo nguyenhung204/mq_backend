@@ -37,6 +37,7 @@ export type AdminDashboardQueues = {
 export type AdminDashboardSnapshot = {
   ordersToday: number;
   ordersThisWeek: number;
+  gmvPlatformTotal: string;
   gmvDeliveredThisMonth: string;
   activeShops: number;
   activeProducts: number;
@@ -255,10 +256,16 @@ export class AdminDashboardService {
       this.hasAllScope(roles, Permission.VIEW_TRANSACT) ||
       this.hasAnyScope(roles, Permission.CONFIG_MLM)
     ) {
-      tasks.push({
-        key: 'gmvDeliveredThisMonth',
-        run: () => this.repo.sumGmvDeliveredThisMonthUtc(),
-      });
+      tasks.push(
+        {
+          key: 'gmvPlatformTotal',
+          run: () => this.repo.sumGmvPlatformTotal(),
+        },
+        {
+          key: 'gmvDeliveredThisMonth',
+          run: () => this.repo.sumGmvDeliveredThisMonthUtc(),
+        },
+      );
     }
 
     if (
