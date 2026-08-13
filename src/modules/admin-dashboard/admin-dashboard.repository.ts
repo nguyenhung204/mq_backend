@@ -78,7 +78,12 @@ export class AdminDashboardRepository {
   }
 
   countRmaPending(): Promise<number> {
-    return this.rma.count({ where: { status: RmaStatus.PENDING } });
+    return this.rma.count({
+      where: [
+        { status: RmaStatus.REQUESTED },
+        { status: RmaStatus.PENDING },
+      ],
+    });
   }
 
   async countSettlementsPendingReconcile(): Promise<{

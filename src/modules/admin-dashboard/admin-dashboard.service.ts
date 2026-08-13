@@ -123,7 +123,7 @@ export class AdminDashboardService {
         key: 'rmaPending',
         run: async () => ({
           count: await this.repo.countRmaPending(),
-          href: '/admin/rma?status=PENDING',
+          href: '/admin/rma?status=REQUESTED',
         }),
       });
     }

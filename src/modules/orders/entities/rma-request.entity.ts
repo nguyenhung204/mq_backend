@@ -32,7 +32,7 @@ export class RmaRequest {
   shopId: string;
 
   @Index()
-  @Column({ type: 'varchar', length: 20, default: RmaStatus.PENDING })
+  @Column({ type: 'varchar', length: 32, default: RmaStatus.REQUESTED })
   status: RmaStatus;
 
   @Column({ type: 'text' })
@@ -52,6 +52,66 @@ export class RmaRequest {
 
   @Column({ name: 'decided_at', type: 'timestamptz', nullable: true })
   decidedAt: Date | null;
+
+  @Column({
+    name: 'return_tracking_code',
+    type: 'varchar',
+    length: 120,
+    nullable: true,
+  })
+  returnTrackingCode: string | null;
+
+  @Column({
+    name: 'return_carrier',
+    type: 'varchar',
+    length: 120,
+    nullable: true,
+  })
+  returnCarrier: string | null;
+
+  @Column({ name: 'return_shipped_at', type: 'timestamptz', nullable: true })
+  returnShippedAt: Date | null;
+
+  @Column({ name: 'return_received_at', type: 'timestamptz', nullable: true })
+  returnReceivedAt: Date | null;
+
+  @Column({
+    name: 'inspection_note',
+    type: 'varchar',
+    length: 500,
+    nullable: true,
+  })
+  inspectionNote: string | null;
+
+  @Column({
+    name: 'dispute_reason',
+    type: 'varchar',
+    length: 500,
+    nullable: true,
+  })
+  disputeReason: string | null;
+
+  @Column({ name: 'disputed_at', type: 'timestamptz', nullable: true })
+  disputedAt: Date | null;
+
+  /** Reset on every status transition — used for SLA clocks. */
+  @Index()
+  @Column({
+    name: 'status_changed_at',
+    type: 'timestamptz',
+    default: () => 'CURRENT_TIMESTAMP',
+  })
+  statusChangedAt: Date;
+
+  @Column({ name: 'escalated_at', type: 'timestamptz', nullable: true })
+  escalatedAt: Date | null;
+
+  /** Seller bank-transfer proof for off-platform refund. */
+  @Column({ name: 'refund_proof_url', type: 'varchar', length: 500, nullable: true })
+  refundProofUrl: string | null;
+
+  @Column({ name: 'refund_proof_uploaded_at', type: 'timestamptz', nullable: true })
+  refundProofUploadedAt: Date | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;

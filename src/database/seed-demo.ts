@@ -920,7 +920,7 @@ async function seed(): Promise<void> {
     if (opts.withRma) {
       await rmaRepo.save(rmaRepo.create({
         orderId: order.id, buyerId: opts.buyerId, shopId: approvedShop.id,
-        status: RmaStatus.PENDING, reason: '[SEED] defective unit — sample RMA',
+        status: RmaStatus.REQUESTED, reason: '[SEED] defective unit — sample RMA',
         evidenceUrls: [], bankInfo: { bankName: 'VCB', accountNumber: '0123456789', accountName: 'SEED BUYER' },
         reviewerId: null, reviewNote: null, decidedAt: null,
       }));

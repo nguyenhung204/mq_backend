@@ -79,6 +79,16 @@ const CRON_JOBS_REGISTRY: CronJobRegistryEntry[] = [
     timezone: CRON_TZ,
     timezoneLabel: SETTLEMENT_TIMEZONE,
   },
+  {
+    id: 'rma-sla',
+    name: 'RMA SLA Escalate',
+    description:
+      'Escalate stalled RMA steps (seller review, ship, receive, inspect, refund, confirm) and auto-close und disputed return rejects.',
+    cronExpression: '0 * * * *',
+    schedule: `Every hour at :00 ${SETTLEMENT_TIMEZONE}`,
+    timezone: CRON_TZ,
+    timezoneLabel: SETTLEMENT_TIMEZONE,
+  },
 ];
 
 @Injectable()

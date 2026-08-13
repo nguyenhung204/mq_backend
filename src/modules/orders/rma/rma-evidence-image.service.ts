@@ -57,9 +57,10 @@ export class RmaEvidenceImageService {
     );
   }
 
-  private async uploadOne(
+  async uploadOne(
     rmaId: string,
     file: Express.Multer.File | undefined,
+    folder = 'evidence',
   ): Promise<string> {
     if (!file?.buffer?.length) {
       throw new InvalidRmaEvidenceException('Image file is required');
@@ -72,8 +73,15 @@ export class RmaEvidenceImageService {
     }
 
     const webpBuffer = await this.toWebp(file.buffer);
-    const key = `rma/${rmaId}/${randomUUID()}.webp`;
+    const key = `rma/${rmaId}/${folder}/${randomUUID()}.webp`;
     return this.storageService.uploadObject(key, webpBuffer, 'image/webp');
+  }
+
+  async uploadRefundProof(
+    rmaId: string,
+    file: Express.Multer.File | undefined,
+  ): Promise<string> {
+    return this.uploadOne(rmaId, file, 'refund-proof');
   }
 
   private async toWebp(buffer: Buffer): Promise<Buffer> {
