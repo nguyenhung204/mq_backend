@@ -64,9 +64,10 @@ export class CommissionReportService {
       .createQueryBuilder('o')
       .select('COALESCE(SUM(o.subtotal), 0)', 'gmv')
       .addSelect('COUNT(*)', 'orderCount')
-      .where('o.status = :status', { status: OrderStatus.DELIVERED })
-      .andWhere('o.delivered_at >= :start', { start })
-      .andWhere('o.delivered_at < :end', { end })
+      .where('o.sales_eligible_at IS NOT NULL')
+      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
+      .andWhere('o.sales_eligible_at >= :start', { start })
+      .andWhere('o.sales_eligible_at < :end', { end })
       .getRawOne<{ gmv: string; orderCount: string }>();
 
     const gmv = Number(gmvRow?.gmv ?? 0);
@@ -74,7 +75,7 @@ export class CommissionReportService {
 
     // ── Ledger rows ───────────────────────────────────────────────────────────
     // TEAM / GLOBAL / LOYALTY → periodYearMonth.
-    // REFERRAL → real-time, matched via source order delivered_at.
+    // REFERRAL → real-time, matched via source order sales_eligible_at.
     const [monthlyRows, referralRows] = await Promise.all([
       this.ledger.find({
         where: { periodYearMonth: yearMonth, status: CommissionLedgerStatus.CREDITED },
@@ -84,8 +85,9 @@ export class CommissionReportService {
         .innerJoin(Order, 'o', 'o.id = c.source_order_id')
         .where('c.type = :type', { type: CommissionType.REFERRAL })
         .andWhere('c.status = :status', { status: CommissionLedgerStatus.CREDITED })
-        .andWhere('o.delivered_at >= :start', { start })
-        .andWhere('o.delivered_at < :end', { end })
+        .andWhere('o.sales_eligible_at IS NOT NULL')
+        .andWhere('o.sales_eligible_at >= :start', { start })
+        .andWhere('o.sales_eligible_at < :end', { end })
         .getMany(),
     ]);
 
@@ -276,9 +278,10 @@ export class CommissionReportService {
       const orders = await this.orders
         .createQueryBuilder('o')
         .where('o.buyer_id = :buyerId', { buyerId: userId })
-        .andWhere('o.status = :status', { status: OrderStatus.DELIVERED })
-        .andWhere('o.delivered_at >= :start', { start })
-        .andWhere('o.delivered_at < :end', { end })
+        .andWhere('o.sales_eligible_at IS NOT NULL')
+        .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
+        .andWhere('o.sales_eligible_at >= :start', { start })
+        .andWhere('o.sales_eligible_at < :end', { end })
         .getMany();
 
       let personalPv = 0;

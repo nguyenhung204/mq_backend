@@ -106,6 +106,14 @@ export class Order {
   deliveredAt: Date | null;
 
   /**
+   * Set when sales volume is confirmed for commission + settlement:
+   * paid + delivered + RMA window expired + no active RMA.
+   */
+  @Index()
+  @Column({ name: 'sales_eligible_at', type: 'timestamptz', nullable: true })
+  salesEligibleAt: Date | null;
+
+  /**
    * True when this order is the buyer's joining (first qualifying) order for Referral.
    * Set once in a transaction when eligibility is decided; never flipped back to true.
    */

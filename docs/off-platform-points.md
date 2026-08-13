@@ -29,9 +29,16 @@ Wallet credit dùng số điểm; meta lưu TWD gốc + FX.
 ## Seller payout
 `approve` **không** `walletLedger.credit` — chỉ đối soát / bookkeeping.
 
+## Sales eligibility (doanh số đủ điều kiện)
+- Cột `orders.sales_eligible_at` + migration `172390`.
+- Cron hourly `order-sales-eligible`: DELIVERED + hết `RMA_WINDOW_DAYS` + không RMA active → set eligible, insert settlement, emit `ORDER_SALES_ELIGIBLE` (referral + rank).
+- `DELIVERED` alone không còn tạo settlement / credit referral.
+- REFUNDED → clear eligible; void settlement `PENDING_RECONCILE` (`VOIDED`).
+
 ## Known follow-ups
 - T17/T18/T21 automation sâu hơn (công nợ điểm sau RMA, force-complete edge)
 - Điều chỉnh phí sàn báo cáo sau RMA full (T19)
+- Quỹ global theo **quý** (đặc tả) — hiện vẫn job tháng theo `sales_eligible_at`
 
 ## RMA (đã triển khai trên nhánh)
 Seller-first: `REQUESTED`…`COMPLETED` / `GOODS_RETURN_*`→`CLOSED`.  

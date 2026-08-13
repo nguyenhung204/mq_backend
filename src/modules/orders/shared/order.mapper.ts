@@ -66,6 +66,7 @@ export function toOrderView(
     cancelReason: order.cancelReason,
     paidAt: order.paidAt,
     deliveredAt: order.deliveredAt,
+    salesEligibleAt: order.salesEligibleAt,
     items: items.map(toOrderItemView),
     history: history?.map((h) => ({
       id: h.id,

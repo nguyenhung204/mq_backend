@@ -17,6 +17,7 @@ import {
   LOYALTY_BONUS_TWD,
   REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
 } from '../common/constants/commission.constants';
+import { RMA_WINDOW_DAYS } from '../common/constants/order.constants';
 import { OrderStatus } from '../common/constants/order-status';
 import { PaymentMethod } from '../common/constants/payment-method';
 import { UserRole } from '../common/constants/user-role';
@@ -68,6 +69,12 @@ function previousYearMonth(d = new Date()): string {
 
 function midOfPreviousMonth(): Date {
   return midPreviousMonthSettlement();
+}
+
+function rmaWindowEndsAt(deliveredAt: Date): Date {
+  const end = new Date(deliveredAt);
+  end.setUTCDate(end.getUTCDate() + RMA_WINDOW_DAYS);
+  return end;
 }
 
 export type UcaseSeedDeps = {
@@ -220,6 +227,7 @@ async function upsertDeliveredOrder(
       cancelReason: null,
       paidAt: input.deliveredAt,
       deliveredAt: input.deliveredAt,
+      salesEligibleAt: rmaWindowEndsAt(input.deliveredAt),
       paymentProofUrl: 'https://placehold.co/400x600?text=UCASE-PROOF',
       paymentProofUploadedAt: input.deliveredAt,
       paymentRejectedReason: null,

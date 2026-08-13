@@ -146,7 +146,7 @@ export class MonthlyCommissionJob {
   // ── Admin overview ────────────────────────────────────────────────────────────
 
   /**
-   * DELIVERED GMV by GMT+8 calendar month + monthly ledger totals.
+   * Sales-eligible GMV by GMT+8 calendar month (sales_eligible_at) + monthly ledger totals.
    * Used by admin UI to pick yearMonth for run-monthly.
    */
   async listMonthlyOverview(
@@ -157,15 +157,15 @@ export class MonthlyCommissionJob {
     const gmvRows = await this.orders
       .createQueryBuilder('o')
       .select(
-        `to_char(date_trunc('month', o.delivered_at AT TIME ZONE '${SETTLEMENT_IANA_TZ}'), 'YYYY-MM')`,
+        `to_char(date_trunc('month', o.sales_eligible_at AT TIME ZONE '${SETTLEMENT_IANA_TZ}'), 'YYYY-MM')`,
         'yearMonth',
       )
       .addSelect('COUNT(*)', 'orderCount')
       .addSelect('COALESCE(SUM(o.subtotal), 0)', 'gmv')
-      .where('o.status = :status', { status: OrderStatus.DELIVERED })
-      .andWhere('o.delivered_at IS NOT NULL')
+      .where('o.sales_eligible_at IS NOT NULL')
+      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
       .groupBy(
-        `to_char(date_trunc('month', o.delivered_at AT TIME ZONE '${SETTLEMENT_IANA_TZ}'), 'YYYY-MM')`,
+        `to_char(date_trunc('month', o.sales_eligible_at AT TIME ZONE '${SETTLEMENT_IANA_TZ}'), 'YYYY-MM')`,
       )
       .orderBy('"yearMonth"', 'DESC')
       .limit(limit)
@@ -541,9 +541,10 @@ export class MonthlyCommissionJob {
     const { start, end } = monthRangeSettlement(yearMonth);
     const delivered = await this.orders
       .createQueryBuilder('o')
-      .where('o.status = :status', { status: OrderStatus.DELIVERED })
-      .andWhere('o.delivered_at >= :start', { start })
-      .andWhere('o.delivered_at < :end', { end })
+      .where('o.sales_eligible_at IS NOT NULL')
+      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
+      .andWhere('o.sales_eligible_at >= :start', { start })
+      .andWhere('o.sales_eligible_at < :end', { end })
       .getMany();
 
     const personal = new Map<string, number>();
@@ -687,9 +688,10 @@ export class MonthlyCommissionJob {
         const orders = await this.orders
           .createQueryBuilder('o')
           .where('o.buyer_id = :buyerId', { buyerId: user.id })
-          .andWhere('o.status = :status', { status: OrderStatus.DELIVERED })
-          .andWhere('o.delivered_at >= :start', { start })
-          .andWhere('o.delivered_at < :end', { end })
+          .andWhere('o.sales_eligible_at IS NOT NULL')
+          .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
+          .andWhere('o.sales_eligible_at >= :start', { start })
+          .andWhere('o.sales_eligible_at < :end', { end })
           .getMany();
         maxOrderAmount = 0;
         qualifyingOrderId = null;
@@ -771,9 +773,10 @@ export class MonthlyCommissionJob {
     const row = await this.orders
       .createQueryBuilder('o')
       .select('COALESCE(SUM(o.subtotal),0)', 'gmv')
-      .where('o.status = :status', { status: OrderStatus.DELIVERED })
-      .andWhere('o.delivered_at >= :start', { start })
-      .andWhere('o.delivered_at < :end', { end })
+      .where('o.sales_eligible_at IS NOT NULL')
+      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
+      .andWhere('o.sales_eligible_at >= :start', { start })
+      .andWhere('o.sales_eligible_at < :end', { end })
       .getRawOne<{ gmv: string }>();
     const gmv = Number(row?.gmv ?? 0);
     if (gmv <= 0) return;

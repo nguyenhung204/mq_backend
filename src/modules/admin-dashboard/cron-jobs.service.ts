@@ -89,6 +89,16 @@ const CRON_JOBS_REGISTRY: CronJobRegistryEntry[] = [
     timezone: CRON_TZ,
     timezoneLabel: SETTLEMENT_TIMEZONE,
   },
+  {
+    id: 'order-sales-eligible',
+    name: 'Order Sales Eligibility',
+    description:
+      'Mark DELIVERED orders past the 7-day RMA window (no active RMA) as sales-eligible for commission and settlement.',
+    cronExpression: '0 * * * *',
+    schedule: `Every hour at :00 ${SETTLEMENT_TIMEZONE}`,
+    timezone: CRON_TZ,
+    timezoneLabel: SETTLEMENT_TIMEZONE,
+  },
 ];
 
 @Injectable()

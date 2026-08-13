@@ -29,6 +29,8 @@ import { OrderPaymentService } from './shared/order-payment.service';
 import { OrderStatusHistoryRepository } from './shared/order-status-history.repository';
 import { OrderStatusService } from './status/order-status.service';
 import { OrderStockService } from './shared/order-stock.service';
+import { OrderSalesEligibilityService } from './shared/order-sales-eligibility.service';
+import { OrderSalesEligibilityJob } from './shared/order-sales-eligibility.job';
 import { OrderRepository } from './shared/order.repository';
 import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
@@ -82,6 +84,8 @@ import { FxModule } from '../fx/fx.module';
     ShippingQuoteService,
     OrderPaymentService,
     OrderStockService,
+    OrderSalesEligibilityService,
+    OrderSalesEligibilityJob,
     CheckoutService,
     OrdersService,
     OrderStatusService,
@@ -99,6 +103,7 @@ import { FxModule } from '../fx/fx.module';
     OrderItemRepository,
     OrderStatusHistoryRepository,
     OrderStockService,
+    OrderSalesEligibilityService,
     OrdersService,
     OrderStatusService,
     OrderCancelService,

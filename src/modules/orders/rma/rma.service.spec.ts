@@ -53,6 +53,10 @@ describe('RmaService (seller-first)', () => {
     findByIds: jest.fn().mockResolvedValue([]),
   };
   const events = { emit: jest.fn() };
+  const salesEligibility = {
+    markEligibleIfReady: jest.fn().mockResolvedValue(false),
+    clearOnRefund: jest.fn().mockResolvedValue(undefined),
+  };
 
   const service = new RmaService(
     dataSource as never,
@@ -66,6 +70,7 @@ describe('RmaService (seller-first)', () => {
     audit as never,
     shopsRepository as never,
     events as never,
+    salesEligibility as never,
   );
 
   const deliveredOrder = {

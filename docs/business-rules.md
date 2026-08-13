@@ -111,10 +111,11 @@
 | O-03 | Cancel chỉ được trước SHIPPED |
 | O-04 | Status flow phải tuân theo ORDER_STATUS_TRANSITIONS |
 | O-05 | Seller cancel → gửi email thông báo buyer |
-| O-06 | DELIVERED → trigger commission calculation |
-| O-07 | Settlement tạo khi order DELIVERED |
+| O-06 | Sales-eligible (paid + delivered + RMA window + no active RMA) → referral / rank / settlement |
+| O-07 | Settlement tạo khi `salesEligibleAt` (không tạo ngay lúc DELIVERED) |
 | O-08 | Checkout là idempotent (Idempotency-Key header) |
 | O-09 | Shipping quote = preview, không reserve stock |
+| O-10 | REFUNDED → clear `salesEligibleAt`; void settlement `PENDING_RECONCILE` |
 
 ### Order Status Transitions
 
@@ -182,7 +183,7 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 
 | # | Rule |
 |---|------|
-| C-01 | Referral commission: khi F1 có order DELIVERED, subtotal ≥ 2000 TWD |
+| C-01 | Referral: khi order **sales-eligible**, subtotal ≥ 2000 TWD (không credit ngay lúc DELIVERED) |
 | C-02 | Referral rate: theo rank config (hoặc per-user override), cap 10% |
 | C-03 | Team commission: cho upline rank cao hơn F1 (differential) |
 | C-04 | Global fund: 2% doanh số platform → chia cho top ranks |
@@ -195,7 +196,7 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 
 | Type | Trigger | Công thức |
 |------|---------|-----------|
-| REFERRAL | Order delivered | `order.subtotal × referralRate` |
+| REFERRAL | Order sales-eligible | `order.subtotal × referralRate` |
 | TEAM | Order delivered (F2+) | Differential engine (rank gap) |
 | GLOBAL | Monthly cron | `2% × platform_revenue / eligible_users` |
 | LOYALTY | Monthly cron | 28,000 TWD lump sum nếu đạt điều kiện |

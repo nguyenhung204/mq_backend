@@ -7,6 +7,7 @@ import { FinanceConfigStatus } from '../common/constants/finance-config-status';
 import { InventorySlipStatus } from '../common/constants/inventory-slip-status';
 import { InventorySlipType } from '../common/constants/inventory-slip-type';
 import { InventoryTransferStatus } from '../common/constants/inventory-transfer-status';
+import { RMA_WINDOW_DAYS } from '../common/constants/order.constants';
 import { OrderStatus } from '../common/constants/order-status';
 import { PaymentMethod } from '../common/constants/payment-method';
 import { PayoutStatus } from '../common/constants/payout-status';
@@ -121,6 +122,12 @@ function encryptFinanceSecret(plain: string): string {
 }
 
 const days = (n: number, from = new Date()) => new Date(from.getTime() + n * 86_400_000);
+
+function rmaWindowEndsAt(deliveredAt: Date): Date {
+  const end = new Date(deliveredAt);
+  end.setUTCDate(end.getUTCDate() + RMA_WINDOW_DAYS);
+  return end;
+}
 
 // ─── upsert helpers ────────────────────────────────────────────────────────────
 
@@ -333,6 +340,8 @@ async function seed(): Promise<void> {
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_rejected_reason VARCHAR(500) NULL;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_escalated_at TIMESTAMPTZ NULL;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment_escalated_at TIMESTAMPTZ NULL;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS sales_eligible_at TIMESTAMPTZ NULL;
+        EXECUTE 'CREATE INDEX IF NOT EXISTS "IDX_orders_sales_eligible_at" ON orders (sales_eligible_at)';
       END IF;
     END $$;
     CREATE TABLE IF NOT EXISTS commission_period_marks (
@@ -855,6 +864,8 @@ async function seed(): Promise<void> {
     proofUploadedAgoHours?: number;
     escalated?: boolean;
     rejectedReason?: string | null;
+    /** Default PENDING_RECONCILE when sales-eligible. */
+    settlementStatus?: SettlementStatus;
   }): Promise<Order> {
     const sf = opts.shippingFee ?? '50.00';
     let subtotal = 0;
@@ -867,13 +878,38 @@ async function seed(): Promise<void> {
         ? new Date(Date.now() - proofAgoH * 3600_000)
         : null;
 
+    const paidAt = opts.paidAgo != null ? days(-opts.paidAgo) : null;
+    const deliveredAt = opts.deliveredAgo != null ? days(-opts.deliveredAgo) : null;
+    const pastRmaWindow =
+      deliveredAt != null && new Date() >= rmaWindowEndsAt(deliveredAt);
+    const salesEligible =
+      opts.status === OrderStatus.DELIVERED &&
+      paidAt != null &&
+      pastRmaWindow &&
+      !opts.withRma;
+    const salesEligibleAt = salesEligible && deliveredAt
+      ? rmaWindowEndsAt(deliveredAt)
+      : null;
+    const createSettlement =
+      opts.withSettlement === true
+        ? true
+        : opts.withSettlement === false
+          ? false
+          : salesEligible;
+    if (createSettlement && !salesEligible && opts.status !== OrderStatus.REFUNDED) {
+      throw new Error(
+        `${opts.code}: seller_settlement requires sales-eligible (paid + delivered + ${RMA_WINDOW_DAYS}d, no active RMA)`,
+      );
+    }
+
     const order = await ordersRepo.save(ordersRepo.create({
       code: opts.code, buyerId: opts.buyerId, shopId: approvedShop.id,
       status: opts.status, subtotal: money(subtotal), shippingFee: sf, total: money(total),
       currency: 'TWD', paymentMethod: opts.pm, shippingAddress: seedAddr, note: opts.note,
       cancelReason: null,
-      paidAt: opts.paidAgo != null ? days(-opts.paidAgo) : null,
-      deliveredAt: opts.deliveredAgo != null ? days(-opts.deliveredAgo) : null,
+      paidAt,
+      deliveredAt,
+      salesEligibleAt,
       paymentProofUrl: proofAt ? PLACEHOLDER_IMG(`proof-${opts.code}`) : null,
       paymentProofUploadedAt: proofAt,
       paymentRejectedReason: opts.rejectedReason ?? null,
@@ -894,16 +930,18 @@ async function seed(): Promise<void> {
 
     if (opts.addHistory !== false) {
       const steps: { from: OrderStatus | null; to: OrderStatus }[] = [{ from: null, to: OrderStatus.PENDING }];
-      if ([OrderStatus.PAID, OrderStatus.CONFIRMED, OrderStatus.PACKED, OrderStatus.SHIPPED, OrderStatus.DELIVERED].includes(opts.status))
+      if ([OrderStatus.PAID, OrderStatus.CONFIRMED, OrderStatus.PACKED, OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.REFUNDED].includes(opts.status))
         steps.push({ from: OrderStatus.PENDING, to: OrderStatus.PAID });
-      if ([OrderStatus.CONFIRMED, OrderStatus.PACKED, OrderStatus.SHIPPED, OrderStatus.DELIVERED].includes(opts.status))
+      if ([OrderStatus.CONFIRMED, OrderStatus.PACKED, OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.REFUNDED].includes(opts.status))
         steps.push({ from: OrderStatus.PAID, to: OrderStatus.CONFIRMED });
-      if ([OrderStatus.PACKED, OrderStatus.SHIPPED, OrderStatus.DELIVERED].includes(opts.status))
+      if ([OrderStatus.PACKED, OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.REFUNDED].includes(opts.status))
         steps.push({ from: OrderStatus.CONFIRMED, to: OrderStatus.PACKED });
-      if ([OrderStatus.SHIPPED, OrderStatus.DELIVERED].includes(opts.status))
+      if ([OrderStatus.SHIPPED, OrderStatus.DELIVERED, OrderStatus.REFUNDED].includes(opts.status))
         steps.push({ from: OrderStatus.PACKED, to: OrderStatus.SHIPPED });
-      if (opts.status === OrderStatus.DELIVERED)
+      if (opts.status === OrderStatus.DELIVERED || opts.status === OrderStatus.REFUNDED)
         steps.push({ from: OrderStatus.SHIPPED, to: OrderStatus.DELIVERED });
+      if (opts.status === OrderStatus.REFUNDED)
+        steps.push({ from: OrderStatus.DELIVERED, to: OrderStatus.REFUNDED });
       if (opts.status === OrderStatus.CANCELLED)
         steps.push({ from: OrderStatus.PENDING, to: OrderStatus.CANCELLED });
       for (const s of steps) {
@@ -911,9 +949,10 @@ async function seed(): Promise<void> {
       }
     }
 
-    if (opts.withSettlement) {
+    if (createSettlement) {
       await settlementsRepo.save(settlementsRepo.create({
-        shopId: approvedShop.id, orderId: order.id, amount: money(subtotal), currency: 'TWD', status: SettlementStatus.PENDING_RECONCILE,
+        shopId: approvedShop.id, orderId: order.id, amount: money(subtotal), currency: 'TWD',
+        status: opts.settlementStatus ?? SettlementStatus.PENDING_RECONCILE,
       }));
     }
 
@@ -929,7 +968,8 @@ async function seed(): Promise<void> {
     const itemsDesc = opts.items.map(i => `${i.variant.sku}×${i.qty}`).join('+');
     const proofTag = opts.withProof || opts.escalated ? ' +proof' : '';
     const escTag = opts.escalated ? ' +escalated' : '';
-    console.log(`  ${opts.status.padEnd(12)} ${opts.code}  [${itemsDesc}]${opts.withRma ? ' +RMA' : ''}${opts.withSettlement ? ' +settlement' : ''}${proofTag}${escTag}`);
+    const eligTag = salesEligibleAt ? ' +eligible' : (opts.status === OrderStatus.DELIVERED ? ' +wait-7d' : '');
+    console.log(`  ${opts.status.padEnd(12)} ${opts.code}  [${itemsDesc}]${opts.withRma ? ' +RMA' : ''}${createSettlement ? ' +settlement' : ''}${eligTag}${proofTag}${escTag}`);
     return order;
   }
 
@@ -990,37 +1030,59 @@ async function seed(): Promise<void> {
   const deliveredOrder = await createOrder({
     code: 'ORD-SEED-DELIVERED', buyerId: buyer.id, status: OrderStatus.DELIVERED,
     pm: PaymentMethod.OFF_PLATFORM,
-    note: '[SEED] delivered — RMA window open',
+    note: '[SEED] delivered 3d ago — RMA window open, NOT sales-eligible, no settlement',
     items: [{ variant: mouseVariant, qty: 1 }],
-    withRma: true, withSettlement: true, paidAgo: 10, deliveredAgo: 3, withProof: true,
+    withRma: true, withSettlement: false, paidAgo: 10, deliveredAgo: 3, withProof: true,
+  });
+  await createOrder({
+    code: 'ORD-SEED-WAIT-ELIG', buyerId: buyer.id, status: OrderStatus.DELIVERED,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] paid+delivered, still inside 7-day return window — no commission / settlement',
+    items: [{ variant: kbVariant, qty: 1 }],
+    withSettlement: false, paidAgo: 5, deliveredAgo: 3, withProof: true,
+  });
+  await createOrder({
+    code: 'ORD-SEED-ELIGIBLE', buyerId: buyer.id, status: OrderStatus.DELIVERED,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] sales-eligible — PENDING_RECONCILE leftover for new payout slip',
+    items: [{ variant: mouseVariant, qty: 1 }],
+    paidAgo: 20, deliveredAgo: 12, withProof: true,
   });
   await createOrder({
     code: 'ORD-SEED-PAYOUT-PEND', buyerId: buyer.id, status: OrderStatus.DELIVERED,
     pm: PaymentMethod.OFF_PLATFORM,
-    note: '[SEED] delivered — for PENDING reconcile payout (no wallet credit)',
+    note: '[SEED] sales-eligible — attach to PENDING reconcile slip (no wallet credit)',
     items: [{ variant: mouseVariant, qty: 2 }],
-    withSettlement: true, paidAgo: 15, deliveredAgo: 7, withProof: true,
+    paidAgo: 22, deliveredAgo: 14, withProof: true,
   });
   await createOrder({
     code: 'ORD-SEED-PAYOUT-DONE', buyerId: buyer.id, status: OrderStatus.DELIVERED,
     pm: PaymentMethod.OFF_PLATFORM,
-    note: '[SEED] delivered — COMPLETED payout (accounting only)',
+    note: '[SEED] sales-eligible — COMPLETED payout (accounting only)',
     items: [{ variant: earVariant, qty: 1 }],
-    withSettlement: true, paidAgo: 30, deliveredAgo: 20, withProof: true,
+    paidAgo: 30, deliveredAgo: 20, withProof: true,
   });
   await createOrder({
     code: 'ORD-SEED-REFERRAL', buyerId: buyer.id, status: OrderStatus.DELIVERED,
     pm: PaymentMethod.OFF_PLATFORM,
-    note: '[SEED] referral trigger — subtotal>=2000, buyer has referrerId',
+    note: '[SEED] sales-eligible referral — subtotal>=2000, buyer has referrerId',
     items: [{ variant: pkgVariant, qty: 1 }],
-    withSettlement: true, paidAgo: 20, deliveredAgo: 10, withProof: true,
+    paidAgo: 20, deliveredAgo: 12, withProof: true,
   });
   await createOrder({
     code: 'ORD-SEED-PKG', buyerId: buyer.id, status: OrderStatus.DELIVERED,
     pm: PaymentMethod.OFF_PLATFORM,
-    note: '[SEED] enrollment package delivered',
+    note: '[SEED] enrollment package — sales-eligible',
     items: [{ variant: pkgVariant, qty: 1 }],
-    withSettlement: false, paidAgo: 25, deliveredAgo: 15, withProof: true,
+    paidAgo: 25, deliveredAgo: 15, withProof: true,
+  });
+  await createOrder({
+    code: 'ORD-SEED-REFUNDED', buyerId: buyer.id, status: OrderStatus.REFUNDED,
+    pm: PaymentMethod.OFF_PLATFORM,
+    note: '[SEED] refunded after eligibility — salesEligibleAt cleared, settlement VOIDED',
+    items: [{ variant: mouseVariant, qty: 1 }],
+    withSettlement: true, settlementStatus: SettlementStatus.VOIDED,
+    paidAgo: 25, deliveredAgo: 18, withProof: true,
   });
   await createOrder({
     code: 'ORD-SEED-CANCELLED', buyerId: buyer.id, status: OrderStatus.CANCELLED,
@@ -1387,9 +1449,12 @@ async function seed(): Promise<void> {
 │ ORD-SEED-CONFIRMED     CONFIRMED — pack next                               │
 │ ORD-SEED-SHIPPED       SHIPPED — deliver next                              │
 │ ORD-SEED-MULTI         PAID multi-item                                     │
-│ ORD-SEED-DELIVERED     DELIVERED +RMA +settlement                          │
-│ ORD-SEED-PAYOUT-*      reconcile / accounting payout (no wallet credit)    │
-│ ORD-SEED-REFERRAL      referral commission → PTS                           │
+│ ORD-SEED-DELIVERED     DELIVERED 3d +RMA — NOT eligible, no settlement     │
+│ ORD-SEED-WAIT-ELIG     DELIVERED 3d paid — wait 7d, no settlement          │
+│ ORD-SEED-ELIGIBLE      sales-eligible + PENDING_RECONCILE (new payout)     │
+│ ORD-SEED-PAYOUT-*      eligible + reconcile / accounting payout            │
+│ ORD-SEED-REFERRAL      sales-eligible referral → PTS                       │
+│ ORD-SEED-REFUNDED      REFUNDED — settlement VOIDED                        │
 │ ORD-SEED-MOCK          legacy MOCK instant PAID                            │
 │ Shop bankInfo          required on all seed shops (checkout STK)           │
 │ Period marks           prev month commission + fee for approved shop       │

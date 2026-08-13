@@ -37,6 +37,7 @@ import { Order } from '../entities/order.entity';
 import { RmaBankInfo, RmaRequest } from '../entities/rma-request.entity';
 import { OrderAccessService } from '../shared/order-access.service';
 import { OrderNotifyService } from '../shared/order-notify.service';
+import { OrderSalesEligibilityService } from '../shared/order-sales-eligibility.service';
 import { OrderStatusHistoryRepository } from '../shared/order-status-history.repository';
 import { OrderRepository } from '../shared/order.repository';
 import { RmaEvidenceImageService } from './rma-evidence-image.service';
@@ -63,6 +64,7 @@ export class RmaService {
     private readonly audit: AuditLogger,
     private readonly shopsRepository: ShopsRepository,
     private readonly events: EventEmitter2,
+    private readonly salesEligibility: OrderSalesEligibilityService,
   ) {}
 
   async create(
@@ -1441,6 +1443,8 @@ export class RmaService {
       return this.rmaRepo.save(locked, manager);
     });
 
+    await this.salesEligibility.markEligibleIfReady(rma.orderId);
+
     this.audit.info({
       action: 'rma.force_close_abandoned',
       outcome: 'success',
@@ -1535,7 +1539,7 @@ export class RmaService {
     rmaId: string,
     note: string,
   ): Promise<{ rma: RmaRequest; order: Order }> {
-    return this.dataSource.transaction(async (manager) => {
+    const result = await this.dataSource.transaction(async (manager) => {
       const rma = await manager.findOne(RmaRequest, {
         where: { id: rmaId },
         lock: { mode: 'pessimistic_write' },
@@ -1599,6 +1603,10 @@ export class RmaService {
 
       return { rma: savedRma, order };
     });
+
+    // RMA no longer active — may become sales-eligible if window already passed.
+    await this.salesEligibility.markEligibleIfReady(result.order.id);
+    return result;
   }
 
   private async notifyGoodsReturnPending(
@@ -1683,6 +1691,8 @@ export class RmaService {
           manager,
         );
       }
+
+      await this.salesEligibility.clearOnRefund(order.id, manager);
 
       this.applyStatus(rma, RmaStatus.COMPLETED);
       rma.reviewNote = note;
