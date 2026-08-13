@@ -6,6 +6,7 @@ import {
 } from '../../common/constants/commission.constants';
 import { OrderStatus } from '../../common/constants/order-status';
 import { MonthlyCommissionJob } from './monthly-commission.job';
+import { monthRangeSettlement } from './settlement-time';
 
 describe('MonthlyCommissionJob', () => {
   const orders = {
@@ -143,6 +144,29 @@ describe('MonthlyCommissionJob', () => {
     // =========================================================================
     // SMOKE — GMV=100K → fundAmount=2,000 mỗi quỹ
     // =========================================================================
+
+    it('GMV base = sales_eligible_at in GMT+8 month, exclude REFUNDED (not delivered_at)', async () => {
+      users.find.mockResolvedValue([]);
+      globalSettlements.findOne.mockResolvedValue({ id: 'skip-payout' });
+
+      await job.payGlobalFunds('2026-06');
+
+      const qb = orders.createQueryBuilder.mock.results[0]?.value as {
+        where: jest.Mock;
+        andWhere: jest.Mock;
+      };
+      const { start, end } = monthRangeSettlement('2026-06');
+      expect(qb.where).toHaveBeenCalledWith('o.sales_eligible_at IS NOT NULL');
+      expect(qb.andWhere).toHaveBeenCalledWith('o.status != :refunded', {
+        refunded: OrderStatus.REFUNDED,
+      });
+      expect(qb.andWhere).toHaveBeenCalledWith('o.sales_eligible_at >= :start', {
+        start,
+      });
+      expect(qb.andWhere).toHaveBeenCalledWith('o.sales_eligible_at < :end', {
+        end,
+      });
+    });
 
     it('GBL-SMOKE: creditIdempotent gọi với type GLOBAL và idempotency key đúng', async () => {
       users.find.mockResolvedValue([

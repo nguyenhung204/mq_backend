@@ -49,6 +49,12 @@ export interface RmaRateResult {
   rmaRatePercent: number | null; // null if no delivered orders
 }
 
+const INCURRED_STATUSES = [
+  OrderStatus.DELIVERED,
+  OrderStatus.REFUND_APPROVED,
+  OrderStatus.REFUNDED,
+] as const;
+
 @Injectable()
 export class SellerDashboardRepository {
   constructor(
@@ -65,9 +71,10 @@ export class SellerDashboardRepository {
   ) {}
 
   /**
-   * Total revenue (sum of subtotal) for delivered orders in a date range.
+   * Incurred GMV: delivered in range (ops volume, including later refunds).
+   * Not gated by the 7-day sales-eligible window.
    */
-  async revenueInRange(
+  async incurredRevenueInRange(
     shopId: string,
     from: Date,
     to: Date,
@@ -77,9 +84,37 @@ export class SellerDashboardRepository {
       .select('COALESCE(SUM(o.subtotal::numeric), 0)', 'revenue')
       .addSelect('COUNT(*)::int', 'orderCount')
       .where('o.shop_id = :shopId', { shopId })
-      .andWhere('o.status = :status', { status: OrderStatus.DELIVERED })
-      .andWhere('o.created_at >= :from', { from })
-      .andWhere('o.created_at < :to', { to })
+      .andWhere('o.delivered_at IS NOT NULL')
+      .andWhere('o.delivered_at >= :from', { from })
+      .andWhere('o.delivered_at < :to', { to })
+      .andWhere('o.status IN (:...statuses)', {
+        statuses: [...INCURRED_STATUSES],
+      })
+      .getRawOne<{ revenue: string; orderCount: string }>();
+
+    return {
+      revenue: Number(row?.revenue ?? 0).toFixed(2),
+      orderCount: Number(row?.orderCount ?? 0),
+    };
+  }
+
+  /**
+   * Recognized GMV: sales-eligible in range (commission / settlement).
+   */
+  async eligibleRevenueInRange(
+    shopId: string,
+    from: Date,
+    to: Date,
+  ): Promise<RevenueResult> {
+    const row = await this.orders
+      .createQueryBuilder('o')
+      .select('COALESCE(SUM(o.subtotal::numeric), 0)', 'revenue')
+      .addSelect('COUNT(*)::int', 'orderCount')
+      .where('o.shop_id = :shopId', { shopId })
+      .andWhere('o.sales_eligible_at IS NOT NULL')
+      .andWhere('o.sales_eligible_at >= :from', { from })
+      .andWhere('o.sales_eligible_at < :to', { to })
+      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
       .getRawOne<{ revenue: string; orderCount: string }>();
 
     return {
@@ -199,7 +234,7 @@ export class SellerDashboardRepository {
     to: Date,
     groupBy: RevenueGroupBy,
   ): Promise<RevenueTimePoint[]> {
-    const truncExpr = this.getTruncExpr(groupBy);
+    const truncExpr = this.getTruncExpr(groupBy, 'o.sales_eligible_at');
 
     const rows = await this.orders
       .createQueryBuilder('o')
@@ -207,9 +242,10 @@ export class SellerDashboardRepository {
       .addSelect('COALESCE(SUM(o.subtotal::numeric), 0)', 'revenue')
       .addSelect('COUNT(*)::int', 'orderCount')
       .where('o.shop_id = :shopId', { shopId })
-      .andWhere('o.status = :status', { status: OrderStatus.DELIVERED })
-      .andWhere('o.created_at >= :from', { from })
-      .andWhere('o.created_at < :to', { to })
+      .andWhere('o.sales_eligible_at IS NOT NULL')
+      .andWhere('o.sales_eligible_at >= :from', { from })
+      .andWhere('o.sales_eligible_at < :to', { to })
+      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
       .groupBy('date')
       .orderBy('date', 'ASC')
       .getRawMany<{ date: string; revenue: string; orderCount: string }>();
@@ -241,8 +277,9 @@ export class SellerDashboardRepository {
       .addSelect('p.images', 'images')
       .where('o.shop_id = :shopId', { shopId })
       .andWhere('o.status = :status', { status: OrderStatus.DELIVERED })
-      .andWhere('o.created_at >= :from', { from })
-      .andWhere('o.created_at < :to', { to })
+      .andWhere('o.delivered_at IS NOT NULL')
+      .andWhere('o.delivered_at >= :from', { from })
+      .andWhere('o.delivered_at < :to', { to })
       .groupBy('oi.product_id')
       .addGroupBy('p.title')
       .addGroupBy('p.images')
@@ -284,8 +321,9 @@ export class SellerDashboardRepository {
         .createQueryBuilder('o')
         .where('o.shop_id = :shopId', { shopId })
         .andWhere('o.status = :status', { status: OrderStatus.DELIVERED })
-        .andWhere('o.created_at >= :from', { from })
-        .andWhere('o.created_at < :to', { to })
+        .andWhere('o.delivered_at IS NOT NULL')
+        .andWhere('o.delivered_at >= :from', { from })
+        .andWhere('o.delivered_at < :to', { to })
         .getCount(),
     ]);
 
@@ -297,14 +335,14 @@ export class SellerDashboardRepository {
     return { totalRma, totalDelivered, rmaRatePercent };
   }
 
-  private getTruncExpr(groupBy: RevenueGroupBy): string {
+  private getTruncExpr(groupBy: RevenueGroupBy, column: string): string {
     switch (groupBy) {
       case 'day':
-        return "date_trunc('day', o.created_at)";
+        return `date_trunc('day', ${column})`;
       case 'week':
-        return "date_trunc('week', o.created_at)";
+        return `date_trunc('week', ${column})`;
       case 'month':
-        return "date_trunc('month', o.created_at)";
+        return `date_trunc('month', ${column})`;
     }
   }
 }

@@ -21,6 +21,7 @@ describe('AdminDashboardService', () => {
     countOrdersSince: jest.fn(),
     sumGmvDeliveredThisMonthUtc: jest.fn(),
     sumGmvPlatformTotal: jest.fn(),
+    sumGmvIncurredThisMonth: jest.fn(),
     countActiveShops: jest.fn(),
     countSuspendedShops: jest.fn(),
     countActiveProducts: jest.fn(),
@@ -146,6 +147,7 @@ describe('AdminDashboardService', () => {
     repo.countOrdersSince.mockResolvedValueOnce(23).mockResolvedValueOnce(156);
     repo.sumGmvDeliveredThisMonthUtc.mockResolvedValue('45000.00');
     repo.sumGmvPlatformTotal.mockResolvedValue('120000.00');
+    repo.sumGmvIncurredThisMonth.mockResolvedValue('52000.00');
     repo.countActiveShops.mockResolvedValue(120);
     repo.countSuspendedShops.mockResolvedValue(3);
     repo.countActiveProducts.mockResolvedValue(890);
@@ -158,6 +160,7 @@ describe('AdminDashboardService', () => {
     expect(result.data.snapshot).toEqual({
       ordersToday: 23,
       ordersThisWeek: 156,
+      gmvIncurredThisMonth: '52000.00',
       gmvPlatformTotal: '120000.00',
       gmvDeliveredThisMonth: '45000.00',
       activeShops: 120,

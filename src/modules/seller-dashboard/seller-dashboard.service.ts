@@ -3,6 +3,11 @@ import { OrderStatus } from '../../common/constants/order-status';
 import { Permission } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import { RbacService } from '../../common/rbac/rbac.service';
+import {
+  monthRangeSettlement,
+  previousYearMonthSettlement,
+  wallClockSettlement,
+} from '../commission/settlement-time';
 import { ShopsService } from '../shops/shops.service';
 import { ChartRange } from './dto/revenue-chart-query.dto';
 import { TopProductsRange } from './dto/top-products-query.dto';
@@ -19,6 +24,7 @@ import {
 const DEFAULT_LOW_STOCK_THRESHOLD = 10;
 
 export interface DashboardSummary {
+  revenueIncurredThisMonth: string;
   revenueThisMonth: string;
   revenueLastMonth: string;
   revenueGrowthPercent: number | null;
@@ -90,18 +96,29 @@ export class SellerDashboardService {
 
   private async buildSummary(shopId: string): Promise<DashboardSummary> {
     const now = new Date();
-    const thisMonthStart = startOfUtcMonth(now);
-    const lastMonthStart = startOfUtcMonth(
-      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)),
+    const { y, m } = wallClockSettlement(now);
+    const thisMonth = monthRangeSettlement(
+      `${y}-${String(m).padStart(2, '0')}`,
     );
+    const lastMonth = monthRangeSettlement(previousYearMonthSettlement(now));
 
-    const [revenueThisMonth, revenueLastMonth, statusCounts, rmaRate] =
-      await Promise.all([
-        this.repo.revenueInRange(shopId, thisMonthStart, now),
-        this.repo.revenueInRange(shopId, lastMonthStart, thisMonthStart),
-        this.repo.countOrdersByStatus(shopId, thisMonthStart),
-        this.repo.rmaRate(shopId, thisMonthStart, now),
-      ]);
+    const [
+      revenueIncurredThisMonth,
+      revenueThisMonth,
+      revenueLastMonth,
+      statusCounts,
+      rmaRate,
+    ] = await Promise.all([
+      this.repo.incurredRevenueInRange(shopId, thisMonth.start, now),
+      this.repo.eligibleRevenueInRange(shopId, thisMonth.start, now),
+      this.repo.eligibleRevenueInRange(
+        shopId,
+        lastMonth.start,
+        thisMonth.start,
+      ),
+      this.repo.countOrdersByStatus(shopId, thisMonth.start),
+      this.repo.rmaRate(shopId, thisMonth.start, now),
+    ]);
 
     const statusMap = new Map(statusCounts.map((s) => [s.status, s.count]));
 
@@ -128,6 +145,7 @@ export class SellerDashboardService {
         : null;
 
     return {
+      revenueIncurredThisMonth: revenueIncurredThisMonth.revenue,
       revenueThisMonth: revenueThisMonth.revenue,
       revenueLastMonth: revenueLastMonth.revenue,
       revenueGrowthPercent: growthPercent,
@@ -237,12 +255,6 @@ export class SellerDashboardService {
       throw new ForbiddenException(`Missing permission: ${permission}`);
     }
   }
-}
-
-function startOfUtcMonth(date: Date): Date {
-  return new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1, 0, 0, 0, 0),
-  );
 }
 
 function resolveChartRange(range: ChartRange): {

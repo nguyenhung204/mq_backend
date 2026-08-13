@@ -161,6 +161,29 @@ export class AdminDashboardRepository {
       .getCount();
   }
 
+  /** Delivered GMV this settlement month (ops / incurred — not yet 7-day gate). */
+  async sumGmvIncurredThisMonth(): Promise<string> {
+    const { y, m } = wallClockSettlement();
+    const { start, end } = monthRangeSettlement(
+      `${y}-${String(m).padStart(2, '0')}`,
+    );
+    const row = await this.orders
+      .createQueryBuilder('o')
+      .select('COALESCE(SUM(o.subtotal::numeric), 0)', 'gmv')
+      .where('o.delivered_at IS NOT NULL')
+      .andWhere('o.delivered_at >= :start', { start })
+      .andWhere('o.delivered_at < :end', { end })
+      .andWhere('o.status IN (:...statuses)', {
+        statuses: [
+          OrderStatus.DELIVERED,
+          OrderStatus.REFUND_APPROVED,
+          OrderStatus.REFUNDED,
+        ],
+      })
+      .getRawOne<{ gmv: string }>();
+    return Number(row?.gmv ?? 0).toFixed(2);
+  }
+
   /** Platform GMV this settlement month — sales-eligible only. */
   async sumGmvDeliveredThisMonthUtc(): Promise<string> {
     const { y, m } = wallClockSettlement();
