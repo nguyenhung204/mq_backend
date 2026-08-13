@@ -1664,12 +1664,10 @@ export class RmaService {
         order.status !== OrderStatus.REFUND_APPROVED &&
         order.status !== OrderStatus.REFUNDED
       ) {
-        if (
-          opts?.setRefundPendingOrder &&
-          order.status === OrderStatus.DELIVERED
-        ) {
-          // rare path — still allow force if order never flipped
-        } else if (order.status !== OrderStatus.REFUND_APPROVED) {
+        const allowDeliveredForce =
+          Boolean(opts?.setRefundPendingOrder) &&
+          order.status === OrderStatus.DELIVERED;
+        if (!allowDeliveredForce) {
           throw new OrderInvalidTransitionException(
             'Order must be REFUND_APPROVED before REFUNDED',
           );
