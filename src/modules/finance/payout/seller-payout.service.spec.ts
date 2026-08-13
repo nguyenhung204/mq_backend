@@ -134,4 +134,185 @@ describe('SellerPayoutService', () => {
       SettlementStatus.INCLUDED_IN_PAYOUT,
     );
   });
+
+  it('computes multi-settlement fee books: gross − fee% − shipping', async () => {
+    shopsRepo.findById.mockResolvedValue({
+      id: 'shop-1',
+      ownerId: 'owner-1',
+      bankInfo: {
+        bankName: 'VCB',
+        accountNumber: '1234567890',
+        accountName: 'SHOP OWNER',
+      },
+    });
+    financeConfig.requireActive.mockResolvedValue({
+      platformFeePercent: '5',
+    });
+    settlementRepo.findPendingReconcileForShopInPeriod.mockResolvedValue([
+      { id: 'set-1', orderId: 'ord-1', amount: '1000.00', currency: 'TWD' },
+      { id: 'set-2', orderId: 'ord-2', amount: '500.00', currency: 'TWD' },
+    ]);
+    orders.find.mockResolvedValue([
+      { id: 'ord-1', shippingFee: '50.00' },
+      { id: 'ord-2', shippingFee: '30.00' },
+    ]);
+    payoutRepo.insertWithItems.mockImplementation(async (payload: {
+      grossRevenue: string;
+      platformFee: string;
+      shippingFee: string;
+      netAmount: string;
+    }) => ({
+      id: 'pay-2',
+      shopId: 'shop-1',
+      ...payload,
+      currency: 'TWD',
+      status: PayoutStatus.PENDING,
+      rejectionReason: null,
+      createdByUserId: accountant.id,
+      approvedByUserId: null,
+      completedAt: null,
+      gatewayRef: null,
+      periodStart: new Date('2026-07-01'),
+      periodEnd: new Date('2026-07-31'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }));
+    payoutRepo.listItems.mockResolvedValue([]);
+
+    const result = await service.create(accountant, {
+      shopId: 'shop-1',
+      periodStart: '2026-07-01T00:00:00.000Z',
+      periodEnd: '2026-07-31T23:59:59.000Z',
+    });
+
+    expect(payoutRepo.insertWithItems).toHaveBeenCalledWith(
+      expect.objectContaining({
+        grossRevenue: '1500.00',
+        platformFee: '75.00',
+        shippingFee: '80.00',
+        netAmount: '1345.00',
+      }),
+    );
+    expect(result.data.netAmount).toBe('1345.00');
+  });
+
+  it('clamps net to 0 when fee + shipping exceed gross', async () => {
+    shopsRepo.findById.mockResolvedValue({
+      id: 'shop-1',
+      ownerId: 'owner-1',
+      bankInfo: {
+        bankName: 'VCB',
+        accountNumber: '123',
+        accountName: 'OWNER',
+      },
+    });
+    financeConfig.requireActive.mockResolvedValue({
+      platformFeePercent: '50',
+    });
+    settlementRepo.findPendingReconcileForShopInPeriod.mockResolvedValue([
+      { id: 'set-1', orderId: 'ord-1', amount: '100.00', currency: 'TWD' },
+    ]);
+    orders.find.mockResolvedValue([{ id: 'ord-1', shippingFee: '80.00' }]);
+    payoutRepo.insertWithItems.mockImplementation(async (payload: {
+      netAmount: string;
+      platformFee: string;
+    }) => ({
+      id: 'pay-3',
+      shopId: 'shop-1',
+      grossRevenue: '100.00',
+      shippingFee: '80.00',
+      ...payload,
+      currency: 'TWD',
+      status: PayoutStatus.PENDING,
+      rejectionReason: null,
+      createdByUserId: accountant.id,
+      approvedByUserId: null,
+      completedAt: null,
+      gatewayRef: null,
+      periodStart: new Date('2026-07-01'),
+      periodEnd: new Date('2026-07-31'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }));
+    payoutRepo.listItems.mockResolvedValue([]);
+
+    const result = await service.create(accountant, {
+      shopId: 'shop-1',
+      periodStart: '2026-07-01T00:00:00.000Z',
+      periodEnd: '2026-07-31T23:59:59.000Z',
+    });
+
+    expect(result.data.netAmount).toBe('0.00');
+    expect(payoutRepo.insertWithItems).toHaveBeenCalledWith(
+      expect.objectContaining({ platformFee: '50.00', netAmount: '0.00' }),
+    );
+  });
+
+  it('approve records COMPLETED without wallet credit and marks settlements PAID_OUT', async () => {
+    const admin: AuthUser = {
+      id: 'admin-1',
+      email: 'admin@example.com',
+      roles: [UserRole.ADMIN],
+      status: UserStatus.ACTIVE,
+    };
+    const pending = {
+      id: 'pay-1',
+      shopId: 'shop-1',
+      periodStart: new Date('2026-07-01'),
+      periodEnd: new Date('2026-07-31'),
+      grossRevenue: '100.00',
+      platformFee: '10.00',
+      shippingFee: '5.00',
+      netAmount: '85.00',
+      currency: 'TWD',
+      status: PayoutStatus.PENDING,
+      rejectionReason: null,
+      createdByUserId: accountant.id,
+      approvedByUserId: null,
+      completedAt: null,
+      gatewayRef: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    payoutRepo.findById.mockResolvedValue(pending);
+    shopsRepo.findById.mockResolvedValue({
+      id: 'shop-1',
+      ownerId: 'owner-1',
+      bankInfo: {
+        bankName: 'VCB',
+        accountNumber: '123',
+        accountName: 'OWNER',
+      },
+    });
+    payoutRepo.save.mockImplementation(async (p: typeof pending) => p);
+    payoutRepo.listItems.mockResolvedValue([
+      { settlementId: 'set-1' },
+      { settlementId: 'set-2' },
+    ]);
+
+    const result = await service.approve(admin, 'pay-1');
+
+    expect(result.data.status).toBe(PayoutStatus.COMPLETED);
+    expect(payoutRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: PayoutStatus.COMPLETED,
+        approvedByUserId: admin.id,
+        gatewayRef: null,
+      }),
+    );
+    expect(settlementRepo.updateStatusByIds).toHaveBeenCalledWith(
+      ['set-1', 'set-2'],
+      SettlementStatus.PAID_OUT,
+    );
+    expect(audit.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'admin.finance.payout.approve',
+        meta: expect.objectContaining({
+          offPlatform: true,
+          noWalletCredit: true,
+          netAmount: '85.00',
+        }),
+      }),
+    );
+  });
 });

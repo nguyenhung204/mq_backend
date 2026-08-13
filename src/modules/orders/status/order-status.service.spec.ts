@@ -160,8 +160,12 @@ describe('OrderStatusService', () => {
       expect.objectContaining({
         shopId: 'shop-1',
         orderId: 'order-1',
-        amount: '29.99',
+        amount: '29.99', // GMV/subtotal — NOT order.total (excludes shipping)
       }),
+      expect.anything(),
+    );
+    expect(settlementRepo.insert).not.toHaveBeenCalledWith(
+      expect.objectContaining({ amount: '34.99' }),
       expect.anything(),
     );
     expect(orderNotify.toUser).toHaveBeenCalledWith(
