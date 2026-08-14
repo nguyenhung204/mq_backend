@@ -9,6 +9,7 @@ import { toPaginatedData } from '../../../common/pagination';
 import { VariantRepository } from '../../inventory/variant.repository';
 import { WarehouseInventoryRepository } from '../../inventory/warehouse-inventory.repository';
 import { ShopsRepository } from '../../shops/shops.repository';
+import { UsersService } from '../../users/users.service';
 import { Product } from '../entities/product.entity';
 import { CategoriesRepository } from '../categories/categories.repository';
 import {
@@ -30,6 +31,7 @@ export class ListingService {
     private readonly warehouseInvRepo: WarehouseInventoryRepository,
     private readonly categoriesRepo: CategoriesRepository,
     private readonly shopsRepository: ShopsRepository,
+    private readonly usersService: UsersService,
   ) {}
 
   async list(filter: ListPublicProductsFilter) {
@@ -97,16 +99,21 @@ export class ListingService {
     const detail = toPublicProductDetail(product, variants, stock, variantStockMap);
     const outOfStock = stock <= 0;
 
-    const shopPublic =
-      shop &&
-      shop.status === ShopStatus.APPROVED &&
-      !shop.isSuspended
-        ? {
-            id: shop.id,
-            name: shop.name,
-            logoUrl: shop.logoUrl,
-          }
-        : null;
+    let shopPublic: {
+      id: string;
+      name: string;
+      logoUrl: string | null;
+      contactEmail: string | null;
+    } | null = null;
+    if (shop && shop.status === ShopStatus.APPROVED && !shop.isSuspended) {
+      const owner = await this.usersService.findById(shop.ownerId);
+      shopPublic = {
+        id: shop.id,
+        name: shop.name,
+        logoUrl: shop.logoUrl,
+        contactEmail: owner?.email ?? null,
+      };
+    }
 
     return {
       message: 'Product retrieved successfully',

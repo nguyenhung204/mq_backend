@@ -305,10 +305,12 @@ describe('ShopsService', () => {
       logoUrl: null,
       bannerUrl: null,
       countryCode: 'VN',
+      contactEmail: 'seller@example.com',
     });
     expect(result.data).not.toHaveProperty('taxId');
     expect(result.data).not.toHaveProperty('ownerId');
     expect(result.data).not.toHaveProperty('documentUrl');
+    expect(result.data).not.toHaveProperty('ownerEmail');
   });
 
   it('404 storefront when shop is PENDING or suspended', async () => {

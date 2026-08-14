@@ -5,6 +5,7 @@ import {
 } from '../../../common/errors/domain.exceptions';
 import { VariantRepository } from '../../inventory/variant.repository';
 import { ShopsRepository } from '../../shops/shops.repository';
+import { UsersService } from '../../users/users.service';
 import { ListingService } from './listing.service';
 import { ProductDisplayMode } from './listing.constants';
 import { ProductsRepository } from '../catalog/products.repository';
@@ -26,16 +27,28 @@ describe('ListingService', () => {
     findByIds: jest.fn().mockResolvedValue([]),
   };
 
+  const usersService = {
+    findById: jest.fn().mockResolvedValue({
+      id: 'owner-1',
+      email: 'seller@example.com',
+    }),
+  };
+
   let service: ListingService;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    usersService.findById.mockResolvedValue({
+      id: 'owner-1',
+      email: 'seller@example.com',
+    });
     service = new ListingService(
       productsRepository as unknown as ProductsRepository,
       variantRepository as unknown as VariantRepository,
       { sumByVariantIds: jest.fn().mockResolvedValue(new Map()) } as any,
       { findDescendantIds: jest.fn().mockImplementation(async (id: string) => [id]) } as any,
       shopsRepository as unknown as ShopsRepository,
+      usersService as unknown as UsersService,
     );
   });
 
@@ -147,6 +160,7 @@ describe('ListingService', () => {
     );
     shopsRepository.findById.mockResolvedValue({
       id: 'shop-1',
+      ownerId: 'owner-1',
       name: 'Seed Electronics',
       logoUrl: 'https://cdn.example.com/logo.webp',
       status: 'APPROVED',
@@ -164,7 +178,9 @@ describe('ListingService', () => {
       id: 'shop-1',
       name: 'Seed Electronics',
       logoUrl: 'https://cdn.example.com/logo.webp',
+      contactEmail: 'seller@example.com',
     });
+    expect(usersService.findById).toHaveBeenCalledWith('owner-1');
   });
 
   it('sets shop null on PDP when shop is no longer public', async () => {
@@ -186,6 +202,7 @@ describe('ListingService', () => {
     );
     shopsRepository.findById.mockResolvedValue({
       id: 'shop-1',
+      ownerId: 'owner-1',
       name: 'Hidden',
       logoUrl: null,
       status: 'APPROVED',
@@ -195,6 +212,7 @@ describe('ListingService', () => {
     const result = await service.getById('prod-1');
     expect(result.data.shopId).toBe('shop-1');
     expect(result.data.shop).toBeNull();
+    expect(usersService.findById).not.toHaveBeenCalled();
   });
 
   it('rejects listing when minPrice > maxPrice', async () => {

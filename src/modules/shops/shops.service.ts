@@ -133,7 +133,8 @@ export class ShopsService {
 
   /**
    * Public storefront card — APPROVED + not suspended only.
-   * Does not expose taxId, documentUrl, ownerId, or internal flags.
+   * Exposes contactEmail for buyer inquiries; does not expose taxId,
+   * documentUrl, ownerId, or internal flags.
    */
   async getStorefront(shopId: string) {
     const shop = await this.shopsRepository.findById(shopId);
@@ -144,9 +145,10 @@ export class ShopsService {
     ) {
       throw new ShopNotFoundException();
     }
+    const owner = await this.usersService.findById(shop.ownerId);
     return {
       message: 'Shop retrieved successfully',
-      data: this.toStorefrontView(shop),
+      data: this.toStorefrontView(shop, owner?.email ?? null),
     };
   }
 
@@ -176,13 +178,14 @@ export class ShopsService {
     };
   }
 
-  toStorefrontView(shop: Shop) {
+  toStorefrontView(shop: Shop, contactEmail: string | null = null) {
     return {
       id: shop.id,
       name: shop.name,
       logoUrl: shop.logoUrl,
       bannerUrl: shop.bannerUrl,
       countryCode: shop.countryCode,
+      contactEmail,
     };
   }
 
