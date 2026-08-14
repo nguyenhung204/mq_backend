@@ -202,6 +202,43 @@ export class ShopsService {
     return this.updateBranding(ownerId, ownerRoles, 'banner', file);
   }
 
+  async updatePaymentQr(
+    ownerId: string,
+    ownerRoles: UserRole[],
+    file: Express.Multer.File | undefined,
+  ) {
+    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
+    const previousUrl = shop.bankInfo?.qrUrl ?? null;
+    const url = await this.shopBrandingImageService.upload(shop.id, 'qr', file);
+
+    shop.bankInfo = {
+      bankName: shop.bankInfo?.bankName ?? '',
+      accountNumber: shop.bankInfo?.accountNumber ?? '',
+      accountName: shop.bankInfo?.accountName ?? '',
+      qrUrl: url,
+    };
+
+    const saved = await this.shopsRepository.save(shop);
+    await this.shopBrandingImageService.deleteByUrl(previousUrl);
+
+    this.audit.info({
+      action: 'shop.payment_qr.update',
+      outcome: 'success',
+      actorId: ownerId,
+      resourceType: 'shop',
+      resourceId: saved.id,
+      meta: { url },
+    });
+
+    return {
+      message: 'Shop payment QR updated successfully',
+      data: this.toShopView(
+        saved,
+        await this.usersService.findById(saved.ownerId),
+      ),
+    };
+  }
+
   toShopView(shop: Shop, owner?: { fullName: string | null; email: string } | null) {
     return {
       id: shop.id,
@@ -228,7 +265,7 @@ export class ShopsService {
   private async updateBranding(
     ownerId: string,
     ownerRoles: UserRole[],
-    kind: ShopBrandingKind,
+    kind: Exclude<ShopBrandingKind, 'qr'>,
     file: Express.Multer.File | undefined,
   ) {
     const shop = await this.assertEligibleShop(ownerId, ownerRoles);
@@ -368,7 +405,10 @@ export class ShopsService {
       bankName: input.bankName.trim(),
       accountNumber: input.accountNumber.trim(),
       accountName: input.accountName.trim(),
-      qrUrl: input.qrUrl?.trim() || null,
+      qrUrl:
+        input.qrUrl === undefined
+          ? (shop.bankInfo?.qrUrl ?? null)
+          : input.qrUrl?.trim() || null,
     };
 
     const saved = await this.shopsRepository.save(shop);

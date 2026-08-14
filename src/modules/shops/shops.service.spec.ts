@@ -225,6 +225,63 @@ describe('ShopsService', () => {
     );
   });
 
+  it('updates payment QR for eligible approved shop', async () => {
+    shopsRepository.findByOwnerId.mockResolvedValue({
+      ...eligibleShop,
+      bankInfo: {
+        bankName: 'Vietcombank',
+        accountNumber: '0011004012345',
+        accountName: 'NGUYEN VAN A',
+        qrUrl: 'http://minio/old-qr.webp',
+      },
+    });
+    shopBrandingImageService.upload.mockResolvedValue(
+      'http://minio/new-qr.webp',
+    );
+    shopsRepository.save.mockImplementation(async (shop) => shop);
+
+    const result = await service.updatePaymentQr('u1', [UserRole.SELLER], {
+      buffer: Buffer.from('x'),
+      size: 10,
+      mimetype: 'image/png',
+    } as Express.Multer.File);
+
+    expect(result.data.bankInfo?.qrUrl).toBe('http://minio/new-qr.webp');
+    expect(shopBrandingImageService.upload).toHaveBeenCalledWith(
+      's1',
+      'qr',
+      expect.any(Object),
+    );
+    expect(shopBrandingImageService.deleteByUrl).toHaveBeenCalledWith(
+      'http://minio/old-qr.webp',
+    );
+    expect(audit.info).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'shop.payment_qr.update' }),
+    );
+  });
+
+  it('preserves existing QR when bank info PATCH omits qrUrl', async () => {
+    shopsRepository.findByOwnerId.mockResolvedValue({
+      ...eligibleShop,
+      bankInfo: {
+        bankName: 'Vietcombank',
+        accountNumber: '0011004012345',
+        accountName: 'NGUYEN VAN A',
+        qrUrl: 'http://minio/keep-qr.webp',
+      },
+    });
+    shopsRepository.save.mockImplementation(async (shop) => shop);
+
+    const result = await service.updateBankInfo('u1', [UserRole.SELLER], {
+      bankName: 'ACB',
+      accountNumber: '0011004012345',
+      accountName: 'NGUYEN VAN A',
+    });
+
+    expect(result.data.bankInfo?.bankName).toBe('ACB');
+    expect(result.data.bankInfo?.qrUrl).toBe('http://minio/keep-qr.webp');
+  });
+
   it('rejects branding update when shop is not approved', async () => {
     shopsRepository.findByOwnerId.mockResolvedValue({
       ...eligibleShop,

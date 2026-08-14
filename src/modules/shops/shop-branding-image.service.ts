@@ -11,6 +11,7 @@ import {
   SHOP_BANNER_WIDTH,
   SHOP_BRANDING_MAX_BYTES,
   SHOP_LOGO_SIZE,
+  SHOP_QR_MAX_SIZE,
 } from './shop.constants';
 
 const ALLOWED_INPUT_MIME = new Set([
@@ -20,7 +21,7 @@ const ALLOWED_INPUT_MIME = new Set([
   'image/gif',
 ]);
 
-export type ShopBrandingKind = 'logo' | 'banner';
+export type ShopBrandingKind = 'logo' | 'banner' | 'qr';
 
 @Injectable()
 export class ShopBrandingImageService {
@@ -44,7 +45,9 @@ export class ShopBrandingImageService {
     const webpBuffer =
       kind === 'logo'
         ? await this.toLogoWebp(file.buffer)
-        : await this.toBannerWebp(file.buffer);
+        : kind === 'banner'
+          ? await this.toBannerWebp(file.buffer)
+          : await this.toQrWebp(file.buffer);
 
     const key = `shops/${shopId}/${kind}/${randomUUID()}.webp`;
     return this.storageService.uploadObject(key, webpBuffer, 'image/webp');
@@ -82,6 +85,25 @@ export class ShopBrandingImageService {
           withoutEnlargement: true,
         })
         .webp({ quality: 85 })
+        .toBuffer();
+    } catch {
+      throw new InvalidShopImageException();
+    }
+  }
+
+  /** Contain + white pad + lossless WebP so payment QR stays scannable. */
+  private async toQrWebp(buffer: Buffer): Promise<Buffer> {
+    try {
+      return await sharp(buffer, { animated: false })
+        .rotate()
+        .resize({
+          width: SHOP_QR_MAX_SIZE,
+          height: SHOP_QR_MAX_SIZE,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .flatten({ background: '#ffffff' })
+        .webp({ lossless: true })
         .toBuffer();
     } catch {
       throw new InvalidShopImageException();

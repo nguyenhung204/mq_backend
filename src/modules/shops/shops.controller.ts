@@ -33,6 +33,7 @@ import {
   SHOP_DOCUMENT_FIELD,
   SHOP_DOCUMENT_MAX_BYTES,
   SHOP_LOGO_FIELD,
+  SHOP_QR_FIELD,
 } from './shop.constants';
 import { ShopsService } from './shops.service';
 
@@ -103,6 +104,36 @@ export class ShopsController {
     @Body() dto: UpdateBankInfoDto,
   ) {
     return this.shopsService.updateBankInfo(user.id, user.roles, dto);
+  }
+
+  @Post('me/qr')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.EDIT_SHOP)
+  @ApiOperation({
+    summary:
+      'Upload payment QR image (SELLER, approved shop) — MinIO lossless WebP, max 5MB',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: [SHOP_QR_FIELD],
+      properties: {
+        [SHOP_QR_FIELD]: { type: 'string', format: 'binary' },
+      },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor(SHOP_QR_FIELD, {
+      storage: memoryStorage(),
+      limits: { fileSize: SHOP_BRANDING_MAX_BYTES, files: 1 },
+    }),
+  )
+  updatePaymentQr(
+    @CurrentUser() user: AuthUser,
+    @UploadedFile() qr: Express.Multer.File,
+  ) {
+    return this.shopsService.updatePaymentQr(user.id, user.roles, qr);
   }
 
   @Post('me/logo')
