@@ -27,6 +27,17 @@ export class ListFinanceTransactionsQueryDto {
   @IsIn(['ORDER', 'PAYOUT', 'ALL'])
   type?: 'ORDER' | 'PAYOUT' | 'ALL';
 
+  /**
+   * Dual-role inbox selector (same pattern as orders list):
+   * - `buyer` → SELF purchases only (even if actor also has SELLER)
+   * - `shop` → own shop sales / payouts
+   * - omitted → highest granted scope
+   */
+  @ApiPropertyOptional({ enum: ['buyer', 'shop'] })
+  @IsOptional()
+  @IsIn(['buyer', 'shop'])
+  view?: 'buyer' | 'shop';
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()

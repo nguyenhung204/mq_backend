@@ -36,7 +36,7 @@ export class AdminSellerPayoutsController {
   @HttpCode(HttpStatus.CREATED)
   @RequirePermissions(Permission.PAYOUT_SELLER)
   @ApiOperation({
-    summary: 'Create seller payout slip from PENDING_RECONCILE settlements',
+    summary: 'Create shop reconciliation slip from PENDING_RECONCILE settlements',
   })
   create(@CurrentUser() actor: AuthUser, @Body() dto: CreateSellerPayoutDto) {
     return this.payouts.create(actor, dto);
@@ -44,7 +44,7 @@ export class AdminSellerPayoutsController {
 
   @Get()
   @RequirePermissions(Permission.PAYOUT_SELLER)
-  @ApiOperation({ summary: 'List seller payouts' })
+  @ApiOperation({ summary: 'List shop reconciliations' })
   list(@Query() query: ListSellerPayoutsQueryDto) {
     const pagination = normalizePagination(query.page, query.pageSize);
     return this.payouts.list({
@@ -56,7 +56,7 @@ export class AdminSellerPayoutsController {
 
   @Get(':payoutId')
   @RequirePermissions(Permission.PAYOUT_SELLER)
-  @ApiOperation({ summary: 'Get seller payout detail' })
+  @ApiOperation({ summary: 'Get shop reconciliation detail' })
   get(@Param('payoutId', ParseUUIDPipe) payoutId: string) {
     return this.payouts.get(payoutId);
   }
@@ -64,7 +64,7 @@ export class AdminSellerPayoutsController {
   @Post(':payoutId/approve')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.PAYOUT_SELLER)
-  @ApiOperation({ summary: 'Approve payout → COMPLETED (gateway stub)' })
+  @ApiOperation({ summary: 'Approve shop reconciliation → COMPLETED (accounting only, no wallet credit)' })
   approve(
     @CurrentUser() actor: AuthUser,
     @Param('payoutId', ParseUUIDPipe) payoutId: string,
@@ -75,7 +75,7 @@ export class AdminSellerPayoutsController {
   @Post(':payoutId/reject')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.PAYOUT_SELLER)
-  @ApiOperation({ summary: 'Reject payout and release settlements' })
+  @ApiOperation({ summary: 'Reject shop reconciliation and release settlements' })
   reject(
     @CurrentUser() actor: AuthUser,
     @Param('payoutId', ParseUUIDPipe) payoutId: string,

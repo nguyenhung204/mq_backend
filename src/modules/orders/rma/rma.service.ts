@@ -12,7 +12,10 @@ import {
 import { OrderStatus } from '../../../common/constants/order-status';
 import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission } from '../../../common/constants/permissions';
-import { RmaStatus } from '../../../common/constants/rma-status';
+import {
+  isRmaOpenRequest,
+  RmaStatus,
+} from '../../../common/constants/rma-status';
 import { UserRole } from '../../../common/constants/user-role';
 import {
   ForbiddenActionException,
@@ -28,16 +31,24 @@ import {
 import { PaginationInput, toPaginatedData } from '../../../common/pagination';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { UsersService } from '../../users/users.service';
+import { ShopsRepository } from '../../shops/shops.repository';
+import { OrderListView } from '../dto/list-orders-query.dto';
 import { Order } from '../entities/order.entity';
 import { RmaBankInfo, RmaRequest } from '../entities/rma-request.entity';
 import { OrderAccessService } from '../shared/order-access.service';
 import { OrderNotifyService } from '../shared/order-notify.service';
+import { OrderSalesEligibilityService } from '../shared/order-sales-eligibility.service';
 import { OrderStatusHistoryRepository } from '../shared/order-status-history.repository';
 import { OrderRepository } from '../shared/order.repository';
 import { RmaEvidenceImageService } from './rma-evidence-image.service';
 import { toRmaView } from './rma.mapper';
 import { RmaRepository } from './rma.repository';
-import { ShopsRepository } from '../../shops/shops.repository';
+
+const FORCE_COMPLETE_FROM: RmaStatus[] = [
+  RmaStatus.REFUND_SENT,
+  RmaStatus.REFUND_PENDING,
+  RmaStatus.DISPUTED,
+];
 
 @Injectable()
 export class RmaService {
@@ -53,6 +64,7 @@ export class RmaService {
     private readonly audit: AuditLogger,
     private readonly shopsRepository: ShopsRepository,
     private readonly events: EventEmitter2,
+    private readonly salesEligibility: OrderSalesEligibilityService,
   ) {}
 
   async create(
@@ -95,7 +107,7 @@ export class RmaService {
 
     const order = await this.orderRepo.findById(rma.orderId);
     if (order) {
-      await this.notifySellerAndCs(order, rma);
+      await this.notifySellerAndCs(order, rma, actorId);
     }
 
     this.audit.info({
@@ -119,7 +131,7 @@ export class RmaService {
     rmaId: string,
     files: Express.Multer.File[] | undefined,
   ) {
-    const rma = await this.assertBuyerPendingRma(actorId, actorRoles, rmaId);
+    const rma = await this.assertBuyerOpenRequestRma(actorId, actorRoles, rmaId);
     const remaining = RMA_EVIDENCE_MAX_COUNT - (rma.evidenceUrls?.length ?? 0);
     if (remaining <= 0) {
       throw new InvalidRmaEvidenceException(
@@ -152,7 +164,7 @@ export class RmaService {
     rmaId: string,
     urls: string[],
   ) {
-    const rma = await this.assertBuyerPendingRma(actorId, actorRoles, rmaId);
+    const rma = await this.assertBuyerOpenRequestRma(actorId, actorRoles, rmaId);
     const current = new Set(rma.evidenceUrls ?? []);
     const toRemove = urls.filter((u) => current.has(u));
     if (toRemove.length === 0) {
@@ -183,19 +195,1533 @@ export class RmaService {
     };
   }
 
+  /** Seller uploads bank-transfer proof while REFUND_PENDING (required before refund-sent). */
+  async uploadRefundProof(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    file: Express.Multer.File | undefined,
+  ) {
+    const existing = await this.requireRma(rmaId);
+    await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
+    if (existing.status !== RmaStatus.REFUND_PENDING) {
+      throw new RmaNotPendingException(
+        'Refund proof can only be uploaded while REFUND_PENDING',
+      );
+    }
+
+    const previousUrl = existing.refundProofUrl;
+    const url = await this.evidenceImages.uploadRefundProof(rmaId, file);
+    existing.refundProofUrl = url;
+    existing.refundProofUploadedAt = new Date();
+    const saved = await this.rmaRepo.save(existing);
+    if (previousUrl && previousUrl !== url) {
+      await this.evidenceImages.deleteUrls([previousUrl]);
+    }
+
+    this.audit.info({
+      action: 'rma.refund_proof.upload',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: saved.id,
+    });
+
+    return {
+      message: 'Refund transfer proof uploaded successfully',
+      data: toRmaView(saved),
+    };
+  }
+
   async listAdmin(
     actorRoles: UserRole[],
-    input: PaginationInput & { status?: RmaStatus },
+    input: PaginationInput & { status?: RmaStatus; escalated?: boolean },
   ) {
     this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
-
-    const result = await this.rmaRepo.list({
+    return this.listEnriched({
       status: input.status,
+      escalated: input.escalated,
       page: input.page,
       pageSize: input.pageSize,
     });
+  }
 
-    // Batch-fetch orders, buyers, shops to avoid N+1
+  async listForShop(
+    actorId: string,
+    actorRoles: UserRole[],
+    input: PaginationInput & { status?: RmaStatus; escalated?: boolean },
+  ) {
+    this.access.requirePermission(actorRoles, Permission.PROCESS_RMA);
+    const filter = await this.access.resolveListFilter(
+      actorId,
+      actorRoles,
+      Permission.PROCESS_RMA,
+      OrderListView.SHOP,
+    );
+    return this.listEnriched({
+      status: input.status,
+      escalated: input.escalated,
+      shopId: filter.shopId,
+      page: input.page,
+      pageSize: input.pageSize,
+    });
+  }
+
+  async listForBuyer(
+    actorId: string,
+    actorRoles: UserRole[],
+    input: PaginationInput & { status?: RmaStatus },
+  ) {
+    this.access.requirePermission(actorRoles, Permission.PROCESS_RMA);
+    return this.listEnriched({
+      status: input.status,
+      buyerId: actorId,
+      page: input.page,
+      pageSize: input.pageSize,
+    });
+  }
+
+  async getAdminById(actorRoles: UserRole[], rmaId: string) {
+    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
+    return this.getEnriched(rmaId);
+  }
+
+  async getByIdForActor(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+  ) {
+    const rma = await this.rmaRepo.findById(rmaId);
+    if (!rma) throw new RmaNotFoundException();
+    await this.access.assertResourceAccess({
+      actorId,
+      actorRoles,
+      permission: Permission.PROCESS_RMA,
+      shopId: rma.shopId,
+      buyerId: rma.buyerId,
+      allowApprove: true,
+    });
+    return this.getEnriched(rmaId);
+  }
+
+  async approve(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    note?: string,
+  ) {
+    const existing = await this.rmaRepo.findById(rmaId);
+    if (!existing) throw new RmaNotFoundException();
+    if (!isRmaOpenRequest(existing.status)) {
+      throw new RmaNotPendingException();
+    }
+    await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
+
+    const { rma, order } = await this.dataSource.transaction(async (manager) => {
+      const rma = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!rma) throw new RmaNotFoundException();
+      if (!isRmaOpenRequest(rma.status)) {
+        throw new RmaNotPendingException();
+      }
+
+      const order = await manager.findOne(Order, {
+        where: { id: rma.orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!order) throw new OrderNotFoundException();
+      if (order.status !== OrderStatus.DELIVERED) {
+        throw new RmaNotAllowedException();
+      }
+
+      const fromStatus = order.status;
+      order.status = OrderStatus.REFUND_APPROVED;
+      await this.orderRepo.save(order, manager);
+
+      await this.historyRepo.insert(
+        {
+          orderId: order.id,
+          fromStatus,
+          toStatus: OrderStatus.REFUND_APPROVED,
+          actorId,
+          note: note ?? 'RMA approved',
+        },
+        manager,
+      );
+
+      this.applyStatus(rma, RmaStatus.APPROVED);
+      rma.reviewerId = actorId;
+      rma.reviewNote = note ?? null;
+      rma.decidedAt = new Date();
+      const savedRma = await this.rmaRepo.save(rma, manager);
+      return { rma: savedRma, order };
+    });
+
+    await this.notifyBuyerDecision(rma, order, true);
+    await this.notifyAccountants(order, rma, actorId);
+
+    this.audit.info({
+      action: 'rma.approve',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+      meta: { orderId: order.id },
+    });
+
+    return {
+      message: 'RMA approved successfully',
+      data: toRmaView(rma),
+    };
+  }
+
+  async reject(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    note: string,
+  ) {
+    const existing = await this.rmaRepo.findById(rmaId);
+    if (!existing) throw new RmaNotFoundException();
+    if (!isRmaOpenRequest(existing.status)) {
+      throw new RmaNotPendingException();
+    }
+    await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
+
+    const rma = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      if (!isRmaOpenRequest(locked.status)) {
+        throw new RmaNotPendingException();
+      }
+
+      this.applyStatus(locked, RmaStatus.REJECTED);
+      locked.reviewerId = actorId;
+      locked.reviewNote = note;
+      locked.decidedAt = new Date();
+      return this.rmaRepo.save(locked, manager);
+    });
+
+    const order = await this.orderRepo.findById(rma.orderId);
+    if (order) {
+      await this.notifyBuyerDecision(rma, order, false);
+    }
+
+    this.audit.info({
+      action: 'rma.reject',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+      meta: { orderId: rma.orderId },
+    });
+
+    return {
+      message: 'RMA rejected successfully',
+      data: toRmaView(rma),
+    };
+  }
+
+  async markReturnShipped(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    input: { trackingCode: string; carrier?: string; note?: string },
+  ) {
+    const tracking = input.trackingCode?.trim();
+    if (!tracking || tracking.length < 3) {
+      throw new RmaNotPendingException('Return tracking code is required');
+    }
+
+    const existing = await this.rmaRepo.findById(rmaId);
+    if (!existing) throw new RmaNotFoundException();
+    if (existing.buyerId !== actorId) {
+      throw new ForbiddenActionException();
+    }
+    if (existing.status !== RmaStatus.APPROVED) {
+      throw new RmaNotPendingException('RMA must be APPROVED before shipping');
+    }
+
+    this.access.requirePermission(actorRoles, Permission.PROCESS_RMA);
+
+    const rma = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      if (locked.status !== RmaStatus.APPROVED) {
+        throw new RmaNotPendingException('RMA must be APPROVED before shipping');
+      }
+      this.applyStatus(locked, RmaStatus.RETURN_SHIPPED);
+      locked.returnTrackingCode = tracking;
+      locked.returnCarrier = input.carrier?.trim() || null;
+      locked.returnShippedAt = new Date();
+      if (input.note?.trim()) locked.reviewNote = input.note.trim();
+      return this.rmaRepo.save(locked, manager);
+    });
+
+    const order = await this.orderRepo.findById(rma.orderId);
+    if (order) {
+      await this.orderNotify.toShopOwner(
+        order.shopId,
+        'Return shipped',
+        `Buyer shipped return for order ${order.code}. Tracking: ${tracking}`,
+        NotificationType.RMA_RETURN_SHIPPED,
+        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+        { skipUserId: actorId },
+      );
+    }
+
+    this.audit.info({
+      action: 'rma.return_shipped',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+      meta: { tracking },
+    });
+
+    return {
+      message: 'RMA return shipment marked successfully',
+      data: toRmaView(rma),
+    };
+  }
+
+  async markReturnReceived(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    note?: string,
+    opts?: { force?: boolean },
+  ) {
+    const existing = await this.requireRma(rmaId);
+    await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
+    if (opts?.force) this.assertEscalatedOrReview(existing, actorRoles);
+
+    if (existing.status !== RmaStatus.RETURN_SHIPPED) {
+      throw new RmaNotPendingException(
+        'RMA must be RETURN_SHIPPED before receive',
+      );
+    }
+
+    const rma = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      if (locked.status !== RmaStatus.RETURN_SHIPPED) {
+        throw new RmaNotPendingException(
+          'RMA must be RETURN_SHIPPED before receive',
+        );
+      }
+      this.applyStatus(locked, RmaStatus.RETURN_RECEIVED);
+      locked.returnReceivedAt = new Date();
+      if (note?.trim()) locked.inspectionNote = note.trim();
+      return this.rmaRepo.save(locked, manager);
+    });
+
+    await this.notifyBuyerStatus(
+      rma,
+      'Return received',
+      'Seller confirmed they received your return. Inspection is in progress.',
+      NotificationType.RMA_RETURN_RECEIVED,
+    );
+
+    this.audit.info({
+      action: opts?.force ? 'rma.force_return_received' : 'rma.return_received',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+    });
+
+    return {
+      message: 'RMA return received; awaiting inspection',
+      data: toRmaView(rma),
+    };
+  }
+
+  async acceptReturn(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    note?: string,
+    opts?: { force?: boolean },
+  ) {
+    const existing = await this.requireRma(rmaId);
+    await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
+    if (opts?.force) this.assertEscalatedOrReview(existing, actorRoles);
+    if (existing.status !== RmaStatus.RETURN_RECEIVED) {
+      throw new RmaNotPendingException(
+        'RMA must be RETURN_RECEIVED before accept',
+      );
+    }
+
+    const rma = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      if (locked.status !== RmaStatus.RETURN_RECEIVED) {
+        throw new RmaNotPendingException(
+          'RMA must be RETURN_RECEIVED before accept',
+        );
+      }
+      this.applyStatus(locked, RmaStatus.REFUND_PENDING);
+      if (note?.trim()) locked.inspectionNote = note.trim();
+      return this.rmaRepo.save(locked, manager);
+    });
+
+    await this.notifyBuyerStatus(
+      rma,
+      'Refund pending',
+      'Seller accepted the return. They will refund you outside the app.',
+      NotificationType.RMA_REFUND_PENDING,
+    );
+
+    this.audit.info({
+      action: opts?.force ? 'rma.force_accept_return' : 'rma.accept_return',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+    });
+
+    return {
+      message: 'Return accepted; refund is pending outside the app',
+      data: toRmaView(rma),
+    };
+  }
+
+  async rejectReturn(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    note: string,
+  ) {
+    const existing = await this.requireRma(rmaId);
+    await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
+    if (existing.status !== RmaStatus.RETURN_RECEIVED) {
+      throw new RmaNotPendingException(
+        'RMA must be RETURN_RECEIVED before reject',
+      );
+    }
+    const reason = note.trim();
+    if (reason.length < 3) {
+      throw new RmaNotPendingException('Inspection reject reason is required');
+    }
+
+    const rma = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      if (locked.status !== RmaStatus.RETURN_RECEIVED) {
+        throw new RmaNotPendingException(
+          'RMA must be RETURN_RECEIVED before reject',
+        );
+      }
+      this.applyStatus(locked, RmaStatus.RETURN_REJECTED);
+      locked.inspectionNote = reason;
+      return this.rmaRepo.save(locked, manager);
+    });
+
+    await this.notifyBuyerStatus(
+      rma,
+      'Return rejected',
+      `Seller rejected the returned goods: ${reason}. You may open a dispute.`,
+      NotificationType.RMA_RETURN_REJECTED,
+    );
+
+    this.audit.info({
+      action: 'rma.reject_return',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+    });
+
+    return {
+      message: 'Return rejected after inspection',
+      data: toRmaView(rma),
+    };
+  }
+
+  async openDispute(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    reason: string,
+  ) {
+    this.access.requirePermission(actorRoles, Permission.PROCESS_RMA);
+    const existing = await this.requireRma(rmaId);
+    if (existing.buyerId !== actorId) {
+      throw new ForbiddenActionException();
+    }
+    if (existing.status !== RmaStatus.RETURN_REJECTED) {
+      throw new RmaNotPendingException(
+        'Dispute is only allowed after return rejection',
+      );
+    }
+    const disputeReason = reason.trim();
+    if (disputeReason.length < 3) {
+      throw new RmaNotPendingException('Dispute reason is required');
+    }
+
+    const rma = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      if (locked.status !== RmaStatus.RETURN_REJECTED) {
+        throw new RmaNotPendingException(
+          'Dispute is only allowed after return rejection',
+        );
+      }
+      this.applyStatus(locked, RmaStatus.DISPUTED);
+      locked.disputeReason = disputeReason;
+      locked.disputedAt = new Date();
+      return this.rmaRepo.save(locked, manager);
+    });
+
+    const order = await this.orderRepo.findById(rma.orderId);
+    if (order) {
+      await this.notifyAdminsCs(
+        order,
+        rma,
+        'RMA disputed',
+        `Buyer disputed return rejection for order ${order.code}`,
+        NotificationType.RMA_DISPUTED,
+        actorId,
+      );
+      await this.orderNotify.toShopOwner(
+        order.shopId,
+        'RMA disputed',
+        `Buyer opened a dispute on order ${order.code}`,
+        NotificationType.RMA_DISPUTED,
+        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+        { skipUserId: actorId },
+      );
+    }
+
+    this.audit.info({
+      action: 'rma.open_dispute',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+    });
+
+    return {
+      message: 'Dispute opened successfully',
+      data: toRmaView(rma),
+    };
+  }
+
+  /**
+   * Admin/CS reopen dispute after RETURN_REJECTED or CLOSED (post inspection reject /
+   * dispute-window auto-close). Not for abandoned APPROVED→CLOSED (no inspection).
+   */
+  async reopenDispute(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    reason: string,
+  ) {
+    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
+    const existing = await this.requireRma(rmaId);
+    const disputeReason = reason.trim();
+    if (disputeReason.length < 3) {
+      throw new RmaNotPendingException('Dispute reason is required');
+    }
+
+    const canFromRejected = existing.status === RmaStatus.RETURN_REJECTED;
+    // Goods-return CLOSED (buyer confirmed / admin force-close) sets
+    // goodsReturnConfirmedAt — do not reopen into DISPUTED after that.
+    const canFromClosed =
+      existing.status === RmaStatus.CLOSED &&
+      Boolean(existing.inspectionNote) &&
+      !existing.goodsReturnConfirmedAt;
+    if (!canFromRejected && !canFromClosed) {
+      throw new RmaNotPendingException(
+        'Reopen dispute only from RETURN_REJECTED or CLOSED after inspection reject (not after goods returned)',
+      );
+    }
+
+    const rma = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      const okRejected = locked.status === RmaStatus.RETURN_REJECTED;
+      const okClosed =
+        locked.status === RmaStatus.CLOSED &&
+        Boolean(locked.inspectionNote) &&
+        !locked.goodsReturnConfirmedAt;
+      if (!okRejected && !okClosed) {
+        throw new RmaNotPendingException(
+          'Reopen dispute only from RETURN_REJECTED or CLOSED after inspection reject (not after goods returned)',
+        );
+      }
+      this.applyStatus(locked, RmaStatus.DISPUTED);
+      locked.disputeReason = disputeReason;
+      locked.disputedAt = new Date();
+      locked.reviewerId = actorId;
+      locked.reviewNote = `Dispute reopened by admin: ${disputeReason}`;
+      return this.rmaRepo.save(locked, manager);
+    });
+
+    const order = await this.orderRepo.findById(rma.orderId);
+    if (order) {
+      await this.notifyAdminsCs(
+        order,
+        rma,
+        'RMA dispute reopened',
+        `Admin reopened dispute for order ${order.code}`,
+        NotificationType.RMA_DISPUTED,
+        actorId,
+      );
+      await this.orderNotify.toUser(
+        rma.buyerId,
+        'Dispute reopened',
+        `Support reopened your return dispute for order ${order.code}.`,
+        NotificationType.RMA_DISPUTED,
+        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+      );
+      await this.orderNotify.toShopOwner(
+        order.shopId,
+        'RMA dispute reopened',
+        `Admin reopened dispute on order ${order.code}`,
+        NotificationType.RMA_DISPUTED,
+        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+        { skipUserId: actorId },
+      );
+    }
+
+    this.audit.info({
+      action: 'rma.reopen_dispute',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+    });
+
+    return {
+      message: 'Dispute reopened successfully',
+      data: toRmaView(rma),
+    };
+  }
+
+  async resolveDispute(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    decision: 'REFUND_PENDING' | 'GOODS_RETURN_PENDING' | 'CLOSED',
+    note?: string,
+  ) {
+    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
+    const existing = await this.requireRma(rmaId);
+    if (existing.status !== RmaStatus.DISPUTED) {
+      throw new RmaNotPendingException('RMA must be DISPUTED');
+    }
+
+    // CLOSED is a legacy alias for uphold-reject → goods return (not terminal).
+    const next =
+      decision === 'REFUND_PENDING'
+        ? RmaStatus.REFUND_PENDING
+        : RmaStatus.GOODS_RETURN_PENDING;
+
+    const rma = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      if (locked.status !== RmaStatus.DISPUTED) {
+        throw new RmaNotPendingException('RMA must be DISPUTED');
+      }
+      this.applyStatus(locked, next);
+      locked.reviewerId = actorId;
+      if (note?.trim()) locked.reviewNote = note.trim();
+      locked.decidedAt = new Date();
+      return this.rmaRepo.save(locked, manager);
+    });
+
+    const order = await this.orderRepo.findById(rma.orderId);
+    if (order) {
+      if (next === RmaStatus.REFUND_PENDING) {
+        await this.orderNotify.toUser(
+          rma.buyerId,
+          'Dispute resolved',
+          `Dispute on order ${order.code} resolved in your favor. Refund is pending outside the app.`,
+          NotificationType.RMA_REFUND_PENDING,
+          { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+        );
+      } else {
+        await this.notifyGoodsReturnPending(order, rma, actorId);
+      }
+      await this.orderNotify.toShopOwner(
+        order.shopId,
+        'Dispute resolved',
+        next === RmaStatus.REFUND_PENDING
+          ? `Admin resolved dispute for order ${order.code}: REFUND_PENDING`
+          : `Admin upheld reject on order ${order.code} — ship goods back to buyer`,
+        NotificationType.RMA_DISPUTED,
+        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+        { skipUserId: actorId },
+      );
+    }
+
+    this.audit.info({
+      action: 'rma.resolve_dispute',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+      meta: { decision: next },
+    });
+
+    return {
+      message:
+        next === RmaStatus.REFUND_PENDING
+          ? 'Dispute resolved — refund pending'
+          : 'Dispute upheld — seller must return goods to buyer',
+      data: toRmaView(rma),
+    };
+  }
+
+  /** Seller ships rejected goods back to buyer (after uphold / dispute window). */
+  async shipGoodsToBuyer(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    input: { trackingCode: string; carrier?: string; note?: string },
+  ) {
+    const tracking = input.trackingCode?.trim();
+    if (!tracking || tracking.length < 3) {
+      throw new RmaNotPendingException('Goods-return tracking code is required');
+    }
+
+    const existing = await this.requireRma(rmaId);
+    await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
+    if (existing.status !== RmaStatus.GOODS_RETURN_PENDING) {
+      throw new RmaNotPendingException(
+        'RMA must be GOODS_RETURN_PENDING before shipping goods back',
+      );
+    }
+
+    const rma = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      if (locked.status !== RmaStatus.GOODS_RETURN_PENDING) {
+        throw new RmaNotPendingException(
+          'RMA must be GOODS_RETURN_PENDING before shipping goods back',
+        );
+      }
+      this.applyStatus(locked, RmaStatus.GOODS_RETURN_SHIPPED);
+      locked.goodsReturnTrackingCode = tracking;
+      locked.goodsReturnCarrier = input.carrier?.trim() || null;
+      locked.goodsReturnShippedAt = new Date();
+      if (input.note?.trim()) locked.reviewNote = input.note.trim();
+      return this.rmaRepo.save(locked, manager);
+    });
+
+    const order = await this.orderRepo.findById(rma.orderId);
+    if (order) {
+      await this.orderNotify.toUser(
+        rma.buyerId,
+        'Goods shipped back',
+        `Seller shipped your items back for order ${order.code}. Tracking: ${tracking}. Confirm when received.`,
+        NotificationType.RMA_GOODS_RETURN_SHIPPED,
+        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+      );
+    }
+
+    this.audit.info({
+      action: 'rma.goods_return_shipped',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+      meta: { tracking },
+    });
+
+    return {
+      message: 'Goods return shipment marked — awaiting buyer confirm',
+      data: toRmaView(rma),
+    };
+  }
+
+  /**
+   * Buyer: not received / wrong tracking while GOODS_RETURN_SHIPPED.
+   * Escalates immediately to Admin/CS + notifies seller (no 7-day wait).
+   */
+  async reportGoodsReturnIssue(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    reason: string,
+  ) {
+    this.access.requirePermission(actorRoles, Permission.PROCESS_RMA);
+    const note = reason.trim();
+    if (note.length < 3) {
+      throw new RmaNotPendingException('Issue reason is required');
+    }
+
+    const existing = await this.requireRma(rmaId);
+    if (existing.buyerId !== actorId) {
+      throw new ForbiddenActionException();
+    }
+    if (existing.status !== RmaStatus.GOODS_RETURN_SHIPPED) {
+      throw new RmaNotPendingException(
+        'Report issue only while GOODS_RETURN_SHIPPED',
+      );
+    }
+
+    const alreadyReported = Boolean(existing.goodsReturnIssueAt);
+    const sameNote =
+      alreadyReported &&
+      (existing.goodsReturnIssueNote ?? '').trim() === note;
+
+    // Idempotent: identical re-report returns current state without spam.
+    if (sameNote) {
+      return {
+        message: 'Issue already reported — support and seller were notified',
+        data: toRmaView(existing),
+      };
+    }
+
+    const rma = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      if (locked.status !== RmaStatus.GOODS_RETURN_SHIPPED) {
+        throw new RmaNotPendingException(
+          'Report issue only while GOODS_RETURN_SHIPPED',
+        );
+      }
+      // Update note; keep first issue timestamp / escalate for audit trail.
+      locked.goodsReturnIssueNote = note;
+      locked.goodsReturnIssueAt = locked.goodsReturnIssueAt ?? new Date();
+      locked.escalatedAt = locked.escalatedAt ?? new Date();
+      locked.statusChangedAt = new Date();
+      return this.rmaRepo.save(locked, manager);
+    });
+
+    // Only notify on the first report — later note edits stay silent.
+    const order = alreadyReported
+      ? null
+      : await this.orderRepo.findById(rma.orderId);
+    if (order) {
+      await this.orderNotify.toShopOwner(
+        order.shopId,
+        'Buyer reported goods-return issue',
+        `Order ${order.code}: buyer says goods not received or tracking wrong — ${note}. Please update tracking or contact support.`,
+        NotificationType.RMA_GOODS_RETURN_ISSUE,
+        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+        { skipUserId: actorId },
+      );
+      await this.notifyAdminsCs(
+        order,
+        rma,
+        'RMA goods-return issue',
+        `Buyer reported not received / wrong tracking on order ${order.code}: ${note}`,
+        NotificationType.RMA_GOODS_RETURN_ISSUE,
+        actorId,
+      );
+    }
+
+    this.audit.info({
+      action: 'rma.goods_return_issue',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+      meta: { note, alreadyReported, notified: !alreadyReported },
+    });
+
+    return {
+      message: alreadyReported
+        ? 'Issue note updated (support already notified)'
+        : 'Issue reported — support and seller have been notified',
+      data: toRmaView(rma),
+    };
+  }
+
+  /** Seller corrects / updates goods-return tracking (PENDING or SHIPPED). */
+  async updateGoodsReturnTracking(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    input: { trackingCode: string; carrier?: string; note?: string },
+  ) {
+    const tracking = input.trackingCode?.trim();
+    if (!tracking || tracking.length < 3) {
+      throw new RmaNotPendingException('Goods-return tracking code is required');
+    }
+
+    const existing = await this.requireRma(rmaId);
+    await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
+    if (
+      existing.status !== RmaStatus.GOODS_RETURN_PENDING &&
+      existing.status !== RmaStatus.GOODS_RETURN_SHIPPED
+    ) {
+      throw new RmaNotPendingException(
+        'Tracking can only be updated on goods-return path',
+      );
+    }
+
+    const saved = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      if (
+        locked.status !== RmaStatus.GOODS_RETURN_PENDING &&
+        locked.status !== RmaStatus.GOODS_RETURN_SHIPPED
+      ) {
+        throw new RmaNotPendingException(
+          'Tracking can only be updated on goods-return path',
+        );
+      }
+      const wasPending = locked.status === RmaStatus.GOODS_RETURN_PENDING;
+      const notifyCsTrackingFix =
+        !wasPending && Boolean(locked.escalatedAt);
+      if (wasPending) {
+        this.applyStatus(locked, RmaStatus.GOODS_RETURN_SHIPPED);
+        locked.goodsReturnShippedAt = new Date();
+      } else {
+        // Keep escalatedAt if buyer already reported an issue — CS can still
+        // force-close until the case is resolved.
+        locked.statusChangedAt = new Date();
+      }
+      locked.goodsReturnTrackingCode = tracking;
+      locked.goodsReturnCarrier = input.carrier?.trim() || null;
+      if (input.note?.trim()) locked.reviewNote = input.note.trim();
+      return {
+        rma: await this.rmaRepo.save(locked, manager),
+        notifyCsTrackingFix,
+      };
+    });
+
+    const { rma, notifyCsTrackingFix } = saved;
+    const order = await this.orderRepo.findById(rma.orderId);
+    if (order) {
+      await this.orderNotify.toUser(
+        rma.buyerId,
+        'Goods-return tracking updated',
+        `Seller updated return tracking for order ${order.code}: ${tracking}. Confirm when you receive the package.`,
+        NotificationType.RMA_GOODS_RETURN_SHIPPED,
+        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+      );
+      if (notifyCsTrackingFix) {
+        await this.notifyAdminsCs(
+          order,
+          rma,
+          'Seller updated goods-return tracking',
+          `Order ${order.code}: seller corrected tracking to ${tracking}. Case remains escalated until buyer confirms or CS closes.`,
+          NotificationType.RMA_GOODS_RETURN_SHIPPED,
+          actorId,
+        );
+      }
+    }
+
+    this.audit.info({
+      action: 'rma.goods_return_tracking_update',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+      meta: { tracking, notifyCsTrackingFix },
+    });
+
+    return {
+      message: 'Goods-return tracking updated',
+      data: toRmaView(rma),
+    };
+  }
+
+  /** Buyer confirms goods received back → CLOSED + order DELIVERED. */
+  async confirmGoodsReceived(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    note?: string,
+  ) {
+    this.access.requirePermission(actorRoles, Permission.PROCESS_RMA);
+    const existing = await this.requireRma(rmaId);
+    if (existing.buyerId !== actorId) {
+      throw new ForbiddenActionException();
+    }
+    if (existing.status !== RmaStatus.GOODS_RETURN_SHIPPED) {
+      throw new RmaNotPendingException(
+        'RMA must be GOODS_RETURN_SHIPPED before confirming goods',
+      );
+    }
+
+    const { rma, order } = await this.closeWithGoodsReturned(
+      actorId,
+      rmaId,
+      note ?? 'Buyer confirmed goods returned',
+    );
+
+    this.audit.info({
+      action: 'rma.goods_return_confirmed',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+    });
+
+    return {
+      message: 'Goods return confirmed — RMA closed',
+      data: { ...toRmaView(rma), orderStatus: order.status },
+    };
+  }
+
+  /**
+   * Admin force-close goods-return path after escalate
+   * (seller returned offline / buyer unresponsive).
+   */
+  async forceCloseGoodsReturned(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    note?: string,
+  ) {
+    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
+    const existing = await this.requireRma(rmaId);
+    if (
+      existing.status !== RmaStatus.GOODS_RETURN_PENDING &&
+      existing.status !== RmaStatus.GOODS_RETURN_SHIPPED
+    ) {
+      throw new RmaNotPendingException(
+        'Only GOODS_RETURN_PENDING / GOODS_RETURN_SHIPPED can be force-closed',
+      );
+    }
+    this.assertEscalatedOrReview(existing, actorRoles);
+    if (!note?.trim()) {
+      throw new RmaNotPendingException(
+        'Force close goods-return requires an audit note',
+      );
+    }
+
+    const { rma, order } = await this.closeWithGoodsReturned(
+      actorId,
+      rmaId,
+      note.trim(),
+    );
+
+    this.audit.info({
+      action: 'rma.force_goods_return_closed',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+    });
+
+    return {
+      message: 'Goods-return path force-closed',
+      data: { ...toRmaView(rma), orderStatus: order.status },
+    };
+  }
+
+  async markRefundSent(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    note?: string,
+    opts?: { force?: boolean },
+  ) {
+    const existing = await this.requireRma(rmaId);
+    await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
+    if (opts?.force) this.assertEscalatedOrReview(existing, actorRoles);
+    if (existing.status !== RmaStatus.REFUND_PENDING) {
+      throw new RmaNotPendingException(
+        'RMA must be REFUND_PENDING before marking refund sent',
+      );
+    }
+    if (!existing.refundProofUrl && !opts?.force) {
+      throw new RmaNotPendingException(
+        'Upload refund transfer proof before marking refund sent',
+      );
+    }
+    if (opts?.force && !existing.refundProofUrl && !note?.trim()) {
+      throw new RmaNotPendingException(
+        'Force refund-sent without proof requires an audit note',
+      );
+    }
+
+    const rma = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      if (locked.status !== RmaStatus.REFUND_PENDING) {
+        throw new RmaNotPendingException(
+          'RMA must be REFUND_PENDING before marking refund sent',
+        );
+      }
+      if (!locked.refundProofUrl && !opts?.force) {
+        throw new RmaNotPendingException(
+          'Upload refund transfer proof before marking refund sent',
+        );
+      }
+      this.applyStatus(locked, RmaStatus.REFUND_SENT);
+      if (note?.trim()) locked.reviewNote = note.trim();
+      return this.rmaRepo.save(locked, manager);
+    });
+
+    await this.notifyBuyerStatus(
+      rma,
+      'Refund sent',
+      'Seller marked the refund as sent with transfer proof. Please confirm when you receive the money.',
+      NotificationType.RMA_REFUND_SENT,
+    );
+
+    this.audit.info({
+      action: opts?.force ? 'rma.force_refund_sent' : 'rma.refund_sent',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+      meta: { hasProof: Boolean(rma.refundProofUrl) },
+    });
+
+    return {
+      message: 'RMA refund marked sent',
+      data: toRmaView(rma),
+    };
+  }
+
+  async confirmCompleted(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    note?: string,
+  ) {
+    this.access.requirePermission(actorRoles, Permission.PROCESS_RMA);
+    const existing = await this.requireRma(rmaId);
+    if (existing.buyerId !== actorId) {
+      throw new ForbiddenActionException();
+    }
+    if (existing.status !== RmaStatus.REFUND_SENT) {
+      throw new RmaNotPendingException(
+        'RMA must be REFUND_SENT before completion',
+      );
+    }
+
+    const { rma, order } = await this.completeRefundPath(
+      actorId,
+      rmaId,
+      note ?? 'Buyer confirmed refund received',
+    );
+
+    this.audit.info({
+      action: 'rma.completed',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+    });
+
+    return {
+      message: 'RMA completed successfully',
+      data: { ...toRmaView(rma), orderStatus: order.status },
+    };
+  }
+
+  /** Admin force-complete after SLA escalate (or stuck money path). */
+  async forceComplete(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    note?: string,
+  ) {
+    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
+    const existing = await this.requireRma(rmaId);
+    if (!FORCE_COMPLETE_FROM.includes(existing.status)) {
+      throw new RmaNotPendingException(
+        'Only REFUND_SENT / REFUND_PENDING / DISPUTED can be force-completed',
+      );
+    }
+    if (
+      existing.status !== RmaStatus.REFUND_SENT &&
+      !existing.escalatedAt
+    ) {
+      throw new RmaNotPendingException(
+        'Force complete from this status requires prior SLA escalation',
+      );
+    }
+
+    const { rma, order } = await this.completeRefundPath(
+      actorId,
+      rmaId,
+      note ?? 'Admin force-completed refund',
+      { allowFrom: FORCE_COMPLETE_FROM, setRefundPendingOrder: true },
+    );
+
+    this.audit.info({
+      action: 'rma.force_complete',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+    });
+
+    return {
+      message: 'RMA force-completed successfully',
+      data: { ...toRmaView(rma), orderStatus: order.status },
+    };
+  }
+
+  /** Admin closes abandoned APPROVED RMA (buyer never shipped). */
+  async forceCloseAbandoned(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+    note?: string,
+  ) {
+    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
+    const existing = await this.requireRma(rmaId);
+    if (existing.status !== RmaStatus.APPROVED) {
+      throw new RmaNotPendingException('Only APPROVED RMA can be abandoned-closed');
+    }
+    if (!existing.escalatedAt) {
+      throw new RmaNotPendingException('Requires prior SLA escalation');
+    }
+
+    const rma = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      this.applyStatus(locked, RmaStatus.CLOSED);
+      locked.reviewerId = actorId;
+      locked.reviewNote = note?.trim() || 'Closed: buyer did not ship return';
+      locked.decidedAt = new Date();
+
+      const order = await manager.findOne(Order, {
+        where: { id: locked.orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (order && order.status === OrderStatus.REFUND_APPROVED) {
+        const from = order.status;
+        order.status = OrderStatus.DELIVERED;
+        await this.orderRepo.save(order, manager);
+        await this.historyRepo.insert(
+          {
+            orderId: order.id,
+            fromStatus: from,
+            toStatus: OrderStatus.DELIVERED,
+            actorId,
+            note: 'RMA abandoned — restore DELIVERED',
+          },
+          manager,
+        );
+      }
+
+      return this.rmaRepo.save(locked, manager);
+    });
+
+    await this.salesEligibility.markEligibleIfReady(rma.orderId);
+
+    this.audit.info({
+      action: 'rma.force_close_abandoned',
+      outcome: 'success',
+      actorId,
+      resourceType: 'rma',
+      resourceId: rma.id,
+    });
+
+    return {
+      message: 'Abandoned RMA closed',
+      data: toRmaView(rma),
+    };
+  }
+
+  /** Auto-close RETURN_REJECTED when buyer never disputes → seller must return goods. */
+  async autoCloseReturnRejected(rmaId: string): Promise<RmaRequest> {
+    const rma = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new RmaNotFoundException();
+      if (locked.status !== RmaStatus.RETURN_REJECTED) {
+        return locked;
+      }
+      this.applyStatus(locked, RmaStatus.GOODS_RETURN_PENDING);
+      locked.reviewNote =
+        locked.reviewNote ??
+        'Dispute window expired — seller must return goods to buyer';
+      return this.rmaRepo.save(locked, manager);
+    });
+
+    const order = await this.orderRepo.findById(rma.orderId);
+    if (order && rma.status === RmaStatus.GOODS_RETURN_PENDING) {
+      await this.notifyGoodsReturnPending(order, rma);
+    }
+
+    this.audit.info({
+      action: 'rma.auto_goods_return_pending',
+      outcome: 'success',
+      resourceType: 'rma',
+      resourceId: rma.id,
+    });
+    return rma;
+  }
+
+  async escalateStale(rma: RmaRequest, reason: string): Promise<RmaRequest> {
+    if (rma.escalatedAt) return rma;
+    rma.escalatedAt = new Date();
+    const saved = await this.rmaRepo.save(rma);
+
+    const order = await this.orderRepo.findById(saved.orderId);
+    if (order) {
+      await this.notifyAdminsCs(
+        order,
+        saved,
+        'RMA escalated',
+        `RMA for order ${order.code} escalated: ${reason}`,
+        NotificationType.RMA_ESCALATED,
+      );
+      await this.orderNotify.toShopOwner(
+        order.shopId,
+        'RMA action overdue',
+        `Please review RMA for order ${order.code}: ${reason}`,
+        NotificationType.RMA_ESCALATED,
+        { orderId: order.id, shopId: order.shopId, rmaId: saved.id },
+      );
+    }
+
+    this.audit.info({
+      action: 'rma.escalate',
+      outcome: 'success',
+      resourceType: 'rma',
+      resourceId: saved.id,
+      meta: { reason },
+    });
+
+    return saved;
+  }
+
+  // --- helpers ---
+
+  private applyStatus(rma: RmaRequest, status: RmaStatus): void {
+    rma.status = status;
+    rma.statusChangedAt = new Date();
+    rma.escalatedAt = null;
+  }
+
+  /** Terminal no-refund path after goods are back with buyer. */
+  private async closeWithGoodsReturned(
+    actorId: string,
+    rmaId: string,
+    note: string,
+  ): Promise<{ rma: RmaRequest; order: Order }> {
+    const result = await this.dataSource.transaction(async (manager) => {
+      const rma = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!rma) throw new RmaNotFoundException();
+      if (
+        rma.status !== RmaStatus.GOODS_RETURN_PENDING &&
+        rma.status !== RmaStatus.GOODS_RETURN_SHIPPED
+      ) {
+        throw new RmaNotPendingException(
+          'RMA must be on goods-return path before close',
+        );
+      }
+
+      const order = await manager.findOne(Order, {
+        where: { id: rma.orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!order) throw new OrderNotFoundException();
+
+      this.applyStatus(rma, RmaStatus.CLOSED);
+      rma.reviewNote = note;
+      rma.decidedAt = new Date();
+      rma.goodsReturnConfirmedAt = new Date();
+      rma.reviewerId = rma.reviewerId ?? actorId;
+      const savedRma = await this.rmaRepo.save(rma, manager);
+
+      if (order.status === OrderStatus.REFUND_APPROVED) {
+        const from = order.status;
+        order.status = OrderStatus.DELIVERED;
+        await this.orderRepo.save(order, manager);
+        await this.historyRepo.insert(
+          {
+            orderId: order.id,
+            fromStatus: from,
+            toStatus: OrderStatus.DELIVERED,
+            actorId,
+            note: 'RMA closed — goods returned to buyer; restore DELIVERED',
+          },
+          manager,
+        );
+      }
+
+      if (order.buyerId !== actorId) {
+        await this.orderNotify.toUser(
+          order.buyerId,
+          'Return closed',
+          `Return for order ${order.code} is closed. Goods should be back with you; no refund.`,
+          NotificationType.RMA_CLOSED,
+          { orderId: order.id, shopId: order.shopId, rmaId: savedRma.id },
+        );
+      }
+      await this.orderNotify.toShopOwner(
+        order.shopId,
+        'Return closed',
+        `Goods-return RMA closed for order ${order.code}`,
+        NotificationType.RMA_CLOSED,
+        { orderId: order.id, shopId: order.shopId, rmaId: savedRma.id },
+        { skipUserId: actorId },
+      );
+
+      return { rma: savedRma, order };
+    });
+
+    // RMA no longer active — may become sales-eligible if window already passed.
+    await this.salesEligibility.markEligibleIfReady(result.order.id);
+    return result;
+  }
+
+  private async notifyGoodsReturnPending(
+    order: Order,
+    rma: RmaRequest,
+    skipUserId?: string | null,
+  ): Promise<void> {
+    await this.orderNotify.toUser(
+      rma.buyerId,
+      'Goods will be returned',
+      `No refund for order ${order.code}. Seller must ship your items back — confirm when received.`,
+      NotificationType.RMA_GOODS_RETURN_PENDING,
+      { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+    );
+    await this.orderNotify.toShopOwner(
+      order.shopId,
+      'Ship goods back to buyer',
+      `Return rejected upheld for order ${order.code}. Ship the goods back to the buyer with tracking.`,
+      NotificationType.RMA_GOODS_RETURN_PENDING,
+      { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+      { skipUserId },
+    );
+  }
+
+  private async completeRefundPath(
+    actorId: string,
+    rmaId: string,
+    note: string,
+    opts?: {
+      allowFrom?: RmaStatus[];
+      setRefundPendingOrder?: boolean;
+    },
+  ): Promise<{ rma: RmaRequest; order: Order }> {
+    const allowFrom = opts?.allowFrom ?? [RmaStatus.REFUND_SENT];
+
+    return this.dataSource.transaction(async (manager) => {
+      const rma = await manager.findOne(RmaRequest, {
+        where: { id: rmaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!rma) throw new RmaNotFoundException();
+      if (!allowFrom.includes(rma.status)) {
+        throw new RmaNotPendingException(
+          `RMA must be ${allowFrom.join(' or ')} before completion`,
+        );
+      }
+
+      const order = await manager.findOne(Order, {
+        where: { id: rma.orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!order) throw new OrderNotFoundException();
+
+      if (
+        order.status !== OrderStatus.REFUND_APPROVED &&
+        order.status !== OrderStatus.REFUNDED
+      ) {
+        const allowDeliveredForce =
+          Boolean(opts?.setRefundPendingOrder) &&
+          order.status === OrderStatus.DELIVERED;
+        if (!allowDeliveredForce) {
+          throw new OrderInvalidTransitionException(
+            'Order must be REFUND_APPROVED before REFUNDED',
+          );
+        }
+      }
+
+      if (order.status !== OrderStatus.REFUNDED) {
+        const fromStatus = order.status;
+        order.status = OrderStatus.REFUNDED;
+        await this.orderRepo.save(order, manager);
+        await this.historyRepo.insert(
+          {
+            orderId: order.id,
+            fromStatus,
+            toStatus: OrderStatus.REFUNDED,
+            actorId,
+            note,
+          },
+          manager,
+        );
+      }
+
+      await this.salesEligibility.clearOnRefund(order.id, manager);
+
+      this.applyStatus(rma, RmaStatus.COMPLETED);
+      rma.reviewNote = note;
+      rma.decidedAt = new Date();
+      const savedRma = await this.rmaRepo.save(rma, manager);
+
+      this.events.emit(ORDER_REFUNDED_EVENT, {
+        orderId: order.id,
+        buyerId: order.buyerId,
+        shopId: order.shopId,
+      } satisfies OrderRefundedPayload);
+
+      // Buyer confirming their own refund already gets a success toast — skip echo.
+      if (order.buyerId !== actorId) {
+        await this.orderNotify.toUser(
+          order.buyerId,
+          'Refund completed',
+          `Order ${order.code} refund is complete.`,
+          NotificationType.RMA_REFUND_COMPLETED,
+          { orderId: order.id, shopId: order.shopId, rmaId: savedRma.id },
+        );
+      }
+
+      return { rma: savedRma, order };
+    });
+  }
+
+  private async listEnriched(
+    filter: Parameters<RmaRepository['list']>[0],
+  ) {
+    const result = await this.rmaRepo.list(filter);
     const orderIds = [...new Set(result.items.map((r) => r.orderId))];
     const buyerIds = [...new Set(result.items.map((r) => r.buyerId))];
     const shopIds = [...new Set(result.items.map((r) => r.shopId))];
@@ -226,9 +1752,7 @@ export class RmaService {
     };
   }
 
-  async getAdminById(actorRoles: UserRole[], rmaId: string) {
-    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
-
+  private async getEnriched(rmaId: string) {
     const rma = await this.rmaRepo.findById(rmaId);
     if (!rma) throw new RmaNotFoundException();
 
@@ -251,226 +1775,37 @@ export class RmaService {
     };
   }
 
-  async approve(
-    actorId: string,
-    actorRoles: UserRole[],
-    rmaId: string,
-    note?: string,
-  ) {
-    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
-
-    const existing = await this.rmaRepo.findById(rmaId);
-    if (!existing) throw new RmaNotFoundException();
-    if (existing.status !== RmaStatus.PENDING) {
-      throw new RmaNotPendingException();
-    }
-
-    const { rma, order } = await this.dataSource.transaction(async (manager) => {
-      const rma = await manager.findOne(RmaRequest, {
-        where: { id: rmaId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!rma) throw new RmaNotFoundException();
-      if (rma.status !== RmaStatus.PENDING) {
-        throw new RmaNotPendingException();
-      }
-
-      const order = await manager.findOne(Order, {
-        where: { id: rma.orderId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!order) throw new OrderNotFoundException();
-      if (order.status !== OrderStatus.DELIVERED) {
-        throw new RmaNotAllowedException();
-      }
-
-      const fromStatus = order.status;
-      order.status = OrderStatus.REFUND_APPROVED;
-      await this.orderRepo.save(order, manager);
-
-      await this.historyRepo.insert(
-        {
-          orderId: order.id,
-          fromStatus,
-          toStatus: OrderStatus.REFUND_APPROVED,
-          actorId,
-          note: note ?? 'RMA approved',
-        },
-        manager,
-      );
-
-      rma.status = RmaStatus.APPROVED;
-      rma.reviewerId = actorId;
-      rma.reviewNote = note ?? null;
-      rma.decidedAt = new Date();
-      const savedRma = await this.rmaRepo.save(rma, manager);
-      return { rma: savedRma, order };
-    });
-
-    await this.notifyBuyerDecision(rma, order, true);
-    await this.notifyAccountants(order, rma);
-
-    this.audit.info({
-      action: 'rma.approve',
-      outcome: 'success',
-      actorId,
-      resourceType: 'rma',
-      resourceId: rma.id,
-      meta: { orderId: order.id },
-    });
-
-    return {
-      message: 'RMA approved successfully',
-      data: toRmaView(rma),
-    };
+  private async requireRma(rmaId: string): Promise<RmaRequest> {
+    const rma = await this.rmaRepo.findById(rmaId);
+    if (!rma) throw new RmaNotFoundException();
+    return rma;
   }
 
-  async reject(
+  private async assertShopOrReviewAccess(
     actorId: string,
     actorRoles: UserRole[],
-    rmaId: string,
-    note: string,
-  ) {
-    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
-
-    const existing = await this.rmaRepo.findById(rmaId);
-    if (!existing) throw new RmaNotFoundException();
-    if (existing.status !== RmaStatus.PENDING) {
-      throw new RmaNotPendingException();
-    }
-
-    const rma = await this.dataSource.transaction(async (manager) => {
-      const locked = await manager.findOne(RmaRequest, {
-        where: { id: rmaId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!locked) throw new RmaNotFoundException();
-      if (locked.status !== RmaStatus.PENDING) {
-        throw new RmaNotPendingException();
-      }
-
-      locked.status = RmaStatus.REJECTED;
-      locked.reviewerId = actorId;
-      locked.reviewNote = note;
-      locked.decidedAt = new Date();
-      return this.rmaRepo.save(locked, manager);
-    });
-
-    const order = await this.orderRepo.findById(rma.orderId);
-    if (order) {
-      await this.notifyBuyerDecision(rma, order, false);
-    }
-
-    this.audit.info({
-      action: 'rma.reject',
-      outcome: 'success',
+    shopId: string,
+  ): Promise<void> {
+    this.access.requirePermission(actorRoles, Permission.PROCESS_RMA);
+    await this.access.assertResourceAccess({
       actorId,
-      resourceType: 'rma',
-      resourceId: rma.id,
-      meta: { orderId: rma.orderId },
+      actorRoles,
+      permission: Permission.PROCESS_RMA,
+      shopId,
+      allowApprove: true,
     });
-
-    return {
-      message: 'RMA rejected successfully',
-      data: toRmaView(rma),
-    };
   }
 
-  /**
-   * Accountant confirms external refund done:
-   * order REFUND_APPROVED → REFUNDED; RMA APPROVED → CLOSED.
-   */
-  async markRefunded(
-    actorId: string,
+  private assertEscalatedOrReview(
+    rma: RmaRequest,
     actorRoles: UserRole[],
-    rmaId: string,
-    note?: string,
-  ) {
+  ): void {
     this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
-
-    const existing = await this.rmaRepo.findById(rmaId);
-    if (!existing) throw new RmaNotFoundException();
-    if (existing.status !== RmaStatus.APPROVED) {
+    if (!rma.escalatedAt) {
       throw new RmaNotPendingException(
-        'Only APPROVED RMA can be marked refunded',
+        'Force action requires prior SLA escalation',
       );
     }
-
-    const { rma, order } = await this.dataSource.transaction(async (manager) => {
-      const rma = await manager.findOne(RmaRequest, {
-        where: { id: rmaId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!rma) throw new RmaNotFoundException();
-      if (rma.status !== RmaStatus.APPROVED) {
-        throw new RmaNotPendingException(
-          'Only APPROVED RMA can be marked refunded',
-        );
-      }
-
-      const order = await manager.findOne(Order, {
-        where: { id: rma.orderId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!order) throw new OrderNotFoundException();
-      if (order.status !== OrderStatus.REFUND_APPROVED) {
-        throw new OrderInvalidTransitionException(
-          'Order must be REFUND_APPROVED before marking REFUNDED',
-        );
-      }
-
-      const fromStatus = order.status;
-      order.status = OrderStatus.REFUNDED;
-      await this.orderRepo.save(order, manager);
-
-      await this.historyRepo.insert(
-        {
-          orderId: order.id,
-          fromStatus,
-          toStatus: OrderStatus.REFUNDED,
-          actorId,
-          note: note ?? 'External refund completed',
-        },
-        manager,
-      );
-
-      rma.status = RmaStatus.CLOSED;
-      rma.reviewNote = note ?? rma.reviewNote;
-      const savedRma = await this.rmaRepo.save(rma, manager);
-      return { rma: savedRma, order };
-    });
-
-    await this.orderNotify.toUser(
-      order.buyerId,
-      'Refund completed',
-      `Order ${order.code} has been marked refunded. Please check your bank account.`,
-      NotificationType.RMA_REFUND_COMPLETED,
-      { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
-    );
-
-    this.audit.info({
-      action: 'rma.mark_refunded',
-      outcome: 'success',
-      actorId,
-      resourceType: 'rma',
-      resourceId: rma.id,
-      meta: { orderId: order.id, orderStatus: order.status },
-    });
-
-    this.events.emit(ORDER_REFUNDED_EVENT, {
-      orderId: order.id,
-      buyerId: order.buyerId,
-      shopId: order.shopId,
-    } satisfies OrderRefundedPayload);
-
-    return {
-      message: 'Order marked as refunded successfully',
-      data: {
-        ...toRmaView(rma),
-        orderCode: order.code,
-        orderStatus: order.status,
-      },
-    };
   }
 
   private assertRmaWindow(order: Order): void {
@@ -484,7 +1819,7 @@ export class RmaService {
     }
   }
 
-  private async assertBuyerPendingRma(
+  private async assertBuyerOpenRequestRma(
     actorId: string,
     actorRoles: UserRole[],
     rmaId: string,
@@ -495,7 +1830,7 @@ export class RmaService {
     if (rma.buyerId !== actorId) {
       throw new ForbiddenActionException();
     }
-    if (rma.status !== RmaStatus.PENDING) {
+    if (!isRmaOpenRequest(rma.status)) {
       throw new RmaNotPendingException();
     }
     return rma;
@@ -504,6 +1839,7 @@ export class RmaService {
   private async notifySellerAndCs(
     order: Order,
     rma: RmaRequest,
+    skipUserId?: string | null,
   ): Promise<void> {
     const title = 'New RMA request';
     const body = `Buyer opened RMA for order ${order.code}`;
@@ -514,6 +1850,7 @@ export class RmaService {
       body,
       NotificationType.RMA_NEW,
       { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+      { skipUserId },
     );
 
     const recipientIds = new Set<string>();
@@ -532,15 +1869,8 @@ export class RmaService {
       body,
       NotificationType.RMA_NEW,
       { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+      { skipUserId },
     );
-
-    this.audit.info({
-      action: 'rma.notify_create',
-      outcome: 'success',
-      resourceType: 'rma',
-      resourceId: rma.id,
-      meta: { csRecipients: recipientIds.size },
-    });
   }
 
   private async notifyBuyerDecision(
@@ -552,16 +1882,32 @@ export class RmaService {
       rma.buyerId,
       approved ? 'RMA approved' : 'RMA rejected',
       approved
-        ? `RMA for order ${order.code} was approved. Refund will be processed externally.`
+        ? `RMA for order ${order.code} was approved. Please ship the return with tracking.`
         : `RMA for order ${order.code} was rejected${rma.reviewNote ? `: ${rma.reviewNote}` : ''}`,
       approved ? NotificationType.RMA_APPROVED : NotificationType.RMA_REJECTED,
       { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
     );
   }
 
+  private async notifyBuyerStatus(
+    rma: RmaRequest,
+    title: string,
+    body: string,
+    type: NotificationType,
+  ): Promise<void> {
+    const order = await this.orderRepo.findById(rma.orderId);
+    if (!order) return;
+    await this.orderNotify.toUser(rma.buyerId, title, body, type, {
+      orderId: order.id,
+      shopId: order.shopId,
+      rmaId: rma.id,
+    });
+  }
+
   private async notifyAccountants(
     order: Order,
     rma: RmaRequest,
+    skipUserId?: string | null,
   ): Promise<void> {
     try {
       const accountants = await this.usersService.findActiveByRole(
@@ -573,7 +1919,37 @@ export class RmaService {
         `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${rma.bankInfo.accountNumber}`,
         NotificationType.RMA_APPROVED_EXTERNAL_REFUND,
         { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+        { skipUserId },
       );
+    } catch {
+      // non-blocking
+    }
+  }
+
+  private async notifyAdminsCs(
+    order: Order,
+    rma: RmaRequest,
+    title: string,
+    body: string,
+    type: NotificationType,
+    skipUserId?: string | null,
+  ): Promise<void> {
+    try {
+      const [admins, superAdmins, csUsers] = await Promise.all([
+        this.usersService.findActiveByRole(UserRole.ADMIN),
+        this.usersService.findActiveByRole(UserRole.SUPER_ADMIN),
+        this.usersService.findActiveByRole(UserRole.CS),
+      ]);
+      const ids = [
+        ...new Set(
+          [...admins, ...superAdmins, ...csUsers].map((u) => u.id),
+        ),
+      ];
+      await this.orderNotify.toUsers(ids, title, body, type, {
+        orderId: order.id,
+        shopId: order.shopId,
+        rmaId: rma.id,
+      }, { skipUserId });
     } catch {
       // non-blocking
     }

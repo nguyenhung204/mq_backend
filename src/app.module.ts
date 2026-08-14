@@ -59,6 +59,7 @@ import { MarketingAsset } from './modules/marketing/entities/marketing-asset.ent
 import { FinanceModule } from './modules/finance/finance.module';
 import { FinanceConfig } from './modules/finance/entities/finance-config.entity';
 import { SellerPayout } from './modules/finance/entities/seller-payout.entity';
+import { PlatformFeePeriodMark } from './modules/finance/entities/platform-fee-period-mark.entity';
 import { SellerPayoutItem } from './modules/finance/entities/seller-payout-item.entity';
 import { WalletModule } from './modules/wallet/wallet.module';
 import { Wallet } from './modules/wallet/entities/wallet.entity';
@@ -70,7 +71,10 @@ import { MlmRankConfig } from './modules/mlm/entities/mlm-rank-config.entity';
 import { MlmRankPromotionRule } from './modules/mlm/entities/mlm-rank-promotion-rule.entity';
 import { CommissionModule } from './modules/commission/commission.module';
 import { CommissionLedger } from './modules/commission/entities/commission-ledger.entity';
+import { CommissionPeriodMark } from './modules/commission/entities/commission-period-mark.entity';
 import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-volume-snapshot.entity';
+import { QuarterlyFxLock } from './modules/commission/entities/quarterly-fx-lock.entity';
+import { QuarterlyRankSnapshot } from './modules/commission/entities/quarterly-rank-snapshot.entity';
 import {
   GlobalFundSettlement,
   SettlementBatch,
@@ -138,6 +142,7 @@ import { FxModule } from './modules/fx/fx.module';
           FinanceConfig,
           SellerPayout,
           SellerPayoutItem,
+          PlatformFeePeriodMark,
           Wallet,
           WalletTransaction,
           PayoutRequest,
@@ -145,9 +150,12 @@ import { FxModule } from './modules/fx/fx.module';
           MlmRankConfig,
           MlmRankPromotionRule,
           CommissionLedger,
+          CommissionPeriodMark,
           MonthlyVolumeSnapshot,
           SettlementBatch,
           GlobalFundSettlement,
+          QuarterlyRankSnapshot,
+          QuarterlyFxLock,
           ProductReview,
           ProductReviewReply,
           RbacPermissionOverride,

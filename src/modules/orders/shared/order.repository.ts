@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, LessThan, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, LessThan, Not, Repository } from 'typeorm';
 import { OrderStatus } from '../../../common/constants/order-status';
 import {
   getSkipTake,
@@ -33,6 +33,7 @@ export interface ListOrdersFilter extends PaginationInput {
   buyerId?: string;
   shopId?: string;
   status?: OrderStatus;
+  paymentEscalated?: boolean;
 }
 
 @Injectable()
@@ -71,6 +72,11 @@ export class OrderRepository {
       note: data.note ?? null,
       cancelReason: null,
       paidAt: data.paidAt ?? null,
+      paymentProofUrl: null,
+      paymentProofUploadedAt: null,
+      paymentRejectedReason: null,
+      paymentEscalatedAt: null,
+      fulfillmentEscalatedAt: null,
       deliveredAt: null,
     });
     return repo.save(order);
@@ -92,6 +98,9 @@ export class OrderRepository {
     if (filter.status) {
       qb.andWhere('o.status = :status', { status: filter.status });
     }
+    if (filter.paymentEscalated === true) {
+      qb.andWhere('o.paymentEscalatedAt IS NOT NULL');
+    }
 
     const { skip, take } = getSkipTake(filter);
     qb.orderBy('o.createdAt', 'DESC').skip(skip).take(take);
@@ -100,6 +109,10 @@ export class OrderRepository {
     return { items, total, page: filter.page, pageSize: filter.pageSize };
   }
 
+  /**
+   * Legacy helper — all PENDING older than `before`.
+   * Prefer findUnpaidNoBillExpired for OFF_PLATFORM anti-scam cancel.
+   */
   async findExpiredPending(before: Date, limit = 100): Promise<Order[]> {
     return this.orm.find({
       where: {
@@ -107,6 +120,38 @@ export class OrderRepository {
         createdAt: LessThan(before),
       },
       order: { createdAt: 'ASC' },
+      take: limit,
+    });
+  }
+
+  /** PENDING with no payment proof, older than `before` (anti-scam). */
+  async findUnpaidNoBillExpired(before: Date, limit = 100): Promise<Order[]> {
+    return this.orm.find({
+      where: {
+        status: OrderStatus.PENDING,
+        paymentProofUrl: IsNull(),
+        createdAt: LessThan(before),
+      },
+      order: { createdAt: 'ASC' },
+      take: limit,
+    });
+  }
+
+  /**
+   * PENDING with proof uploaded before `uploadedBefore` and not yet escalated.
+   */
+  async findStaleProofPendingReview(
+    uploadedBefore: Date,
+    limit = 100,
+  ): Promise<Order[]> {
+    return this.orm.find({
+      where: {
+        status: OrderStatus.PENDING,
+        paymentProofUrl: Not(IsNull()),
+        paymentProofUploadedAt: LessThan(uploadedBefore),
+        paymentEscalatedAt: IsNull(),
+      },
+      order: { paymentProofUploadedAt: 'ASC' },
       take: limit,
     });
   }

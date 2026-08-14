@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { RbacModule } from '../../common/rbac/rbac.module';
 import { AuthModule } from '../auth/auth.module';
 import { MailModule } from '../../infra/mail/mail.module';
+import { FxModule } from '../fx/fx.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { UsersModule } from '../users/users.module';
 import { MlmModule } from '../mlm/mlm.module';
@@ -28,6 +29,7 @@ import { WalletService } from './wallet.service';
     MailModule,
     NotificationsModule,
     RbacModule,
+    FxModule,
   ],
   controllers: [
     WalletController,

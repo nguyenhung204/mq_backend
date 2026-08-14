@@ -1,5 +1,14 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsString, Length, Matches, MaxLength, MinLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsOptional,
+  IsString,
+  IsUrl,
+  Length,
+  Matches,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
 
 export class ShopApplyDto {
   @ApiProperty({ minLength: 2, maxLength: 100 })
@@ -18,4 +27,33 @@ export class ShopApplyDto {
   @Length(2, 2)
   @Matches(/^[A-Za-z]{2}$/, { message: 'countryCode must be a 2-letter code' })
   countryCode: string;
+
+  @ApiProperty({ minLength: 2, maxLength: 100, example: 'Vietcombank' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(100)
+  bankName: string;
+
+  @ApiProperty({ minLength: 5, maxLength: 30, example: '0011004012345' })
+  @IsString()
+  @MinLength(5)
+  @MaxLength(30)
+  accountNumber: string;
+
+  @ApiProperty({ minLength: 2, maxLength: 100, example: 'NGUYEN VAN A' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(100)
+  accountName: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional payment QR image URL',
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
+  @IsString()
+  @IsUrl({ require_tld: false })
+  @MaxLength(2048)
+  qrUrl?: string | null;
 }

@@ -1,5 +1,12 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsOptional,
+  IsString,
+  IsUrl,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
 
 export class UpdateBankInfoDto {
   @ApiProperty({ minLength: 2, maxLength: 100, example: 'Vietcombank' })
@@ -19,4 +26,15 @@ export class UpdateBankInfoDto {
   @MinLength(2)
   @MaxLength(100)
   accountName: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional payment QR image URL',
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v != null && v !== '')
+  @IsString()
+  @IsUrl({ require_tld: false })
+  @MaxLength(2048)
+  qrUrl?: string | null;
 }

@@ -73,17 +73,19 @@ export class AdminDashboardController {
   }
 
   @Get('cron-jobs')
-  @RequirePermissions(Permission.CONFIG_SYS)
+  @RequirePermissions(Permission.VIEW_AUDIT_LOG)
   @ApiOperation({
-    summary: 'List all scheduled cron jobs with next run countdown',
+    summary:
+      'List automatic scheduled tasks with next-run countdown (ops overview)',
   })
   cronJobsList() {
     const jobs = this.cronJobs.getAll();
     return {
-      message: 'Cron jobs retrieved successfully',
+      message: 'Scheduled tasks retrieved successfully',
       data: {
         jobs,
         serverTime: new Date().toISOString(),
+        count: jobs.length,
       },
     };
   }

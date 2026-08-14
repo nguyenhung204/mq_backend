@@ -277,13 +277,21 @@ stateDiagram-v2
 | `id` | UUID | PK | |
 | `order_id` | UUID | FK → orders | Đơn hàng liên quan |
 | `buyer_id` | UUID | FK → users | Người yêu cầu |
-| `status` | VARCHAR(20) | DEFAULT 'PENDING' | PENDING/APPROVED/REJECTED/CLOSED |
+| `shop_id` | UUID | FK → shops | Shop |
+| `status` | VARCHAR(32) | DEFAULT `REQUESTED` | Xem state machine dưới |
 | `reason` | TEXT | NOT NULL | Lý do trả hàng |
-| `bank_info` | JSONB | NULLABLE | Thông tin hoàn tiền |
-| `evidence_urls` | JSONB | DEFAULT '[]' | Ảnh/video bằng chứng |
-| `created_at` | TIMESTAMPTZ | auto | |
+| `bank_info` | JSON | NOT NULL | STK hoàn tiền buyer |
+| `evidence_urls` | JSON | DEFAULT `[]` | Minh chứng tạo RMA |
+| `return_tracking_*` | … | | Buyer → seller return ship |
+| `inspection_note` / `dispute_*` | … | | Kiểm hàng / khiếu nại |
+| `refund_proof_*` | … | | Minh chứng CK hoàn (seller) |
+| `goods_return_*` | … | | Seller gửi hàng lại buyer |
+| `status_changed_at` / `escalated_at` | TIMESTAMPTZ | | SLA clocks |
 
-**Business Rule**: Chỉ tạo RMA khi order DELIVERED trong vòng 7 ngày.
+**Statuses (seller-first):**  
+`REQUESTED` → `APPROVED`/`REJECTED` → `RETURN_SHIPPED` → `RETURN_RECEIVED` → `REFUND_PENDING`/`RETURN_REJECTED` → (`DISPUTED`) → `REFUND_SENT`/`GOODS_RETURN_*` → `COMPLETED`/`CLOSED`.
+
+**Business Rule**: Chỉ tạo RMA khi order DELIVERED trong vòng 7 ngày. Tiền hoàn ngoài app; uphold reject bắt buộc trả hàng lại buyer trước khi `CLOSED`.
 
 ---
 

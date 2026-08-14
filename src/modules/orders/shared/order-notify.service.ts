@@ -43,8 +43,14 @@ export class OrderNotifyService {
     body: string,
     type: NotificationType,
     meta?: NotificationMeta | null,
+    opts?: { skipUserId?: string | null },
   ): Promise<void> {
-    const unique = [...new Set([...userIds].filter(Boolean))];
+    const skip = opts?.skipUserId ?? null;
+    const unique = [
+      ...new Set(
+        [...userIds].filter((id) => Boolean(id) && id !== skip),
+      ),
+    ];
     await Promise.all(
       unique.map((id) => this.toUser(id, title, body, type, meta)),
     );

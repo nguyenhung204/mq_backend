@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ORDER_CURRENCY_TWD } from '../../../common/constants/order.constants';
 import { OrderStatus } from '../../../common/constants/order-status';
@@ -13,6 +13,7 @@ import {
   InsufficientStockException,
   OrderMultiShopException,
   OrderOwnShopForbiddenException,
+  ShopBankInfoRequiredException,
   ShopNotEligibleException,
   UserNotFoundException,
   VariantNotFoundException,
@@ -171,10 +172,14 @@ export class CheckoutService {
   }) {
     const { actorId, buyerId, input, onBehalf } = opts;
 
+    this.assertMockPaymentAllowed(input.paymentMethod);
+
     const { merged, variants, shopId } = await this.loadSingleShopCart(
       buyerId,
       input.items,
     );
+
+    await this.assertShopBankInfoForPayment(shopId, input.paymentMethod);
 
     const variantById = new Map(variants.map((v) => [v.id, v]));
     const productIds = [...new Set(variants.map((v) => v.productId))];
@@ -398,6 +403,17 @@ export class CheckoutService {
     }
   }
 
+  private assertMockPaymentAllowed(paymentMethod: PaymentMethod): void {
+    if (paymentMethod !== PaymentMethod.MOCK) return;
+    const allowMock = process.env.ALLOW_MOCK_PAYMENT;
+    if (
+      allowMock !== 'true' &&
+      (process.env.NODE_ENV === 'production' || allowMock === 'false')
+    ) {
+      throw new BadRequestException('MOCK payment is disabled');
+    }
+  }
+
   private async assertActiveBuyer(buyerId: string): Promise<void> {
     const buyer = await this.usersService.findById(buyerId);
     if (!buyer || buyer.status === UserStatus.DELETED) {
@@ -468,6 +484,27 @@ export class CheckoutService {
     const user = await this.usersService.findById(buyerId);
     if (user?.shopId === shopId) {
       throw new OrderOwnShopForbiddenException();
+    }
+  }
+
+  /**
+   * OFF_PLATFORM (and legacy COD) require shop bankInfo for buyer transfer.
+   * MOCK skips the check for test checkouts.
+   */
+  private async assertShopBankInfoForPayment(
+    shopId: string,
+    paymentMethod: PaymentMethod,
+  ): Promise<void> {
+    if (paymentMethod === PaymentMethod.MOCK) return;
+
+    const shop = await this.shopsRepo.findById(shopId);
+    const bank = shop?.bankInfo;
+    if (
+      !bank?.bankName?.trim() ||
+      !bank?.accountNumber?.trim() ||
+      !bank?.accountName?.trim()
+    ) {
+      throw new ShopBankInfoRequiredException();
     }
   }
 

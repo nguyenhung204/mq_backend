@@ -14,6 +14,10 @@ import { PayoutRequestStatus } from '../../common/constants/wallet.constants';
 import { FinanceConfig } from '../finance/entities/finance-config.entity';
 import { SellerPayout } from '../finance/entities/seller-payout.entity';
 import { Promotion } from '../marketing/entities/promotion.entity';
+import {
+  monthRangeSettlement,
+  wallClockSettlement,
+} from '../commission/settlement-time';
 import { Order } from '../orders/entities/order.entity';
 import { RmaRequest } from '../orders/entities/rma-request.entity';
 import { SellerSettlement } from '../orders/entities/seller-settlement.entity';
@@ -78,7 +82,12 @@ export class AdminDashboardRepository {
   }
 
   countRmaPending(): Promise<number> {
-    return this.rma.count({ where: { status: RmaStatus.PENDING } });
+    return this.rma.count({
+      where: [
+        { status: RmaStatus.REQUESTED },
+        { status: RmaStatus.PENDING },
+      ],
+    });
   }
 
   async countSettlementsPendingReconcile(): Promise<{
@@ -152,17 +161,52 @@ export class AdminDashboardRepository {
       .getCount();
   }
 
-  async sumGmvDeliveredThisMonthUtc(): Promise<string> {
-    const now = new Date();
-    const start = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0),
+  /** Delivered GMV this settlement month (ops / incurred — not yet 7-day gate). */
+  async sumGmvIncurredThisMonth(): Promise<string> {
+    const { y, m } = wallClockSettlement();
+    const { start, end } = monthRangeSettlement(
+      `${y}-${String(m).padStart(2, '0')}`,
     );
     const row = await this.orders
       .createQueryBuilder('o')
       .select('COALESCE(SUM(o.subtotal::numeric), 0)', 'gmv')
-      .where('o.status = :status', { status: OrderStatus.DELIVERED })
-      .andWhere('o.created_at >= :start', { start })
+      .where('o.delivered_at IS NOT NULL')
+      .andWhere('o.delivered_at >= :start', { start })
+      .andWhere('o.delivered_at < :end', { end })
+      .andWhere('o.status IN (:...statuses)', {
+        statuses: [
+          OrderStatus.DELIVERED,
+          OrderStatus.REFUND_APPROVED,
+          OrderStatus.REFUNDED,
+        ],
+      })
       .getRawOne<{ gmv: string }>();
+    return Number(row?.gmv ?? 0).toFixed(2);
+  }
+
+  /** Platform GMV this settlement month — sales-eligible only. */
+  async sumGmvDeliveredThisMonthUtc(): Promise<string> {
+    const { y, m } = wallClockSettlement();
+    const { start, end } = monthRangeSettlement(
+      `${y}-${String(m).padStart(2, '0')}`,
+    );
+    return this.sumSalesEligibleGmv(start, end);
+  }
+
+  /** All-time platform GMV (sales-eligible, not refunded). */
+  async sumGmvPlatformTotal(): Promise<string> {
+    return this.sumSalesEligibleGmv();
+  }
+
+  private async sumSalesEligibleGmv(start?: Date, end?: Date): Promise<string> {
+    const qb = this.orders
+      .createQueryBuilder('o')
+      .select('COALESCE(SUM(o.subtotal::numeric), 0)', 'gmv')
+      .where('o.sales_eligible_at IS NOT NULL')
+      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED });
+    if (start) qb.andWhere('o.sales_eligible_at >= :start', { start });
+    if (end) qb.andWhere('o.sales_eligible_at < :end', { end });
+    const row = await qb.getRawOne<{ gmv: string }>();
     return Number(row?.gmv ?? 0).toFixed(2);
   }
 
@@ -183,7 +227,7 @@ export class AdminDashboardRepository {
   // ─── Chart methods ──────────────────────────────────────────────
 
   /**
-   * GMV (delivered subtotal) grouped by day/month.
+   * GMV (sales-eligible subtotal) grouped by day/month.
    */
   async gmvTimeSeries(
     from: Date,
@@ -192,17 +236,18 @@ export class AdminDashboardRepository {
   ): Promise<{ date: string; gmv: string; orderCount: number }[]> {
     const trunc =
       groupBy === 'day'
-        ? "date_trunc('day', o.created_at)"
-        : "date_trunc('month', o.created_at)";
+        ? "date_trunc('day', o.sales_eligible_at)"
+        : "date_trunc('month', o.sales_eligible_at)";
 
     const rows = await this.orders
       .createQueryBuilder('o')
       .select(trunc, 'date')
       .addSelect('COALESCE(SUM(o.subtotal::numeric), 0)', 'gmv')
       .addSelect('COUNT(*)::int', 'orderCount')
-      .where('o.status = :status', { status: OrderStatus.DELIVERED })
-      .andWhere('o.created_at >= :from', { from })
-      .andWhere('o.created_at < :to', { to })
+      .where('o.sales_eligible_at IS NOT NULL')
+      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
+      .andWhere('o.sales_eligible_at >= :from', { from })
+      .andWhere('o.sales_eligible_at < :to', { to })
       .groupBy('date')
       .orderBy('date', 'ASC')
       .getRawMany<{ date: string; gmv: string; orderCount: string }>();
@@ -264,7 +309,7 @@ export class AdminDashboardRepository {
   }
 
   /**
-   * Top shops by delivered revenue.
+   * Top shops by sales-eligible revenue.
    */
   async topShopsByRevenue(
     from: Date,
@@ -278,9 +323,10 @@ export class AdminDashboardRepository {
       .addSelect('s.name', 'shopName')
       .addSelect('COALESCE(SUM(o.subtotal::numeric), 0)', 'revenue')
       .addSelect('COUNT(*)::int', 'orderCount')
-      .where('o.status = :status', { status: OrderStatus.DELIVERED })
-      .andWhere('o.created_at >= :from', { from })
-      .andWhere('o.created_at < :to', { to })
+      .where('o.sales_eligible_at IS NOT NULL')
+      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
+      .andWhere('o.sales_eligible_at >= :from', { from })
+      .andWhere('o.sales_eligible_at < :to', { to })
       .groupBy('o.shop_id')
       .addGroupBy('s.name')
       .orderBy('revenue', 'DESC')

@@ -243,14 +243,14 @@ export class WalletService {
       this.notify.toUser(
         actor.id,
         'Transfer sent',
-        `You sent ${amount} TWD to ${recipient.email}.`,
+        `You sent ${amount} PTS to ${recipient.email}.`,
         NotificationType.WALLET_TRANSFER_SENT,
         { amount, counterpartUserId: recipient.id },
       ),
       this.notify.toUser(
         recipient.id,
         'Transfer received',
-        `You received ${amount} TWD from ${senderLabel}.`,
+        `You received ${amount} PTS from ${senderLabel}.`,
         NotificationType.WALLET_TRANSFER_RECEIVED,
         { amount, counterpartUserId: actor.id },
       ),

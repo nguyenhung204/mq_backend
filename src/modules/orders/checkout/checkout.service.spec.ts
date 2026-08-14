@@ -7,6 +7,7 @@ import {
   ForbiddenActionException,
   OrderMultiShopException,
   OrderOwnShopForbiddenException,
+  ShopBankInfoRequiredException,
   UserNotFoundException,
   VariantNotFoundException,
 } from '../../../common/errors/domain.exceptions';
@@ -388,5 +389,100 @@ describe('CheckoutService', () => {
         paymentMethod: PaymentMethod.MOCK,
       }),
     ).rejects.toBeInstanceOf(UserNotFoundException);
+  });
+
+  it('OFF_PLATFORM rejects checkout when shop has no bankInfo', async () => {
+    shopsRepo.findById.mockResolvedValue({
+      id: 'shop-1',
+      ownerId: 'owner-1',
+      status: 'APPROVED',
+      isSuspended: false,
+      bankInfo: null,
+    });
+    variantRepo.findByIds.mockResolvedValue([
+      {
+        id: 'v1',
+        shopId: 'shop-1',
+        productId: 'prod-1',
+        sku: 'MOUSE-001',
+        sellingPrice: '29.99',
+      },
+    ]);
+
+    await expect(
+      service.checkout('buyer-1', [UserRole.BUYER], {
+        items: [{ variantId: 'v1', quantity: 1 }],
+        shippingAddress: address,
+        paymentMethod: PaymentMethod.OFF_PLATFORM,
+      }),
+    ).rejects.toBeInstanceOf(ShopBankInfoRequiredException);
+    expect(orderRepo.insert).not.toHaveBeenCalled();
+  });
+
+  it('OFF_PLATFORM places PENDING order with total = subtotal + shipping', async () => {
+    shopsRepo.findById.mockResolvedValue({
+      id: 'shop-1',
+      ownerId: 'owner-1',
+      status: 'APPROVED',
+      isSuspended: false,
+      bankInfo: {
+        bankName: 'VCB',
+        accountNumber: '0123456789',
+        accountName: 'SHOP OWNER',
+      },
+    });
+    payment.resolveInitialStatus.mockReturnValue({
+      status: OrderStatus.PENDING,
+      paidAt: null,
+    });
+    variantRepo.findByIds.mockResolvedValue([
+      {
+        id: 'v1',
+        shopId: 'shop-1',
+        productId: 'prod-1',
+        sku: 'MOUSE-001',
+        sellingPrice: '1000.00',
+      },
+    ]);
+    orderRepo.insert.mockResolvedValue({
+      id: 'order-off',
+      code: 'ORD-OFF',
+      buyerId: 'buyer-1',
+      shopId: 'shop-1',
+      status: OrderStatus.PENDING,
+      subtotal: '2000.00',
+      shippingFee: '5.00',
+      total: '2005.00',
+      currency: 'TWD',
+      paymentMethod: PaymentMethod.OFF_PLATFORM,
+      shippingAddress: address,
+      note: null,
+      cancelReason: null,
+      paidAt: null,
+      deliveredAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    await service.checkout('buyer-1', [UserRole.BUYER], {
+      items: [{ variantId: 'v1', quantity: 2 }],
+      shippingAddress: address,
+      paymentMethod: PaymentMethod.OFF_PLATFORM,
+    });
+
+    expect(payment.resolveInitialStatus).toHaveBeenCalledWith(
+      PaymentMethod.OFF_PLATFORM,
+    );
+    expect(orderRepo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paymentMethod: PaymentMethod.OFF_PLATFORM,
+        status: OrderStatus.PENDING,
+        subtotal: '2000.00',
+        shippingFee: '5.00',
+        total: '2005.00',
+        paidAt: null,
+      }),
+      expect.anything(),
+    );
   });
 });

@@ -65,3 +65,130 @@ export function midPreviousMonthSettlement(now = new Date()): Date {
   // 15th 12:00 local GMT+8
   return new Date(Date.UTC(y, m - 1, 15, 12, 0, 0) - OFFSET_MS);
 }
+
+const QUARTER_PERIOD_RE = /^(\d{4})Q([1-4])$/;
+
+export function isQuarterPeriodKey(periodKey: string): boolean {
+  return QUARTER_PERIOD_RE.test(periodKey);
+}
+
+export function formatQuarterPeriodKey(year: number, quarter: number): string {
+  if (quarter < 1 || quarter > 4) {
+    throw new Error(`Invalid quarter: ${quarter}`);
+  }
+  return `${year}Q${quarter}`;
+}
+
+export function parseQuarterPeriodKey(periodKey: string): {
+  year: number;
+  quarter: number;
+} {
+  const m = QUARTER_PERIOD_RE.exec(periodKey);
+  if (!m) {
+    throw new Error(`Invalid quarter periodKey: ${periodKey}`);
+  }
+  return { year: Number(m[1]), quarter: Number(m[2]) };
+}
+
+export function periodKeyFromYearMonth(yearMonth: string): string {
+  const [y, m] = yearMonth.split('-').map(Number);
+  if (!y || !m || m < 1 || m > 12) {
+    throw new Error(`Invalid yearMonth: ${yearMonth}`);
+  }
+  return formatQuarterPeriodKey(y, Math.ceil(m / 3));
+}
+
+/** Quarter containing `d` in settlement TZ. */
+export function periodKeyForInstant(d = new Date()): string {
+  const { y, m } = wallClockSettlement(d);
+  return formatQuarterPeriodKey(y, Math.ceil(m / 3));
+}
+
+/** Previous calendar quarter in settlement TZ as `yyyyQn`. */
+export function previousQuarterPeriodKey(d = new Date()): string {
+  const { y, m } = wallClockSettlement(d);
+  const q = Math.ceil(m / 3);
+  if (q === 1) return formatQuarterPeriodKey(y - 1, 4);
+  return formatQuarterPeriodKey(y, q - 1);
+}
+
+/**
+ * True when the settlement quarter has fully closed (now >= quarter end).
+ * Admin / cron should only settle closed quarters so GMV is not underpaid.
+ */
+export function isQuarterClosedSettlement(
+  periodKey: string,
+  now = new Date(),
+): boolean {
+  return now.getTime() >= quarterRangeSettlement(periodKey).end.getTime();
+}
+
+/**
+ * Half-open [start, end) for a settlement calendar quarter.
+ * e.g. 2026Q2 → [2026-03-31T16:00:00.000Z, 2026-06-30T16:00:00.000Z)
+ */
+export function quarterRangeSettlement(periodKey: string): {
+  start: Date;
+  end: Date;
+} {
+  const { year, quarter } = parseQuarterPeriodKey(periodKey);
+  const startMonth = (quarter - 1) * 3; // 0-indexed
+  return {
+    start: new Date(Date.UTC(year, startMonth, 1, 0, 0, 0) - OFFSET_MS),
+    end: new Date(Date.UTC(year, startMonth + 3, 1, 0, 0, 0) - OFFSET_MS),
+  };
+}
+
+/** Last instant of the quarter (cutoff for rank freeze). */
+export function quarterCutoffAt(periodKey: string): Date {
+  return new Date(quarterRangeSettlement(periodKey).end.getTime() - 1);
+}
+
+/** First calendar day of the next quarter in settlement TZ (FX lock date). */
+export function fxLockDateSettlement(periodKey: string): Date {
+  return quarterRangeSettlement(periodKey).end;
+}
+
+export function monthsInQuarter(periodKey: string): string[] {
+  const { year, quarter } = parseQuarterPeriodKey(periodKey);
+  const startMonth = (quarter - 1) * 3 + 1;
+  return [0, 1, 2].map(
+    (i) => `${year}-${String(startMonth + i).padStart(2, '0')}`,
+  );
+}
+
+export function listQuarterPeriodKeysSettlement(
+  quartersBack: number,
+  now = new Date(),
+): string[] {
+  const limit = Math.min(Math.max(quartersBack, 1), 16);
+  let { y, m } = wallClockSettlement(now);
+  let q = Math.ceil(m / 3);
+  const out: string[] = [];
+  for (let i = 0; i < limit; i++) {
+    out.push(formatQuarterPeriodKey(y, q));
+    q -= 1;
+    if (q < 1) {
+      q = 4;
+      y -= 1;
+    }
+  }
+  return out;
+}
+
+export function isWeekendSettlement(d: Date): boolean {
+  const { y, m, day } = wallClockSettlement(d);
+  const dow = new Date(Date.UTC(y, m - 1, day)).getUTCDay();
+  return dow === 0 || dow === 6;
+}
+
+/** Previous settlement-TZ calendar day at local 00:00. */
+export function previousCalendarDaySettlement(d: Date): Date {
+  const { y, m, day } = wallClockSettlement(d);
+  return new Date(Date.UTC(y, m - 1, day, 0, 0, 0) - OFFSET_MS - 24 * 60 * 60 * 1000);
+}
+
+export function endOfSettlementDay(d: Date): Date {
+  const { y, m, day } = wallClockSettlement(d);
+  return new Date(Date.UTC(y, m - 1, day + 1, 0, 0, 0) - OFFSET_MS - 1);
+}

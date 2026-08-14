@@ -1145,7 +1145,7 @@ Row: `{ type, id, shopId, shopName, shopOwnerName, buyerId, buyerName, amount, c
 | Config | ACTIVE 5%/2% · PENDING_APPROVAL · REJECTED |
 | Payout PENDING | `ORD-SEED-PAYOUT-PEND` |
 | Payout COMPLETED | `ORD-SEED-PAYOUT-DONE` (`STUB-SEED-PAYOUT-001`) |
-| Tạo payout mới | Settlement `ORD-SEED-DELIVERED` còn `PENDING_RECONCILE` |
+| Tạo payout mới | Settlement `ORD-SEED-ELIGIBLE` còn `PENDING_RECONCILE` (đơn đã hết 7 ngày, không RMA) |
 | Accounts | `superadmin@` / `accountant@` / `Seed123456!` |
 
 ---
@@ -1163,7 +1163,7 @@ Row: `{ type, id, shopId, shopName, shopOwnerName, buyerId, buyerName, amount, c
 | P2P lookup | email / `userId` (không phone) |
 | Tree | Closure; chỉ downline (BR_02); Acc/Admin `?userId=` |
 | Withdraw | `payout_requests` ≠ seller `/admin/payouts` |
-| Referral | `DELIVERED` + `subtotal >= 2000` → F1 (không cần enrollment SKU) |
+| Referral | `sales_eligible_at` + `subtotal >= 2000` → F1 (không credit lúc DELIVERED) |
 | Team / Loyalty / Global | Cron tháng; loyalty ≥ 2000 USD × 12 → 28000 |
 | Rank | Admin set tay `CONFIG_MLM` |
 | Idempotency | **P2P / withdraw / admin process** bắt buộc header `Idempotency-Key` (giống checkout). Commission: ledger key phía BE. |

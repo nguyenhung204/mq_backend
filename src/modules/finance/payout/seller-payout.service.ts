@@ -5,12 +5,12 @@ import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
 import { PayoutStatus } from '../../../common/constants/payout-status';
 import { SettlementStatus } from '../../../common/constants/settlement-status';
-import { WalletTxReason } from '../../../common/constants/wallet.constants';
 import {
   ForbiddenActionException,
   PayoutNoSettlementsException,
   PayoutNotFoundException,
   PayoutNotPendingException,
+  ShopBankInfoRequiredException,
   ShopNotFoundException,
 } from '../../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../../common/pagination';
@@ -23,7 +23,6 @@ import { Order } from '../../orders/entities/order.entity';
 import { SellerSettlementRepository } from '../../orders/settlements/seller-settlement.repository';
 import { UsersService } from '../../users/users.service';
 import { ShopsRepository } from '../../shops/shops.repository';
-import { WalletLedgerService } from '../../wallet/wallet-ledger.service';
 import { FinanceConfigService } from '../config/finance-config.service';
 import { CreateSellerPayoutDto } from '../dto/seller-payout.dto';
 import { SellerPayout } from '../entities/seller-payout.entity';
@@ -39,7 +38,6 @@ export class SellerPayoutService {
     private readonly settlementRepo: SellerSettlementRepository,
     private readonly financeConfig: FinanceConfigService,
     private readonly shopsRepo: ShopsRepository,
-    private readonly walletLedger: WalletLedgerService,
     private readonly audit: AuditLogger,
     private readonly notifications: NotificationsService,
     private readonly mailService: MailService,
@@ -52,6 +50,16 @@ export class SellerPayoutService {
     this.assertCanCreate(actor);
     const shop = await this.shopsRepo.findById(dto.shopId);
     if (!shop) throw new ShopNotFoundException();
+    const bank = shop.bankInfo;
+    if (
+      !bank?.bankName?.trim() ||
+      !bank?.accountNumber?.trim() ||
+      !bank?.accountName?.trim()
+    ) {
+      throw new ShopBankInfoRequiredException(
+        'Shop must configure bank info before creating a shop reconciliation slip',
+      );
+    }
 
     const periodStart = new Date(dto.periodStart);
     const periodEnd = new Date(dto.periodEnd);
@@ -112,7 +120,7 @@ export class SellerPayoutService {
     });
 
     return {
-      message: 'Seller payout created',
+      message: 'Shop reconciliation slip created',
       data: await this.toView(payout),
     };
   }
@@ -123,7 +131,7 @@ export class SellerPayoutService {
       result.items.map((p) => this.toView(p)),
     );
     return {
-      message: 'Seller payouts retrieved successfully',
+      message: 'Shop reconciliations retrieved successfully',
       data: toPaginatedData(views, result.total, {
         page: result.page,
         pageSize: result.pageSize,
@@ -134,7 +142,7 @@ export class SellerPayoutService {
   async get(payoutId: string) {
     const payout = await this.findOrFail(payoutId);
     return {
-      message: 'Seller payout retrieved successfully',
+      message: 'Shop reconciliation retrieved successfully',
       data: await this.toView(payout),
     };
   }
@@ -149,15 +157,7 @@ export class SellerPayoutService {
     const shop = await this.shopsRepo.findById(payout.shopId);
     if (!shop) throw new ShopNotFoundException();
 
-    await this.walletLedger.credit({
-      userId: shop.ownerId,
-      amount: payout.netAmount,
-      reason: WalletTxReason.SELLER_PAYOUT,
-      refType: 'seller_payout',
-      refId: payout.id,
-      meta: { shopId: payout.shopId, currency: payout.currency },
-    });
-
+    // Off-platform: reconciliation only — do NOT credit seller wallet.
     payout.status = PayoutStatus.COMPLETED;
     payout.approvedByUserId = actor.id;
     payout.completedAt = new Date();
@@ -177,19 +177,23 @@ export class SellerPayoutService {
       actorId: actor.id,
       resourceType: 'seller_payout',
       resourceId: saved.id,
-      meta: { shopId: payout.shopId, netAmount: saved.netAmount },
+      meta: {
+        shopId: payout.shopId,
+        netAmount: saved.netAmount,
+        offPlatform: true,
+        noWalletCredit: true,
+      },
     });
 
-    // Notify seller
     await this.notifyShopOwner(saved, {
-      title: 'Payout completed',
-      body: `Your payout of ${saved.netAmount} ${saved.currency} has been credited to your wallet.`,
+      title: 'Payout reconciliation recorded',
+      body: `Your payout of ${saved.netAmount} ${saved.currency} was recorded for reconciliation (no wallet credit).`,
       type: NotificationType.SELLER_PAYOUT_COMPLETED,
       template: 'SELLER_PAYOUT_COMPLETED',
     });
 
     return {
-      message: 'Seller payout completed',
+      message: 'Shop reconciliation recorded (no wallet credit)',
       data: await this.toView(saved),
     };
   }
@@ -229,7 +233,7 @@ export class SellerPayoutService {
     });
 
     return {
-      message: 'Seller payout rejected',
+      message: 'Shop reconciliation rejected',
       data: await this.toView(saved),
     };
   }

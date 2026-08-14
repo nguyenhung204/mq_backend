@@ -37,6 +37,8 @@ export type AdminDashboardQueues = {
 export type AdminDashboardSnapshot = {
   ordersToday: number;
   ordersThisWeek: number;
+  gmvIncurredThisMonth: string;
+  gmvPlatformTotal: string;
   gmvDeliveredThisMonth: string;
   activeShops: number;
   activeProducts: number;
@@ -123,7 +125,7 @@ export class AdminDashboardService {
         key: 'rmaPending',
         run: async () => ({
           count: await this.repo.countRmaPending(),
-          href: '/admin/rma?status=PENDING',
+          href: '/admin/rma?status=REQUESTED',
         }),
       });
     }
@@ -255,10 +257,20 @@ export class AdminDashboardService {
       this.hasAllScope(roles, Permission.VIEW_TRANSACT) ||
       this.hasAnyScope(roles, Permission.CONFIG_MLM)
     ) {
-      tasks.push({
-        key: 'gmvDeliveredThisMonth',
-        run: () => this.repo.sumGmvDeliveredThisMonthUtc(),
-      });
+      tasks.push(
+        {
+          key: 'gmvIncurredThisMonth',
+          run: () => this.repo.sumGmvIncurredThisMonth(),
+        },
+        {
+          key: 'gmvPlatformTotal',
+          run: () => this.repo.sumGmvPlatformTotal(),
+        },
+        {
+          key: 'gmvDeliveredThisMonth',
+          run: () => this.repo.sumGmvDeliveredThisMonthUtc(),
+        },
+      );
     }
 
     if (

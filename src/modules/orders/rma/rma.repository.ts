@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, Repository } from 'typeorm';
-import { RmaStatus } from '../../../common/constants/rma-status';
+import { EntityManager, In, LessThan, Repository } from 'typeorm';
+import {
+  ACTIVE_RMA_STATUSES,
+  RmaStatus,
+} from '../../../common/constants/rma-status';
 import {
   getSkipTake,
   PaginatedResult,
@@ -21,13 +24,8 @@ export interface ListRmaFilter extends PaginationInput {
   status?: RmaStatus;
   shopId?: string;
   buyerId?: string;
+  escalated?: boolean;
 }
-
-const ACTIVE_RMA_STATUSES: RmaStatus[] = [
-  RmaStatus.PENDING,
-  RmaStatus.APPROVED,
-  RmaStatus.CLOSED,
-];
 
 @Injectable()
 export class RmaRepository {
@@ -54,7 +52,6 @@ export class RmaRepository {
     });
   }
 
-  /** Latest RMA for an order (any status) — for OrderView detail. */
   async findLatestByOrderId(orderId: string): Promise<RmaRequest | null> {
     return this.orm.findOne({
       where: { orderId },
@@ -62,7 +59,6 @@ export class RmaRepository {
     });
   }
 
-  /** Latest RMA per order id (any status) — for list badges. */
   async findLatestByOrderIds(
     orderIds: string[],
   ): Promise<Map<string, RmaRequest>> {
@@ -83,17 +79,35 @@ export class RmaRepository {
     manager?: EntityManager,
   ): Promise<RmaRequest> {
     const repo = manager ? manager.getRepository(RmaRequest) : this.orm;
+    const now = new Date();
     const row = repo.create({
       orderId: data.orderId,
       buyerId: data.buyerId,
       shopId: data.shopId,
-      status: RmaStatus.PENDING,
+      status: RmaStatus.REQUESTED,
       reason: data.reason,
       evidenceUrls: [],
       bankInfo: data.bankInfo,
       reviewerId: null,
       reviewNote: null,
       decidedAt: null,
+      returnTrackingCode: null,
+      returnCarrier: null,
+      returnShippedAt: null,
+      returnReceivedAt: null,
+      inspectionNote: null,
+      disputeReason: null,
+      disputedAt: null,
+      statusChangedAt: now,
+      escalatedAt: null,
+      refundProofUrl: null,
+      refundProofUploadedAt: null,
+      goodsReturnTrackingCode: null,
+      goodsReturnCarrier: null,
+      goodsReturnShippedAt: null,
+      goodsReturnConfirmedAt: null,
+      goodsReturnIssueNote: null,
+      goodsReturnIssueAt: null,
     });
     return repo.save(row);
   }
@@ -114,11 +128,54 @@ export class RmaRepository {
     if (filter.buyerId) {
       qb.andWhere('r.buyerId = :buyerId', { buyerId: filter.buyerId });
     }
+    if (filter.escalated === true) {
+      qb.andWhere('r.escalatedAt IS NOT NULL');
+    }
 
     const { skip, take } = getSkipTake(filter);
     qb.orderBy('r.createdAt', 'DESC').skip(skip).take(take);
 
     const [items, total] = await qb.getManyAndCount();
     return { items, total, page: filter.page, pageSize: filter.pageSize };
+  }
+
+  /** Stale RMAs for SLA: status in list, not yet escalated, clock before cutoff. */
+  async findStaleForSla(input: {
+    statuses: RmaStatus[];
+    before: Date;
+    useReturnShippedAt?: boolean;
+    limit: number;
+  }): Promise<RmaRequest[]> {
+    const qb = this.orm
+      .createQueryBuilder('r')
+      .where('r.status IN (:...statuses)', { statuses: input.statuses })
+      .andWhere('r.escalatedAt IS NULL')
+      .orderBy('r.statusChangedAt', 'ASC')
+      .take(input.limit);
+
+    if (input.useReturnShippedAt) {
+      qb.andWhere('r.returnShippedAt IS NOT NULL');
+      qb.andWhere('r.returnShippedAt < :before', { before: input.before });
+    } else {
+      qb.andWhere('r.statusChangedAt < :before', { before: input.before });
+    }
+
+    return qb.getMany();
+  }
+
+  /** RETURN_REJECTED past dispute window → auto CLOSE candidates. */
+  async findReturnRejectedPastDisputeWindow(
+    before: Date,
+    limit: number,
+  ): Promise<RmaRequest[]> {
+    // Include already-escalated rows so a failed close after escalate can retry.
+    return this.orm.find({
+      where: {
+        status: RmaStatus.RETURN_REJECTED,
+        statusChangedAt: LessThan(before),
+      },
+      order: { statusChangedAt: 'ASC' },
+      take: limit,
+    });
   }
 }

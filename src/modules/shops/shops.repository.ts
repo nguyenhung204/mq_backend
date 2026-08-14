@@ -15,6 +15,12 @@ export interface InsertShopData {
   taxId: string;
   countryCode: string;
   documentUrl: string;
+  bankInfo?: {
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    qrUrl?: string | null;
+  } | null;
 }
 
 export interface ListShopsFilter extends PaginationInput {
@@ -64,6 +70,7 @@ export class ShopsRepository {
       taxId: data.taxId,
       countryCode: data.countryCode.toUpperCase(),
       documentUrl: data.documentUrl,
+      bankInfo: data.bankInfo ?? null,
       status: ShopStatus.PENDING,
     });
     return this.orm.save(shop);

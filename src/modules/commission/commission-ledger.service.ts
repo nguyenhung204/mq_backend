@@ -10,9 +10,14 @@ import { NotificationType } from '../../common/constants/notification-type';
 import { WalletTxReason } from '../../common/constants/wallet.constants';
 import { CommissionAlreadyCreditedException } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
+import { FxService } from '../fx/fx.service';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
+import {
+  convertCommissionTwdToPoints,
+  POINT_USD_VALUE,
+} from './points-conversion';
 
 export interface CreateCommissionInput {
   type: CommissionType;
@@ -37,6 +42,7 @@ export class CommissionLedgerService {
     private readonly walletLedger: WalletLedgerService,
     private readonly notify: WalletNotifyService,
     private readonly audit: AuditLogger,
+    private readonly fxService: FxService,
   ) {}
 
   async creditIdempotent(input: CreateCommissionInput): Promise<CommissionLedger> {
@@ -53,8 +59,8 @@ export class CommissionLedgerService {
       throw new CommissionAlreadyCreditedException();
     }
 
-    const amount = Number(input.payoutAmount);
-    if (!(amount > 0)) {
+    const amountTwd = Number(input.payoutAmount);
+    if (!(amountTwd > 0)) {
       const row = this.ledger.create({
         type: input.type,
         beneficiaryUserId: input.beneficiaryUserId,
@@ -75,9 +81,11 @@ export class CommissionLedgerService {
       return this.ledger.save(row);
     }
 
+    const pointsMeta = await this.buildPointsMeta(amountTwd);
     const hold = isCommissionPayoutHeld();
     const meta = {
       ...(input.meta ?? {}),
+      ...pointsMeta,
       payoutHold: hold,
     };
 
@@ -93,7 +101,8 @@ export class CommissionLedgerService {
           periodYearMonth: input.periodYearMonth ?? null,
           baseAmount: Number(input.baseAmount).toFixed(2),
           ratePercent: Number(input.ratePercent).toFixed(4),
-          payoutAmount: amount.toFixed(2),
+          // Ledger keeps TWD commission; wallet credits POINTS (see meta).
+          payoutAmount: amountTwd.toFixed(2),
           status: CommissionLedgerStatus.PENDING,
           walletTxId: null,
           idempotencyKey: input.idempotencyKey,
@@ -109,6 +118,7 @@ export class CommissionLedgerService {
         meta: {
           beneficiaryUserId: pending.beneficiaryUserId,
           amount: pending.payoutAmount,
+          points: pointsMeta.points,
           reason: 'COMMISSION_PAYOUT_HOLD',
           idempotencyKey: pending.idempotencyKey,
         },
@@ -127,7 +137,7 @@ export class CommissionLedgerService {
         periodYearMonth: input.periodYearMonth ?? null,
         baseAmount: Number(input.baseAmount).toFixed(2),
         ratePercent: Number(input.ratePercent).toFixed(4),
-        payoutAmount: amount.toFixed(2),
+        payoutAmount: amountTwd.toFixed(2),
         status: CommissionLedgerStatus.PENDING,
         walletTxId: null,
         idempotencyKey: input.idempotencyKey,
@@ -138,14 +148,23 @@ export class CommissionLedgerService {
 
       const reason = this.walletReasonFor(input.type);
 
+      // Wallet stores POINTS (numeric amount); meta.currency = PTS.
       const tx = await this.walletLedger.credit(
         {
           userId: input.beneficiaryUserId,
-          amount: pending.payoutAmount,
+          amount: pointsMeta.points.toFixed(2),
           reason,
           refType: 'commission_ledger',
           refId: pending.id,
-          meta: { type: input.type, idempotencyKey: input.idempotencyKey },
+          meta: {
+            type: input.type,
+            idempotencyKey: input.idempotencyKey,
+            currency: 'PTS',
+            payoutAmountTwd: amountTwd,
+            points: pointsMeta.points,
+            fxRateTwdUsd: pointsMeta.fxRateTwdUsd,
+            pointUsdValue: POINT_USD_VALUE,
+          },
         },
         em,
       );
@@ -164,6 +183,7 @@ export class CommissionLedgerService {
       meta: {
         beneficiaryUserId: saved.beneficiaryUserId,
         amount: saved.payoutAmount,
+        points: pointsMeta.points,
         type: saved.type,
         idempotencyKey: saved.idempotencyKey,
         sourceOrderId: saved.sourceOrderId,
@@ -174,9 +194,9 @@ export class CommissionLedgerService {
     await this.notify.toUser(
       saved.beneficiaryUserId,
       this.titleFor(input.type),
-      this.bodyFor(saved),
+      this.bodyFor(saved, pointsMeta.points),
       this.notificationTypeFor(input.type),
-      { ledgerId: saved.id, amount: saved.payoutAmount },
+      { ledgerId: saved.id, amount: String(pointsMeta.points) },
     );
 
     return saved;
@@ -235,10 +255,15 @@ export class CommissionLedgerService {
             return;
           }
           const reason = this.walletReasonFor(locked.type);
+          const amountTwd = Number(locked.payoutAmount);
+          const pointsMeta = await this.buildPointsMeta(
+            amountTwd,
+            locked.meta,
+          );
           const tx = await this.walletLedger.credit(
             {
               userId: locked.beneficiaryUserId,
-              amount: locked.payoutAmount,
+              amount: pointsMeta.points.toFixed(2),
               reason,
               refType: 'commission_ledger',
               refId: locked.id,
@@ -246,6 +271,11 @@ export class CommissionLedgerService {
                 type: locked.type,
                 idempotencyKey: locked.idempotencyKey,
                 flush: true,
+                currency: 'PTS',
+                payoutAmountTwd: amountTwd,
+                points: pointsMeta.points,
+                fxRateTwdUsd: pointsMeta.fxRateTwdUsd,
+                pointUsdValue: POINT_USD_VALUE,
               },
             },
             em,
@@ -255,6 +285,7 @@ export class CommissionLedgerService {
           locked.creditedAt = new Date();
           locked.meta = {
             ...(locked.meta ?? {}),
+            ...pointsMeta,
             payoutHold: false,
             flushedAt: new Date().toISOString(),
           };
@@ -437,24 +468,65 @@ export class CommissionLedgerService {
     }
   }
 
-  private bodyFor(saved: CommissionLedger): string {
-    const amount = Number(saved.payoutAmount).toLocaleString('en-US');
+  private bodyFor(saved: CommissionLedger, points?: number): string {
+    const pts =
+      points ??
+      (typeof saved.meta?.points === 'number' ? saved.meta.points : null);
+    const display =
+      pts != null
+        ? `${Number(pts).toLocaleString('en-US')} PTS`
+        : `${Number(saved.payoutAmount).toLocaleString('en-US')} TWD`;
     switch (saved.type) {
       case CommissionType.REFERRAL: {
         const orderRef = saved.sourceOrderId
           ? `#${saved.sourceOrderId.slice(0, 8).toUpperCase()}`
           : 'a referred order';
-        return `You earned ${amount} TWD in referral commission from order ${orderRef}.`;
+        return `You earned ${display} in referral commission from order ${orderRef}.`;
       }
       case CommissionType.TEAM:
-        return `You earned ${amount} TWD in team commission for the ${saved.periodYearMonth ?? ''} period.`;
+        return `You earned ${display} in team commission for the ${saved.periodYearMonth ?? ''} period.`;
       case CommissionType.GLOBAL:
-        return `You earned ${amount} TWD from the global profit-sharing fund for the ${saved.periodYearMonth ?? ''} period.`;
+        return `You earned ${display} from the global profit-sharing fund for the ${saved.periodYearMonth ?? ''} period.`;
       case CommissionType.LOYALTY:
-        return `Congratulations! You completed 12 consecutive qualifying months and earned a ${amount} TWD loyalty bonus.`;
+        return `Congratulations! You completed 12 consecutive qualifying months and earned a ${display} loyalty bonus.`;
       default:
-        return `You earned ${amount} TWD.`;
+        return `You earned ${display}.`;
     }
+  }
+
+  /**
+   * Resolve TWD→USD rate (1 TWD = rates.USD) and convert commission to POINTS.
+   * Reuses meta.fxRateTwdUsd when flushing a held row that already has conversion.
+   */
+  private async buildPointsMeta(
+    amountTwd: number,
+    existingMeta?: Record<string, unknown> | null,
+  ): Promise<{
+    payoutAmountTwd: number;
+    points: number;
+    fxRateTwdUsd: number;
+    pointUsdValue: number;
+    currency: 'PTS';
+  }> {
+    let rate =
+      typeof existingMeta?.fxRateTwdUsd === 'number'
+        ? existingMeta.fxRateTwdUsd
+        : null;
+    if (!(rate != null && rate > 0)) {
+      const latest = await this.fxService.getLatestRates();
+      rate = Number(latest.rates.USD);
+    }
+    if (!(rate > 0)) {
+      throw new Error('Missing FX rate for USD (TWD base)');
+    }
+    const points = convertCommissionTwdToPoints(amountTwd, rate);
+    return {
+      payoutAmountTwd: amountTwd,
+      points,
+      fxRateTwdUsd: rate,
+      pointUsdValue: POINT_USD_VALUE,
+      currency: 'PTS',
+    };
   }
 
   private notificationTypeFor(type: CommissionType): NotificationType {

@@ -49,8 +49,14 @@ export class SellerSettlementRepository {
     return repo.save(row);
   }
 
-  async findByOrderId(orderId: string): Promise<SellerSettlement | null> {
-    return this.orm.findOne({ where: { orderId } });
+  async findByOrderId(
+    orderId: string,
+    manager?: EntityManager,
+  ): Promise<SellerSettlement | null> {
+    const repo = manager
+      ? manager.getRepository(SellerSettlement)
+      : this.orm;
+    return repo.findOne({ where: { orderId } });
   }
 
   async findPendingReconcileForShopInPeriod(

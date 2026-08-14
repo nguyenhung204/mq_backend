@@ -8,10 +8,18 @@ import {
 /** Ops / settlement wall clocks — customer-signed GMT+8 (TIME-001). */
 const CRON_TZ = SETTLEMENT_IANA_TZ;
 
+export type CronJobCategory =
+  | 'orders'
+  | 'commission'
+  | 'mlm'
+  | 'marketing'
+  | 'compliance';
+
 export interface CronJobInfo {
   id: string;
   name: string;
   description: string;
+  category: CronJobCategory;
   cronExpression: string;
   /** Human schedule label (includes timezone). */
   schedule: string;
@@ -26,56 +34,106 @@ export interface CronJobInfo {
 type CronJobRegistryEntry = Omit<CronJobInfo, 'nextRunAt' | 'nextRunInMs'>;
 
 /**
- * Static registry of all scheduled cron jobs in the application.
- * Add new entries here when creating new @Cron jobs — keep `timezone`
- * in sync with the Nest decorator `timeZone` option.
+ * Static registry of all scheduled jobs.
+ * Keep in sync with every Nest `@Cron(...)` (same expression + timeZone).
+ * name/description are plain-language fallbacks; Admin UI prefers i18n.
  */
 const CRON_JOBS_REGISTRY: CronJobRegistryEntry[] = [
   {
     id: 'order-expiry',
-    name: 'Order Expiry',
+    name: 'Cancel unpaid orders',
     description:
-      'Auto-cancel PENDING orders unpaid for 30+ days. Processes up to 100 orders per run.',
+      'Daily: cancel orders still unpaid after 3 days; flag slow payment or shipping cases. Up to 100 orders per type each run.',
+    category: 'orders',
     cronExpression: '0 3 * * *',
-    schedule: `Daily at 03:00 ${SETTLEMENT_TIMEZONE}`,
+    schedule: `Every day at 03:00 ${SETTLEMENT_TIMEZONE}`,
     timezone: CRON_TZ,
     timezoneLabel: SETTLEMENT_TIMEZONE,
   },
   {
-    id: 'audit-cleanup',
-    name: 'Audit Log Cleanup',
-    description: 'Purge audit_logs older than 90 days.',
-    cronExpression: '0 3 * * *',
-    schedule: `Daily at 03:00 ${SETTLEMENT_TIMEZONE}`,
-    timezone: CRON_TZ,
-    timezoneLabel: SETTLEMENT_TIMEZONE,
-  },
-  {
-    id: 'promotion-expiry',
-    name: 'Promotion Expiry',
-    description: 'Mark ACTIVE promotions past their endDate as EXPIRED.',
+    id: 'order-sales-eligible',
+    name: 'Mark orders ready for sales totals',
+    description:
+      'Hourly: after delivery and the 7-day return window (with no open return), mark the order ready for commissions and reconciliation.',
+    category: 'orders',
     cronExpression: '0 * * * *',
-    schedule: `Every hour at :00 ${SETTLEMENT_TIMEZONE}`,
+    schedule: `Every hour ${SETTLEMENT_TIMEZONE}`,
+    timezone: CRON_TZ,
+    timezoneLabel: SETTLEMENT_TIMEZONE,
+  },
+  {
+    id: 'rma-sla',
+    name: 'Nudge overdue returns',
+    description:
+      'Hourly: move return steps that are stuck too long; if the seller refuses a refund without a dispute, require them to ship the item back to the buyer.',
+    category: 'orders',
+    cronExpression: '0 * * * *',
+    schedule: `Every hour ${SETTLEMENT_TIMEZONE}`,
     timezone: CRON_TZ,
     timezoneLabel: SETTLEMENT_TIMEZONE,
   },
   {
     id: 'monthly-commission',
-    name: 'Monthly Commission',
+    name: "Calculate last month's commissions",
     description:
-      'Compute TEAM, LOYALTY, and GLOBAL fund commissions for the previous GMT+8 calendar month.',
+      'On the 1st each month (Taiwan time): calculate team and loyalty commissions for the month just ended. Platform-wide rewards are handled separately by quarter.',
+    category: 'commission',
     cronExpression: '0 2 1 * *',
-    schedule: `1st of every month at 02:00 ${SETTLEMENT_TIMEZONE}`,
+    schedule: `1st of each month at 02:00 ${SETTLEMENT_TIMEZONE}`,
+    timezone: CRON_TZ,
+    timezoneLabel: SETTLEMENT_TIMEZONE,
+  },
+  {
+    id: 'quarterly-global-rank-snapshot',
+    name: 'Freeze ranks at quarter end',
+    description:
+      'On 1 Jan/Apr/Jul/Oct at midnight (Taiwan time): save every member rank when the quarter closes — used for quarterly rewards.',
+    category: 'commission',
+    cronExpression: '0 0 1 1,4,7,10 *',
+    schedule: `1 Jan / Apr / Jul / Oct at 00:00 ${SETTLEMENT_TIMEZONE}`,
+    timezone: CRON_TZ,
+    timezoneLabel: SETTLEMENT_TIMEZONE,
+  },
+  {
+    id: 'quarterly-global-fund',
+    name: 'Pay quarterly platform rewards',
+    description:
+      'On 1 Jan/Apr/Jul/Oct at 02:00 (Taiwan time): pay platform-wide rewards for the closed quarter into point wallets.',
+    category: 'commission',
+    cronExpression: '0 2 1 1,4,7,10 *',
+    schedule: `1 Jan / Apr / Jul / Oct at 02:00 ${SETTLEMENT_TIMEZONE}`,
     timezone: CRON_TZ,
     timezoneLabel: SETTLEMENT_TIMEZONE,
   },
   {
     id: 'rank-reconcile',
-    name: 'Rank Reconcile',
+    name: 'Catch missed rank promotions',
     description:
-      'Scan all active users and promote eligible MLM ranks missed by realtime events.',
+      'Daily: re-check active members and promote anyone who qualifies but was not updated earlier.',
+    category: 'mlm',
     cronExpression: '0 4 * * *',
-    schedule: `Daily at 04:00 ${SETTLEMENT_TIMEZONE}`,
+    schedule: `Every day at 04:00 ${SETTLEMENT_TIMEZONE}`,
+    timezone: CRON_TZ,
+    timezoneLabel: SETTLEMENT_TIMEZONE,
+  },
+  {
+    id: 'promotion-expiry',
+    name: 'End expired promotions',
+    description: 'Hourly: turn off promotions past their end date.',
+    category: 'marketing',
+    cronExpression: '0 * * * *',
+    schedule: `Every hour ${SETTLEMENT_TIMEZONE}`,
+    timezone: CRON_TZ,
+    timezoneLabel: SETTLEMENT_TIMEZONE,
+  },
+  {
+    id: 'audit-cleanup',
+    name: 'Delete old activity logs',
+    description:
+      'Daily: remove activity logs older than 90 days to keep storage tidy.',
+    category: 'compliance',
+    cronExpression: '0 3 * * *',
+    schedule: `Every day at 03:00 ${SETTLEMENT_TIMEZONE}`,
     timezone: CRON_TZ,
     timezoneLabel: SETTLEMENT_TIMEZONE,
   },
@@ -92,7 +150,7 @@ export class CronJobsService {
         nextRunAt: next.toISOString(),
         nextRunInMs: next.getTime() - now.getTime(),
       };
-    });
+    }).sort((a, b) => a.nextRunInMs - b.nextRunInMs);
   }
 
   private getNextRun(expression: string, now: Date, tz: string): Date {

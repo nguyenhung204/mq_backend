@@ -30,7 +30,12 @@ export function toOrderView(
   items: OrderItem[],
   history?: OrderStatusHistory[],
   rma?: RmaRequest | null,
-  meta?: { buyerName?: string | null; shopName?: string | null },
+  meta?: {
+    buyerName?: string | null;
+    shopName?: string | null;
+    /** Only on goods-return path so buyer can email the shop. */
+    shopOwnerEmail?: string | null;
+  },
 ) {
   return {
     id: order.id,
@@ -40,6 +45,7 @@ export function toOrderView(
     buyerName: meta?.buyerName ?? null,
     shopId: order.shopId,
     shopName: meta?.shopName ?? null,
+    shopOwnerEmail: meta?.shopOwnerEmail ?? null,
     status: order.status,
     subtotal: Number(order.subtotal),
     shippingFee: Number(order.shippingFee),
@@ -50,11 +56,17 @@ export function toOrderView(
     fxAsOf: order.fxAsOf,
     displayTotal: order.displayTotal != null ? Number(order.displayTotal) : null,
     paymentMethod: order.paymentMethod,
+    paymentProofUrl: order.paymentProofUrl,
+    paymentProofUploadedAt: order.paymentProofUploadedAt,
+    paymentRejectedReason: order.paymentRejectedReason,
+    paymentEscalatedAt: order.paymentEscalatedAt,
+    fulfillmentEscalatedAt: order.fulfillmentEscalatedAt,
     shippingAddress: order.shippingAddress,
     note: order.note,
     cancelReason: order.cancelReason,
     paidAt: order.paidAt,
     deliveredAt: order.deliveredAt,
+    salesEligibleAt: order.salesEligibleAt,
     items: items.map(toOrderItemView),
     history: history?.map((h) => ({
       id: h.id,

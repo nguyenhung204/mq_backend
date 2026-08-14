@@ -71,8 +71,8 @@ export class WalletAdjustService {
       input.userId,
       'Wallet balance adjusted',
       amount > 0
-        ? `Admin credited +${abs} TWD to your wallet.${input.note ? ` Note: ${input.note}` : ''}`
-        : `Admin debited −${abs} TWD from your wallet.${input.note ? ` Note: ${input.note}` : ''}`,
+        ? `Admin credited +${abs} PTS to your wallet.${input.note ? ` Note: ${input.note}` : ''}`
+        : `Admin debited −${abs} PTS from your wallet.${input.note ? ` Note: ${input.note}` : ''}`,
       NotificationType.WALLET_ADJUSTED,
       { amount: amount.toFixed(2), walletTransactionId: tx.id },
     );

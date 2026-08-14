@@ -31,7 +31,6 @@ describe('OrderStatusService', () => {
     insert: jest.fn(),
     findByOrderId: jest.fn().mockResolvedValue([]),
   };
-  const settlementRepo = { insert: jest.fn() };
   const stock = { consumeReserved: jest.fn() };
   const ordersService = {
     toDetailView: jest.fn(async (o: { status: OrderStatus }) => o),
@@ -53,7 +52,6 @@ describe('OrderStatusService', () => {
     orderRepo as never,
     itemRepo as never,
     historyRepo as never,
-    settlementRepo as never,
     stock as never,
     ordersService as never,
     access as never,
@@ -91,6 +89,12 @@ describe('OrderStatusService', () => {
     ).toBe(true);
   });
 
+  it('rejects PENDING → CONFIRMED (must be PAID first for OFF_PLATFORM)', () => {
+    expect(
+      canTransitionOrderStatus(OrderStatus.PENDING, OrderStatus.CONFIRMED),
+    ).toBe(false);
+  });
+
   it('rejects skipping PACKED → DELIVERED', () => {
     expect(
       canTransitionOrderStatus(OrderStatus.PACKED, OrderStatus.DELIVERED),
@@ -126,7 +130,7 @@ describe('OrderStatusService', () => {
     ).rejects.toBeInstanceOf(OrderNotFoundException);
   });
 
-  it('on DELIVERED consumes reserved and creates settlement', async () => {
+  it('on DELIVERED consumes reserved and does not create settlement yet', async () => {
     const shipped = { ...baseOrder, status: OrderStatus.SHIPPED };
     orderRepo.findById.mockResolvedValue(shipped);
 
@@ -150,14 +154,20 @@ describe('OrderStatusService', () => {
       [{ variantId: 'v1', quantity: 2 }],
       expect.anything(),
     );
-    expect(settlementRepo.insert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        shopId: 'shop-1',
-        orderId: 'order-1',
-        amount: '29.99',
-      }),
+    expect(events.emit).toHaveBeenCalledWith(
+      'order.delivered',
+      expect.objectContaining({ orderId: 'order-1' }),
+    );
+    expect(events.emit).not.toHaveBeenCalledWith(
+      'order.rank_qualify',
       expect.anything(),
     );
+    expect(events.emit).not.toHaveBeenCalledWith(
+      'order.sales_eligible',
+      expect.anything(),
+    );
+    // Revenue / đối soát only after sales-eligible cron — not on DELIVERED.
+    expect(events.emit).toHaveBeenCalledTimes(1);
     expect(orderNotify.toUser).toHaveBeenCalledWith(
       expect.any(String),
       'Order status updated',

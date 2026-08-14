@@ -35,6 +35,7 @@ export class CommissionLedger {
   @Column({ name: 'branch_root_user_id', type: 'uuid', nullable: true })
   branchRootUserId: string | null;
 
+  /** Month `YYYY-MM` or quarter `YYYYQn` (both fit varchar(7)). */
   @Column({
     name: 'period_year_month',
     type: 'varchar',

@@ -22,7 +22,9 @@ import { ListRmaQueryDto } from '../dto/list-rma-query.dto';
 import {
   ApproveRmaDto,
   MarkRefundedDto,
+  OpenDisputeDto,
   RejectRmaDto,
+  ResolveDisputeDto,
 } from '../dto/review-rma.dto';
 import { RmaService } from './rma.service';
 
@@ -35,20 +37,19 @@ export class AdminRmaController {
 
   @Get()
   @RequirePermissions(Permission.PROCESS_RMA)
-  @ApiOperation({ summary: 'Admin/Accountant RMA inbox' })
+  @ApiOperation({ summary: 'Admin/CS RMA inbox (optional escalated filter)' })
   list(@CurrentUser() user: AuthUser, @Query() query: ListRmaQueryDto) {
     const pagination = normalizePagination(query.page, query.pageSize);
     return this.rmaService.listAdmin(user.roles, {
       status: query.status,
+      escalated: query.escalated,
       ...pagination,
     });
   }
 
   @Get(':rmaId')
   @RequirePermissions(Permission.PROCESS_RMA)
-  @ApiOperation({
-    summary: 'Admin/Accountant RMA detail (includes orderCode + orderStatus)',
-  })
+  @ApiOperation({ summary: 'Admin RMA detail' })
   getById(
     @CurrentUser() user: AuthUser,
     @Param('rmaId', ParseUUIDPipe) rmaId: string,
@@ -59,33 +60,131 @@ export class AdminRmaController {
   @Post(':rmaId/approve')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.PROCESS_RMA)
-  @ApiOperation({
-    summary:
-      'Approve RMA → order REFUND_APPROVED (no payment gateway; external refund)',
-  })
+  @ApiOperation({ summary: 'Admin override approve REQUESTED RMA' })
   approve(
     @CurrentUser() user: AuthUser,
     @Param('rmaId', ParseUUIDPipe) rmaId: string,
     @Body() dto: ApproveRmaDto,
   ) {
-    return this.rmaService.approve(
-      user.id,
-      user.roles,
-      rmaId,
-      dto.note,
-    );
+    return this.rmaService.approve(user.id, user.roles, rmaId, dto.note);
   }
 
   @Post(':rmaId/reject')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.PROCESS_RMA)
-  @ApiOperation({ summary: 'Reject RMA' })
+  @ApiOperation({ summary: 'Admin override reject REQUESTED RMA' })
   reject(
     @CurrentUser() user: AuthUser,
     @Param('rmaId', ParseUUIDPipe) rmaId: string,
     @Body() dto: RejectRmaDto,
   ) {
-    return this.rmaService.reject(
+    return this.rmaService.reject(user.id, user.roles, rmaId, dto.note);
+  }
+
+  @Post(':rmaId/resolve-dispute')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary:
+      'Resolve DISPUTED → REFUND_PENDING (side buyer) or GOODS_RETURN_PENDING (uphold reject; CLOSED = legacy alias)',
+  })
+  resolveDispute(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: ResolveDisputeDto,
+  ) {
+    return this.rmaService.resolveDispute(
+      user.id,
+      user.roles,
+      rmaId,
+      dto.decision,
+      dto.note,
+    );
+  }
+
+  @Post(':rmaId/reopen-dispute')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary:
+      'Reopen dispute from RETURN_REJECTED or CLOSED (after inspection reject)',
+  })
+  reopenDispute(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: OpenDisputeDto,
+  ) {
+    return this.rmaService.reopenDispute(
+      user.id,
+      user.roles,
+      rmaId,
+      dto.reason,
+    );
+  }
+
+  @Post(':rmaId/force-receive')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary: 'Force RETURN_RECEIVED after SLA escalate (seller delayed)',
+  })
+  forceReceive(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: MarkRefundedDto,
+  ) {
+    return this.rmaService.markReturnReceived(
+      user.id,
+      user.roles,
+      rmaId,
+      dto.note,
+      { force: true },
+    );
+  }
+
+  @Post(':rmaId/force-accept-return')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary: 'Force accept return → REFUND_PENDING after SLA escalate',
+  })
+  forceAcceptReturn(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: MarkRefundedDto,
+  ) {
+    return this.rmaService.acceptReturn(user.id, user.roles, rmaId, dto.note, {
+      force: true,
+    });
+  }
+
+  @Post(':rmaId/force-refund-sent')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({ summary: 'Force REFUND_SENT after SLA escalate' })
+  forceRefundSent(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: MarkRefundedDto,
+  ) {
+    return this.rmaService.markRefundSent(user.id, user.roles, rmaId, dto.note, {
+      force: true,
+    });
+  }
+
+  @Post(':rmaId/force-close-goods-returned')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary:
+      'Force CLOSE goods-return path + order DELIVERED (escalate; audit note required)',
+  })
+  forceCloseGoodsReturned(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: MarkRefundedDto,
+  ) {
+    return this.rmaService.forceCloseGoodsReturned(
       user.id,
       user.roles,
       rmaId,
@@ -93,23 +192,51 @@ export class AdminRmaController {
     );
   }
 
+  @Post(':rmaId/force-complete')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary: 'Force COMPLETED + order REFUNDED (escalate / stuck money path)',
+  })
+  forceComplete(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: MarkRefundedDto,
+  ) {
+    return this.rmaService.forceComplete(user.id, user.roles, rmaId, dto.note);
+  }
+
+  @Post(':rmaId/force-close-abandoned')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_RMA)
+  @ApiOperation({
+    summary: 'Close APPROVED RMA when buyer never shipped (after escalate)',
+  })
+  forceCloseAbandoned(
+    @CurrentUser() user: AuthUser,
+    @Param('rmaId', ParseUUIDPipe) rmaId: string,
+    @Body() dto: MarkRefundedDto,
+  ) {
+    return this.rmaService.forceCloseAbandoned(
+      user.id,
+      user.roles,
+      rmaId,
+      dto.note,
+    );
+  }
+
+  /** @deprecated Prefer force-complete — kept for Acc UI compatibility */
   @Post(':rmaId/mark-refunded')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.PROCESS_RMA)
   @ApiOperation({
-    summary:
-      'Accountant confirm external refund → order REFUNDED, RMA CLOSED',
+    summary: 'Legacy alias → force-complete',
   })
   markRefunded(
     @CurrentUser() user: AuthUser,
     @Param('rmaId', ParseUUIDPipe) rmaId: string,
     @Body() dto: MarkRefundedDto,
   ) {
-    return this.rmaService.markRefunded(
-      user.id,
-      user.roles,
-      rmaId,
-      dto.note,
-    );
+    return this.rmaService.forceComplete(user.id, user.roles, rmaId, dto.note);
   }
 }

@@ -468,6 +468,69 @@ export class OrderInvalidTransitionException extends DomainException {
   }
 }
 
+export class OrderPaymentProofRequiredException extends DomainException {
+  constructor(message = 'Payment proof is required before confirming payment') {
+    super(
+      ErrorCode.ORDER_PAYMENT_PROOF_REQUIRED,
+      message,
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class OrderPaymentNotPendingException extends DomainException {
+  constructor(message = 'Order is not awaiting off-platform payment') {
+    super(
+      ErrorCode.ORDER_PAYMENT_NOT_PENDING,
+      message,
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class OrderPaymentMethodInvalidException extends DomainException {
+  constructor(
+    message = 'This order does not use off-platform / COD payment',
+  ) {
+    super(
+      ErrorCode.ORDER_PAYMENT_METHOD_INVALID,
+      message,
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class InvalidPaymentProofException extends DomainException {
+  constructor(
+    message = 'Payment proof must be a valid image (JPEG, PNG, WebP, or GIF)',
+  ) {
+    super(ErrorCode.INVALID_PAYMENT_PROOF, message, HttpStatus.BAD_REQUEST);
+  }
+}
+
+export class PaymentProofTooLargeException extends DomainException {
+  constructor(maxBytes = 5 * 1024 * 1024) {
+    const mb = Math.round(maxBytes / (1024 * 1024));
+    super(
+      ErrorCode.PAYMENT_PROOF_TOO_LARGE,
+      `Payment proof must be smaller than ${mb}MB`,
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class ShopBankInfoRequiredException extends DomainException {
+  constructor(
+    message = 'Shop must configure bank info before accepting off-platform payments',
+  ) {
+    super(
+      ErrorCode.SHOP_BANK_INFO_REQUIRED,
+      message,
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
 export class RmaNotFoundException extends DomainException {
   constructor() {
     super(ErrorCode.RMA_NOT_FOUND, 'RMA request not found', HttpStatus.NOT_FOUND);
@@ -706,7 +769,7 @@ export class FinanceConfigNotPendingException extends DomainException {
 
 export class PayoutNotFoundException extends DomainException {
   constructor() {
-    super(ErrorCode.PAYOUT_NOT_FOUND, 'Seller payout not found', HttpStatus.NOT_FOUND);
+    super(ErrorCode.PAYOUT_NOT_FOUND, 'Shop reconciliation slip not found', HttpStatus.NOT_FOUND);
   }
 }
 
@@ -714,7 +777,7 @@ export class PayoutNotPendingException extends DomainException {
   constructor() {
     super(
       ErrorCode.PAYOUT_NOT_PENDING,
-      'Seller payout is not pending',
+      'Shop reconciliation slip is not pending',
       HttpStatus.CONFLICT,
     );
   }

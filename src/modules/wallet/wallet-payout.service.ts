@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { NotificationType } from '../../common/constants/notification-type';
 import {
   PayoutRequestStatus,
+  WALLET_CURRENCY_PTS,
   WalletTxReason,
 } from '../../common/constants/wallet.constants';
 import {
@@ -17,6 +18,11 @@ import {
 } from '../../common/pagination';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { FxService } from '../fx/fx.service';
+import {
+  convertPointsToTwd,
+  POINT_USD_VALUE,
+} from '../commission/points-conversion';
 import { User } from '../users/entities/user.entity';
 import {
   PayoutBankInfo,
@@ -37,6 +43,7 @@ export class WalletPayoutService {
     private readonly notify: WalletNotifyService,
     private readonly audit: AuditLogger,
     private readonly gateway: WalletPayoutGatewayStub,
+    private readonly fx: FxService,
   ) {}
 
   async create(
@@ -46,10 +53,17 @@ export class WalletPayoutService {
     await this.walletService.assertPin(actor.id, input.pin);
     await this.ledger.ensureWallet(actor.id);
 
+    const rates = await this.fx.getLatestRates();
+    const fxUsd = Number(rates.rates.USD);
+    const points = Number(input.amount);
+    const fiatTwd = convertPointsToTwd(points, fxUsd);
+
     return this.payouts.manager.transaction(async (em) => {
       const request = em.getRepository(PayoutRequest).create({
         userId: actor.id,
-        amount: Number(input.amount).toFixed(2),
+        amount: points.toFixed(2),
+        currency: WALLET_CURRENCY_PTS,
+        fiatAmount: fiatTwd.toFixed(2),
         bankInfo: input.bankInfo,
         status: PayoutRequestStatus.PENDING,
         createdByPinVerified: true,
@@ -70,6 +84,12 @@ export class WalletPayoutService {
           refType: 'payout_request',
           refId: saved.id,
           freeze: true,
+          meta: {
+            currency: 'PTS',
+            fiatAmountTwd: fiatTwd,
+            fxRateTwdUsd: fxUsd,
+            pointUsdValue: POINT_USD_VALUE,
+          },
         },
         em,
       );
@@ -83,27 +103,31 @@ export class WalletPayoutService {
         actorEmail: actor.email,
         resourceType: 'payout_request',
         resourceId: saved.id,
-        meta: { amount: saved.amount },
+        meta: {
+          amountPts: saved.amount,
+          fiatAmountTwd: saved.fiatAmount,
+          fxRateTwdUsd: fxUsd,
+        },
       });
 
       await Promise.all([
         this.notify.toUser(
           actor.id,
           'Withdrawal requested',
-          `Your withdrawal of ${saved.amount} TWD is pending review.`,
+          `Your withdrawal of ${saved.amount} PTS (≈ ${saved.fiatAmount} TWD) is pending review.`,
           NotificationType.WALLET_WITHDRAW_REQUESTED,
           { payoutId: saved.id, userId: actor.id },
         ),
         this.notify.toPayoutStaff(
           'New wallet withdrawal',
-          `User ${actor.email ?? actor.id} requested ${saved.amount} TWD (id ${saved.id}).`,
+          `User ${actor.email ?? actor.id} requested ${saved.amount} PTS ≈ ${saved.fiatAmount} TWD (id ${saved.id}).`,
           NotificationType.WALLET_WITHDRAW_NEW,
           { payoutId: saved.id, userId: actor.id },
         ),
       ]);
 
       return {
-        message: 'Withdrawal request created',
+        message: 'Withdrawal requested',
         data: this.toDto(saved),
       };
     });
@@ -181,13 +205,13 @@ export class WalletPayoutService {
     await this.notify.toUser(
       saved.userId,
       'Withdrawal approved',
-      `Your withdrawal of ${saved.amount} TWD was approved and will be processed.`,
+      `Your withdrawal of ${saved.amount} PTS was approved and will be processed.`,
       NotificationType.WALLET_WITHDRAW_APPROVED,
       { payoutId: saved.id, userId: saved.userId },
     );
     await this.notify.toPayoutStaff(
       'Withdrawal approved',
-      `Payout ${saved.id} (${saved.amount} TWD) approved by ${actor.email}.`,
+      `Payout ${saved.id} (${saved.amount} PTS ≈ ${saved.fiatAmount ?? '—'} TWD) approved by ${actor.email}.`,
       NotificationType.WALLET_WITHDRAW_STAFF_APPROVED,
       { payoutId: saved.id, userId: saved.userId },
     );
@@ -241,13 +265,13 @@ export class WalletPayoutService {
       await this.notify.toUser(
         locked.userId,
         'Withdrawal rejected',
-        `Your withdrawal of ${locked.amount} TWD was rejected. Reason: ${reason}. Funds were returned to available balance.`,
+        `Your withdrawal of ${locked.amount} PTS was rejected. Reason: ${reason}. Funds were returned to available balance.`,
         NotificationType.WALLET_WITHDRAW_REJECTED,
         { payoutId: locked.id, userId: locked.userId },
       );
       await this.notify.toPayoutStaff(
         'Withdrawal rejected',
-        `Payout ${locked.id} (${locked.amount} TWD) rejected by ${actor.email}.`,
+        `Payout ${locked.id} (${locked.amount} PTS) rejected by ${actor.email}.`,
         NotificationType.WALLET_WITHDRAW_STAFF_REJECTED,
         { payoutId: locked.id, userId: locked.userId },
       );
@@ -340,7 +364,7 @@ export class WalletPayoutService {
           this.notify.toUser(
             result.locked.userId,
             'Withdrawal payment failed',
-            `Bank transfer failed for ${result.locked.amount} TWD. Funds were returned to available balance.`,
+            `Bank transfer failed for ${result.locked.amount} PTS. Funds were returned to available balance.`,
             NotificationType.WALLET_WITHDRAW_PAY_FAILED,
             { payoutId: result.locked.id, userId: result.locked.userId },
           ),
@@ -374,7 +398,7 @@ export class WalletPayoutService {
         this.notify.toUser(
           result.locked.userId,
           'Withdrawal completed',
-          `Your withdrawal of ${result.locked.amount} TWD was paid out (ref ${result.locked.gatewayRef}).`,
+          `Your withdrawal of ${result.locked.amount} PTS (≈ ${result.locked.fiatAmount ?? '—'} TWD) was paid out (ref ${result.locked.gatewayRef}).`,
           NotificationType.WALLET_WITHDRAW_COMPLETED,
           { payoutId: result.locked.id, userId: result.locked.userId },
         ),
@@ -401,6 +425,7 @@ export class WalletPayoutService {
       userId: p.userId,
       amount: p.amount,
       currency: p.currency,
+      fiatAmount: p.fiatAmount,
       bankInfo: p.bankInfo,
       status: p.status,
       rejectionReason: p.rejectionReason,

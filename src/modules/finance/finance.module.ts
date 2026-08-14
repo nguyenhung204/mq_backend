@@ -15,6 +15,7 @@ import { FinanceConfigService } from './config/finance-config.service';
 import { FinanceConfig } from './entities/finance-config.entity';
 import { SellerPayoutItem } from './entities/seller-payout-item.entity';
 import { SellerPayout } from './entities/seller-payout.entity';
+import { PlatformFeePeriodMark } from './entities/platform-fee-period-mark.entity';
 import { LandingCostController } from './landing-cost/landing-cost.controller';
 import { LandingCostService } from './landing-cost/landing-cost.service';
 import { AdminSellerPayoutsController } from './payout/admin-seller-payouts.controller';
@@ -22,6 +23,8 @@ import { SellerPayoutRepository } from './payout/seller-payout.repository';
 import { SellerPayoutService } from './payout/seller-payout.service';
 import { FinanceReportsController } from './reports/finance-reports.controller';
 import { FinanceReportsService } from './reports/finance-reports.service';
+import { AdminPlatformFeePeriodsController } from './period-marks/admin-platform-fee-periods.controller';
+import { PlatformFeePeriodMarksService } from './period-marks/platform-fee-period-marks.service';
 import { FinanceCryptoService } from './shared/finance-crypto.service';
 
 @Module({
@@ -30,6 +33,7 @@ import { FinanceCryptoService } from './shared/finance-crypto.service';
       FinanceConfig,
       SellerPayout,
       SellerPayoutItem,
+      PlatformFeePeriodMark,
       Order,
     ]),
     OrdersModule,
@@ -46,6 +50,7 @@ import { FinanceCryptoService } from './shared/finance-crypto.service';
     AdminSellerPayoutsController,
     LandingCostController,
     FinanceReportsController,
+    AdminPlatformFeePeriodsController,
   ],
   providers: [
     FinanceCryptoService,
@@ -55,12 +60,14 @@ import { FinanceCryptoService } from './shared/finance-crypto.service';
     SellerPayoutService,
     LandingCostService,
     FinanceReportsService,
+    PlatformFeePeriodMarksService,
   ],
   exports: [
     FinanceConfigService,
     SellerPayoutService,
     LandingCostService,
     FinanceReportsService,
+    PlatformFeePeriodMarksService,
   ],
 })
 export class FinanceModule {}

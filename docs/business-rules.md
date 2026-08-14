@@ -111,10 +111,11 @@
 | O-03 | Cancel chỉ được trước SHIPPED |
 | O-04 | Status flow phải tuân theo ORDER_STATUS_TRANSITIONS |
 | O-05 | Seller cancel → gửi email thông báo buyer |
-| O-06 | DELIVERED → trigger commission calculation |
-| O-07 | Settlement tạo khi order DELIVERED |
+| O-06 | Sales-eligible (paid + delivered + RMA window + no active RMA) → referral / rank / settlement |
+| O-07 | Settlement tạo khi `salesEligibleAt` (không tạo ngay lúc DELIVERED) |
 | O-08 | Checkout là idempotent (Idempotency-Key header) |
 | O-09 | Shipping quote = preview, không reserve stock |
+| O-10 | REFUNDED → clear `salesEligibleAt`; void settlement `PENDING_RECONCILE` |
 
 ### Order Status Transitions
 
@@ -147,15 +148,20 @@ DELIVERED → RMA flow
 
 ## 6. RMA (Trả hàng / Hoàn tiền)
 
+Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_flow_201a7262`.
+
 ### Business Rules
 
 | # | Rule |
 |---|------|
 | R-01 | Chỉ tạo RMA khi order status = DELIVERED |
-| R-02 | Phải trong vòng 7 ngày kể từ delivered_at |
-| R-03 | Buyer upload evidence (ảnh/video) sau khi tạo RMA |
-| R-04 | Seller/Admin approve → trạng thái REFUND_APPROVED |
-| R-05 | Hoàn tiền xong → REFUNDED + release stock |
+| R-02 | Trong vòng 7 ngày kể từ `delivered_at` |
+| R-03 | Evidence lúc tạo: optional (max 5 ảnh) |
+| R-04 | Seller approve → RMA `APPROVED` + order `REFUND_APPROVED` |
+| R-05 | Accept return → `REFUND_PENDING` → refund proof → `REFUND_SENT` → buyer confirm → `COMPLETED` + order `REFUNDED` + emit `ORDER_REFUNDED` |
+| R-06 | Reject return → `RETURN_REJECTED` → dispute hoặc hết hạn → `GOODS_RETURN_*` → buyer confirm hàng → `CLOSED` + order `DELIVERED` |
+| R-07 | Admin uphold reject = `GOODS_RETURN_PENDING` (không đóng thẳng — tránh mất tiền+hàng) |
+| R-08 | Tồn kho: không auto-restock; seller tự cập nhật nếu bán lại |
 
 ---
 
@@ -177,7 +183,7 @@ DELIVERED → RMA flow
 
 | # | Rule |
 |---|------|
-| C-01 | Referral commission: khi F1 có order DELIVERED, subtotal ≥ 2000 TWD |
+| C-01 | Referral: khi order **sales-eligible**, subtotal ≥ 2000 TWD (không credit ngay lúc DELIVERED) |
 | C-02 | Referral rate: theo rank config (hoặc per-user override), cap 10% |
 | C-03 | Team commission: cho upline rank cao hơn F1 (differential) |
 | C-04 | Global fund: 2% doanh số platform → chia cho top ranks |
@@ -190,7 +196,7 @@ DELIVERED → RMA flow
 
 | Type | Trigger | Công thức |
 |------|---------|-----------|
-| REFERRAL | Order delivered | `order.subtotal × referralRate` |
+| REFERRAL | Order sales-eligible | `order.subtotal × referralRate` |
 | TEAM | Order delivered (F2+) | Differential engine (rank gap) |
 | GLOBAL | Monthly cron | `2% × platform_revenue / eligible_users` |
 | LOYALTY | Monthly cron | 28,000 TWD lump sum nếu đạt điều kiện |

@@ -10,8 +10,8 @@ import {
 } from '../../common/constants/commission.constants';
 import { NotificationType } from '../../common/constants/notification-type';
 import {
-  ORDER_DELIVERED_EVENT,
-  OrderDeliveredPayload,
+  ORDER_SALES_ELIGIBLE_EVENT,
+  OrderSalesEligiblePayload,
 } from '../../common/constants/order-events';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
@@ -25,8 +25,9 @@ import { CommissionLedgerService } from './commission-ledger.service';
 import { resolveReferralRate } from './differential.engine';
 
 /**
- * PNG flow-01: DELIVERED + joining order + subtotal >= 2000 → credit direct upline (F1).
+ * PNG flow-01: sales-eligible + joining order + subtotal >= 2000 → credit direct upline (F1).
  * Referrer must have SELLER role. Repurchase orders do not earn referral (REF-001).
+ * Sales-eligible = paid + delivered + RMA window passed + no active RMA.
  */
 @Injectable()
 export class ReferralCommissionListener {
@@ -42,8 +43,8 @@ export class ReferralCommissionListener {
     private readonly notify: WalletNotifyService,
   ) {}
 
-  @OnEvent(ORDER_DELIVERED_EVENT)
-  async handle(payload: OrderDeliveredPayload): Promise<void> {
+  @OnEvent(ORDER_SALES_ELIGIBLE_EVENT)
+  async handle(payload: OrderSalesEligiblePayload): Promise<void> {
     try {
       await this.processReferral(payload);
     } catch (err) {
@@ -64,7 +65,9 @@ export class ReferralCommissionListener {
     }
   }
 
-  private async processReferral(payload: OrderDeliveredPayload): Promise<void> {
+  private async processReferral(
+    payload: OrderSalesEligiblePayload,
+  ): Promise<void> {
     const order = await this.orders.findOne({ where: { id: payload.orderId } });
     if (!order) return;
 

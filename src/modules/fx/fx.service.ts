@@ -102,6 +102,55 @@ export class FxService {
     return after;
   }
 
+  /**
+   * Rates as of an instant: latest row per quote with effectiveAt <= asOf.
+   * Missing quotes fall through to latest overall (still returned).
+   */
+  async resolveRatesAsOf(
+    asOf: Date,
+    base = FX_BASE_CURRENCY,
+  ): Promise<FxRatesView> {
+    const rows = await this.fxRepo.findAsOf(asOf, base);
+    if (rows.length === 0) {
+      return this.getLatestRates(base);
+    }
+
+    const rates: FxRatesMap = { TWD: 1 };
+    let latestAt = new Date(0);
+    let source = 'seed';
+    let updatedBy: string | null = null;
+
+    for (const row of rows) {
+      rates[row.quoteCurrency] = Number(row.rate);
+      if (row.effectiveAt > latestAt) {
+        latestAt = row.effectiveAt;
+        source = row.source;
+        updatedBy = row.createdBy;
+      }
+    }
+
+    const missing = FX_QUOTE_CURRENCIES.filter((q) => rates[q] == null);
+    if (missing.length > 0) {
+      const latest = await this.getLatestRates(base);
+      for (const q of missing) {
+        if (latest.rates[q] != null) rates[q] = latest.rates[q];
+      }
+      if (latestAt.getTime() === 0) {
+        latestAt = new Date(latest.asOf);
+        source = latest.source;
+        updatedBy = latest.updatedBy;
+      }
+    }
+
+    return {
+      base,
+      asOf: (latestAt.getTime() === 0 ? asOf : latestAt).toISOString(),
+      source,
+      rates,
+      updatedBy,
+    };
+  }
+
   isSupportedDisplayCurrency(currency: string): currency is DisplayCurrency {
     return (SUPPORTED_DISPLAY_CURRENCIES as readonly string[]).includes(currency);
   }

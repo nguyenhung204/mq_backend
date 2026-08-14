@@ -24,7 +24,10 @@ export enum PayoutRequestStatus {
   PAY_FAILED = 'PAY_FAILED',
 }
 
+/** @deprecated Prefer WALLET_CURRENCY_PTS — wallet holds points, not fiat TWD. */
 export const WALLET_CURRENCY_TWD = 'TWD';
+/** Wallet ledger unit after off-platform points model. */
+export const WALLET_CURRENCY_PTS = 'PTS';
 export const MLM_NETWORK_MAX_DEPTH = 20;
 export const MLM_NETWORK_MAX_NODES = 500;
 export const REFERRAL_CODE_LENGTH = 8;

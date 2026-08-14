@@ -33,6 +33,10 @@ export enum Permission {
   VIEW_ORDER = 'VIEW_ORDER',
   CREATE_ORDER = 'CREATE_ORDER',
   UPDATE_ORDER = 'UPDATE_ORDER',
+  /** Seller confirm/reject off-platform payment proof (not Warehouse/CS). */
+  CONFIRM_ORDER_PAYMENT = 'CONFIRM_ORDER_PAYMENT',
+  /** Admin/SuperAdmin force-paid after escalation. */
+  FORCE_ORDER_PAYMENT = 'FORCE_ORDER_PAYMENT',
   CANCEL_ORDER = 'CANCEL_ORDER',
   DELETE_ORDER = 'DELETE_ORDER',
   PROCESS_RMA = 'PROCESS_RMA',
@@ -107,6 +111,9 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   [Permission.VIEW_ORDER]: 'View orders',
   [Permission.CREATE_ORDER]: 'Create order (checkout)',
   [Permission.UPDATE_ORDER]: 'Update order status',
+  [Permission.CONFIRM_ORDER_PAYMENT]:
+    'Confirm / reject off-platform payment proof',
+  [Permission.FORCE_ORDER_PAYMENT]: 'Force-mark order paid (admin escalation)',
   [Permission.CANCEL_ORDER]: 'Cancel order',
   [Permission.DELETE_ORDER]: 'Permanently delete order',
   [Permission.PROCESS_RMA]: 'Process RMA & refunds',

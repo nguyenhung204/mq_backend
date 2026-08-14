@@ -27,7 +27,18 @@ export interface ShopApplyInput {
   name: string;
   taxId: string;
   countryCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  qrUrl?: string | null;
 }
+
+export type ShopBankInfo = {
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  qrUrl?: string | null;
+};
 
 @Injectable()
 export class ShopsService {
@@ -72,14 +83,22 @@ export class ShopsService {
       document,
     );
 
+    const bankInfo: ShopBankInfo = {
+      bankName: input.bankName.trim(),
+      accountNumber: input.accountNumber.trim(),
+      accountName: input.accountName.trim(),
+      qrUrl: input.qrUrl?.trim() || null,
+    };
+
     const shop = existing
-      ? await this.resubmit(existing, input, documentUrl)
+      ? await this.resubmit(existing, input, documentUrl, bankInfo)
       : await this.shopsRepository.insert({
           ownerId,
           name: input.name,
           taxId: input.taxId,
           countryCode: input.countryCode,
           documentUrl,
+          bankInfo,
         });
 
     await this.notifyAdmins(shop);
@@ -93,9 +112,10 @@ export class ShopsService {
       meta: { resubmission: Boolean(existing) },
     });
 
+    const owner = await this.usersService.findById(shop.ownerId);
     return {
       message: 'Shop application submitted successfully',
-      data: this.toShopView(shop),
+      data: this.toShopView(shop, owner),
     };
   }
 
@@ -104,9 +124,10 @@ export class ShopsService {
     if (!shop) {
       throw new ShopNotFoundException();
     }
+    const owner = await this.usersService.findById(shop.ownerId);
     return {
       message: 'Shop retrieved successfully',
-      data: this.toShopView(shop),
+      data: this.toShopView(shop, owner),
     };
   }
 
@@ -126,6 +147,32 @@ export class ShopsService {
     return {
       message: 'Shop retrieved successfully',
       data: this.toStorefrontView(shop),
+    };
+  }
+
+  /**
+   * Buyer checkout helper — bank profile only (no tax) for APPROVED shops.
+   */
+  async getPaymentProfile(shopId: string) {
+    const shop = await this.shopsRepository.findById(shopId);
+    if (
+      !shop ||
+      shop.status !== ShopStatus.APPROVED ||
+      shop.isSuspended
+    ) {
+      throw new ShopNotFoundException();
+    }
+    const bank = shop.bankInfo;
+    return {
+      message: 'Shop payment profile retrieved successfully',
+      data: {
+        shopId: shop.id,
+        shopName: shop.name,
+        bankName: bank?.bankName ?? null,
+        accountNumber: bank?.accountNumber ?? null,
+        accountName: bank?.accountName ?? null,
+        qrUrl: bank?.qrUrl ?? null,
+      },
     };
   }
 
@@ -215,7 +262,7 @@ export class ShopsService {
         kind === 'logo'
           ? 'Shop logo updated successfully'
           : 'Shop banner updated successfully',
-      data: this.toShopView(saved),
+      data: this.toShopView(saved, await this.usersService.findById(saved.ownerId)),
     };
   }
 
@@ -225,7 +272,7 @@ export class ShopsService {
   ): Promise<Shop> {
     if (!ownerRoles.includes(UserRole.SELLER)) {
       throw new ShopNotEligibleException(
-        'Only sellers with an approved shop can update branding',
+        'Only sellers with an approved shop can update shop settings',
       );
     }
 
@@ -241,6 +288,7 @@ export class ShopsService {
     shop: Shop,
     input: ShopApplyInput,
     documentUrl: string,
+    bankInfo: ShopBankInfo,
   ): Promise<Shop> {
     const previousDocumentUrl = shop.documentUrl;
 
@@ -248,6 +296,7 @@ export class ShopsService {
     shop.taxId = input.taxId;
     shop.countryCode = input.countryCode.toUpperCase();
     shop.documentUrl = documentUrl;
+    shop.bankInfo = bankInfo;
     shop.status = ShopStatus.PENDING;
     shop.rejectionReason = null;
 
@@ -306,7 +355,12 @@ export class ShopsService {
   async updateBankInfo(
     ownerId: string,
     ownerRoles: UserRole[],
-    input: { bankName: string; accountNumber: string; accountName: string },
+    input: {
+      bankName: string;
+      accountNumber: string;
+      accountName: string;
+      qrUrl?: string | null;
+    },
   ) {
     const shop = await this.assertEligibleShop(ownerId, ownerRoles);
 
@@ -314,6 +368,7 @@ export class ShopsService {
       bankName: input.bankName.trim(),
       accountNumber: input.accountNumber.trim(),
       accountName: input.accountName.trim(),
+      qrUrl: input.qrUrl?.trim() || null,
     };
 
     const saved = await this.shopsRepository.save(shop);
@@ -328,7 +383,7 @@ export class ShopsService {
 
     return {
       message: 'Bank info updated successfully',
-      data: this.toShopView(saved),
+      data: this.toShopView(saved, await this.usersService.findById(saved.ownerId)),
     };
   }
 

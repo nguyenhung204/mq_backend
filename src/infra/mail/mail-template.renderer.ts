@@ -91,13 +91,13 @@ const TEMPLATE_MAP: Record<MailTemplate, TemplateDefinition> = {
   },
   SELLER_PAYOUT_COMPLETED: {
     file: 'seller-payout-completed.html',
-    title: 'Your payout has been transferred',
-    subject: 'MQ Shopping — payout completed',
+    title: 'Shop reconciliation recorded',
+    subject: 'MQ Shopping — shop reconciliation recorded',
   },
   SELLER_PAYOUT_REJECTED: {
     file: 'seller-payout-rejected.html',
-    title: 'Your payout was rejected',
-    subject: 'MQ Shopping — payout rejected',
+    title: 'Shop reconciliation rejected',
+    subject: 'MQ Shopping — shop reconciliation rejected',
   },
 };
 

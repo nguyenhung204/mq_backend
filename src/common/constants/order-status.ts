@@ -28,12 +28,13 @@ export const SHIPPING_PROGRESS_STATUSES: readonly OrderStatus[] = [
 
 /**
  * Allowed single-step forward transitions for shipping progress.
- * COD PENDING may be confirmed by shop; MOCK starts at PAID.
+ * PENDING has no shipping path — OFF_PLATFORM/COD must reach PAID via
+ * payment confirm (seller/admin) before CONFIRMED. MOCK starts at PAID.
  */
 export const ORDER_STATUS_TRANSITIONS: Readonly<
   Partial<Record<OrderStatus, readonly OrderStatus[]>>
 > = {
-  [OrderStatus.PENDING]: [OrderStatus.CONFIRMED],
+  [OrderStatus.PENDING]: [],
   [OrderStatus.PAID]: [OrderStatus.CONFIRMED],
   [OrderStatus.CONFIRMED]: [OrderStatus.PACKED],
   [OrderStatus.PACKED]: [OrderStatus.SHIPPED],

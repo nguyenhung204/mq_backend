@@ -26,7 +26,10 @@ import {
 } from './dto/admin-checkout.dto';
 import { AdminListOrdersQueryDto } from './dto/admin-list-orders-query.dto';
 import { CancelOrderDto } from './dto/cancel-order.dto';
+import { ForcePaidDto, RejectPaymentDto } from './dto/off-platform-payment.dto';
 import { OrderCancelService } from './cancel/order-cancel.service';
+import { OrderFulfillmentComplaintsService } from './fulfillment/order-fulfillment-complaints.service';
+import { OffPlatformPaymentService } from './payment/off-platform-payment.service';
 import { OrdersService } from './orders.service';
 
 @ApiTags('OrderAdmin')
@@ -38,6 +41,8 @@ export class AdminOrdersController {
     private readonly orderCancelService: OrderCancelService,
     private readonly checkoutService: CheckoutService,
     private readonly ordersService: OrdersService,
+    private readonly offPlatformPayment: OffPlatformPaymentService,
+    private readonly fulfillmentComplaints: OrderFulfillmentComplaintsService,
   ) {}
 
   @Get()
@@ -50,8 +55,16 @@ export class AdminOrdersController {
     return this.ordersService.listAdmin(user.roles, {
       status: query.status,
       shopId: query.shopId,
+      paymentEscalated: query.paymentEscalated,
       ...pagination,
     });
+  }
+
+  @Get('fulfillment-complaints')
+  @RequirePermissions(Permission.VIEW_ORDER)
+  @ApiOperation({ summary: 'Admin/CS list open fulfillment complaints' })
+  listFulfillmentComplaints(@CurrentUser() user: AuthUser) {
+    return this.fulfillmentComplaints.listOpen(user.roles);
   }
 
   @Post('shipping-quote')
@@ -124,5 +137,34 @@ export class AdminOrdersController {
       orderId,
       dto.reason,
     );
+  }
+
+  @Post(':orderId/payment/force-paid')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.FORCE_ORDER_PAYMENT)
+  @ApiOperation({
+    summary:
+      'Admin force-confirm off-platform payment (requires proof) → PAID',
+  })
+  forcePaid(
+    @CurrentUser() user: AuthUser,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: ForcePaidDto,
+  ) {
+    return this.offPlatformPayment.adminForcePaid(user, orderId, dto.note);
+  }
+
+  @Post(':orderId/payment/reject')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.FORCE_ORDER_PAYMENT)
+  @ApiOperation({
+    summary: 'Admin reject payment proof — order stays PENDING',
+  })
+  rejectPayment(
+    @CurrentUser() user: AuthUser,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: RejectPaymentDto,
+  ) {
+    return this.offPlatformPayment.adminRejectPaid(user, orderId, dto.reason);
   }
 }

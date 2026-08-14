@@ -141,7 +141,19 @@ export class DsarService {
         ? this.rmaRequests.count({
             where: {
               shopId: shop.id,
-              status: In([RmaStatus.PENDING, RmaStatus.APPROVED]),
+              status: In([
+                RmaStatus.PENDING,
+                RmaStatus.REQUESTED,
+                RmaStatus.APPROVED,
+                RmaStatus.RETURN_SHIPPED,
+                RmaStatus.RETURN_RECEIVED,
+                RmaStatus.RETURN_REJECTED,
+                RmaStatus.DISPUTED,
+                RmaStatus.REFUND_PENDING,
+                RmaStatus.REFUND_SENT,
+                RmaStatus.GOODS_RETURN_PENDING,
+                RmaStatus.GOODS_RETURN_SHIPPED,
+              ]),
             },
           })
         : Promise.resolve(0),

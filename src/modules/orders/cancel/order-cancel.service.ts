@@ -82,6 +82,7 @@ export class OrderCancelService {
       return this.releaseAndMarkCancelled(order, reason, null, manager);
     });
     if (!updated) return false;
+    await this.notifyBuyerCancelled(updated, reason);
     await this.notifySellerCancelled(updated, reason);
     return true;
   }

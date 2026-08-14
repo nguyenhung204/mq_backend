@@ -14,10 +14,8 @@ import {
   OrderNotFoundException,
 } from '../../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
-import { getRankQualifyOrderStatus } from '../../../common/constants/mlm-rank-promotion.constants';
 import {
   ORDER_DELIVERED_EVENT,
-  ORDER_RANK_QUALIFY_EVENT,
 } from '../../../common/constants/order-events';
 import { Order } from '../entities/order.entity';
 import { OrderAccessService } from '../shared/order-access.service';
@@ -27,7 +25,6 @@ import { OrderStatusHistoryRepository } from '../shared/order-status-history.rep
 import { OrderStockService } from '../shared/order-stock.service';
 import { OrderRepository } from '../shared/order.repository';
 import { OrdersService } from '../orders.service';
-import { SellerSettlementRepository } from '../settlements/seller-settlement.repository';
 
 @Injectable()
 export class OrderStatusService {
@@ -36,7 +33,6 @@ export class OrderStatusService {
     private readonly orderRepo: OrderRepository,
     private readonly itemRepo: OrderItemRepository,
     private readonly historyRepo: OrderStatusHistoryRepository,
-    private readonly settlementRepo: SellerSettlementRepository,
     private readonly stock: OrderStockService,
     private readonly ordersService: OrdersService,
     private readonly access: OrderAccessService,
@@ -99,15 +95,8 @@ export class OrderStatusService {
           })),
           manager,
         );
-        await this.settlementRepo.insert(
-          {
-            shopId: order.shopId,
-            orderId: order.id,
-            amount: order.subtotal,
-            currency: order.currency,
-          },
-          manager,
-        );
+        // Settlement + referral + rank wait for sales eligibility
+        // (paid + delivered + RMA window + no active RMA).
       }
 
       const saved = await this.orderRepo.save(order, manager);
@@ -125,7 +114,7 @@ export class OrderStatusService {
     });
 
     if (updated.status === OrderStatus.DELIVERED) {
-      // Fire-and-forget after commit — commission failures must not roll back DELIVERED
+      // Fire-and-forget after commit — listeners must not roll back DELIVERED
       try {
         this.events.emit(ORDER_DELIVERED_EVENT, {
           orderId: updated.id,
@@ -136,25 +125,6 @@ export class OrderStatusService {
       } catch (err) {
         this.audit.error({
           action: 'order.delivered.emit',
-          outcome: 'failure',
-          actorId,
-          resourceType: 'order',
-          resourceId: updated.id,
-          reason: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-
-    if (updated.status === getRankQualifyOrderStatus()) {
-      try {
-        this.events.emit(ORDER_RANK_QUALIFY_EVENT, {
-          orderId: updated.id,
-          buyerId: updated.buyerId,
-          status: updated.status,
-        });
-      } catch (err) {
-        this.audit.error({
-          action: 'order.rank_qualify.emit',
           outcome: 'failure',
           actorId,
           resourceType: 'order',

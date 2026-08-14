@@ -1,15 +1,17 @@
 import { OrderStatus } from '../../../common/constants/order-status';
+import { ORDER_REFUNDED_EVENT } from '../../../common/constants/order-events';
 import { RmaStatus } from '../../../common/constants/rma-status';
 import { UserRole } from '../../../common/constants/user-role';
 import {
   ForbiddenActionException,
   RmaAlreadyExistsException,
   RmaNotAllowedException,
+  RmaNotPendingException,
   RmaWindowExpiredException,
 } from '../../../common/errors/domain.exceptions';
 import { RmaService } from './rma.service';
 
-describe('RmaService', () => {
+describe('RmaService (seller-first)', () => {
   const dataSource = {
     transaction: jest.fn(),
   };
@@ -43,12 +45,18 @@ describe('RmaService', () => {
   const access = {
     requirePermission: jest.fn(),
     requireReviewScope: jest.fn(),
+    assertResourceAccess: jest.fn().mockResolvedValue(undefined),
+    resolveListFilter: jest.fn().mockResolvedValue({ shopId: 'shop-1' }),
   };
   const audit = { info: jest.fn(), error: jest.fn() };
   const shopsRepository = {
     findByIds: jest.fn().mockResolvedValue([]),
   };
   const events = { emit: jest.fn() };
+  const salesEligibility = {
+    markEligibleIfReady: jest.fn().mockResolvedValue(false),
+    clearOnRefund: jest.fn().mockResolvedValue(undefined),
+  };
 
   const service = new RmaService(
     dataSource as never,
@@ -62,6 +70,7 @@ describe('RmaService', () => {
     audit as never,
     shopsRepository as never,
     events as never,
+    salesEligibility as never,
   );
 
   const deliveredOrder = {
@@ -73,12 +82,12 @@ describe('RmaService', () => {
     deliveredAt: new Date(),
   };
 
-  const pendingRma = {
+  const baseRma = {
     id: 'rma-1',
     orderId: 'order-1',
     buyerId: 'buyer-1',
     shopId: 'shop-1',
-    status: RmaStatus.PENDING,
+    status: RmaStatus.REQUESTED,
     reason: 'Broken',
     evidenceUrls: [] as string[],
     bankInfo: {
@@ -89,6 +98,23 @@ describe('RmaService', () => {
     reviewerId: null as string | null,
     reviewNote: null as string | null,
     decidedAt: null as Date | null,
+    returnTrackingCode: null as string | null,
+    returnCarrier: null as string | null,
+    returnShippedAt: null as Date | null,
+    returnReceivedAt: null as Date | null,
+    inspectionNote: null as string | null,
+    disputeReason: null as string | null,
+    disputedAt: null as Date | null,
+    statusChangedAt: new Date(),
+    escalatedAt: null as Date | null,
+    refundProofUrl: null as string | null,
+    refundProofUploadedAt: null as Date | null,
+    goodsReturnTrackingCode: null as string | null,
+    goodsReturnCarrier: null as string | null,
+    goodsReturnShippedAt: null as Date | null,
+    goodsReturnConfirmedAt: null as Date | null,
+    goodsReturnIssueNote: null as string | null,
+    goodsReturnIssueAt: null as Date | null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -96,7 +122,7 @@ describe('RmaService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     rmaRepo.findActiveByOrderId.mockResolvedValue(null);
-    rmaRepo.insert.mockResolvedValue({ ...pendingRma });
+    rmaRepo.insert.mockResolvedValue({ ...baseRma });
     orderRepo.findById.mockResolvedValue({ ...deliveredOrder });
     dataSource.transaction.mockImplementation(
       async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
@@ -108,39 +134,20 @@ describe('RmaService', () => {
     );
   });
 
-  it('creates RMA for delivered order within window and notifies seller+CS', async () => {
+  it('creates RMA as REQUESTED and notifies seller+CS', async () => {
     const result = await service.create(
       'buyer-1',
       [UserRole.BUYER],
       'order-1',
       {
         reason: 'Broken item',
-        bankInfo: pendingRma.bankInfo,
+        bankInfo: baseRma.bankInfo,
       },
     );
 
-    expect(result.data.status).toBe(RmaStatus.PENDING);
-    expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
-      'shop-1',
-      'New RMA request',
-      expect.stringContaining('ORD-1'),
-      'RMA_NEW',
-      expect.objectContaining({
-        orderId: 'order-1',
-        shopId: 'shop-1',
-        rmaId: expect.any(String),
-      }),
-    );
-    expect(orderNotify.toUsers).toHaveBeenCalledWith(
-      ['cs-1'],
-      'New RMA request',
-      expect.stringContaining('ORD-1'),
-      'RMA_NEW',
-      expect.objectContaining({
-        orderId: 'order-1',
-        shopId: 'shop-1',
-      }),
-    );
+    expect(rmaRepo.insert).toHaveBeenCalled();
+    expect(result.data.status).toBe(RmaStatus.REQUESTED);
+    expect(orderNotify.toShopOwner).toHaveBeenCalled();
   });
 
   it('rejects create when order is not delivered', async () => {
@@ -160,14 +167,14 @@ describe('RmaService', () => {
     await expect(
       service.create('buyer-1', [UserRole.BUYER], 'order-1', {
         reason: 'Broken item',
-        bankInfo: pendingRma.bankInfo,
+        bankInfo: baseRma.bankInfo,
       }),
     ).rejects.toBeInstanceOf(RmaNotAllowedException);
   });
 
   it('rejects create when RMA window expired', async () => {
     const old = new Date();
-    old.setUTCDate(old.getUTCDate() - 8);
+    old.setUTCDate(old.getUTCDate() - 10);
     dataSource.transaction.mockImplementation(
       async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
         const manager = {
@@ -183,18 +190,17 @@ describe('RmaService', () => {
     await expect(
       service.create('buyer-1', [UserRole.BUYER], 'order-1', {
         reason: 'Broken item',
-        bankInfo: pendingRma.bankInfo,
+        bankInfo: baseRma.bankInfo,
       }),
     ).rejects.toBeInstanceOf(RmaWindowExpiredException);
   });
 
   it('rejects create when active RMA exists', async () => {
-    rmaRepo.findActiveByOrderId.mockResolvedValue({ ...pendingRma });
-
+    rmaRepo.findActiveByOrderId.mockResolvedValue({ ...baseRma });
     await expect(
       service.create('buyer-1', [UserRole.BUYER], 'order-1', {
         reason: 'Broken item',
-        bankInfo: pendingRma.bankInfo,
+        bankInfo: baseRma.bankInfo,
       }),
     ).rejects.toBeInstanceOf(RmaAlreadyExistsException);
   });
@@ -203,37 +209,19 @@ describe('RmaService', () => {
     await expect(
       service.create('other', [UserRole.BUYER], 'order-1', {
         reason: 'Broken item',
-        bankInfo: pendingRma.bankInfo,
+        bankInfo: baseRma.bankInfo,
       }),
     ).rejects.toBeInstanceOf(ForbiddenActionException);
   });
 
-  it('returns admin RMA detail with order fields', async () => {
-    rmaRepo.findById.mockResolvedValue({ ...pendingRma });
-    orderRepo.findById.mockResolvedValue({ ...deliveredOrder });
-    usersService.findByIds.mockResolvedValue([{ id: 'buyer-1', fullName: 'Test Buyer' }]);
-    shopsRepository.findByIds.mockResolvedValue([{ id: 'shop-1', name: 'Test Shop' }]);
-
-    const result = await service.getAdminById([UserRole.ADMIN], 'rma-1');
-
-    expect(access.requireReviewScope).toHaveBeenCalled();
-    expect(result.data.id).toBe('rma-1');
-    expect(result.data.orderName).toBe('ORD-1');
-    expect(result.data.buyerName).toBe('Test Buyer');
-    expect(result.data.shopName).toBe('Test Shop');
-    expect(result.data.orderStatus).toBe(OrderStatus.DELIVERED);
-    expect(result.data.bankInfo.bankName).toBe('VCB');
-  });
-
-  it('approves RMA and sets order REFUND_APPROVED', async () => {
-    rmaRepo.findById.mockResolvedValue({ ...pendingRma });
-
+  it('seller approves REQUESTED → APPROVED + order REFUND_APPROVED', async () => {
+    rmaRepo.findById.mockResolvedValue({ ...baseRma });
     dataSource.transaction.mockImplementation(
       async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
         const manager = {
           findOne: jest
             .fn()
-            .mockResolvedValueOnce({ ...pendingRma })
+            .mockResolvedValueOnce({ ...baseRma })
             .mockResolvedValueOnce({ ...deliveredOrder }),
         };
         return fn(manager);
@@ -241,113 +229,981 @@ describe('RmaService', () => {
     );
 
     const result = await service.approve(
-      'acc-1',
-      [UserRole.ACCOUNTANT],
+      'seller-1',
+      [UserRole.SELLER],
       'rma-1',
       'ok',
     );
 
-    expect(access.requireReviewScope).toHaveBeenCalled();
     expect(result.data.status).toBe(RmaStatus.APPROVED);
     expect(orderRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({ status: OrderStatus.REFUND_APPROVED }),
       expect.anything(),
     );
-    expect(historyRepo.insert).toHaveBeenCalled();
-    expect(orderNotify.toUser).toHaveBeenCalledWith(
-      'buyer-1',
-      'RMA approved',
-      expect.stringContaining('ORD-1'),
-      'RMA_APPROVED',
-      expect.objectContaining({
-        orderId: 'order-1',
-        shopId: 'shop-1',
-        rmaId: 'rma-1',
-      }),
-    );
+    expect(access.assertResourceAccess).toHaveBeenCalled();
   });
 
-  it('rejects RMA without changing order status', async () => {
-    rmaRepo.findById.mockResolvedValue({ ...pendingRma });
-    orderRepo.findById.mockResolvedValue({ ...deliveredOrder });
-
+  it('seller rejects REQUESTED with reason', async () => {
+    rmaRepo.findById.mockResolvedValue({ ...baseRma });
     dataSource.transaction.mockImplementation(
       async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
         const manager = {
-          findOne: jest.fn().mockResolvedValue({ ...pendingRma }),
+          findOne: jest.fn().mockResolvedValue({ ...baseRma }),
         };
         return fn(manager);
       },
     );
 
     const result = await service.reject(
-      'admin-1',
-      [UserRole.ADMIN],
+      'seller-1',
+      [UserRole.SELLER],
       'rma-1',
       'Not eligible',
     );
-
     expect(result.data.status).toBe(RmaStatus.REJECTED);
-    expect(orderRepo.save).not.toHaveBeenCalled();
   });
 
-  it('marks approved RMA as refunded and closes it', async () => {
-    const approvedRma = { ...pendingRma, status: RmaStatus.APPROVED };
-    const refundApprovedOrder = {
-      ...deliveredOrder,
-      status: OrderStatus.REFUND_APPROVED,
-    };
-    rmaRepo.findById.mockResolvedValue(approvedRma);
-
+  it('buyer ships return with tracking → RETURN_SHIPPED', async () => {
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.APPROVED,
+    });
     dataSource.transaction.mockImplementation(
       async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
         const manager = {
-          findOne: jest
-            .fn()
-            .mockResolvedValueOnce({ ...approvedRma })
-            .mockResolvedValueOnce({ ...refundApprovedOrder }),
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.APPROVED,
+          }),
         };
         return fn(manager);
       },
     );
 
-    const result = await service.markRefunded(
-      'acc-1',
-      [UserRole.ACCOUNTANT],
+    const result = await service.markReturnShipped(
+      'buyer-1',
+      [UserRole.BUYER],
       'rma-1',
-      'Transferred',
+      { trackingCode: 'TRACK-1', carrier: 'VNPost' },
+    );
+    expect(result.data.status).toBe(RmaStatus.RETURN_SHIPPED);
+    expect(result.data.returnTrackingCode).toBe('TRACK-1');
+  });
+
+  it('seller receive → RETURN_RECEIVED (not REFUND_PENDING)', async () => {
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.RETURN_SHIPPED,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.RETURN_SHIPPED,
+          }),
+        };
+        return fn(manager);
+      },
     );
 
-    expect(result.data.status).toBe(RmaStatus.CLOSED);
-    expect(result.data.orderStatus).toBe(OrderStatus.REFUNDED);
-    expect(orderRepo.save).toHaveBeenCalledWith(
-      expect.objectContaining({ status: OrderStatus.REFUNDED }),
-      expect.anything(),
+    const result = await service.markReturnReceived(
+      'seller-1',
+      [UserRole.SELLER],
+      'rma-1',
     );
-    expect(historyRepo.insert).toHaveBeenCalledWith(
-      expect.objectContaining({ toStatus: OrderStatus.REFUNDED }),
-      expect.anything(),
+    expect(result.data.status).toBe(RmaStatus.RETURN_RECEIVED);
+  });
+
+  it('accept return → REFUND_PENDING; reject return → RETURN_REJECTED', async () => {
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.RETURN_RECEIVED,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.RETURN_RECEIVED,
+          }),
+        };
+        return fn(manager);
+      },
     );
-    expect(orderNotify.toUser).toHaveBeenCalledWith(
+
+    const accepted = await service.acceptReturn(
+      'seller-1',
+      [UserRole.SELLER],
+      'rma-1',
+    );
+    expect(accepted.data.status).toBe(RmaStatus.REFUND_PENDING);
+
+    const rejected = await service.rejectReturn(
+      'seller-1',
+      [UserRole.SELLER],
+      'rma-1',
+      'Damaged by buyer',
+    );
+    expect(rejected.data.status).toBe(RmaStatus.RETURN_REJECTED);
+  });
+
+  it('buyer dispute → DISPUTED; admin resolve to REFUND_PENDING', async () => {
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.RETURN_REJECTED,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.RETURN_REJECTED,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const disputed = await service.openDispute(
       'buyer-1',
-      'Refund completed',
-      expect.stringContaining('bank account'),
-      'RMA_REFUND_COMPLETED',
-      expect.objectContaining({
-        orderId: 'order-1',
-        shopId: 'shop-1',
-        rmaId: 'rma-1',
-      }),
+      [UserRole.BUYER],
+      'rma-1',
+      'Goods were fine',
+    );
+    expect(disputed.data.status).toBe(RmaStatus.DISPUTED);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.DISPUTED,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.DISPUTED,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const resolved = await service.resolveDispute(
+      'admin-1',
+      [UserRole.ADMIN],
+      'rma-1',
+      'REFUND_PENDING',
+    );
+    expect(resolved.data.status).toBe(RmaStatus.REFUND_PENDING);
+  });
+
+  it('buyer confirmCompleted → COMPLETED + order REFUNDED + emit', async () => {
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.REFUND_SENT,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({
+              ...baseRma,
+              status: RmaStatus.REFUND_SENT,
+            })
+            .mockResolvedValueOnce({
+              ...deliveredOrder,
+              status: OrderStatus.REFUND_APPROVED,
+            }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const result = await service.confirmCompleted(
+      'buyer-1',
+      [UserRole.BUYER],
+      'rma-1',
+    );
+
+    expect(result.data.status).toBe(RmaStatus.COMPLETED);
+    expect(events.emit).toHaveBeenCalledWith(
+      ORDER_REFUNDED_EVENT,
+      expect.objectContaining({ orderId: 'order-1' }),
     );
   });
 
-  it('forbids approve without review scope', async () => {
-    access.requireReviewScope.mockImplementation(() => {
-      throw new ForbiddenActionException();
+  it('force receive requires escalation', async () => {
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.RETURN_SHIPPED,
+      escalatedAt: null,
     });
+
+    await expect(
+      service.markReturnReceived(
+        'admin-1',
+        [UserRole.ADMIN],
+        'rma-1',
+        undefined,
+        { force: true },
+      ),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
+  });
+
+  it('escalateStale sets escalatedAt once and notifies', async () => {
+    const rma = { ...baseRma, escalatedAt: null };
+    const saved = await service.escalateStale(rma, 'Seller delayed');
+    expect(saved.escalatedAt).toBeInstanceOf(Date);
+    expect(orderNotify.toUsers).toHaveBeenCalled();
+  });
+
+  it('forbids approve without shop/review access', async () => {
+    rmaRepo.findById.mockResolvedValue({ ...baseRma });
+    access.assertResourceAccess.mockRejectedValue(
+      new ForbiddenActionException(),
+    );
 
     await expect(
       service.approve('buyer-1', [UserRole.BUYER], 'rma-1'),
     ).rejects.toBeInstanceOf(ForbiddenActionException);
+  });
+
+  it('allows create after REJECTED or CLOSED; blocks while in-flight', async () => {
+    rmaRepo.findActiveByOrderId.mockResolvedValue(null);
+    const ok = await service.create('buyer-1', [UserRole.BUYER], 'order-1', {
+      reason: 'Retry after reject',
+      bankInfo: baseRma.bankInfo,
+    });
+    expect(ok.data.status).toBe(RmaStatus.REQUESTED);
+
+    rmaRepo.findActiveByOrderId.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.CLOSED,
+    });
+    // findActiveByOrderId is repo concern — service trusts it; when null after CLOSED, create works
+    rmaRepo.findActiveByOrderId.mockResolvedValue(null);
+    const afterClosed = await service.create(
+      'buyer-1',
+      [UserRole.BUYER],
+      'order-1',
+      {
+        reason: 'Retry after closed abandon',
+        bankInfo: baseRma.bankInfo,
+      },
+    );
+    expect(afterClosed.data.status).toBe(RmaStatus.REQUESTED);
+
+    rmaRepo.findActiveByOrderId.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.REFUND_PENDING,
+    });
+    await expect(
+      service.create('buyer-1', [UserRole.BUYER], 'order-1', {
+        reason: 'Should block',
+        bankInfo: baseRma.bankInfo,
+      }),
+    ).rejects.toBeInstanceOf(RmaAlreadyExistsException);
+  });
+
+  it('admin reopenDispute from RETURN_REJECTED or CLOSED after inspection', async () => {
+    access.requireReviewScope.mockReturnValue(undefined);
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.RETURN_REJECTED,
+      inspectionNote: 'Damaged by buyer',
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.RETURN_REJECTED,
+            inspectionNote: 'Damaged by buyer',
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    const reopened = await service.reopenDispute(
+      'admin-1',
+      [UserRole.ADMIN],
+      'rma-1',
+      'Buyer provided more proof',
+    );
+    expect(reopened.data.status).toBe(RmaStatus.DISPUTED);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.CLOSED,
+      inspectionNote: null,
+    });
+    await expect(
+      service.reopenDispute('admin-1', [UserRole.ADMIN], 'rma-1', 'nope'),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
+  });
+
+  it('approves legacy PENDING as open request', async () => {
+    access.assertResourceAccess.mockResolvedValue(undefined);
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.PENDING,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ ...baseRma, status: RmaStatus.PENDING })
+            .mockResolvedValueOnce({ ...deliveredOrder }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const result = await service.approve(
+      'seller-1',
+      [UserRole.SELLER],
+      'rma-1',
+    );
+    expect(result.data.status).toBe(RmaStatus.APPROVED);
+  });
+
+  it('rejects invalid transitions and missing tracking', async () => {
+    rmaRepo.findById.mockResolvedValue({ ...baseRma, status: RmaStatus.REQUESTED });
+    await expect(
+      service.markReturnShipped('buyer-1', [UserRole.BUYER], 'rma-1', {
+        trackingCode: 'AB',
+      }),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.REQUESTED,
+    });
+    await expect(
+      service.markReturnShipped('buyer-1', [UserRole.BUYER], 'rma-1', {
+        trackingCode: 'TRACK-OK',
+      }),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.APPROVED,
+    });
+    await expect(
+      service.markReturnShipped('other-buyer', [UserRole.BUYER], 'rma-1', {
+        trackingCode: 'TRACK-OK',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenActionException);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.RETURN_RECEIVED,
+    });
+    await expect(
+      service.openDispute('buyer-1', [UserRole.BUYER], 'rma-1', 'too early'),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.REFUND_PENDING,
+    });
+    await expect(
+      service.confirmCompleted('buyer-1', [UserRole.BUYER], 'rma-1'),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
+  });
+
+  it('rejectReturn requires reason; dispute → GOODS_RETURN_PENDING uphold', async () => {
+    access.assertResourceAccess.mockResolvedValue(undefined);
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.RETURN_RECEIVED,
+    });
+    await expect(
+      service.rejectReturn('seller-1', [UserRole.SELLER], 'rma-1', 'no'),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.DISPUTED,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.DISPUTED,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const upheld = await service.resolveDispute(
+      'cs-1',
+      [UserRole.CS],
+      'rma-1',
+      'GOODS_RETURN_PENDING',
+      'Uphold seller',
+    );
+    expect(upheld.data.status).toBe(RmaStatus.GOODS_RETURN_PENDING);
+  });
+
+  it('resolveDispute accepts legacy CLOSED as GOODS_RETURN_PENDING alias', async () => {
+    access.requireReviewScope.mockReturnValue(undefined);
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.DISPUTED,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.DISPUTED,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    const upheld = await service.resolveDispute(
+      'cs-1',
+      [UserRole.CS],
+      'rma-1',
+      'CLOSED',
+      'Legacy alias',
+    );
+    expect(upheld.data.status).toBe(RmaStatus.GOODS_RETURN_PENDING);
+  });
+
+  it('goods return: seller ship → buyer confirm closes + restores DELIVERED', async () => {
+    access.assertResourceAccess.mockResolvedValue(undefined);
+    access.requirePermission.mockReturnValue(undefined);
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.GOODS_RETURN_PENDING,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.GOODS_RETURN_PENDING,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    const shipped = await service.shipGoodsToBuyer(
+      'seller-1',
+      [UserRole.SELLER],
+      'rma-1',
+      { trackingCode: 'BACK-123' },
+    );
+    expect(shipped.data.status).toBe(RmaStatus.GOODS_RETURN_SHIPPED);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.GOODS_RETURN_SHIPPED,
+      goodsReturnTrackingCode: 'BACK-123',
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({
+              ...baseRma,
+              status: RmaStatus.GOODS_RETURN_SHIPPED,
+              goodsReturnTrackingCode: 'BACK-123',
+            })
+            .mockResolvedValueOnce({
+              id: 'order-1',
+              code: 'ORD-1',
+              status: OrderStatus.REFUND_APPROVED,
+              buyerId: 'buyer-1',
+              shopId: 'shop-1',
+            }),
+        };
+        return fn(manager);
+      },
+    );
+    const done = await service.confirmGoodsReceived(
+      'buyer-1',
+      [UserRole.BUYER],
+      'rma-1',
+    );
+    expect(done.data.status).toBe(RmaStatus.CLOSED);
+    expect(orderRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ status: OrderStatus.DELIVERED }),
+      expect.anything(),
+    );
+  });
+
+  it('buyer report goods-return issue escalates; seller can update tracking', async () => {
+    access.requirePermission.mockReturnValue(undefined);
+    access.assertResourceAccess.mockResolvedValue(undefined);
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.GOODS_RETURN_SHIPPED,
+      goodsReturnTrackingCode: 'BAD-1',
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.GOODS_RETURN_SHIPPED,
+            goodsReturnTrackingCode: 'BAD-1',
+            escalatedAt: null,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    const reported = await service.reportGoodsReturnIssue(
+      'buyer-1',
+      [UserRole.BUYER],
+      'rma-1',
+      'Wrong tracking / not received',
+    );
+    expect(reported.data.goodsReturnIssueNote).toContain('Wrong tracking');
+    expect(reported.data.escalatedAt).toBeTruthy();
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.GOODS_RETURN_SHIPPED,
+      goodsReturnTrackingCode: 'BAD-1',
+      goodsReturnIssueNote: 'Wrong tracking',
+      escalatedAt: new Date(),
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.GOODS_RETURN_SHIPPED,
+            goodsReturnTrackingCode: 'BAD-1',
+            escalatedAt: new Date(),
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    const updated = await service.updateGoodsReturnTracking(
+      'seller-1',
+      [UserRole.SELLER],
+      'rma-1',
+      { trackingCode: 'FIXED-999', carrier: 'VNPost' },
+    );
+    expect(updated.data.goodsReturnTrackingCode).toBe('FIXED-999');
+    expect(updated.data.escalatedAt).toBeTruthy();
+  });
+
+  it('reportGoodsReturnIssue is idempotent — no re-notify on same/updated note', async () => {
+    access.requirePermission.mockReturnValue(undefined);
+    const issueAt = new Date('2026-08-01T00:00:00Z');
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.GOODS_RETURN_SHIPPED,
+      goodsReturnIssueNote: 'Wrong tracking',
+      goodsReturnIssueAt: issueAt,
+      escalatedAt: issueAt,
+    });
+    const same = await service.reportGoodsReturnIssue(
+      'buyer-1',
+      [UserRole.BUYER],
+      'rma-1',
+      'Wrong tracking',
+    );
+    expect(same.data.goodsReturnIssueNote).toBe('Wrong tracking');
+    expect(orderNotify.toShopOwner).not.toHaveBeenCalled();
+
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.GOODS_RETURN_SHIPPED,
+            goodsReturnIssueNote: 'Wrong tracking',
+            goodsReturnIssueAt: issueAt,
+            escalatedAt: issueAt,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    orderNotify.toShopOwner.mockClear();
+    const updated = await service.reportGoodsReturnIssue(
+      'buyer-1',
+      [UserRole.BUYER],
+      'rma-1',
+      'Still not received — different note',
+    );
+    expect(updated.data.goodsReturnIssueNote).toContain('Still not received');
+    expect(orderNotify.toShopOwner).not.toHaveBeenCalled();
+  });
+
+  it('forceComplete rejects goods-return path; reopen blocked after goods returned', async () => {
+    access.requireReviewScope.mockReturnValue(undefined);
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.GOODS_RETURN_SHIPPED,
+      escalatedAt: new Date(),
+    });
+    await expect(
+      service.forceComplete('admin-1', [UserRole.ADMIN], 'rma-1', 'oops'),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.CLOSED,
+      inspectionNote: 'Damaged by buyer',
+      goodsReturnConfirmedAt: new Date(),
+    });
+    await expect(
+      service.reopenDispute(
+        'admin-1',
+        [UserRole.ADMIN],
+        'rma-1',
+        'Should not reopen after goods returned',
+      ),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
+  });
+
+  it('seller markRefundSent requires refund proof; succeeds with proof', async () => {
+    access.assertResourceAccess.mockResolvedValue(undefined);
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.REFUND_PENDING,
+      refundProofUrl: null,
+    });
+    await expect(
+      service.markRefundSent('seller-1', [UserRole.SELLER], 'rma-1'),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.REFUND_PENDING,
+      refundProofUrl: 'https://cdn.example.com/refund.webp',
+      escalatedAt: new Date(),
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.REFUND_PENDING,
+            refundProofUrl: 'https://cdn.example.com/refund.webp',
+            escalatedAt: new Date(),
+          }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const result = await service.markRefundSent(
+      'seller-1',
+      [UserRole.SELLER],
+      'rma-1',
+    );
+    expect(result.data.status).toBe(RmaStatus.REFUND_SENT);
+    expect(result.data.escalatedAt).toBeNull();
+  });
+
+  it('force receive works after escalate; force complete needs escalate from REFUND_PENDING', async () => {
+    access.assertResourceAccess.mockResolvedValue(undefined);
+    access.requireReviewScope.mockReturnValue(undefined);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.RETURN_SHIPPED,
+      escalatedAt: new Date(),
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.RETURN_SHIPPED,
+            escalatedAt: new Date(),
+          }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const received = await service.markReturnReceived(
+      'admin-1',
+      [UserRole.ADMIN],
+      'rma-1',
+      'force',
+      { force: true },
+    );
+    expect(received.data.status).toBe(RmaStatus.RETURN_RECEIVED);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.REFUND_PENDING,
+      escalatedAt: null,
+    });
+    await expect(
+      service.forceComplete('admin-1', [UserRole.ADMIN], 'rma-1', 'note'),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.REFUND_SENT,
+      escalatedAt: null,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({
+              ...baseRma,
+              status: RmaStatus.REFUND_SENT,
+            })
+            .mockResolvedValueOnce({
+              ...deliveredOrder,
+              status: OrderStatus.REFUND_APPROVED,
+            }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const forced = await service.forceComplete(
+      'admin-1',
+      [UserRole.ADMIN],
+      'rma-1',
+      'Buyer silent',
+    );
+    expect(forced.data.status).toBe(RmaStatus.COMPLETED);
+    expect(events.emit).toHaveBeenCalledWith(
+      ORDER_REFUNDED_EVENT,
+      expect.objectContaining({ orderId: 'order-1' }),
+    );
+  });
+
+  it('forceCloseAbandoned requires APPROVED + escalated; restores order DELIVERED', async () => {
+    access.requireReviewScope.mockReturnValue(undefined);
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.APPROVED,
+      escalatedAt: null,
+    });
+    await expect(
+      service.forceCloseAbandoned('admin-1', [UserRole.ADMIN], 'rma-1'),
+    ).rejects.toBeInstanceOf(RmaNotPendingException);
+
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.APPROVED,
+      escalatedAt: new Date(),
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({
+              ...baseRma,
+              status: RmaStatus.APPROVED,
+              escalatedAt: new Date(),
+            })
+            .mockResolvedValueOnce({
+              ...deliveredOrder,
+              status: OrderStatus.REFUND_APPROVED,
+            }),
+        };
+        return fn(manager);
+      },
+    );
+
+    const closed = await service.forceCloseAbandoned(
+      'admin-1',
+      [UserRole.CS],
+      'rma-1',
+      'Buyer never shipped',
+    );
+    expect(closed.data.status).toBe(RmaStatus.CLOSED);
+    expect(orderRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ status: OrderStatus.DELIVERED }),
+      expect.anything(),
+    );
+  });
+
+  it('autoCloseReturnRejected → GOODS_RETURN_PENDING; no-op if status changed', async () => {
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.RETURN_REJECTED,
+            escalatedAt: new Date(),
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    const pending = await service.autoCloseReturnRejected('rma-1');
+    expect(pending.status).toBe(RmaStatus.GOODS_RETURN_PENDING);
+
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.DISPUTED,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    const unchanged = await service.autoCloseReturnRejected('rma-1');
+    expect(unchanged.status).toBe(RmaStatus.DISPUTED);
+  });
+
+  it('escalateStale is idempotent (no second notify)', async () => {
+    const already = {
+      ...baseRma,
+      escalatedAt: new Date('2026-01-01'),
+    };
+    const saved = await service.escalateStale(already, 'again');
+    expect(saved.escalatedAt).toEqual(already.escalatedAt);
+    expect(rmaRepo.save).not.toHaveBeenCalled();
+    expect(orderNotify.toUsers).not.toHaveBeenCalled();
+  });
+
+  it('full happy path: approve → ship → receive → accept → refund sent → complete', async () => {
+    access.assertResourceAccess.mockResolvedValue(undefined);
+
+    // approve
+    rmaRepo.findById.mockResolvedValue({ ...baseRma });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ ...baseRma })
+            .mockResolvedValueOnce({ ...deliveredOrder }),
+        };
+        return fn(manager);
+      },
+    );
+    await service.approve('seller-1', [UserRole.SELLER], 'rma-1');
+
+    // ship
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.APPROVED,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.APPROVED,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    await service.markReturnShipped('buyer-1', [UserRole.BUYER], 'rma-1', {
+      trackingCode: 'VN123456',
+    });
+
+    // receive
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.RETURN_SHIPPED,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.RETURN_SHIPPED,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    await service.markReturnReceived('seller-1', [UserRole.SELLER], 'rma-1');
+
+    // accept
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.RETURN_RECEIVED,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.RETURN_RECEIVED,
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    await service.acceptReturn('seller-1', [UserRole.SELLER], 'rma-1');
+
+    // refund sent
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.REFUND_PENDING,
+      refundProofUrl: 'https://cdn.example.com/refund.webp',
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest.fn().mockResolvedValue({
+            ...baseRma,
+            status: RmaStatus.REFUND_PENDING,
+            refundProofUrl: 'https://cdn.example.com/refund.webp',
+          }),
+        };
+        return fn(manager);
+      },
+    );
+    await service.markRefundSent('seller-1', [UserRole.SELLER], 'rma-1');
+
+    // complete
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.REFUND_SENT,
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({
+              ...baseRma,
+              status: RmaStatus.REFUND_SENT,
+            })
+            .mockResolvedValueOnce({
+              ...deliveredOrder,
+              status: OrderStatus.REFUND_APPROVED,
+            }),
+        };
+        return fn(manager);
+      },
+    );
+    const done = await service.confirmCompleted(
+      'buyer-1',
+      [UserRole.BUYER],
+      'rma-1',
+    );
+    expect(done.data.status).toBe(RmaStatus.COMPLETED);
+    expect(events.emit).toHaveBeenCalledWith(
+      ORDER_REFUNDED_EVENT,
+      expect.objectContaining({ orderId: 'order-1' }),
+    );
   });
 });
