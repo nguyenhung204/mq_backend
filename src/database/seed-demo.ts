@@ -345,7 +345,11 @@ async function seed(): Promise<void> {
       IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'orders') THEN
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_proof_url VARCHAR(2048) NULL;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_proof_uploaded_at TIMESTAMPTZ NULL;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_first_proof_at TIMESTAMPTZ NULL;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_rejected_reason VARCHAR(500) NULL;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reject_count INT NOT NULL DEFAULT 0;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_dispute_reason VARCHAR(500) NULL;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_proof_history JSONB NOT NULL DEFAULT '[]'::jsonb;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_escalated_at TIMESTAMPTZ NULL;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment_escalated_at TIMESTAMPTZ NULL;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS sales_eligible_at TIMESTAMPTZ NULL;
@@ -920,7 +924,11 @@ async function seed(): Promise<void> {
       salesEligibleAt,
       paymentProofUrl: proofAt ? PLACEHOLDER_IMG(`proof-${opts.code}`) : null,
       paymentProofUploadedAt: proofAt,
+      paymentFirstProofAt: proofAt,
       paymentRejectedReason: opts.rejectedReason ?? null,
+      paymentRejectCount: opts.rejectedReason ? 1 : 0,
+      paymentDisputeReason: null,
+      paymentProofHistory: [],
       paymentEscalatedAt: opts.escalated ? new Date(Date.now() - 1 * 3600_000) : null,
     }));
 

@@ -10,6 +10,12 @@ import { ORDER_CURRENCY_TWD } from '../../../common/constants/order.constants';
 import { OrderStatus } from '../../../common/constants/order-status';
 import { PaymentMethod } from '../../../common/constants/payment-method';
 
+export type PaymentProofHistoryEntry = {
+  url: string;
+  uploadedAt: string;
+  rejectedReason?: string | null;
+};
+
 export type OrderShippingAddress = {
   fullName: string;
   phone: string;
@@ -87,8 +93,26 @@ export class Order {
   @Column({ name: 'payment_proof_uploaded_at', type: 'timestamptz', nullable: true })
   paymentProofUploadedAt: Date | null;
 
+  /** First successful proof upload — SLA 48h is anchored here and never resets. */
+  @Column({ name: 'payment_first_proof_at', type: 'timestamptz', nullable: true })
+  paymentFirstProofAt: Date | null;
+
   @Column({ name: 'payment_rejected_reason', type: 'varchar', length: 500, nullable: true })
   paymentRejectedReason: string | null;
+
+  @Column({ name: 'payment_reject_count', type: 'int', default: 0 })
+  paymentRejectCount: number;
+
+  @Column({ name: 'payment_dispute_reason', type: 'varchar', length: 500, nullable: true })
+  paymentDisputeReason: string | null;
+
+  /** Previous bills kept for Admin compare (current proof stays on paymentProofUrl). */
+  @Column({
+    name: 'payment_proof_history',
+    type: 'jsonb',
+    default: () => "'[]'::jsonb",
+  })
+  paymentProofHistory: PaymentProofHistoryEntry[];
 
   /** Set when proof awaits seller review past ORDER_BILL_SELLER_REVIEW_HOURS. */
   @Column({ name: 'payment_escalated_at', type: 'timestamptz', nullable: true })

@@ -74,7 +74,11 @@ export class OrderRepository {
       paidAt: data.paidAt ?? null,
       paymentProofUrl: null,
       paymentProofUploadedAt: null,
+      paymentFirstProofAt: null,
       paymentRejectedReason: null,
+      paymentRejectCount: 0,
+      paymentDisputeReason: null,
+      paymentProofHistory: [],
       paymentEscalatedAt: null,
       fulfillmentEscalatedAt: null,
       deliveredAt: null,
@@ -138,7 +142,8 @@ export class OrderRepository {
   }
 
   /**
-   * PENDING with proof uploaded before `uploadedBefore` and not yet escalated.
+   * PENDING with first proof before `uploadedBefore` and not yet escalated.
+   * Clock is `paymentFirstProofAt` so re-uploads cannot stall SLA.
    */
   async findStaleProofPendingReview(
     uploadedBefore: Date,
@@ -148,10 +153,10 @@ export class OrderRepository {
       where: {
         status: OrderStatus.PENDING,
         paymentProofUrl: Not(IsNull()),
-        paymentProofUploadedAt: LessThan(uploadedBefore),
+        paymentFirstProofAt: LessThan(uploadedBefore),
         paymentEscalatedAt: IsNull(),
       },
-      order: { paymentProofUploadedAt: 'ASC' },
+      order: { paymentFirstProofAt: 'ASC' },
       take: limit,
     });
   }

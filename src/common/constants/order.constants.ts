@@ -39,6 +39,9 @@ export const ORDER_UNPAID_NO_BILL_EXPIRE_DAYS = 3;
 /** Escalate PENDING with proof awaiting seller review longer than this. */
 export const ORDER_BILL_SELLER_REVIEW_HOURS = 48;
 
+/** Seller rejects on the same PENDING order before auto-escalate to Admin/CS. */
+export const ORDER_PAYMENT_MAX_SELLER_REJECTS = 2;
+
 /** Escalate paid orders that have not moved into fulfillment after this. */
 export const ORDER_PAID_NO_SHIP_HOURS = 72;
 

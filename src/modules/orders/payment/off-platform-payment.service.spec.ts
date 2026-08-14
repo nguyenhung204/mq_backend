@@ -3,6 +3,7 @@ import { PaymentMethod } from '../../../common/constants/payment-method';
 import { UserRole } from '../../../common/constants/user-role';
 import { UserStatus } from '../../../common/constants/user-status';
 import {
+  ForbiddenActionException,
   OrderNotFoundException,
   OrderPaymentMethodInvalidException,
   OrderPaymentNotPendingException,
@@ -66,7 +67,16 @@ describe('OffPlatformPaymentService', () => {
     status: OrderStatus.PENDING,
     paymentMethod: PaymentMethod.OFF_PLATFORM,
     paymentProofUrl: 'https://cdn.example.com/proof.jpg',
+    paymentProofUploadedAt: new Date('2026-08-01T00:00:00.000Z'),
+    paymentFirstProofAt: new Date('2026-08-01T00:00:00.000Z'),
     paymentRejectedReason: null as string | null,
+    paymentRejectCount: 0,
+    paymentDisputeReason: null as string | null,
+    paymentProofHistory: [] as Array<{
+      url: string;
+      uploadedAt: string;
+      rejectedReason?: string | null;
+    }>,
     paymentEscalatedAt: null as Date | null,
     paidAt: null as Date | null,
   };
@@ -161,6 +171,122 @@ describe('OffPlatformPaymentService', () => {
       }),
     );
     expect(result.message).toMatch(/rejected/i);
+    expect(result.data.paymentRejectCount).toBe(1);
+  });
+
+  it('does not reset first-proof clock or delete previous bill on re-upload', async () => {
+    const firstAt = new Date('2026-08-01T00:00:00.000Z');
+    const escalatedAt = new Date('2026-08-03T00:00:00.000Z');
+    orderRepo.findById.mockResolvedValue({
+      ...pendingOrder,
+      paymentFirstProofAt: firstAt,
+      paymentEscalatedAt: escalatedAt,
+      paymentRejectedReason: 'Blurry',
+    });
+    proofImages.upload.mockResolvedValue('https://cdn.example.com/proof-2.jpg');
+
+    const result = await service.uploadPaymentProof(
+      'buyer-1',
+      'order-1',
+      { buffer: Buffer.from('x') } as Express.Multer.File,
+    );
+
+    expect(proofImages.deleteByUrl).not.toHaveBeenCalled();
+    expect(orderRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paymentFirstProofAt: firstAt,
+        paymentEscalatedAt: escalatedAt,
+        paymentRejectedReason: null,
+        paymentProofUrl: 'https://cdn.example.com/proof-2.jpg',
+      }),
+    );
+    expect(result.data.paymentProofHistory).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          url: pendingOrder.paymentProofUrl,
+          rejectedReason: 'Blurry',
+        }),
+      ]),
+    );
+  });
+
+  it('auto-escalates and notifies Admin/CS on the second seller reject', async () => {
+    orderRepo.findById.mockResolvedValue({
+      ...pendingOrder,
+      paymentRejectCount: 1,
+    });
+    usersService.findActiveByRole.mockImplementation(async (role: UserRole) =>
+      role === UserRole.ADMIN ? [{ id: 'admin-1' }] : [],
+    );
+
+    await service.sellerRejectPaid(seller, 'order-1', 'Still wrong');
+
+    expect(orderNotify.toUsers).toHaveBeenCalledWith(
+      ['admin-1'],
+      expect.any(String),
+      expect.stringContaining('ORD-1'),
+      'ORDER_PAYMENT_ESCALATED',
+      expect.objectContaining({ orderId: 'order-1', orderCode: 'ORD-1' }),
+    );
+  });
+
+  it('forbids seller reject after escalation', async () => {
+    orderRepo.findById.mockResolvedValue({
+      ...pendingOrder,
+      paymentEscalatedAt: new Date(),
+    });
+
+    await expect(
+      service.sellerRejectPaid(seller, 'order-1', 'No'),
+    ).rejects.toBeInstanceOf(ForbiddenActionException);
+  });
+
+  it('buyer dispute notifies Admin/CS with ORDER_PAYMENT_DISPUTED', async () => {
+    orderRepo.findById.mockResolvedValue({
+      ...pendingOrder,
+      paymentRejectedReason: 'Amount mismatch',
+    });
+    usersService.findActiveByRole.mockImplementation(async (role: UserRole) =>
+      role === UserRole.ADMIN ? [{ id: 'admin-1' }] : [],
+    );
+
+    const result = await service.buyerDisputePayment(
+      'buyer-1',
+      'order-1',
+      'I transferred the correct amount',
+    );
+
+    expect(result.data.paymentEscalatedAt).toBeTruthy();
+    expect(result.data.paymentDisputeReason).toBe(
+      'I transferred the correct amount',
+    );
+    expect(orderNotify.toUsers).toHaveBeenCalledWith(
+      ['admin-1'],
+      expect.any(String),
+      expect.stringContaining('ORD-1'),
+      'ORDER_PAYMENT_DISPUTED',
+      expect.objectContaining({ orderId: 'order-1', orderCode: 'ORD-1' }),
+    );
+    expect(orderNotify.toUser).toHaveBeenCalledWith(
+      'buyer-1',
+      expect.any(String),
+      expect.stringContaining('ORD-1'),
+      'ORDER_PAYMENT_DISPUTED',
+      expect.objectContaining({ orderCode: 'ORD-1' }),
+    );
+  });
+
+  it('does not re-notify when buyer disputes twice', async () => {
+    orderRepo.findById.mockResolvedValue({
+      ...pendingOrder,
+      paymentRejectedReason: 'Amount mismatch',
+      paymentDisputeReason: 'Already sent',
+      paymentEscalatedAt: new Date(),
+    });
+
+    await service.buyerDisputePayment('buyer-1', 'order-1', 'Again');
+
+    expect(orderNotify.toUsers).not.toHaveBeenCalled();
   });
 
   it('rejects missing order', async () => {

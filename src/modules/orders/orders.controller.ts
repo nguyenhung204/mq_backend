@@ -27,7 +27,7 @@ import { CancelOrderDto } from './dto/cancel-order.dto';
 import { CreateRmaDto } from './dto/create-rma.dto';
 import { CreateFulfillmentComplaintDto } from './dto/fulfillment-complaint.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
-import { RejectPaymentDto } from './dto/off-platform-payment.dto';
+import { RejectPaymentDto, DisputePaymentDto } from './dto/off-platform-payment.dto';
 import { ShippingQuoteDto } from './dto/shipping-quote.dto';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
 import { OrderCancelService } from './cancel/order-cancel.service';
@@ -223,6 +223,25 @@ export class OrdersController {
     @Body() dto: RejectPaymentDto,
   ) {
     return this.offPlatformPayment.sellerRejectPaid(user, orderId, dto.reason);
+  }
+
+  @Post(':orderId/payment-dispute')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.VIEW_ORDER)
+  @ApiOperation({
+    summary:
+      'Buyer dispute a seller-rejected payment proof — escalate to Admin/CS',
+  })
+  disputePayment(
+    @CurrentUser() user: AuthUser,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: DisputePaymentDto,
+  ) {
+    return this.offPlatformPayment.buyerDisputePayment(
+      user.id,
+      orderId,
+      dto.reason,
+    );
   }
 
   @Post(':orderId/fulfillment-complaint')

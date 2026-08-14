@@ -1,7 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { OrderStatus } from '../../../common/constants/order-status';
 import { NotificationType } from '../../../common/constants/notification-type';
+import {
+  ORDER_PAYMENT_MAX_SELLER_REJECTS,
+} from '../../../common/constants/order.constants';
 import { PaymentMethod } from '../../../common/constants/payment-method';
 import { Permission } from '../../../common/constants/permissions';
 import { UserRole } from '../../../common/constants/user-role';
@@ -15,7 +18,10 @@ import {
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { UsersService } from '../../users/users.service';
-import { Order } from '../entities/order.entity';
+import {
+  Order,
+  PaymentProofHistoryEntry,
+} from '../entities/order.entity';
 import { OrderAccessService } from '../shared/order-access.service';
 import { OrderItemRepository } from '../shared/order-item.repository';
 import { OrderNotifyService } from '../shared/order-notify.service';
@@ -54,15 +60,30 @@ export class OffPlatformPaymentService {
     }
 
     const previousUrl = order.paymentProofUrl;
+    const previousUploadedAt = order.paymentProofUploadedAt;
+    const previousRejectReason = order.paymentRejectedReason;
     const url = await this.proofImages.upload(orderId, file);
+    const now = new Date();
+
+    if (previousUrl && previousUrl !== url) {
+      const history: PaymentProofHistoryEntry[] = [
+        ...(order.paymentProofHistory ?? []),
+        {
+          url: previousUrl,
+          uploadedAt: (previousUploadedAt ?? now).toISOString(),
+          rejectedReason: previousRejectReason,
+        },
+      ];
+      order.paymentProofHistory = history;
+    }
 
     order.paymentProofUrl = url;
-    order.paymentProofUploadedAt = new Date();
+    order.paymentProofUploadedAt = now;
+    if (!order.paymentFirstProofAt) {
+      order.paymentFirstProofAt = now;
+    }
     order.paymentRejectedReason = null;
-    order.paymentEscalatedAt = null;
     const saved = await this.orderRepo.save(order);
-
-    await this.proofImages.deleteByUrl(previousUrl);
 
     this.audit.info({
       action: 'order.payment_proof.upload',
@@ -134,37 +155,74 @@ export class OffPlatformPaymentService {
       permission: Permission.CONFIRM_ORDER_PAYMENT,
       shopId: order.shopId,
     });
+    if (order.paymentEscalatedAt) {
+      throw new ForbiddenActionException(
+        'Payment review is escalated; only Admin/CS can reject this proof',
+      );
+    }
+    return this.rejectProof(order, actor.id, reason, { countSellerReject: true });
+  }
+
+  async adminRejectPaid(actor: AuthUser, orderId: string, reason: string) {
+    this.access.requireAllScope(actor.roles, Permission.FORCE_ORDER_PAYMENT);
+    const order = await this.requirePendingOffPlatform(orderId);
+    return this.rejectProof(order, actor.id, reason, { countSellerReject: false });
+  }
+
+  async buyerDisputePayment(buyerId: string, orderId: string, reason: string) {
+    const order = await this.requirePendingOffPlatform(orderId);
+    if (order.buyerId !== buyerId) {
+      throw new ForbiddenActionException();
+    }
     if (!order.paymentProofUrl) {
       throw new OrderPaymentProofRequiredException(
-        'No payment proof to reject',
+        'No payment proof to dispute',
+      );
+    }
+    if (!order.paymentRejectedReason?.trim()) {
+      throw new BadRequestException(
+        'You can dispute only after the seller rejected the payment proof',
       );
     }
 
     const trimmed = reason.trim();
-    order.paymentRejectedReason = trimmed;
-    // Keep proof so buyer can see what was rejected; re-upload clears reason.
+    const alreadyDisputed = Boolean(order.paymentDisputeReason?.trim());
+    order.paymentDisputeReason = trimmed;
+    if (!order.paymentEscalatedAt) {
+      order.paymentEscalatedAt = new Date();
+    }
     const saved = await this.orderRepo.save(order);
 
+    if (!alreadyDisputed) {
+      await this.notifyPaymentStaff(
+        saved,
+        NotificationType.ORDER_PAYMENT_DISPUTED,
+        'Buyer disputed rejected payment proof',
+        `Buyer disputed rejected payment proof for order ${saved.code}. Reason: ${trimmed}`,
+      );
+      await this.orderNotify.toUser(
+        saved.buyerId,
+        'Payment dispute submitted',
+        `Your complaint for order ${saved.code} was sent to Admin. They will review the bill.`,
+        NotificationType.ORDER_PAYMENT_DISPUTED,
+        this.paymentMeta(saved),
+      );
+    }
+
     this.audit.info({
-      action: 'order.payment.reject',
+      action: 'order.payment.dispute',
       outcome: 'success',
-      actorId: actor.id,
+      actorId: buyerId,
       resourceType: 'order',
       resourceId: saved.id,
-      meta: { shopId: saved.shopId, reason: trimmed },
+      meta: { shopId: saved.shopId, reason: trimmed, alreadyDisputed },
     });
-
-    await this.orderNotify.toUser(
-      saved.buyerId,
-      'Payment proof rejected',
-      `Seller rejected payment proof for order ${saved.code}. Reason: ${trimmed}`,
-      NotificationType.ORDER_PAYMENT_REJECTED,
-      { orderId: saved.id, shopId: saved.shopId },
-    );
 
     const items = await this.itemRepo.findByOrderId(saved.id);
     return {
-      message: 'Payment proof rejected',
+      message: alreadyDisputed
+        ? 'Payment dispute already submitted'
+        : 'Payment dispute submitted successfully',
       data: toOrderView(saved, items),
     };
   }
@@ -212,13 +270,9 @@ export class OffPlatformPaymentService {
     };
   }
 
-  async adminRejectPaid(actor: AuthUser, orderId: string, reason: string) {
-    this.access.requireAllScope(actor.roles, Permission.FORCE_ORDER_PAYMENT);
-    return this.sellerRejectPaid(actor, orderId, reason);
-  }
-
   /** Cron helper: escalate stale proof reviews and notify admin/CS. */
   async escalateStaleProof(order: Order): Promise<Order> {
+    if (order.paymentEscalatedAt) return order;
     order.paymentEscalatedAt = new Date();
     const saved = await this.orderRepo.save(order);
 
@@ -230,6 +284,84 @@ export class OffPlatformPaymentService {
       meta: { shopId: saved.shopId },
     });
 
+    await this.notifyPaymentStaff(
+      saved,
+      NotificationType.ORDER_PAYMENT_ESCALATED,
+      'Payment review overdue',
+      `Order ${saved.code} has payment proof awaiting seller review over 48h.`,
+    );
+
+    return saved;
+  }
+
+  private async rejectProof(
+    order: Order,
+    actorId: string,
+    reason: string,
+    opts: { countSellerReject: boolean },
+  ) {
+    if (!order.paymentProofUrl) {
+      throw new OrderPaymentProofRequiredException(
+        'No payment proof to reject',
+      );
+    }
+
+    const trimmed = reason.trim();
+    order.paymentRejectedReason = trimmed;
+    if (opts.countSellerReject) {
+      order.paymentRejectCount = (order.paymentRejectCount ?? 0) + 1;
+    }
+
+    let saved = await this.orderRepo.save(order);
+    if (
+      opts.countSellerReject &&
+      saved.paymentRejectCount >= ORDER_PAYMENT_MAX_SELLER_REJECTS
+    ) {
+      saved = await this.escalateStaleProof(saved);
+    }
+
+    this.audit.info({
+      action: 'order.payment.reject',
+      outcome: 'success',
+      actorId,
+      resourceType: 'order',
+      resourceId: saved.id,
+      meta: {
+        shopId: saved.shopId,
+        reason: trimmed,
+        rejectCount: saved.paymentRejectCount,
+      },
+    });
+
+    await this.orderNotify.toUser(
+      saved.buyerId,
+      'Payment proof rejected',
+      `Seller rejected payment proof for order ${saved.code}. Reason: ${trimmed}`,
+      NotificationType.ORDER_PAYMENT_REJECTED,
+      this.paymentMeta(saved),
+    );
+
+    const items = await this.itemRepo.findByOrderId(saved.id);
+    return {
+      message: 'Payment proof rejected',
+      data: toOrderView(saved, items),
+    };
+  }
+
+  private paymentMeta(order: Order) {
+    return {
+      orderId: order.id,
+      shopId: order.shopId,
+      orderCode: order.code,
+    };
+  }
+
+  private async notifyPaymentStaff(
+    order: Order,
+    type: NotificationType,
+    title: string,
+    body: string,
+  ): Promise<void> {
     const [admins, superAdmins, csUsers] = await Promise.all([
       this.usersService.findActiveByRole(UserRole.ADMIN),
       this.usersService.findActiveByRole(UserRole.SUPER_ADMIN),
@@ -240,13 +372,11 @@ export class OffPlatformPaymentService {
     );
     await this.orderNotify.toUsers(
       [...recipients.keys()],
-      'Payment review overdue',
-      `Order ${saved.code} has payment proof awaiting seller review over 48h.`,
-      NotificationType.ORDER_PAYMENT_ESCALATED,
-      { orderId: saved.id, shopId: saved.shopId },
+      title,
+      body,
+      type,
+      this.paymentMeta(order),
     );
-
-    return saved;
   }
 
   private async markPaid(
@@ -271,6 +401,7 @@ export class OffPlatformPaymentService {
       locked.status = OrderStatus.PAID;
       locked.paidAt = new Date();
       locked.paymentRejectedReason = null;
+      locked.paymentDisputeReason = null;
       const saved = await manager.save(Order, locked);
 
       await this.historyRepo.insert(

@@ -9,6 +9,14 @@ export class RejectPaymentDto {
   reason: string;
 }
 
+export class DisputePaymentDto {
+  @ApiProperty({ minLength: 2, maxLength: 500 })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(500)
+  reason: string;
+}
+
 export class ForcePaidDto {
   @ApiPropertyOptional({ maxLength: 500 })
   @IsOptional()

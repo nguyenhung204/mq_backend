@@ -23,12 +23,17 @@ export class OrderExpiryJob {
     private readonly logger: PinoLogger,
   ) {}
 
-  /** 03:00 GMT+8 daily — cancel unpaid no-proof + escalate stale order reviews. */
+  /** 03:00 GMT+8 daily — cancel unpaid no-proof + escalate paid-no-ship. */
   @Cron(CronExpression.EVERY_DAY_AT_3AM, { timeZone: SETTLEMENT_IANA_TZ })
   async expirePendingOrders(): Promise<void> {
     await this.cancelUnpaidNoBill();
-    await this.escalateStaleProofReviews();
     await this.escalatePaidNoShip();
+  }
+
+  /** Hourly GMT+8 — escalate stale payment-proof reviews (48h from first bill). */
+  @Cron(CronExpression.EVERY_HOUR, { timeZone: SETTLEMENT_IANA_TZ })
+  async escalateStaleProofReviewsHourly(): Promise<void> {
+    await this.escalateStaleProofReviews();
   }
 
   private async cancelUnpaidNoBill(): Promise<void> {
