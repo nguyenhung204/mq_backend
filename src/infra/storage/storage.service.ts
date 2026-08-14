@@ -13,6 +13,18 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { Readable } from 'stream';
 
+function stripTrailingSlash(value: string): string {
+  return value.replace(/\/$/, '');
+}
+
+function originFromPublicUrl(publicUrl: string): string | undefined {
+  try {
+    return new URL(publicUrl).origin;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Catalog / storefront assets — anonymous GetObject is OK. */
 const PUBLIC_OBJECT_PREFIXES = [
   'products/',
@@ -35,6 +47,8 @@ const PRIVATE_OBJECT_PREFIXES = [
 @Injectable()
 export class StorageService implements OnModuleInit {
   private readonly client: S3Client;
+  /** Signs GetObject URLs with the browser-reachable host (not Docker `minio:9000`). */
+  private readonly signClient: S3Client;
   private readonly bucket: string;
   private readonly publicUrl: string;
 
@@ -50,15 +64,31 @@ export class StorageService implements OnModuleInit {
       `${endpoint}/${this.bucket}`
     ).replace(/\/$/, '');
 
+    const region = this.config.get<string>('storage.region') ?? 'us-east-1';
+    const forcePathStyle =
+      this.config.get<boolean>('storage.forcePathStyle') ?? true;
+    const credentials = {
+      accessKeyId: this.config.getOrThrow<string>('storage.accessKey'),
+      secretAccessKey: this.config.getOrThrow<string>('storage.secretKey'),
+    };
+
     this.client = new S3Client({
-      region: this.config.get<string>('storage.region') ?? 'us-east-1',
+      region,
       endpoint,
-      forcePathStyle: this.config.get<boolean>('storage.forcePathStyle') ?? true,
-      credentials: {
-        accessKeyId: this.config.getOrThrow<string>('storage.accessKey'),
-        secretAccessKey: this.config.getOrThrow<string>('storage.secretKey'),
-      },
+      forcePathStyle,
+      credentials,
     });
+
+    const publicOrigin = originFromPublicUrl(this.publicUrl);
+    this.signClient =
+      publicOrigin && publicOrigin !== stripTrailingSlash(endpoint ?? '')
+        ? new S3Client({
+            region,
+            endpoint: publicOrigin,
+            forcePathStyle,
+            credentials,
+          })
+        : this.client;
   }
 
   async onModuleInit(): Promise<void> {
@@ -110,7 +140,7 @@ export class StorageService implements OnModuleInit {
 
   async getSignedGetUrl(key: string, expiresInSeconds = 3600): Promise<string> {
     return getSignedUrl(
-      this.client as never,
+      this.signClient as never,
       new GetObjectCommand({ Bucket: this.bucket, Key: key }) as never,
       { expiresIn: expiresInSeconds },
     );
