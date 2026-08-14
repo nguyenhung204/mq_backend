@@ -9,6 +9,7 @@ export class AuthCookieService {
   private readonly accessTtlSeconds: number;
   private readonly refreshTtlSeconds: number;
   private readonly cookieSecure: boolean;
+  private readonly cookieDomain: string | undefined;
 
   constructor(private readonly config: ConfigService) {
     this.accessTtlSeconds = this.config.getOrThrow<number>(
@@ -18,6 +19,8 @@ export class AuthCookieService {
       'jwt.refreshTtlSeconds',
     );
     this.cookieSecure = this.config.get<boolean>('cookieSecure') === true;
+    const domain = this.config.get<string>('cookieDomain')?.trim();
+    this.cookieDomain = domain || undefined;
   }
 
   setAuthCookies(response: Response, tokens: AuthTokens): void {
@@ -45,12 +48,16 @@ export class AuthCookieService {
   }
 
   private buildOptions(maxAgeSeconds: number): CookieOptions {
-    return {
+    const options: CookieOptions = {
       httpOnly: true,
       secure: this.cookieSecure,
       sameSite: 'lax',
       path: '/',
       maxAge: maxAgeSeconds * 1000,
     };
+    if (this.cookieDomain) {
+      options.domain = this.cookieDomain;
+    }
+    return options;
   }
 }

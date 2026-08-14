@@ -148,6 +148,8 @@ export default () => {
       'http://localhost:3001',
     ),
     cookieSecure: parseCookieSecure(nodeEnv),
+    /** e.g. `.mqplaza.com` so shop + api share httpOnly cookies. Empty = host-only. */
+    cookieDomain: process.env.COOKIE_DOMAIN?.trim() || undefined,
     enableSwagger:
       process.env.ENABLE_SWAGGER === 'true' ||
       (!production && process.env.ENABLE_SWAGGER !== 'false'),
