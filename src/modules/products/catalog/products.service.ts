@@ -217,7 +217,6 @@ export class ProductsService {
     resubmitIfRejected(product, sensitiveChanged);
 
     const saved = await this.productsRepository.save(product);
-    const variants = await this.variantRepository.findByProductId(saved.id);
 
     this.audit.info({
       action: 'product.update',
@@ -247,7 +246,6 @@ export class ProductsService {
 
     product.status = ProductStatus.HIDDEN;
     const saved = await this.productsRepository.save(product);
-    const variants = await this.variantRepository.findByProductId(saved.id);
 
     this.audit.info({
       action: 'product.hide',
@@ -278,7 +276,6 @@ export class ProductsService {
     product.status = ProductStatus.PENDING;
     product.rejectionReason = null;
     const saved = await this.productsRepository.save(product);
-    const variants = await this.variantRepository.findByProductId(saved.id);
 
     this.audit.info({
       action: 'product.unhide',

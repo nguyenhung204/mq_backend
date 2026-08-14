@@ -5,11 +5,13 @@ import {
   IsArray,
   IsEnum,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
   Min,
+  MinLength,
   ValidateNested,
 } from 'class-validator';
 import { PaymentMethod } from '../../../common/constants/payment-method';
@@ -29,16 +31,22 @@ export class CheckoutItemDto {
 export class ShippingAddressDto {
   @ApiProperty({ maxLength: 120 })
   @IsString()
+  @IsNotEmpty()
+  @MinLength(1)
   @MaxLength(120)
   fullName: string;
 
   @ApiProperty({ maxLength: 32 })
   @IsString()
+  @IsNotEmpty()
+  @MinLength(1)
   @MaxLength(32)
   phone: string;
 
   @ApiProperty({ maxLength: 200 })
   @IsString()
+  @IsNotEmpty()
+  @MinLength(1)
   @MaxLength(200)
   line1: string;
 
@@ -50,6 +58,8 @@ export class ShippingAddressDto {
 
   @ApiProperty({ maxLength: 80 })
   @IsString()
+  @IsNotEmpty()
+  @MinLength(1)
   @MaxLength(80)
   city: string;
 

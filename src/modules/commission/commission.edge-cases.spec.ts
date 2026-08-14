@@ -152,6 +152,7 @@ describe('CommissionLedgerService hold + reversal', () => {
     find: jest.fn(),
     create: jest.fn((x: unknown) => x),
     save: jest.fn(async (x: unknown) => ({ id: 'led-1', ...(x as object) })),
+    createQueryBuilder: jest.fn(),
     manager: { transaction: jest.fn() },
   };
   const walletLedger = { credit: jest.fn(), debitAvailable: jest.fn() };

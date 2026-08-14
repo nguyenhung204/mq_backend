@@ -124,7 +124,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
   }
 
   private fallbackCode(statusCode: number): ErrorCode {
-    switch (statusCode) {
+    switch (statusCode as HttpStatus) {
       case HttpStatus.BAD_REQUEST:
         return ErrorCode.BAD_REQUEST;
       case HttpStatus.UNAUTHORIZED:

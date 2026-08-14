@@ -132,7 +132,7 @@ export class AdminStaffService {
         : 'Staff account created and pending Super Admin approval',
       data: {
         user: this.usersService.toProfile(user),
-        temporaryPassword: asSuperAdmin ? temporaryPassword : undefined,
+        passwordEmailed: asSuperAdmin,
       },
     };
   }

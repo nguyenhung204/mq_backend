@@ -1,8 +1,3 @@
-import {
-  LOYALTY_BONUS_TWD,
-  LOYALTY_MONTHLY_THRESHOLD_TWD,
-  LOYALTY_MONTHS_REQUIRED,
-} from '../../common/constants/commission.constants';
 import { MonthlyCommissionJob } from './monthly-commission.job';
 
 describe('MonthlyCommissionJob', () => {

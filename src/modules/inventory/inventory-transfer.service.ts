@@ -12,7 +12,7 @@ import {
   VariantNotFoundException,
   WarehouseNotFoundException,
 } from '../../common/errors/domain.exceptions';
-import { PaginationInput, toPaginatedData } from '../../common/pagination';
+import { toPaginatedData } from '../../common/pagination';
 import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { InventoryTransfer } from './entities/inventory-transfer.entity';

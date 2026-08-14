@@ -131,8 +131,12 @@ async function seed(): Promise<void> {
     console.log(`  created  ${email.padEnd(28)} roles=${item.roles.join(',')}`);
   }
 
-  console.log('\nDone. Default password (non-admin):', resolveDefaultPassword());
-  console.log('Admin:', process.env.SEED_ADMIN_EMAIL ?? 'admin@example.com', '/', resolveAdminPassword());
+  if (process.env.NODE_ENV === 'production') {
+    console.log('\nDone. Passwords are not logged in production.');
+  } else {
+    console.log('\nDone. Default password (non-admin):', resolveDefaultPassword());
+    console.log('Admin:', process.env.SEED_ADMIN_EMAIL ?? 'admin@example.com', '/', resolveAdminPassword());
+  }
 
   await dataSource.destroy();
 }

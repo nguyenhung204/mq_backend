@@ -27,6 +27,7 @@ describe('AdminShopsService', () => {
   };
   const usersService = {
     findByIdOrFail: jest.fn(),
+    findById: jest.fn(),
   };
   const notificationsService = { create: jest.fn() };
   const mailService = { send: jest.fn() };
@@ -93,10 +94,15 @@ describe('AdminShopsService', () => {
   describe('list', () => {
     it('returns shops when actor can read', async () => {
       shopsRepository.list.mockResolvedValue({
-        items: [{ id: 's1', name: 'Seed Shop' }],
+        items: [{ id: 's1', name: 'Seed Shop', ownerId: 'u1' }],
         total: 1,
         page: 1,
         pageSize: 20,
+      });
+      usersService.findById.mockResolvedValue({
+        id: 'u1',
+        email: 'owner@example.com',
+        fullName: 'Owner',
       });
       const result = await service.list(
         { id: 'acc', roles: [UserRole.ACCOUNTANT] } as never,

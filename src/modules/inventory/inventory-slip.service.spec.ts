@@ -32,6 +32,10 @@ describe('InventorySlipService', () => {
   const warehouseRepo = {
     findByShopAndCode: jest.fn(),
   };
+  const warehouseInvRepo = {
+    findOrCreateForUpdate: jest.fn(),
+    save: jest.fn(async (inv: unknown) => inv),
+  };
   const ledgerRepo = {
     insert: jest.fn(),
   };
@@ -60,12 +64,12 @@ describe('InventorySlipService', () => {
     itemRepo as never,
     variantRepo as never,
     warehouseRepo as never,
-    {} as never, // warehouseInvRepo
+    warehouseInvRepo as never,
     ledgerRepo as never,
     shopsService as never,
     rbac as never,
     audit as never,
-    { notifySlipPending: jest.fn(), notifySlipApproved: jest.fn(), notifySlipRejected: jest.fn() } as never, // notify
+    { notifySlipPending: jest.fn().mockResolvedValue(undefined), notifySlipApproved: jest.fn().mockResolvedValue(undefined), notifySlipRejected: jest.fn().mockResolvedValue(undefined) } as never, // notify
     dataSource as never,
   );
 
@@ -76,6 +80,19 @@ describe('InventorySlipService', () => {
     shopsService.resolveShopForInventoryActor.mockResolvedValue(shop);
     shopsService.resolveShopForInventory.mockResolvedValue(shop);
     rbac.can.mockReturnValue(true);
+    warehouseRepo.findByShopAndCode.mockResolvedValue({
+      id: 'wh-1',
+      shopId: 'shop-1',
+      code: 'KHO-TEST',
+    });
+    warehouseInvRepo.findOrCreateForUpdate.mockImplementation(
+      async (_wid: string, _vid: string) => ({
+        id: 'inv-1',
+        warehouseId: 'wh-1',
+        variantId: _vid,
+        availableStock: 10,
+      }),
+    );
   });
 
   // ─── CREATE SLIP ───────────────────────────────────────────────
@@ -163,7 +180,7 @@ describe('InventorySlipService', () => {
       shopId: 'shop-1',
       type: InventorySlipType.IN,
       status: InventorySlipStatus.PENDING,
-      warehouseCode: null,
+      warehouseCode: 'KHO-TEST',
       locationNote: null,
       createdByUserId: 'seller-1',
       processedAt: null,
@@ -182,7 +199,11 @@ describe('InventorySlipService', () => {
         };
         // Mock the internal calls that happen during transaction
         itemRepo.findBySlipIdWithManager.mockResolvedValue(items);
-        variantRepo.findByShopAndSkuForUpdate.mockResolvedValue({ ...variant });
+        variantRepo.findByShopAndSku.mockResolvedValue({ ...variant });
+        warehouseInvRepo.findOrCreateForUpdate.mockResolvedValue({
+          id: 'inv-1',
+          availableStock: 10,
+        });
 
         return fn(manager);
       });
@@ -190,7 +211,7 @@ describe('InventorySlipService', () => {
       const result = await service.approve('seller-1', [UserRole.SELLER], 'slip-1');
 
       expect(result.data.status).toBe(InventorySlipStatus.APPROVED);
-      expect(variantRepo.save).toHaveBeenCalledWith(
+      expect(warehouseInvRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({ availableStock: 15 }),
         expect.anything(),
       );
@@ -221,14 +242,18 @@ describe('InventorySlipService', () => {
           findOne: jest.fn().mockResolvedValue({ ...adjustOutSlip }),
         };
         itemRepo.findBySlipIdWithManager.mockResolvedValue(items);
-        variantRepo.findByShopAndSkuForUpdate.mockResolvedValue({ ...variant });
+        variantRepo.findByShopAndSku.mockResolvedValue({ ...variant });
+        warehouseInvRepo.findOrCreateForUpdate.mockResolvedValue({
+          id: 'inv-1',
+          availableStock: 20,
+        });
         return fn(manager);
       });
 
       const result = await service.approve('seller-1', [UserRole.SELLER], 'slip-1');
 
       expect(result.data.status).toBe(InventorySlipStatus.APPROVED);
-      expect(variantRepo.save).toHaveBeenCalledWith(
+      expect(warehouseInvRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({ availableStock: 12 }),
         expect.anything(),
       );
@@ -254,7 +279,11 @@ describe('InventorySlipService', () => {
           findOne: jest.fn().mockResolvedValue({ ...adjustOutSlip }),
         };
         itemRepo.findBySlipIdWithManager.mockResolvedValue(items);
-        variantRepo.findByShopAndSkuForUpdate.mockResolvedValue({ ...variant });
+        variantRepo.findByShopAndSku.mockResolvedValue({ ...variant });
+        warehouseInvRepo.findOrCreateForUpdate.mockResolvedValue({
+          id: 'inv-1',
+          availableStock: 3,
+        });
         return fn(manager);
       });
 
@@ -279,9 +308,12 @@ describe('InventorySlipService', () => {
           findOne: jest.fn().mockResolvedValue({ ...pendingSlip }),
         };
         itemRepo.findBySlipIdWithManager.mockResolvedValue(items);
-        variantRepo.findByShopAndSkuForUpdate
+        variantRepo.findByShopAndSku
           .mockResolvedValueOnce({ ...variantA })
           .mockResolvedValueOnce({ ...variantB });
+        warehouseInvRepo.findOrCreateForUpdate
+          .mockResolvedValueOnce({ id: 'inv-a', availableStock: 5 })
+          .mockResolvedValueOnce({ id: 'inv-b', availableStock: 0 });
         return fn(manager);
       });
 
@@ -375,8 +407,7 @@ describe('InventorySlipService', () => {
       const result = await service.reject('seller-1', [UserRole.SELLER], 'slip-1');
 
       expect(result.data.status).toBe(InventorySlipStatus.REJECTED);
-      expect(variantRepo.findByShopAndSkuForUpdate).not.toHaveBeenCalled();
-      expect(variantRepo.save).not.toHaveBeenCalled();
+      expect(warehouseInvRepo.save).not.toHaveBeenCalled();
       expect(ledgerRepo.insert).not.toHaveBeenCalled();
     });
   });

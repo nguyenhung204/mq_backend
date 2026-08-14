@@ -15,8 +15,9 @@ async function bootstrap() {
 
   app.use(cookieParser());
   app.setGlobalPrefix('api/v1');
+  const corsOrigins = config.get<string[]>('corsOrigins') ?? [];
   app.enableCors({
-    origin: config.get<string[]>('corsOrigins') ?? true,
+    origin: corsOrigins,
     credentials: true,
   });
   app.useGlobalPipes(
@@ -27,14 +28,17 @@ async function bootstrap() {
     }),
   );
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('MQ Backend API')
-    .setDescription('MQ Shopping backend')
-    .setVersion('1.0.0')
-    .addCookieAuth('access_token')
-    .build();
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('docs', app, document);
+  const swaggerEnabled = config.get<boolean>('enableSwagger') === true;
+  if (swaggerEnabled) {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('MQ Backend API')
+      .setDescription('MQ Shopping backend')
+      .setVersion('1.0.0')
+      .addCookieAuth('access_token')
+      .build();
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('docs', app, document);
+  }
 
   const port = config.get<number>('port') ?? 3000;
   await app.listen(port);
@@ -42,7 +46,7 @@ async function bootstrap() {
     {
       port,
       env: config.get<string>('nodeEnv'),
-      docs: `http://localhost:${port}/docs`,
+      swagger: swaggerEnabled,
     },
     `MQ Backend ready on :${port}`,
   );

@@ -1,14 +1,13 @@
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import {
-  WalletInsufficientBalanceException,
   WalletPinInvalidException,
   WalletPinRequiredException,
   WalletRecipientNotFoundException,
   WalletRecipientUseEmailException,
   WalletTransferSelfException,
 } from '../../common/errors/domain.exceptions';
-import { WalletTxDirection, WalletTxReason } from '../../common/constants/wallet.constants';
+import { WalletTxDirection } from '../../common/constants/wallet.constants';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { WalletService } from './wallet.service';
 
