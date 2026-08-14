@@ -6,7 +6,7 @@ export function allocateEvenlyMinor(totalMinor: number, n: number): number[] {
   if (n <= 0) return [];
   if (totalMinor <= 0) return Array(n).fill(0);
   const base = Math.floor(totalMinor / n);
-  let rem = totalMinor - base * n;
+  const rem = totalMinor - base * n;
   const out = Array.from({ length: n }, () => base);
   // Deterministic: give +1 to the first `rem` recipients
   for (let i = 0; i < rem; i++) out[i] += 1;

@@ -111,8 +111,16 @@ async function hashPassword(plain: string): Promise<string> {
 }
 
 function encryptFinanceSecret(plain: string): string {
-  const hex = process.env.FINANCE_ENCRYPTION_KEY ?? '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
-  const key = Buffer.from(hex, 'hex');
+  const hex = process.env.FINANCE_ENCRYPTION_KEY;
+  if (!hex) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('FINANCE_ENCRYPTION_KEY must be set in production');
+    }
+  }
+  const resolved =
+    hex ??
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  const key = Buffer.from(resolved, 'hex');
   if (key.length !== 32) throw new Error('FINANCE_ENCRYPTION_KEY must be 32 bytes (64 hex)');
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
@@ -1419,8 +1427,12 @@ async function seed(): Promise<void> {
 
   // ── Done ──────────────────────────────────────────────────────────────────
   console.log('\n═══════════════════════ SEED COMPLETE ═══════════════════════');
-  console.log(`Default password : ${defaultPassword}`);
-  console.log(`Admin            : ${adminEmail} / ${adminPassword}`);
+  if (process.env.NODE_ENV === 'production') {
+    console.log('Accounts seeded. Passwords are not logged in production.');
+  } else {
+    console.log(`Default password : ${defaultPassword}`);
+    console.log(`Admin            : ${adminEmail} / ${adminPassword}`);
+  }
   console.log(`
 ┌─ Flow accounts ───────────────────────────────────────────────────────────┐
 │ buyer@example.com              BUYER — referred by mlm-root (rank5)       │

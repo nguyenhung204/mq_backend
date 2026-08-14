@@ -6,7 +6,7 @@
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
   },
-  "transformIgnorePatterns": [
-    "node_modules/(?!(archiver|zip-stream|compress-commons|crc32-stream)/)"
-  ]
+  "moduleNameMapper": {
+    "^archiver$": "<rootDir>/mocks/archiver.mock.js"
+  }
 }

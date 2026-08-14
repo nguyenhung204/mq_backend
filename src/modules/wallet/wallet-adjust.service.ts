@@ -1,9 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { NotificationType } from '../../common/constants/notification-type';
 import {
-  MlmReferralRateInvalidException,
-  ReferrerInvalidException,
-  ReferrerNotFoundException,
   WalletAdjustInvalidException,
 } from '../../common/errors/domain.exceptions';
 import { WalletTxReason } from '../../common/constants/wallet.constants';

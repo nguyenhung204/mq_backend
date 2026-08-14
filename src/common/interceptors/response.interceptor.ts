@@ -5,7 +5,8 @@ import {
   NestInterceptor,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { Observable, map } from 'rxjs';
+import { from, Observable, switchMap } from 'rxjs';
+import { StorageService } from '../../infra/storage/storage.service';
 import { RESPONSE_MESSAGE_KEY } from '../decorators/response-message.decorator';
 import { PaginatedData, PaginationMeta } from '../pagination';
 
@@ -18,7 +19,10 @@ export interface ApiResponseBody<T = unknown> {
 
 @Injectable()
 export class ResponseInterceptor implements NestInterceptor {
-  constructor(private readonly reflector: Reflector) {}
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly storage: StorageService,
+  ) {}
 
   intercept(
     context: ExecutionContext,
@@ -33,32 +37,38 @@ export class ResponseInterceptor implements NestInterceptor {
       ]) ?? 'Success';
 
     return next.handle().pipe(
-      map((body: unknown) => {
+      switchMap((body: unknown) => {
         const statusCode = response.statusCode || 200;
+        let enveloped: ApiResponseBody;
 
         if (this.isApiResponse(body)) {
-          return this.withPagination({
+          enveloped = this.withPagination({
             statusCode: body.statusCode ?? statusCode,
             message: body.message,
             data: body.data ?? null,
             meta: body.meta,
           });
-        }
-
-        if (this.isMessagePayload(body)) {
-          return this.withPagination({
+        } else if (this.isMessagePayload(body)) {
+          enveloped = this.withPagination({
             statusCode,
             message: body.message,
             data: body.data ?? null,
             meta: body.meta,
           });
+        } else {
+          enveloped = this.withPagination({
+            statusCode,
+            message: defaultMessage,
+            data: body ?? null,
+          });
         }
 
-        return this.withPagination({
-          statusCode,
-          message: defaultMessage,
-          data: body ?? null,
-        });
+        return from(
+          this.storage.signPrivateUrlsIn(enveloped.data).then((data) => ({
+            ...enveloped,
+            data,
+          })),
+        );
       }),
     );
   }
@@ -120,7 +130,7 @@ export class ResponseInterceptor implements NestInterceptor {
       typeof body === 'object' &&
       body !== null &&
       'message' in body &&
-      typeof (body as { message: unknown }).message === 'string'
+      typeof body.message === 'string'
     );
   }
 }

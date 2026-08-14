@@ -9,8 +9,28 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { Readable } from 'stream';
+
+/** Catalog / storefront assets — anonymous GetObject is OK. */
+const PUBLIC_OBJECT_PREFIXES = [
+  'products/',
+  'banners/',
+  'avatars/',
+  'marketing/',
+  'shops/',
+  'reviews/',
+] as const;
+
+/** Backups, KYC, payment proofs, RMA evidence, finance exports. */
+const PRIVATE_OBJECT_PREFIXES = [
+  'backups/',
+  'orders/',
+  'rma/',
+  'shop-documents/',
+  'reports/',
+] as const;
 
 @Injectable()
 export class StorageService implements OnModuleInit {
@@ -63,14 +83,12 @@ export class StorageService implements OnModuleInit {
     try {
       const policy = {
         Version: '2012-10-17',
-        Statement: [
-          {
-            Effect: 'Allow',
-            Principal: { AWS: ['*'] },
-            Action: ['s3:GetObject'],
-            Resource: [`arn:aws:s3:::${this.bucket}/*`],
-          },
-        ],
+        Statement: PUBLIC_OBJECT_PREFIXES.map((prefix) => ({
+          Effect: 'Allow',
+          Principal: { AWS: ['*'] },
+          Action: ['s3:GetObject'],
+          Resource: [`arn:aws:s3:::${this.bucket}/${prefix}*`],
+        })),
       };
       await this.client.send(
         new PutBucketPolicyCommand({
@@ -81,9 +99,54 @@ export class StorageService implements OnModuleInit {
     } catch (err) {
       this.logger.warn(
         { err, bucket: this.bucket },
-        'Could not set public-read bucket policy',
+        'Could not set prefix-scoped public-read bucket policy',
       );
     }
+  }
+
+  isPrivateObjectKey(key: string): boolean {
+    return PRIVATE_OBJECT_PREFIXES.some((prefix) => key.startsWith(prefix));
+  }
+
+  async getSignedGetUrl(key: string, expiresInSeconds = 3600): Promise<string> {
+    return getSignedUrl(
+      this.client as never,
+      new GetObjectCommand({ Bucket: this.bucket, Key: key }) as never,
+      { expiresIn: expiresInSeconds },
+    );
+  }
+
+  async signIfPrivateUrl(url: string): Promise<string> {
+    const key = this.extractKeyFromPublicUrl(url);
+    if (!key || !this.isPrivateObjectKey(key)) {
+      return url;
+    }
+    return this.getSignedGetUrl(key);
+  }
+
+  async signPrivateUrlsIn<T>(value: T): Promise<T> {
+    return (await this.walkAndSign(value)) as T;
+  }
+
+  private async walkAndSign(value: unknown): Promise<unknown> {
+    if (typeof value === 'string') {
+      return this.signIfPrivateUrl(value);
+    }
+    if (value instanceof Date || value instanceof Buffer) {
+      return value;
+    }
+    if (Array.isArray(value)) {
+      return Promise.all(value.map((item) => this.walkAndSign(item)));
+    }
+    if (value && typeof value === 'object') {
+      const entries = await Promise.all(
+        Object.entries(value as Record<string, unknown>).map(
+          async ([key, nested]) => [key, await this.walkAndSign(nested)],
+        ),
+      );
+      return Object.fromEntries(entries);
+    }
+    return value;
   }
 
   getPublicUrl(key: string): string {

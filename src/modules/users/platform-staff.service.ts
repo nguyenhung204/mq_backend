@@ -92,7 +92,7 @@ export class PlatformStaffService {
         : 'Platform staff created and pending Super Admin approval',
       data: {
         user: this.usersService.toProfile(user),
-        temporaryPassword: asSuperAdmin ? temporaryPassword : undefined,
+        passwordEmailed: asSuperAdmin,
       },
     };
   }

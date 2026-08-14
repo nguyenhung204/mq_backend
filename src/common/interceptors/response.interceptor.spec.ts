@@ -20,6 +20,9 @@ describe('ResponseInterceptor', () => {
   const run = async (body: unknown, statusCode = 200) => {
     const interceptor = new ResponseInterceptor(
       reflector as unknown as Reflector,
+      {
+        signPrivateUrlsIn: async <T>(value: T) => value,
+      } as never,
     );
     const next: CallHandler = { handle: () => of(body) };
     return lastValueFrom(interceptor.intercept(createContext(statusCode), next));

@@ -836,7 +836,7 @@ Admin **sàn** (không phải seller) tạo/gán NV kho / CSKH / kế toán gắ
 
 | UI | Method | Path | Permission |
 |----|--------|------|------------|
-| Tạo NV | `POST` | `/admin/staff` | `MANAGE_STAFF` body `{ email, fullName?, role, shopId }` → `{ user, temporaryPassword }` |
+| Tạo NV | `POST` | `/admin/staff` | `MANAGE_STAFF` body `{ email, fullName?, role, shopId }` → `{ user, passwordEmailed }` (mật khẩu tạm chỉ gửi email, không trả JSON) |
 | List NV | `GET` | `/admin/staff?shopId&role&page&pageSize` | `MANAGE_STAFF` |
 
 `GET /admin/staff` trả về pool gán quyền:

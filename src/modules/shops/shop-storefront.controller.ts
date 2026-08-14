@@ -1,5 +1,12 @@
-import { Controller, Get, Param, ParseUUIDPipe } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { ShopsService } from './shops.service';
 
 @ApiTags('ShopStorefront')
@@ -17,9 +24,11 @@ export class ShopStorefrontController {
   }
 
   @Get(':shopId/payment-profile')
+  @UseGuards(JwtAuthGuard)
+  @ApiCookieAuth()
   @ApiOperation({
     summary:
-      'Public bank transfer profile for checkout (no tax) — APPROVED shops only',
+      'Bank transfer profile for checkout (no tax) — authenticated buyers; APPROVED shops only',
   })
   getPaymentProfile(@Param('shopId', ParseUUIDPipe) shopId: string) {
     return this.shopsService.getPaymentProfile(shopId);

@@ -162,8 +162,9 @@ export function listQuarterPeriodKeysSettlement(
   now = new Date(),
 ): string[] {
   const limit = Math.min(Math.max(quartersBack, 1), 16);
-  let { y, m } = wallClockSettlement(now);
-  let q = Math.ceil(m / 3);
+  const wall = wallClockSettlement(now);
+  let y = wall.y;
+  let q = Math.ceil(wall.m / 3);
   const out: string[] = [];
   for (let i = 0; i < limit; i++) {
     out.push(formatQuarterPeriodKey(y, q));

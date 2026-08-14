@@ -2,11 +2,15 @@
 # Usage: docker compose -f docker-compose.prod.yml up -d
 #
 # Set DOCKERHUB_IMAGE (e.g. trantuanhung1209/mq-backend:latest) and other secrets
-# in a .env file next to this compose file, or export them before running.
+# in a .env file next to this compose file. Weak defaults are intentionally
+# omitted — compose will fail if required secrets are missing.
+#
+# Postgres / Redis / MinIO are internal-only. Expose them via a reverse proxy
+# or SSH tunnel, not host ports.
 
 services:
   mq-backend:
-    image: ${DOCKERHUB_IMAGE:-trantuanhung1209/mq-backend:latest}
+    image: ${DOCKERHUB_IMAGE:?DOCKERHUB_IMAGE is required}
     container_name: mq-backend
     restart: unless-stopped
     pull_policy: always
@@ -21,38 +25,30 @@ services:
     environment:
       NODE_ENV: production
       PORT: ${APP_PORT:-3000}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-mq_shopping}
-      REDIS_URL: redis://redis:${REDIS_PORT:-6379}
+      DATABASE_URL: postgresql://${POSTGRES_USER:?POSTGRES_USER is required}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB is required}
+      REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
 
   postgres:
     image: postgres:16-alpine
     container_name: mq-postgres
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      POSTGRES_DB: ${POSTGRES_DB:-mq_shopping}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
     volumes:
       - mq_postgres_data:/var/lib/postgresql/data
 
   redis:
     image: redis:7-alpine
     container_name: mq-redis
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
 
   minio:
     image: firstfinger/minio:latest-amd64
     container_name: minio-server
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
-    ports:
-      - "${MINIO_API_PORT:-9010}:9000"
-      - "${MINIO_CONSOLE_PORT:-9011}:9001"
-      - "${MINIO_EXTRA_PORT:-9012}:9002"
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
     volumes:
       - mq_minio_data:/data
 

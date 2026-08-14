@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsEmail,
+  IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
@@ -9,7 +10,9 @@ import {
   Length,
   Matches,
   Max,
+  MaxLength,
   Min,
+  MinLength,
   ValidateNested,
 } from 'class-validator';
 
@@ -91,16 +94,25 @@ export class TransferDto {
 }
 
 export class BankInfoDto {
-  @ApiProperty()
+  @ApiProperty({ maxLength: 120 })
   @IsString()
+  @IsNotEmpty()
+  @MinLength(1)
+  @MaxLength(120)
   bankName: string;
 
-  @ApiProperty()
+  @ApiProperty({ maxLength: 64 })
   @IsString()
+  @IsNotEmpty()
+  @MinLength(1)
+  @MaxLength(64)
   accountNumber: string;
 
-  @ApiProperty()
+  @ApiProperty({ maxLength: 120 })
   @IsString()
+  @IsNotEmpty()
+  @MinLength(1)
+  @MaxLength(120)
   accountName: string;
 }
 

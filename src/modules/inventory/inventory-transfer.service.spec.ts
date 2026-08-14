@@ -3,7 +3,7 @@ import { UserRole } from '../../common/constants/user-role';
 import {
   ForbiddenActionException,
   InsufficientStockException,
-  InventorySlipNotFoundException,
+  VariantNotFoundException,
   WarehouseNotFoundException,
 } from '../../common/errors/domain.exceptions';
 import { InventoryTransferService } from './inventory-transfer.service';
@@ -21,6 +21,11 @@ describe('InventoryTransferService', () => {
   const warehouseRepo = {
     findById: jest.fn(),
   };
+  const warehouseInvRepo = {
+    findByWarehouseAndVariant: jest.fn(),
+    findOrCreateForUpdate: jest.fn(),
+    save: jest.fn(async (inv: unknown) => inv),
+  };
   const variantRepo = {
     findByShopAndSku: jest.fn(),
     findByShopAndSkuForUpdate: jest.fn(),
@@ -37,12 +42,12 @@ describe('InventoryTransferService', () => {
   const service = new InventoryTransferService(
     transferRepo as never,
     warehouseRepo as never,
-    {} as never, // warehouseInvRepo
+    warehouseInvRepo as never,
     variantRepo as never,
     ledgerRepo as never,
     dataSource as never,
     audit as never,
-    { notifyTransferPending: jest.fn(), notifyTransferApproved: jest.fn(), notifyTransferReceived: jest.fn() } as never, // notify
+    { notifyTransferPending: jest.fn().mockResolvedValue(undefined), notifyTransferApproved: jest.fn().mockResolvedValue(undefined), notifyTransferReceived: jest.fn().mockResolvedValue(undefined) } as never, // notify
   );
 
   const warehouseA = { id: 'wh-a', shopId: 'shop-1', code: 'KHO-HN', countryCode: 'VN' };
@@ -59,6 +64,20 @@ describe('InventoryTransferService', () => {
     variantRepo.findByShopAndSku.mockResolvedValue({
       id: 'v1', shopId: 'shop-1', sku: 'SKU-A', availableStock: 50,
     });
+    warehouseInvRepo.findByWarehouseAndVariant.mockResolvedValue({
+      id: 'inv-1',
+      warehouseId: 'wh-a',
+      variantId: 'v1',
+      availableStock: 50,
+    });
+    warehouseInvRepo.findOrCreateForUpdate.mockImplementation(
+      async (_wid: string, _vid: string) => ({
+        id: 'inv-lock',
+        warehouseId: _wid,
+        variantId: _vid,
+        availableStock: 50,
+      }),
+    );
     transferRepo.insert.mockImplementation(async (d: Record<string, unknown>) => ({
       id: 'tf-1', ...d,
     }));
@@ -118,12 +137,15 @@ describe('InventoryTransferService', () => {
           toWarehouseId: 'wh-b',
           items: [{ sku: 'MISSING', quantity: 5 }],
         }),
-      ).rejects.toBeInstanceOf(InventorySlipNotFoundException);
+      ).rejects.toBeInstanceOf(VariantNotFoundException);
     });
 
     it('rejects when insufficient stock in source', async () => {
       variantRepo.findByShopAndSku.mockResolvedValue({
         id: 'v1', shopId: 'shop-1', sku: 'SKU-A', availableStock: 3,
+      });
+      warehouseInvRepo.findByWarehouseAndVariant.mockResolvedValue({
+        availableStock: 3,
       });
 
       await expect(
@@ -167,7 +189,10 @@ describe('InventoryTransferService', () => {
 
       dataSource.transaction.mockImplementation(async (fn: (m: unknown) => Promise<unknown>) => {
         transferRepo.findItemsByTransferId.mockResolvedValue(items);
-        variantRepo.findByShopAndSkuForUpdate.mockResolvedValue({ ...variant });
+        variantRepo.findByShopAndSku.mockResolvedValue({ ...variant });
+        warehouseInvRepo.findOrCreateForUpdate.mockResolvedValue({
+          availableStock: 50,
+        });
         const manager = { save: jest.fn() };
         return fn(manager);
       });
@@ -176,7 +201,7 @@ describe('InventoryTransferService', () => {
       const result = await service.approve('approver-1', [UserRole.WAREHOUSE], 'tf-1');
 
       expect(result.data.status).toBe(InventoryTransferStatus.IN_TRANSIT);
-      expect(variantRepo.save).toHaveBeenCalledWith(
+      expect(warehouseInvRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({ availableStock: 40 }),
         expect.anything(),
       );
@@ -229,7 +254,10 @@ describe('InventoryTransferService', () => {
 
       dataSource.transaction.mockImplementation(async (fn: (m: unknown) => Promise<unknown>) => {
         transferRepo.findItemsByTransferId.mockResolvedValue(items);
-        variantRepo.findByShopAndSkuForUpdate.mockResolvedValue({ ...variant });
+        variantRepo.findByShopAndSku.mockResolvedValue({ ...variant });
+        warehouseInvRepo.findOrCreateForUpdate.mockResolvedValue({
+          availableStock: 5,
+        });
         const manager = { save: jest.fn() };
         return fn(manager);
       });
@@ -240,8 +268,8 @@ describe('InventoryTransferService', () => {
       });
 
       expect(result.data.status).toBe(InventoryTransferStatus.RECEIVED);
-      expect(variantRepo.save).toHaveBeenCalledWith(
-        expect.objectContaining({ availableStock: 13 }), // 5 + 8
+      expect(warehouseInvRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ availableStock: 13 }),
         expect.anything(),
       );
       expect(ledgerRepo.insert).toHaveBeenCalledWith(

@@ -166,15 +166,6 @@ describe('Commission acceptance (hand-calc vs code logic)', () => {
   });
 
   it('LOY-EDGE-02 retry idempotent streak', () => {
-    let streak = 5;
-    const last = '2026-05';
-    const month = '2026-06';
-    const run = () => {
-      if (last === month) return streak;
-      streak = streak + 1;
-      return streak;
-    };
-    // simulate with last already set after first run
     let s = 5;
     let lastQ: string | null = null;
     const apply = (ym: string) => {
@@ -189,24 +180,13 @@ describe('Commission acceptance (hand-calc vs code logic)', () => {
   });
 
   it('LOY-EDGE-03 gap resets', () => {
-    let streak = 0;
-    let last: string | null = null;
-    const apply = (ym: string, prev: string) => {
-      if (last && last !== prev && last !== ym) streak = 1;
-      else streak += 1;
-      last = ym;
-      return streak;
-    };
-    streak = 0;
-    last = null;
-    // Jan
-    streak = 1;
-    last = '2024-01';
-    // Mar with gap (prev should be Feb)
+    let streak = 1;
+    let last: string | null = '2024-01';
     if (last !== '2024-02') streak = 1;
     last = '2024-03';
     set('LOY-EDGE-03', streak, 1);
     expect(streak).toBe(1);
+    expect(last).toBe('2024-03');
   });
 
   it('GBL-EDGE-01 six independent tiers', () => {

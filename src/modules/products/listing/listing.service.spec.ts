@@ -23,6 +23,7 @@ describe('ListingService', () => {
 
   const shopsRepository = {
     findById: jest.fn(),
+    findByIds: jest.fn().mockResolvedValue([]),
   };
 
   let service: ListingService;
@@ -59,6 +60,9 @@ describe('ListingService', () => {
     productsRepository.priceRangeByProductIds.mockResolvedValue(
       new Map([['prod-1', { minPrice: 19.99, maxPrice: 19.99 }]]),
     );
+    shopsRepository.findByIds.mockResolvedValue([
+      { id: 'shop-1', name: 'Seed Shop' },
+    ]);
 
     const result = await service.list({ page: 1, pageSize: 20 });
     expect(result.data.items[0].displayMode).toBe(ProductDisplayMode.NORMAL);
@@ -91,6 +95,9 @@ describe('ListingService', () => {
     productsRepository.priceRangeByProductIds.mockResolvedValue(
       new Map([['prod-2', { minPrice: 49, maxPrice: 59 }]]),
     );
+    shopsRepository.findByIds.mockResolvedValue([
+      { id: 'shop-2', name: 'Other Shop' },
+    ]);
 
     const result = await service.list({ page: 1, pageSize: 20 });
     expect(result.data.items[0].displayMode).toBe(

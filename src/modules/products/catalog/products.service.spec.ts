@@ -139,7 +139,7 @@ describe('ProductsService', () => {
         sku: 'SKU-001',
         productId: 'prod-1',
         sellingPrice: '19.99',
-        availableStock: 0,
+        shopId: 'shop-1',
       }),
       expect.anything(),
     );

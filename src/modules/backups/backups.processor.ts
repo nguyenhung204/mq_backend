@@ -12,7 +12,6 @@ import { RedisKeys } from '../../common/constants/redis-keys';
 import { RedisService } from '../../infra/redis/redis.service';
 import { StorageService } from '../../infra/storage/storage.service';
 import { DB_BACKUP_QUEUE, BackupsService } from './backups.service';
-import { BackupStatus } from './entities/backup.entity';
 
 const execFileAsync = promisify(execFile);
 

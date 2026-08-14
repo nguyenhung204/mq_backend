@@ -31,6 +31,16 @@ describe('AuthService', () => {
       status: user.status,
       roles: user.roles,
     })),
+    toLoginProfile: jest.fn((user) => ({
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      avatarUrl: user.avatarUrl,
+      status: user.status,
+      roles: user.roles,
+      shopId: user.shopId ?? null,
+      hasWalletPin: Boolean(user.walletPinHash),
+    })),
   };
 
   const passwordService = {

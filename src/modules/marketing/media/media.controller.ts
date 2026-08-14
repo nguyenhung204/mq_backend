@@ -48,7 +48,7 @@ export class MediaController {
   ) {
     const { folderName, stream } =
       await this.mediaService.buildFolderZip(folderId);
-    const safe = folderName.replace(/[^\w\-]+/g, '_').slice(0, 80) || 'media';
+    const safe = folderName.replace(/[^\w-]+/g, '_').slice(0, 80) || 'media';
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader(
       'Content-Disposition',

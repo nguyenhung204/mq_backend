@@ -48,6 +48,7 @@ export class AuthController {
 
   @Post('register/verify-otp')
   @HttpCode(HttpStatus.CREATED)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Complete registration — cookies + user profile' })
   async verifyOtp(
     @Body() dto: VerifyOtpDto,
@@ -82,6 +83,7 @@ export class AuthController {
 
   @Post('forgot-password/reset')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Verify OTP and set new password' })
   async resetPassword(
     @Body() dto: ForgotPasswordResetDto,
@@ -98,6 +100,7 @@ export class AuthController {
 
   @Post('login')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Login — set auth cookies' })
   async login(
     @Body() dto: LoginDto,
