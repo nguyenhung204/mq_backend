@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { LessThanOrEqual, Repository } from 'typeorm';
 import { FX_BASE_CURRENCY } from '../../common/constants/currency.constants';
 import { FxRate } from './entities/fx-rate.entity';
 
@@ -23,6 +23,25 @@ export class FxRateRepository {
   async findLatestByBase(baseCurrency = FX_BASE_CURRENCY): Promise<FxRate[]> {
     const rows = await this.orm.find({
       where: { baseCurrency },
+      order: { effectiveAt: 'DESC', quoteCurrency: 'ASC' },
+    });
+    const seen = new Set<string>();
+    const latest: FxRate[] = [];
+    for (const row of rows) {
+      if (seen.has(row.quoteCurrency)) continue;
+      seen.add(row.quoteCurrency);
+      latest.push(row);
+    }
+    return latest.sort((a, b) => a.quoteCurrency.localeCompare(b.quoteCurrency));
+  }
+
+  /** Latest rate per quote with effectiveAt <= asOf. */
+  async findAsOf(
+    asOf: Date,
+    baseCurrency = FX_BASE_CURRENCY,
+  ): Promise<FxRate[]> {
+    const rows = await this.orm.find({
+      where: { baseCurrency, effectiveAt: LessThanOrEqual(asOf) },
       order: { effectiveAt: 'DESC', quoteCurrency: 'ASC' },
     });
     const seen = new Set<string>();

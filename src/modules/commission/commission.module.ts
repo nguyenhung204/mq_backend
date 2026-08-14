@@ -18,6 +18,8 @@ import { CommissionReportService } from './commission-report.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { CommissionPeriodMark } from './entities/commission-period-mark.entity';
 import { MonthlyVolumeSnapshot } from './entities/monthly-volume-snapshot.entity';
+import { QuarterlyFxLock } from './entities/quarterly-fx-lock.entity';
+import { QuarterlyRankSnapshot } from './entities/quarterly-rank-snapshot.entity';
 import {
   GlobalFundSettlement,
   SettlementBatch,
@@ -26,6 +28,7 @@ import { AdminCommissionPeriodsController } from './admin-commission-periods.con
 import { CommissionPeriodMarksService } from './commission-period-marks.service';
 import { MlmCommissionsController } from './mlm-commissions.controller';
 import { MonthlyCommissionJob } from './monthly-commission.job';
+import { QuarterlyGlobalFundJob } from './quarterly-global-fund.job';
 import { ReferralCommissionListener } from './referral-commission.listener';
 import { ReferralCommissionReversalListener } from './referral-commission-reversal.listener';
 
@@ -37,6 +40,8 @@ import { ReferralCommissionReversalListener } from './referral-commission-revers
       MonthlyVolumeSnapshot,
       SettlementBatch,
       GlobalFundSettlement,
+      QuarterlyRankSnapshot,
+      QuarterlyFxLock,
       MlmRankConfig,
       MlmClosure,
       Order,
@@ -62,8 +67,14 @@ import { ReferralCommissionReversalListener } from './referral-commission-revers
     ReferralCommissionListener,
     ReferralCommissionReversalListener,
     MonthlyCommissionJob,
+    QuarterlyGlobalFundJob,
   ],
-  exports: [CommissionLedgerService, CommissionReportService, MonthlyCommissionJob],
+  exports: [
+    CommissionLedgerService,
+    CommissionReportService,
+    MonthlyCommissionJob,
+    QuarterlyGlobalFundJob,
+  ],
 })
 export class CommissionModule implements OnModuleInit {
   constructor(private readonly ranks: MlmRankConfigService) {}

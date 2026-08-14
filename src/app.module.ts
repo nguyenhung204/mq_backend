@@ -73,6 +73,8 @@ import { CommissionModule } from './modules/commission/commission.module';
 import { CommissionLedger } from './modules/commission/entities/commission-ledger.entity';
 import { CommissionPeriodMark } from './modules/commission/entities/commission-period-mark.entity';
 import { MonthlyVolumeSnapshot } from './modules/commission/entities/monthly-volume-snapshot.entity';
+import { QuarterlyFxLock } from './modules/commission/entities/quarterly-fx-lock.entity';
+import { QuarterlyRankSnapshot } from './modules/commission/entities/quarterly-rank-snapshot.entity';
 import {
   GlobalFundSettlement,
   SettlementBatch,
@@ -152,6 +154,8 @@ import { FxModule } from './modules/fx/fx.module';
           MonthlyVolumeSnapshot,
           SettlementBatch,
           GlobalFundSettlement,
+          QuarterlyRankSnapshot,
+          QuarterlyFxLock,
           ProductReview,
           ProductReviewReply,
           RbacPermissionOverride,

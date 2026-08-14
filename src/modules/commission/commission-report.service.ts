@@ -14,6 +14,7 @@ import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
+import { QuarterlyFxLock } from './entities/quarterly-fx-lock.entity';
 import { GlobalFundSettlement } from './entities/settlement-batch.entity';
 import {
   CommissionReport,
@@ -32,6 +33,8 @@ import {
 import {
   listYearMonthsSettlement,
   monthRangeSettlement,
+  periodKeyFromYearMonth,
+  quarterRangeSettlement,
 } from './settlement-time';
 
 const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 8, 9, 10];
@@ -47,6 +50,8 @@ export class CommissionReportService {
     private readonly ledger: Repository<CommissionLedger>,
     @InjectRepository(GlobalFundSettlement)
     private readonly globalSettlements: Repository<GlobalFundSettlement>,
+    @InjectRepository(QuarterlyFxLock)
+    private readonly fxLocks: Repository<QuarterlyFxLock>,
     private readonly usersService: UsersService,
     private readonly financeConfig: FinanceConfigService,
     private readonly rankConfig: MlmRankConfigService,
@@ -58,6 +63,8 @@ export class CommissionReportService {
 
   async getCommissionReport(yearMonth: string): Promise<CommissionReport> {
     const { start, end } = monthRangeSettlement(yearMonth);
+    const globalPeriodKey = periodKeyFromYearMonth(yearMonth);
+    const quarterRange = quarterRangeSettlement(globalPeriodKey);
 
     // ── GMV ──────────────────────────────────────────────────────────────────
     const gmvRow = await this.orders
@@ -73,10 +80,22 @@ export class CommissionReportService {
     const gmv = Number(gmvRow?.gmv ?? 0);
     const deliveredOrderCount = Number(gmvRow?.orderCount ?? 0);
 
+    const globalGmvRow = await this.orders
+      .createQueryBuilder('o')
+      .select('COALESCE(SUM(o.subtotal), 0)', 'gmv')
+      .addSelect('COUNT(*)', 'orderCount')
+      .where('o.sales_eligible_at IS NOT NULL')
+      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
+      .andWhere('o.sales_eligible_at >= :start', { start: quarterRange.start })
+      .andWhere('o.sales_eligible_at < :end', { end: quarterRange.end })
+      .getRawOne<{ gmv: string; orderCount: string }>();
+    const globalGmv = Number(globalGmvRow?.gmv ?? 0);
+    const globalOrderCount = Number(globalGmvRow?.orderCount ?? 0);
+
     // ── Ledger rows ───────────────────────────────────────────────────────────
-    // TEAM / GLOBAL / LOYALTY → periodYearMonth.
+    // TEAM / LOYALTY → month. GLOBAL → quarter key (legacy monthly rows still match yearMonth).
     // REFERRAL → real-time, matched via source order sales_eligible_at.
-    const [monthlyRows, referralRows] = await Promise.all([
+    const [monthlyRows, referralRows, globalLedgerRows] = await Promise.all([
       this.ledger.find({
         where: { periodYearMonth: yearMonth, status: CommissionLedgerStatus.CREDITED },
       }),
@@ -89,9 +108,19 @@ export class CommissionReportService {
         .andWhere('o.sales_eligible_at >= :start', { start })
         .andWhere('o.sales_eligible_at < :end', { end })
         .getMany(),
+      this.ledger.find({
+        where: {
+          type: CommissionType.GLOBAL,
+          status: CommissionLedgerStatus.CREDITED,
+          periodYearMonth: In([globalPeriodKey, yearMonth]),
+        },
+      }),
     ]);
 
-    const allRows = [...referralRows, ...monthlyRows];
+    const monthlyWithoutGlobal = monthlyRows.filter(
+      (r) => r.type !== CommissionType.GLOBAL,
+    );
+    const allRows = [...referralRows, ...monthlyWithoutGlobal, ...globalLedgerRows];
 
     // ── Lookup maps ───────────────────────────────────────────────────────────
     const allUsers = await this.users.find();
@@ -113,7 +142,7 @@ export class CommissionReportService {
 
     // ── Global fund config ────────────────────────────────────────────────────
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
-    const globalPoolPerTier = Number((gmv * globalFundPercent).toFixed(2));
+    const globalPoolPerTier = Number((globalGmv * globalFundPercent).toFixed(2));
     const globalFundTiers = await this.rankConfig.getGlobalFundTiers();
 
     // ── Group by type ─────────────────────────────────────────────────────────
@@ -142,9 +171,23 @@ export class CommissionReportService {
     // ── Global tier breakdown (COMPANY_KEPT only from settlement records) ─────
     const globalRows = byType.get(CommissionType.GLOBAL) ?? [];
     const settlements = await this.globalSettlements.find({
-      where: { periodYearMonth: yearMonth },
+      where: { periodYearMonth: In([globalPeriodKey, yearMonth]) },
     });
-    const settlementByTier = new Map(settlements.map((s) => [s.tier, s]));
+    const quarterlySettlements = settlements.filter(
+      (s) => s.periodYearMonth === globalPeriodKey || s.periodKey === globalPeriodKey,
+    );
+    const settlementSource =
+      quarterlySettlements.length > 0
+        ? quarterlySettlements
+        : settlements.filter((s) => s.periodYearMonth === yearMonth);
+    const settlementByTier = new Map(settlementSource.map((s) => [s.tier, s]));
+    const fxLock = await this.fxLocks.findOne({
+      where: { periodKey: globalPeriodKey },
+    });
+    const globalFxAsOf =
+      settlementSource.find((s) => s.fxAsOf)?.fxAsOf?.toISOString() ??
+      fxLock?.asOf.toISOString() ??
+      null;
     const byTier = new Map<number, CommissionLedger[]>();
     for (const r of globalRows) {
       const tier =
@@ -199,10 +242,9 @@ export class CommissionReportService {
       (s, t) => s + Number(t.companyKept),
       0,
     );
-    const hasBatchRows = monthlyRows.some(
+    const hasBatchRows = monthlyWithoutGlobal.some(
       (r) =>
         r.type === CommissionType.TEAM ||
-        r.type === CommissionType.GLOBAL ||
         r.type === CommissionType.LOYALTY,
     );
     const batchStatus: CommissionReportKpi['batchStatus'] =
@@ -224,8 +266,12 @@ export class CommissionReportService {
 
     return {
       yearMonth,
+      globalPeriodKey,
       gmv: gmv.toFixed(2),
       deliveredOrderCount,
+      globalGmv: globalGmv.toFixed(2),
+      globalOrderCount,
+      globalFxAsOf,
       globalFundPercent: globalFundPercent * 100,
       globalPoolPerTier: globalPoolPerTier.toFixed(2),
       grandTotalPayout: grandTotal.toFixed(2),

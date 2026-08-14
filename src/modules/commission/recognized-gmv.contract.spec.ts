@@ -11,13 +11,15 @@ import {
 } from '../../common/constants/commission.constants';
 import { AdminDashboardRepository } from '../admin-dashboard/admin-dashboard.repository';
 import { ReferralCommissionListener } from './referral-commission.listener';
-import {
-  monthRangeSettlement,
-  wallClockSettlement,
-} from './settlement-time';
 import { OrderSalesEligibilityService } from '../orders/shared/order-sales-eligibility.service';
 import { SellerDashboardRepository } from '../seller-dashboard/seller-dashboard.repository';
 import { MonthlyCommissionJob } from './monthly-commission.job';
+import { QuarterlyGlobalFundJob } from './quarterly-global-fund.job';
+import {
+  monthRangeSettlement,
+  quarterRangeSettlement,
+  wallClockSettlement,
+} from './settlement-time';
 
 /**
  * Contract: dashboard "ghi nhận" = same GMV the commission/settlement stack uses.
@@ -189,33 +191,35 @@ describe('Recognized GMV contract — dashboard = commission = settlement', () =
     });
   });
 
-  it('GLOBAL fund GMV = recognized GMV (sales_eligible_at in settlement month)', async () => {
+  it('GLOBAL fund GMV = recognized GMV (sales_eligible_at in settlement quarter)', async () => {
     const qb = chainQb({ gmv: '100000.00' });
-    const job = new MonthlyCommissionJob(
+    const job = new QuarterlyGlobalFundJob(
       { createQueryBuilder: () => qb } as never,
       { find: jest.fn().mockResolvedValue([]) } as never,
       unused(),
       unused(),
-      unused(),
-      unused(),
       {
         findOne: jest.fn().mockResolvedValue({ id: 'already' }),
+        find: jest.fn().mockResolvedValue([]),
         save: jest.fn(),
         create: jest.fn(),
       } as never,
-      unused(),
+      { find: jest.fn().mockResolvedValue([]), save: jest.fn(), create: jest.fn() } as never,
+      { findOne: jest.fn().mockResolvedValue({ asOf: new Date() }) } as never,
       { creditIdempotent: jest.fn() } as never,
-      {
-        getGlobalFundTiers: jest.fn().mockResolvedValue([5]),
-      } as never,
+      { getGlobalFundTiers: jest.fn().mockResolvedValue([5]) } as never,
       { getGlobalFundPercent: jest.fn().mockResolvedValue(0.02) } as never,
+      unused(),
       { info: jest.fn(), error: jest.fn() } as never,
       { toUser: jest.fn(), toPayoutStaff: jest.fn() } as never,
     );
 
-    await job.payGlobalFunds('2026-08');
+    await job.payGlobalFunds('2026Q3', {
+      periodKey: '2026Q3',
+      asOf: new Date(),
+    } as never);
 
-    const { start, end } = monthRangeSettlement('2026-08');
+    const { start, end } = quarterRangeSettlement('2026Q3');
     expect(qb.where).toHaveBeenCalledWith('o.sales_eligible_at IS NOT NULL');
     expect(qb.andWhere).toHaveBeenCalledWith('o.status != :refunded', {
       refunded: OrderStatus.REFUNDED,
@@ -239,8 +243,6 @@ describe('Recognized GMV contract — dashboard = commission = settlement', () =
         save: jest.fn(),
         create: jest.fn((x: unknown) => x),
       } as never,
-      unused(),
-      unused(),
       unused(),
       unused(),
       unused(),

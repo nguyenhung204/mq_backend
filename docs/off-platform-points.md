@@ -35,10 +35,20 @@ Wallet credit dùng số điểm; meta lưu TWD gốc + FX.
 - `DELIVERED` alone không còn tạo settlement / credit referral.
 - REFUNDED → clear eligible; void settlement `PENDING_RECONCILE` (`VOIDED`).
 
+## GLOBAL fund (quý)
+- Job `QuarterlyGlobalFundJob`: cron `0 0 1 1,4,7,10 *` snapshot hạng; `0 2 1 1,4,7,10 *` chi quỹ (Asia/Taipei).
+- Period key `2026Q2`. GMV = `SUM(subtotal)` theo `sales_eligible_at` trong quý GMT+8, `status != REFUNDED`.
+- % mỗi quỹ: `FinanceConfigService.getGlobalFundPercent()` (Finance `commissionPercent`, fallback 2%). Tiers: Rank `globalFundTier`.
+- Snapshot `quarterly_rank_snapshots` tại cutoff cuối quý; re-run chỉ đọc snapshot. User `status != ACTIVE` tại snapshot không chia.
+- Empty tier → `COMPANY_KEPT`. Idempotency `GLOBAL:{year}Q{n}:{tier}:{userId}`. Policy `quarterly-global-v1`.
+- Nếu bất kỳ tháng trong quý đã có GLOBAL `PAID` (job tháng cũ) → skip quý.
+- FX khóa ngày Q+1 (`quarterly_fx_locks`) — chỉ báo cáo/hiển thị; credit ví vẫn TWD → PTS.
+- Admin: `GET /admin/mlm/commissions/quarterly-overview`, `POST /admin/mlm/commissions/run-quarterly`.
+- TEAM / LOYALTY vẫn job tháng (`run-monthly`).
+
 ## Known follow-ups
 - T17/T18/T21 automation sâu hơn (công nợ điểm sau RMA, force-complete edge)
 - Điều chỉnh phí sàn báo cáo sau RMA full (T19)
-- Quỹ global theo **quý** (đặc tả) — hiện vẫn job tháng theo `sales_eligible_at`
 
 ## RMA (đã triển khai trên nhánh)
 Seller-first: `REQUESTED`…`COMPLETED` / `GOODS_RETURN_*`→`CLOSED`.  

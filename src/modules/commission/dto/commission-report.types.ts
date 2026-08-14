@@ -119,8 +119,13 @@ export type CommissionReportKpi = {
 // ── Full report ───────────────────────────────────────────────────────────────
 export type CommissionReport = {
   yearMonth: string;
+  /** Quarter containing yearMonth, e.g. 2026Q2 — GLOBAL is settled by this key. */
+  globalPeriodKey: string;
   gmv: string;
   deliveredOrderCount: number;
+  globalGmv: string;
+  globalOrderCount: number;
+  globalFxAsOf: string | null;
   globalFundPercent: number;
   globalPoolPerTier: string;
   grandTotalPayout: string;

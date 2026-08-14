@@ -44,9 +44,13 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MonthlyCommissionJob } from '../commission/monthly-commission.job';
+import { QuarterlyGlobalFundJob } from '../commission/quarterly-global-fund.job';
 import { CommissionReportService } from '../commission/commission-report.service';
 import { CommissionLedgerService } from '../commission/commission-ledger.service';
-import { previousYearMonthSettlement } from '../commission/settlement-time';
+import {
+  previousQuarterPeriodKey,
+  previousYearMonthSettlement,
+} from '../commission/settlement-time';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { UsersService } from '../users/users.service';
 import { MlmOpsService } from './mlm-ops.service';
@@ -114,7 +118,7 @@ class RunMonthlyCommissionDto {
   @ApiPropertyOptional({
     example: '2026-06',
     description:
-      'GMT+8 (Asia/Taipei) calendar month `yyyy-mm` to settle (TEAM / LOYALTY / GLOBAL). Defaults to previous GMT+8 month.',
+      'GMT+8 (Asia/Taipei) calendar month `yyyy-mm` to settle (TEAM / LOYALTY). Defaults to previous GMT+8 month. GLOBAL is a separate quarterly job.',
   })
   @IsOptional()
   @IsString()
@@ -124,16 +128,45 @@ class RunMonthlyCommissionDto {
   yearMonth?: string;
 }
 
+class RunQuarterlyGlobalDto {
+  @ApiPropertyOptional({
+    example: '2026Q2',
+    description:
+      'GMT+8 calendar quarter `yyyyQn` to settle GLOBAL. Defaults to previous GMT+8 quarter.',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}Q[1-4]$/, {
+    message: 'periodKey must be yyyyQn (e.g. 2026Q2)',
+  })
+  periodKey?: string;
+}
+
+class QuarterlyOverviewQueryDto {
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 16,
+    default: 8,
+    description: 'How many recent GMT+8 quarters to return',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(16)
+  quartersBack?: number;
+}
+
 class FlushPendingCommissionsDto {
   @ApiPropertyOptional({
     example: '2026-06',
     description:
-      'Optional period filter. When omitted, flushes all PENDING commission rows (batch).',
+      'Optional period filter (yyyy-mm or yyyyQn). When omitted, flushes all PENDING commission rows (batch).',
   })
   @IsOptional()
   @IsString()
-  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, {
-    message: 'yearMonth must be yyyy-mm',
+  @Matches(/^(\d{4}-(0[1-9]|1[0-2])|\d{4}Q[1-4])$/, {
+    message: 'yearMonth must be yyyy-mm or yyyyQn',
   })
   yearMonth?: string;
 
@@ -363,6 +396,7 @@ export class AdminMlmController {
     private readonly ops: MlmOpsService,
     private readonly mlm: MlmService,
     private readonly monthlyJob: MonthlyCommissionJob,
+    private readonly quarterlyGlobalJob: QuarterlyGlobalFundJob,
     private readonly commissionReport: CommissionReportService,
     private readonly commissionLedger: CommissionLedgerService,
     private readonly promotion: MlmRankPromotionService,
@@ -733,6 +767,20 @@ export class AdminMlmController {
     return { message: 'OK', data: { months: data } };
   }
 
+  @Get('commissions/quarterly-overview')
+  @RequirePermissions(Permission.APPROVE_MLM)
+  @ApiOperation({
+    summary: 'Quarterly recognized GMV + GLOBAL fund paid vs company-kept by tier',
+    description:
+      'Groups sales_eligible_at subtotals by GMT+8 quarter. Use suggestedAction=RUN quarters to trigger POST run-quarterly.',
+  })
+  async quarterlyOverview(@Query() query: QuarterlyOverviewQueryDto) {
+    const data = await this.quarterlyGlobalJob.listQuarterlyOverview(
+      query.quartersBack ?? 8,
+    );
+    return { message: 'OK', data: { quarters: data } };
+  }
+
   @Get('commissions/loyalty-history/:userId')
   @RequirePermissions(Permission.APPROVE_MLM)
   @ApiOperation({
@@ -756,8 +804,8 @@ export class AdminMlmController {
   @ApiOperation({
     summary: 'Full commission report for a given period — all 4 types',
     description:
-      'Returns GMV, global fund pool, and per-type breakdown (REFERRAL / TEAM / GLOBAL / LOYALTY) ' +
-      'with per-user detail rows. yearMonth defaults to the previous GMT+8 month.',
+      'Returns GMV, global fund pool (quarter containing yearMonth), and per-type breakdown (REFERRAL / TEAM / GLOBAL / LOYALTY) ' +
+      'with per-user detail rows. yearMonth defaults to the previous GMT+8 month. GLOBAL uses the calendar quarter of that month.',
   })
   async getCommissionReport(@Query() query: CommissionReportQueryDto) {
     const yearMonth = query.yearMonth ?? previousYearMonthSettlement();
@@ -777,9 +825,10 @@ export class AdminMlmController {
   })
   @ApiOperation({
     summary:
-      'Manually run monthly TEAM / LOYALTY / GLOBAL settlement (demo + ops)',
+      'Manually run monthly TEAM / LOYALTY settlement (demo + ops)',
     description:
       'Same work as cron `0 2 1 * *` Asia/Taipei (GMT+8). Period boundaries are GMT+8 half-open [monthStart, nextMonthStart). ' +
+      'GLOBAL is not included — use POST /admin/mlm/commissions/run-quarterly. ' +
       'DB batch lock (settlement_batches) + ledger idempotency keys; HTTP Idempotency-Key for transport retries.',
   })
   async runMonthly(
@@ -799,6 +848,43 @@ export class AdminMlmController {
     });
     return {
       message: 'Monthly commission job completed',
+      data: result,
+    };
+  }
+
+  @Post('commissions/run-quarterly')
+  @HttpCode(HttpStatus.OK)
+  @Idempotent()
+  @RequirePermissions(Permission.APPROVE_MLM)
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description:
+      'Client UUID; same key + body replays cached response. Prefer stable key per periodKey for retries.',
+  })
+  @ApiOperation({
+    summary: 'Manually run quarterly GLOBAL fund settlement',
+    description:
+      'Same work as cron `0 2 1 1,4,7,10 *` Asia/Taipei. Uses rank snapshot at quarter cutoff (captured at 00:00 Q+1). ' +
+      'Percent from Finance config; tiers from Rank config. Credits PTS. Re-runs are idempotent.',
+  })
+  async runQuarterly(
+    @CurrentUser() actor: AuthUser,
+    @Body() dto: RunQuarterlyGlobalDto,
+  ) {
+    const periodKey = dto.periodKey ?? previousQuarterPeriodKey();
+    const result = await this.quarterlyGlobalJob.runForQuarter(periodKey);
+    this.audit.info({
+      action: 'admin.mlm.commissions.run_quarterly',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'period',
+      resourceId: periodKey,
+      meta: result,
+    });
+    return {
+      message: 'Quarterly GLOBAL fund job completed',
       data: result,
     };
   }

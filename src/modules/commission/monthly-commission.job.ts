@@ -17,17 +17,13 @@ import { MlmRankConfigService } from '../mlm/mlm-rank-config.service';
 import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
-import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { CommissionLedgerService } from './commission-ledger.service';
 import { calcDifferential } from './differential.engine';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { MonthlyVolumeSnapshot } from './entities/monthly-volume-snapshot.entity';
-import {
-  GlobalFundSettlement,
-  SettlementBatch,
-} from './entities/settlement-batch.entity';
-import { allocateEvenlyMoney, previousYearMonthUtc } from './money-alloc';
+import { SettlementBatch } from './entities/settlement-batch.entity';
+import { previousYearMonthUtc } from './money-alloc';
 import {
   monthRangeSettlement,
   previousYearMonthSettlement,
@@ -35,7 +31,7 @@ import {
   SETTLEMENT_TIMEZONE,
 } from './settlement-time';
 
-// ── Types used by listMonthlyOverview / buildGlobalFundOverview ───────────────
+// ── Shared GLOBAL overview types (settled by QuarterlyGlobalFundJob) ───────────
 
 export type GlobalFundBeneficiary = {
   userId: string;
@@ -43,6 +39,8 @@ export type GlobalFundBeneficiary = {
   fullName: string | null;
   mlmRank: number;
   payoutAmount: string;
+  /** Account status at rank snapshot (or live if no snapshot yet). */
+  accountStatus?: string | null;
 };
 
 export type GlobalFundTierBreakdown = {
@@ -70,17 +68,29 @@ export type GlobalFundOverview = {
   note: string;
 };
 
+const EMPTY_GLOBAL_FUND: GlobalFundOverview = {
+  percent: 0,
+  poolPerTier: '0.00',
+  tiers: [],
+  unscopedPaid: { paidTotal: '0.00', beneficiaries: [] },
+  totalPaidToUsers: '0.00',
+  totalCompanyKept: '0.00',
+  note: 'GLOBAL settles by calendar quarter (GMT+8); see quarterly-overview.',
+};
+
 export type MonthlyCommissionOverviewRow = {
   yearMonth: string;
   deliveredOrderCount: number;
   gmv: string;
-  /** @deprecated use globalFund.poolPerTier */
+  /** @deprecated GLOBAL is quarterly — always 0 on monthly overview */
   globalFundEstimate: string;
+  /** @deprecated GLOBAL is quarterly — empty stub for API compat */
   globalFund: GlobalFundOverview;
   hasDeliveredVolume: boolean;
   credited: {
     teamCount: number;
     teamPayoutTotal: string;
+    /** Always 0 — GLOBAL is quarterly */
     globalCount: number;
     globalPayoutTotal: string;
     loyaltyCount: number;
@@ -92,8 +102,6 @@ export type MonthlyCommissionOverviewRow = {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** @deprecated Fallback only — prefer dynamic tiers from MlmRankConfigService.getGlobalFundTiers() */
-const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 8, 9, 10];
 const SETTLEMENT_POLICY_KEY = 'monthly-commission-v1';
 
 export type RunMonthlyResult = {
@@ -125,12 +133,9 @@ export class MonthlyCommissionJob {
     private readonly ledger: Repository<CommissionLedger>,
     @InjectRepository(SettlementBatch)
     private readonly batches: Repository<SettlementBatch>,
-    @InjectRepository(GlobalFundSettlement)
-    private readonly globalSettlements: Repository<GlobalFundSettlement>,
     private readonly usersService: UsersService,
     private readonly commissions: CommissionLedgerService,
     private readonly rankConfig: MlmRankConfigService,
-    private readonly financeConfig: FinanceConfigService,
     private readonly audit: AuditLogger,
     private readonly notify: WalletNotifyService,
   ) {}
@@ -146,8 +151,8 @@ export class MonthlyCommissionJob {
   // ── Admin overview ────────────────────────────────────────────────────────────
 
   /**
-   * Sales-eligible GMV by GMT+8 calendar month (sales_eligible_at) + monthly ledger totals.
-   * Used by admin UI to pick yearMonth for run-monthly.
+   * Sales-eligible GMV by GMT+8 calendar month (sales_eligible_at) + TEAM/LOYALTY ledger totals.
+   * GLOBAL is quarterly — see QuarterlyGlobalFundJob.listQuarterlyOverview.
    */
   async listMonthlyOverview(
     monthsBack = 12,
@@ -177,15 +182,10 @@ export class MonthlyCommissionJob {
       {
         teamCount: number;
         teamPayout: number;
-        globalCount: number;
-        globalPayout: number;
         loyaltyCount: number;
         loyaltyPayout: number;
       }
     >();
-    const globalRowsByMonth = new Map<string, CommissionLedger[]>();
-    const allUsers = await this.users.find();
-    const userById = new Map(allUsers.map((u) => [u.id, u]));
 
     if (yearMonths.length > 0) {
       const ledgerRows = await this.ledger
@@ -197,7 +197,7 @@ export class MonthlyCommissionJob {
         .where('c.period_year_month IN (:...yms)', { yms: yearMonths })
         .andWhere('c.status = :status', { status: CommissionLedgerStatus.CREDITED })
         .andWhere('c.type IN (:...types)', {
-          types: [CommissionType.TEAM, CommissionType.GLOBAL, CommissionType.LOYALTY],
+          types: [CommissionType.TEAM, CommissionType.LOYALTY],
         })
         .groupBy('c.period_year_month')
         .addGroupBy('c.type')
@@ -210,55 +210,22 @@ export class MonthlyCommissionJob {
 
       for (const row of ledgerRows) {
         const cur = creditedByMonth.get(row.yearMonth) ?? {
-          teamCount: 0, teamPayout: 0,
-          globalCount: 0, globalPayout: 0,
-          loyaltyCount: 0, loyaltyPayout: 0,
+          teamCount: 0,
+          teamPayout: 0,
+          loyaltyCount: 0,
+          loyaltyPayout: 0,
         };
         const cnt = Number(row.cnt);
         const payout = Number(row.payout);
         if (row.type === CommissionType.TEAM) {
-          cur.teamCount = cnt; cur.teamPayout = payout;
-        } else if (row.type === CommissionType.GLOBAL) {
-          cur.globalCount = cnt; cur.globalPayout = payout;
+          cur.teamCount = cnt;
+          cur.teamPayout = payout;
         } else if (row.type === CommissionType.LOYALTY) {
-          cur.loyaltyCount = cnt; cur.loyaltyPayout = payout;
+          cur.loyaltyCount = cnt;
+          cur.loyaltyPayout = payout;
         }
         creditedByMonth.set(row.yearMonth, cur);
       }
-
-      const globalLedgers = await this.ledger.find({
-        where: {
-          periodYearMonth: In(yearMonths),
-          type: CommissionType.GLOBAL,
-          status: In([
-            CommissionLedgerStatus.CREDITED,
-            CommissionLedgerStatus.PENDING,
-          ]),
-        },
-      });
-      for (const row of globalLedgers) {
-        const ym = row.periodYearMonth;
-        if (!ym) continue;
-        const list = globalRowsByMonth.get(ym) ?? [];
-        list.push(row);
-        globalRowsByMonth.set(ym, list);
-      }
-    }
-
-    const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
-    const globalFundTiers = await this.rankConfig.getGlobalFundTiers();
-
-    const settlementRows =
-      yearMonths.length > 0
-        ? await this.globalSettlements.find({
-            where: { periodYearMonth: In(yearMonths) },
-          })
-        : [];
-    const settlementsByMonth = new Map<string, Map<number, GlobalFundSettlement>>();
-    for (const s of settlementRows) {
-      const m = settlementsByMonth.get(s.periodYearMonth) ?? new Map();
-      m.set(s.tier, s);
-      settlementsByMonth.set(s.periodYearMonth, m);
     }
 
     return gmvRows.map((r) => {
@@ -266,167 +233,32 @@ export class MonthlyCommissionJob {
       const credited = creditedByMonth.get(r.yearMonth);
       const hasVolume = gmv > 0;
       const hasMonthlyCredits = Boolean(
-        credited &&
-          (credited.teamCount > 0 ||
-            credited.globalCount > 0 ||
-            credited.loyaltyCount > 0),
+        credited && (credited.teamCount > 0 || credited.loyaltyCount > 0),
       );
 
-      let suggestedAction: MonthlyCommissionOverviewRow['suggestedAction'] = 'NO_VOLUME';
+      let suggestedAction: MonthlyCommissionOverviewRow['suggestedAction'] =
+        'NO_VOLUME';
       if (hasVolume && !hasMonthlyCredits) suggestedAction = 'RUN';
       else if (hasVolume && hasMonthlyCredits) suggestedAction = 'RE_RUN_IDEMPOTENT';
-
-      const poolPerTier = Number((gmv * globalFundPercent).toFixed(2));
-      const monthGlobalRows = globalRowsByMonth.get(r.yearMonth) ?? [];
-      const monthSettlements = settlementsByMonth.get(r.yearMonth) ?? new Map();
 
       return {
         yearMonth: r.yearMonth,
         deliveredOrderCount: Number(r.orderCount),
         gmv: gmv.toFixed(2),
-        globalFundEstimate: poolPerTier.toFixed(2),
-        globalFund: this.buildGlobalFundOverview({
-          poolPerTier,
-          globalFundPercent,
-          globalRows: monthGlobalRows,
-          users: allUsers,
-          userById,
-          settlementsByTier: monthSettlements,
-          globalFundTiers,
-        }),
+        globalFundEstimate: '0.00',
+        globalFund: EMPTY_GLOBAL_FUND,
         hasDeliveredVolume: hasVolume,
         credited: {
           teamCount: credited?.teamCount ?? 0,
           teamPayoutTotal: (credited?.teamPayout ?? 0).toFixed(2),
-          globalCount: credited?.globalCount ?? 0,
-          globalPayoutTotal: (credited?.globalPayout ?? 0).toFixed(2),
+          globalCount: 0,
+          globalPayoutTotal: '0.00',
           loyaltyCount: credited?.loyaltyCount ?? 0,
           loyaltyPayoutTotal: (credited?.loyaltyPayout ?? 0).toFixed(2),
         },
         suggestedAction,
       };
     });
-  }
-
-  private buildGlobalFundOverview(input: {
-    poolPerTier: number;
-    globalFundPercent: number;
-    globalRows: CommissionLedger[];
-    users: User[];
-    userById: Map<string, User>;
-    settlementsByTier: Map<number, GlobalFundSettlement>;
-    globalFundTiers?: number[];
-  }): GlobalFundOverview {
-    const pool = input.poolPerTier;
-    const byTier = new Map<number, CommissionLedger[]>();
-    const unscopedRows: CommissionLedger[] = [];
-
-    for (const row of input.globalRows) {
-      const tierRaw = row.meta?.tier;
-      const tier =
-        typeof tierRaw === 'number'
-          ? tierRaw
-          : typeof tierRaw === 'string'
-            ? Number(tierRaw)
-            : NaN;
-      if (!Number.isFinite(tier)) {
-        unscopedRows.push(row);
-        continue;
-      }
-      const list = byTier.get(tier) ?? [];
-      list.push(row);
-      byTier.set(tier, list);
-    }
-
-    const toBeneficiary = (row: CommissionLedger): GlobalFundBeneficiary => {
-      const u = input.userById.get(row.beneficiaryUserId);
-      return {
-        userId: row.beneficiaryUserId,
-        email: u?.email ?? '',
-        fullName: u?.fullName ?? null,
-        mlmRank: row.beneficiaryRank,
-        payoutAmount: Number(row.payoutAmount).toFixed(2),
-      };
-    };
-
-    const tiers: GlobalFundTierBreakdown[] = (input.globalFundTiers ?? FALLBACK_GLOBAL_FUND_TIERS).map((tier) => {
-      const rows = byTier.get(tier) ?? [];
-      const settlement = input.settlementsByTier.get(tier);
-      const currentEligible = input.users.filter((u) => u.mlmRank >= tier);
-
-      if (settlement?.status === 'COMPANY_KEPT') {
-        return {
-          tier,
-          status: 'COMPANY_KEPT' as const,
-          eligibleCount: settlement.eligibleCount ?? 0,
-          paidTotal: settlement.paidTotal ?? '0.00',
-          companyKept: settlement.poolAmount ?? pool.toFixed(2),
-          beneficiaries: [],
-        };
-      }
-
-      if (rows.length > 0 || settlement?.status === 'PAID') {
-        const beneficiaries = rows.map(toBeneficiary);
-        const paidTotal =
-          settlement?.paidTotal ??
-          rows.reduce((s, r) => s + Number(r.payoutAmount), 0).toFixed(2);
-        return {
-          tier,
-          status: 'PAID' as const,
-          eligibleCount:
-            settlement?.eligibleCount ??
-            (typeof rows[0]?.meta?.eligible === 'number'
-              ? rows[0].meta.eligible
-              : beneficiaries.length),
-          paidTotal:
-            typeof paidTotal === 'string' ? paidTotal : Number(paidTotal).toFixed(2),
-          companyKept: '0.00',
-          beneficiaries,
-        };
-      }
-
-      // No settlement record → not run (do not infer COMPANY_KEPT from other tiers)
-      const share =
-        currentEligible.length > 0
-          ? Number((pool / currentEligible.length).toFixed(2))
-          : 0;
-      return {
-        tier,
-        status: 'PENDING' as const,
-        eligibleCount: currentEligible.length,
-        paidTotal: '0.00',
-        companyKept: '0.00',
-        beneficiaries: currentEligible.map((u) => ({
-          userId: u.id,
-          email: u.email,
-          fullName: u.fullName,
-          mlmRank: u.mlmRank,
-          payoutAmount: share.toFixed(2),
-        })),
-      };
-    });
-
-    const unscopedBeneficiaries = unscopedRows.map(toBeneficiary);
-    const unscopedPaidTotal = unscopedRows.reduce(
-      (s, r) => s + Number(r.payoutAmount),
-      0,
-    );
-    const totalPaidToUsers =
-      tiers.reduce((s, t) => s + Number(t.paidTotal), 0) + unscopedPaidTotal;
-    const totalCompanyKept = tiers.reduce((s, t) => s + Number(t.companyKept), 0);
-
-    return {
-      percent: input.globalFundPercent * 100,
-      poolPerTier: pool.toFixed(2),
-      tiers,
-      unscopedPaid: {
-        paidTotal: unscopedPaidTotal.toFixed(2),
-        beneficiaries: unscopedBeneficiaries,
-      },
-      totalPaidToUsers: totalPaidToUsers.toFixed(2),
-      totalCompanyKept: totalCompanyKept.toFixed(2),
-      note: 'Mỗi tier chia full pool 2% GMV (stack). COMPANY_KEPT chỉ khi có settlement record tier trống.',
-    };
   }
 
   // ── Settlement ────────────────────────────────────────────────────────────────
@@ -494,7 +326,6 @@ export class MonthlyCommissionJob {
       await this.computeSnapshots(yearMonth);
       await this.payTeamBonuses(yearMonth);
       await this.payLoyalty(yearMonth);
-      await this.payGlobalFunds(yearMonth);
       batch.status = 'COMPLETED';
       batch.meta = {
         ...(batch.meta ?? {}),
@@ -767,95 +598,6 @@ export class MonthlyCommissionJob {
       });
     }
   }
-
-  async payGlobalFunds(yearMonth: string): Promise<void> {
-    const { start, end } = monthRangeSettlement(yearMonth);
-    const row = await this.orders
-      .createQueryBuilder('o')
-      .select('COALESCE(SUM(o.subtotal),0)', 'gmv')
-      .where('o.sales_eligible_at IS NOT NULL')
-      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
-      .andWhere('o.sales_eligible_at >= :start', { start })
-      .andWhere('o.sales_eligible_at < :end', { end })
-      .getRawOne<{ gmv: string }>();
-    const gmv = Number(row?.gmv ?? 0);
-    if (gmv <= 0) return;
-
-    const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
-    // Six independent global funds (R5–R10): each fund = GMV × percent (e.g. 2%).
-    // Eligible for tier T = all members with rank ≥ T; share = fundAmount ÷ eligible count.
-    // Max company payout = numTiers × fundAmount when every tier has claimants.
-    const fundAmount = Number((gmv * globalFundPercent).toFixed(2));
-    const users = await this.users.find();
-    // GBL-004: snapshot ranks at cutoff (current ranks frozen into settlement meta)
-    const rankSnapshot = new Map(users.map((u) => [u.id, u.mlmRank]));
-    const globalFundTiers =
-      (await this.rankConfig.getGlobalFundTiers()) ?? FALLBACK_GLOBAL_FUND_TIERS;
-
-    if (globalFundTiers.length === 0) return;
-
-    for (const tier of globalFundTiers) {
-      const existingSettle = await this.globalSettlements.findOne({
-        where: { periodYearMonth: yearMonth, tier },
-      });
-      if (existingSettle) continue;
-
-      const eligible = users
-        .filter((u) => (rankSnapshot.get(u.id) ?? 0) >= tier)
-        .sort((a, b) => a.id.localeCompare(b.id));
-
-      if (eligible.length === 0) {
-        await this.globalSettlements.save(
-          this.globalSettlements.create({
-            periodYearMonth: yearMonth,
-            tier,
-            status: 'COMPANY_KEPT',
-            poolAmount: fundAmount.toFixed(2),
-            paidTotal: '0.00',
-            eligibleCount: 0,
-            reason: 'no_eligible_members',
-          }),
-        );
-        continue;
-      }
-
-      const shares = allocateEvenlyMoney(fundAmount, eligible.length);
-      let paidTotal = 0;
-      for (let i = 0; i < eligible.length; i++) {
-        const u = eligible[i];
-        const share = shares[i];
-        if (share <= 0) continue;
-        paidTotal += share;
-        await this.commissions.creditIdempotent({
-          type: CommissionType.GLOBAL,
-          beneficiaryUserId: u.id,
-          beneficiaryRank: rankSnapshot.get(u.id) ?? u.mlmRank,
-          payoutAmount: share,
-          baseAmount: fundAmount,
-          ratePercent: globalFundPercent * 100,
-          idempotencyKey: `GLOBAL:${yearMonth}:${tier}:${u.id}`,
-          periodYearMonth: yearMonth,
-          meta: {
-            tier,
-            gmv,
-            fundAmount,
-            eligible: eligible.length,
-            rankSnapshot: rankSnapshot.get(u.id),
-          },
-        });
-      }
-
-      await this.globalSettlements.save(
-        this.globalSettlements.create({
-          periodYearMonth: yearMonth,
-          tier,
-          status: 'PAID',
-          poolAmount: fundAmount.toFixed(2),
-          paidTotal: paidTotal.toFixed(2),
-          eligibleCount: eligible.length,
-          reason: null,
-        }),
-      );
-    }
-  }
 }
+
+

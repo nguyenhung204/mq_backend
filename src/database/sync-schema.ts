@@ -45,6 +45,8 @@ import {
   GlobalFundSettlement,
   SettlementBatch,
 } from '../modules/commission/entities/settlement-batch.entity';
+import { QuarterlyFxLock } from '../modules/commission/entities/quarterly-fx-lock.entity';
+import { QuarterlyRankSnapshot } from '../modules/commission/entities/quarterly-rank-snapshot.entity';
 import { MlmClosure } from '../modules/mlm/entities/mlm-closure.entity';
 import { MlmRankConfig } from '../modules/mlm/entities/mlm-rank-config.entity';
 import { Wallet } from '../modules/wallet/entities/wallet.entity';
@@ -73,6 +75,8 @@ async function main(): Promise<void> {
     MonthlyVolumeSnapshot,
     SettlementBatch,
     GlobalFundSettlement,
+    QuarterlyRankSnapshot,
+    QuarterlyFxLock,
     MlmClosure,
     MlmRankConfig,
     Wallet,

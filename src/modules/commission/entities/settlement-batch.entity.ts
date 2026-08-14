@@ -19,10 +19,11 @@ export class SettlementBatch {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  /** Month `YYYY-MM` or quarter `YYYYQn` (both fit varchar(7)). */
   @Column({ name: 'period_year_month', type: 'varchar', length: 7 })
   periodYearMonth: string;
 
-  /** e.g. monthly-commission-v1 */
+  /** e.g. monthly-commission-v1 / quarterly-global-v1 */
   @Column({ name: 'policy_key', type: 'varchar', length: 64 })
   policyKey: string;
 
@@ -48,8 +49,25 @@ export class GlobalFundSettlement {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  /** Month `YYYY-MM` or quarter `YYYYQn`. */
   @Column({ name: 'period_year_month', type: 'varchar', length: 7 })
   periodYearMonth: string;
+
+  /** Quarter key `2026Q2`; null on legacy monthly GLOBAL rows. */
+  @Column({ name: 'period_key', type: 'varchar', length: 7, nullable: true })
+  periodKey: string | null;
+
+  @Column({ name: 'period_start', type: 'timestamptz', nullable: true })
+  periodStart: Date | null;
+
+  @Column({ name: 'period_end', type: 'timestamptz', nullable: true })
+  periodEnd: Date | null;
+
+  @Column({ name: 'gmv_twd', type: 'numeric', precision: 14, scale: 2, nullable: true })
+  gmvTwd: string | null;
+
+  @Column({ name: 'fx_as_of', type: 'timestamptz', nullable: true })
+  fxAsOf: Date | null;
 
   @Column({ type: 'int' })
   tier: number;
