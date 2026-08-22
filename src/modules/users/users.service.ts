@@ -3,6 +3,7 @@ import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import { UserNotFoundException } from '../../common/errors/domain.exceptions';
 import { PaginatedResult } from '../../common/pagination';
+import { sessionPermissionGrants } from '../../common/rbac/role-permission.matrix';
 import { User } from './entities/user.entity';
 import { ListUsersFilter, UsersRepository } from './users.repository';
 
@@ -243,6 +244,14 @@ export class UsersService {
     };
   }
 
+  /** `/users/me` — same as profile plus effective RBAC grants (incl. matrix overrides). */
+  toOwnProfile(user: User) {
+    return {
+      ...this.toProfile(user),
+      ...sessionPermissionGrants(user.roles),
+    };
+  }
+
   /**
    * Minimal session shape returned by login / refresh.
    * Only contains what the UI needs to render immediately after auth.
@@ -259,6 +268,7 @@ export class UsersService {
       roles: user.roles,
       shopId: user.shopId,
       hasWalletPin: Boolean(user.walletPinHash),
+      ...sessionPermissionGrants(user.roles),
     };
   }
 }

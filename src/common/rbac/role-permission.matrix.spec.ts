@@ -5,8 +5,10 @@ import {
   getDefaultRolePermissionScope,
   getRolePermissionScope,
   hasPermission,
+  isMutatingPermissionScope,
   permissionOverrideKey,
   resolvePermissionScope,
+  sessionPermissionGrants,
   setRuntimePermissionOverrides,
 } from './role-permission.matrix';
 
@@ -82,7 +84,13 @@ describe('ROLE_PERMISSION_MATRIX', () => {
     );
     expect(
       getRolePermissionScope(UserRole.ACCOUNTANT, Permission.PROCESS_PAYOUT),
-    ).toBe(PermissionScope.ALL);
+    ).toBe(PermissionScope.NONE);
+    expect(getRolePermissionScope(UserRole.ACCOUNTANT, Permission.APPROVE_MLM)).toBe(
+      PermissionScope.NONE,
+    );
+    expect(
+      getRolePermissionScope(UserRole.ACCOUNTANT, Permission.PAYOUT_SELLER),
+    ).toBe(PermissionScope.APPROVE);
     expect(getRolePermissionScope(UserRole.ADMIN, Permission.PROCESS_PAYOUT)).toBe(
       PermissionScope.NONE,
     );
@@ -151,5 +159,39 @@ describe('ROLE_PERMISSION_MATRIX', () => {
         Permission.VIEW_ORDER,
       ),
     ).toBe(PermissionScope.ALL);
+  });
+
+  it('exposes accountant session grants as view/export, not fund mutations', () => {
+    const grants = sessionPermissionGrants([UserRole.ACCOUNTANT]);
+    expect(grants.permissionScopes[Permission.VIEW_MLM_COMSN]).toBe(
+      PermissionScope.ALL,
+    );
+    expect(grants.permissionScopes[Permission.EXPORT_REPORT]).toBe(
+      PermissionScope.ALL,
+    );
+    expect(grants.permissionScopes[Permission.PAYOUT_SELLER]).toBe(
+      PermissionScope.APPROVE,
+    );
+    expect(grants.permissionScopes[Permission.APPROVE_MLM]).toBeUndefined();
+    expect(grants.permissionScopes[Permission.PROCESS_PAYOUT]).toBeUndefined();
+    expect(grants.permissions).not.toContain(Permission.APPROVE_MLM);
+    expect(isMutatingPermissionScope(PermissionScope.APPROVE)).toBe(false);
+    expect(isMutatingPermissionScope(PermissionScope.ALL)).toBe(true);
+  });
+
+  it('includes Super Admin ACCOUNTANT overrides in session grants', () => {
+    setRuntimePermissionOverrides(
+      new Map([
+        [
+          permissionOverrideKey(UserRole.ACCOUNTANT, Permission.APPROVE_MLM),
+          PermissionScope.ALL,
+        ],
+      ]),
+    );
+    const grants = sessionPermissionGrants([UserRole.ACCOUNTANT]);
+    expect(grants.permissionScopes[Permission.APPROVE_MLM]).toBe(
+      PermissionScope.ALL,
+    );
+    expect(grants.permissions).toContain(Permission.APPROVE_MLM);
   });
 });

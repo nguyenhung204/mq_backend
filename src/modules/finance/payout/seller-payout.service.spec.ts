@@ -2,7 +2,7 @@ import { PayoutStatus } from '../../../common/constants/payout-status';
 import { SettlementStatus } from '../../../common/constants/settlement-status';
 import { UserRole } from '../../../common/constants/user-role';
 import { UserStatus } from '../../../common/constants/user-status';
-import { PayoutNoSettlementsException } from '../../../common/errors/domain.exceptions';
+import { PayoutNoSettlementsException, ForbiddenActionException } from '../../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { SellerSettlementRepository } from '../../orders/settlements/seller-settlement.repository';
@@ -57,7 +57,25 @@ describe('SellerPayoutService', () => {
     status: UserStatus.ACTIVE,
   };
 
+  const superAdmin: AuthUser = {
+    id: 'sa-1',
+    email: 'sa@example.com',
+    roles: [UserRole.SUPER_ADMIN],
+    status: UserStatus.ACTIVE,
+  };
+
   beforeEach(() => jest.clearAllMocks());
+
+  it('forbids Accountant from creating a shop reconciliation slip', async () => {
+    await expect(
+      service.create(accountant, {
+        shopId: 'shop-1',
+        periodStart: '2026-07-01T00:00:00.000Z',
+        periodEnd: '2026-07-31T23:59:59.000Z',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenActionException);
+    expect(shopsRepo.findById).not.toHaveBeenCalled();
+  });
 
   it('throws when no settlements in period', async () => {
     shopsRepo.findById.mockResolvedValue({
@@ -71,7 +89,7 @@ describe('SellerPayoutService', () => {
     });
     settlementRepo.findPendingReconcileForShopInPeriod.mockResolvedValue([]);
     await expect(
-      service.create(accountant, {
+      service.create(superAdmin, {
         shopId: 'shop-1',
         periodStart: '2026-07-01T00:00:00.000Z',
         periodEnd: '2026-07-31T23:59:59.000Z',
@@ -122,7 +140,7 @@ describe('SellerPayoutService', () => {
     });
     payoutRepo.listItems.mockResolvedValue([]);
 
-    const result = await service.create(accountant, {
+    const result = await service.create(superAdmin, {
       shopId: 'shop-1',
       periodStart: '2026-07-01T00:00:00.000Z',
       periodEnd: '2026-07-31T23:59:59.000Z',
@@ -179,7 +197,7 @@ describe('SellerPayoutService', () => {
     }));
     payoutRepo.listItems.mockResolvedValue([]);
 
-    const result = await service.create(accountant, {
+    const result = await service.create(superAdmin, {
       shopId: 'shop-1',
       periodStart: '2026-07-01T00:00:00.000Z',
       periodEnd: '2026-07-31T23:59:59.000Z',
@@ -236,7 +254,7 @@ describe('SellerPayoutService', () => {
     }));
     payoutRepo.listItems.mockResolvedValue([]);
 
-    const result = await service.create(accountant, {
+    const result = await service.create(superAdmin, {
       shopId: 'shop-1',
       periodStart: '2026-07-01T00:00:00.000Z',
       periodEnd: '2026-07-31T23:59:59.000Z',
@@ -248,13 +266,14 @@ describe('SellerPayoutService', () => {
     );
   });
 
+  it('forbids Accountant from approving a shop reconciliation slip', async () => {
+    await expect(service.approve(accountant, 'pay-1')).rejects.toBeInstanceOf(
+      ForbiddenActionException,
+    );
+    expect(payoutRepo.findById).not.toHaveBeenCalled();
+  });
+
   it('approve records COMPLETED without wallet credit and marks settlements PAID_OUT', async () => {
-    const admin: AuthUser = {
-      id: 'admin-1',
-      email: 'admin@example.com',
-      roles: [UserRole.ADMIN],
-      status: UserStatus.ACTIVE,
-    };
     const pending = {
       id: 'pay-1',
       shopId: 'shop-1',
@@ -290,13 +309,13 @@ describe('SellerPayoutService', () => {
       { settlementId: 'set-2' },
     ]);
 
-    const result = await service.approve(admin, 'pay-1');
+    const result = await service.approve(superAdmin, 'pay-1');
 
     expect(result.data.status).toBe(PayoutStatus.COMPLETED);
     expect(payoutRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({
         status: PayoutStatus.COMPLETED,
-        approvedByUserId: admin.id,
+        approvedByUserId: superAdmin.id,
         gatewayRef: null,
       }),
     );

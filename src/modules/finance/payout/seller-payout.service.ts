@@ -288,17 +288,14 @@ export class SellerPayoutService {
 
   private assertCanCreate(actor: AuthUser): void {
     const scope = resolvePermissionScope(actor.roles, Permission.PAYOUT_SELLER);
-    if (scope === PermissionScope.NONE) {
+    if (scope !== PermissionScope.ALL) {
       throw new ForbiddenActionException();
     }
   }
 
   private assertCanApprove(actor: AuthUser): void {
     const scope = resolvePermissionScope(actor.roles, Permission.PAYOUT_SELLER);
-    if (
-      scope !== PermissionScope.ALL &&
-      scope !== PermissionScope.APPROVE
-    ) {
+    if (scope !== PermissionScope.ALL) {
       throw new ForbiddenActionException();
     }
   }

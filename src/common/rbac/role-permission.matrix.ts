@@ -97,9 +97,9 @@ export const ROLE_PERMISSION_MATRIX: Record<Permission, RoleScopeMap> = {
   [Permission.FORCE_ORDER_PAYMENT]: row(N, N, N, N, N, N, A, A),
   [Permission.CANCEL_ORDER]: row(N, S, H, N, P, N, A, A),
   [Permission.DELETE_ORDER]: row(N, N, N, N, N, N, P, A),
-  [Permission.PROCESS_RMA]: row(N, S, H, A, A, P, A, A),
+  [Permission.PROCESS_RMA]: row(N, S, H, A, A, N, A, A),
   [Permission.VIEW_TRANSACT]: row(N, S, H, N, N, A, A, A),
-  [Permission.PAYOUT_SELLER]: row(N, N, H, N, N, A, P, A),
+  [Permission.PAYOUT_SELLER]: row(N, N, H, N, N, P, P, A),
   [Permission.CONFIG_FEE]: row(N, N, N, N, N, P, N, A),
   [Permission.CONFIG_PAYMENT]: row(N, N, N, N, N, P, N, A),
   [Permission.EXPORT_REPORT]: row(N, N, H, N, N, A, A, A),
@@ -108,13 +108,13 @@ export const ROLE_PERMISSION_MATRIX: Record<Permission, RoleScopeMap> = {
   [Permission.VIEW_MLM_TREE]: row(N, S, S, N, N, A, A, A),
   [Permission.VIEW_MLM_COMSN]: row(N, S, S, N, N, A, A, A),
   [Permission.CONFIG_MLM]: row(N, N, N, N, N, P, N, A),
-  [Permission.APPROVE_MLM]: row(N, N, N, N, N, A, P, A),
+  [Permission.APPROVE_MLM]: row(N, N, N, N, N, N, P, A),
   [Permission.VIEW_LEADERBD]: row(A, A, A, N, N, A, A, A),
   [Permission.VIEW_WALLET]: row(N, S, S, N, N, A, A, A),
   [Permission.TRANSFER_P2P]: row(N, S, S, N, N, N, N, A),
   [Permission.CREATE_PAYOUT]: row(N, S, S, N, N, N, N, A),
   [Permission.APPROVE_PAYOUT]: row(N, N, N, N, N, P, P, A),
-  [Permission.PROCESS_PAYOUT]: row(N, N, N, N, N, A, N, A),
+  [Permission.PROCESS_PAYOUT]: row(N, N, N, N, N, N, N, A),
   [Permission.ADJUST_POINTS]: row(N, N, N, N, N, N, P, A),
   [Permission.VIEW_MKT_MAT]: row(N, N, A, N, A, N, A, A),
   [Permission.MANAGE_CONTENT]: row(N, N, N, N, N, N, A, A),
@@ -189,4 +189,30 @@ export function canApproveOnly(
   permission: Permission,
 ): boolean {
   return resolvePermissionScope(roles, permission) === PermissionScope.APPROVE;
+}
+
+const MUTATING_SCOPES = new Set<PermissionScope>([
+  PermissionScope.ALL,
+  PermissionScope.SELF,
+  PermissionScope.SHOP,
+]);
+
+/** Non-NONE grants for the session user (includes runtime RBAC overrides). */
+export function sessionPermissionGrants(roles: UserRole[]): {
+  permissions: Permission[];
+  permissionScopes: Partial<Record<Permission, PermissionScope>>;
+} {
+  const permissions: Permission[] = [];
+  const permissionScopes: Partial<Record<Permission, PermissionScope>> = {};
+  for (const permission of Object.values(Permission)) {
+    const scope = resolvePermissionScope(roles, permission);
+    if (scope === PermissionScope.NONE) continue;
+    permissions.push(permission);
+    permissionScopes[permission] = scope;
+  }
+  return { permissions, permissionScopes };
+}
+
+export function isMutatingPermissionScope(scope: PermissionScope): boolean {
+  return MUTATING_SCOPES.has(scope);
 }

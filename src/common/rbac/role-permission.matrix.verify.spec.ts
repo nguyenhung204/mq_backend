@@ -187,10 +187,10 @@ describe('RBAC Matrix — CS (CSKH)', () => {
 
 describe('RBAC Matrix — ACCOUNTANT', () => {
   verifyRole(UserRole.ACCOUNTANT, [
-    // All
+    // View / export (no mutations — Super Admin may restore writes via RBAC matrix)
     [Permission.VIEW_ORDER, A],
     [Permission.VIEW_TRANSACT, A],
-    [Permission.PAYOUT_SELLER, A],
+    [Permission.PAYOUT_SELLER, P],
     [Permission.EXPORT_REPORT, A],
     [Permission.VIEW_USERS, A],
     [Permission.VIEW_AUDIT_LOG, A],
@@ -198,19 +198,19 @@ describe('RBAC Matrix — ACCOUNTANT', () => {
     [Permission.VIEW_MLM_COMSN, A],
     [Permission.VIEW_WALLET, A],
     [Permission.VIEW_CUST_DATA, A],
-    [Permission.PROCESS_PAYOUT, A],
     [Permission.VIEW_LEADERBD, A],
     [Permission.CALC_LAND_COST, A],
-    // Approve (dual-control)
+    [Permission.APPROVE_PAYOUT, P],
     [Permission.CONFIG_FEE, P],
     [Permission.CONFIG_PAYMENT, P],
     [Permission.CONFIG_MLM, P],
-    [Permission.APPROVE_MLM, A],
-    [Permission.APPROVE_PAYOUT, P],
-    [Permission.PROCESS_RMA, P],
-    // Self
     [Permission.VIEW_PROFILE, S],
-    // Cannot
+    [Permission.EDIT_PROFILE, S],
+    // Cannot mutate funds, payouts, RMA, or run settlement jobs
+    [Permission.PROCESS_PAYOUT, N],
+    [Permission.APPROVE_MLM, N],
+    [Permission.PROCESS_RMA, N],
+    [Permission.ADJUST_POINTS, N],
     [Permission.CREATE_PRODUCT, N],
     [Permission.CREATE_ORDER, N],
     [Permission.UPDATE_ORDER, N],

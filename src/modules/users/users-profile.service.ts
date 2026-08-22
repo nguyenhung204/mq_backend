@@ -35,7 +35,7 @@ export class UsersProfileService {
     const user = await this.usersService.findByIdOrFail(userId);
     return {
       message: 'Profile retrieved successfully',
-      data: this.usersService.toProfile(user),
+      data: this.usersService.toOwnProfile(user),
     };
   }
 
@@ -50,7 +50,7 @@ export class UsersProfileService {
     });
     return {
       message: 'Profile updated successfully',
-      data: this.usersService.toProfile(user),
+      data: this.usersService.toOwnProfile(user),
     };
   }
 
@@ -93,7 +93,7 @@ export class UsersProfileService {
 
     return {
       message: 'Avatar updated successfully',
-      data: this.usersService.toProfile(updated),
+      data: this.usersService.toOwnProfile(updated),
     };
   }
 
@@ -169,7 +169,7 @@ export class UsersProfileService {
 
     return {
       message: 'Email updated successfully',
-      data: this.usersService.toProfile(updated),
+      data: this.usersService.toOwnProfile(updated),
     };
   }
 

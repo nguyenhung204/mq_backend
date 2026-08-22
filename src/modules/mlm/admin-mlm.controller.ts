@@ -753,7 +753,7 @@ export class AdminMlmController {
   }
 
   @Get('commissions/monthly-overview')
-  @RequirePermissions(Permission.APPROVE_MLM)
+  @RequirePermissions(Permission.VIEW_MLM_COMSN)
   @ApiOperation({
     summary:
       'Monthly DELIVERED GMV + global fund paid vs company-kept by tier',
@@ -768,7 +768,7 @@ export class AdminMlmController {
   }
 
   @Get('commissions/quarterly-overview')
-  @RequirePermissions(Permission.APPROVE_MLM)
+  @RequirePermissions(Permission.VIEW_MLM_COMSN)
   @ApiOperation({
     summary: 'Quarterly recognized GMV + GLOBAL fund paid vs company-kept by tier',
     description:
@@ -782,7 +782,7 @@ export class AdminMlmController {
   }
 
   @Get('commissions/loyalty-history/:userId')
-  @RequirePermissions(Permission.APPROVE_MLM)
+  @RequirePermissions(Permission.VIEW_MLM_COMSN)
   @ApiOperation({
     summary: 'Loyalty reward history for a user — max-order qualify + streak',
     description:
@@ -800,7 +800,7 @@ export class AdminMlmController {
   }
 
   @Get('commissions/report')
-  @RequirePermissions(Permission.APPROVE_MLM)
+  @RequirePermissions(Permission.VIEW_MLM_COMSN)
   @ApiOperation({
     summary: 'Full commission report for a given period — all 4 types',
     description:

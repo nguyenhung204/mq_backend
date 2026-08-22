@@ -48,7 +48,7 @@ export class AdminCommissionPeriodsController {
   constructor(private readonly marks: CommissionPeriodMarksService) {}
 
   @Get()
-  @RequirePermissions(Permission.APPROVE_MLM)
+  @RequirePermissions(Permission.VIEW_MLM_COMSN)
   @ApiOperation({ summary: 'List commission period marks' })
   list(@Query() query: ListCommissionPeriodsQueryDto) {
     return this.marks.list({ yearMonth: query.yearMonth });
