@@ -12,7 +12,7 @@ export { DEFAULT_POINT_USD_VALUE };
 /** @deprecated Use DEFAULT_POINT_USD_VALUE — kept for existing imports. */
 export const POINT_USD_VALUE = DEFAULT_POINT_USD_VALUE;
 
-export function resolvePointUsdValue(value: number | string | null | undefined): number {
+export function resolvePointUsdValue(value: unknown): number {
   const n = typeof value === 'string' ? Number(value) : value;
   if (typeof n === 'number' && Number.isFinite(n) && n > 0) {
     return n;
