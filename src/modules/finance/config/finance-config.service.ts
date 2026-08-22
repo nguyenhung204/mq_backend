@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
 import { FinanceConfigStatus } from '../../../common/constants/finance-config-status';
 import {
@@ -10,6 +10,8 @@ import { toPaginatedData } from '../../../common/pagination';
 import { resolvePermissionScope } from '../../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
+import { DEFAULT_POINT_USD_VALUE } from '../../../common/constants/wallet.constants';
+import { resolvePointUsdValue } from '../../commission/points-conversion';
 import { CreateFinanceConfigDto } from '../dto/finance-config.dto';
 import { FinanceConfig } from '../entities/finance-config.entity';
 import { FinanceCryptoService } from '../shared/finance-crypto.service';
@@ -28,9 +30,11 @@ export class FinanceConfigService {
 
   async create(actor: AuthUser, dto: CreateFinanceConfigDto) {
     this.assertCanManage(actor);
+    const pointUsdValue = await this.resolvePointUsdValueInput(dto.pointUsdValue);
     const saved = await this.repo.insert({
       platformFeePercent: dto.platformFeePercent,
       commissionPercent: dto.commissionPercent,
+      pointUsdValue,
       gatewayName: dto.gatewayName?.trim() || null,
       apiKeyEnc: dto.apiKey ? this.crypto.encrypt(dto.apiKey) : null,
       secretKeyEnc: dto.secretKey ? this.crypto.encrypt(dto.secretKey) : null,
@@ -149,11 +153,18 @@ export class FinanceConfigService {
     return pct / 100;
   }
 
+  /** Active 1 PTS = N USD; falls back to 0.99999 when no config. */
+  async getPointUsdValue(): Promise<number> {
+    const active = await this.repo.findActive();
+    return resolvePointUsdValue(active?.pointUsdValue);
+  }
+
   toView(cfg: FinanceConfig) {
     return {
       id: cfg.id,
       platformFeePercent: cfg.platformFeePercent,
       commissionPercent: cfg.commissionPercent,
+      pointUsdValue: this.formatPointUsdStored(cfg.pointUsdValue),
       gatewayName: cfg.gatewayName,
       hasApiKey: Boolean(cfg.apiKeyEnc),
       hasSecretKey: Boolean(cfg.secretKeyEnc),
@@ -172,6 +183,27 @@ export class FinanceConfigService {
     const cfg = await this.repo.findById(id);
     if (!cfg) throw new FinanceConfigNotFoundException();
     return cfg;
+  }
+
+  private formatPointUsdStored(raw: string | null | undefined): string {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return String(DEFAULT_POINT_USD_VALUE);
+    return String(Number(n.toFixed(8)));
+  }
+
+  private async resolvePointUsdValueInput(raw: string | undefined): Promise<string> {
+    const trimmed = raw?.trim();
+    if (!trimmed) {
+      const active = await this.repo.findActive();
+      return this.formatPointUsdStored(active?.pointUsdValue);
+    }
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n <= 0 || n > 100) {
+      throw new BadRequestException(
+        'pointUsdValue must be a number greater than 0 and at most 100',
+      );
+    }
+    return String(Number(n.toFixed(8)));
   }
 
   private assertCanManage(actor: AuthUser): void {

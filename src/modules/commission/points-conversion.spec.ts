@@ -113,4 +113,12 @@ describe('points ↔ TWD round-trip', () => {
     const twdHighRate = convertPointsToTwd(pts, 0.04);
     expect(twdLowRate).toBeGreaterThan(twdHighRate);
   });
+
+  it('uses configured pointUsdValue instead of default 0.99999', () => {
+    const defaultPts = convertCommissionTwdToPoints(180, 0.031);
+    const cheapPts = convertCommissionTwdToPoints(180, 0.031, 2, 0.5);
+    expect(cheapPts).toBeGreaterThan(defaultPts);
+    expect(cheapPts).toBe(Math.round(((180 * 0.031) / 0.5) * 100) / 100);
+    expect(convertPointsToTwd(cheapPts, 0.031, 2, 0.5)).toBeCloseTo(180, 0);
+  });
 });

@@ -389,6 +389,9 @@ async function seed(): Promise<void> {
         ALTER TABLE payout_requests ADD COLUMN IF NOT EXISTS fiat_amount NUMERIC(14,2) NULL;
         ALTER TABLE payout_requests ALTER COLUMN currency SET DEFAULT 'PTS';
       END IF;
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'finance_configs') THEN
+        ALTER TABLE finance_configs ADD COLUMN IF NOT EXISTS point_usd_value NUMERIC(18,8) NOT NULL DEFAULT 0.99999;
+      END IF;
     END $$;
   `);
   // Full truncate — order matters (child tables first)

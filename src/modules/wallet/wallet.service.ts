@@ -26,6 +26,7 @@ import { MailService } from '../../infra/mail/mail.service';
 import { MlmClosureService } from '../mlm/mlm-closure.service';
 import { UsersService } from '../users/users.service';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { WalletTransaction } from './entities/wallet-transaction.entity';
 import { WalletLedgerService } from './wallet-ledger.service';
 import { WalletNotifyService } from './wallet-notify.service';
@@ -44,11 +45,14 @@ export class WalletService {
     private readonly closure: MlmClosureService,
     @InjectRepository(WalletTransaction)
     private readonly txs: Repository<WalletTransaction>,
+    private readonly financeConfig: FinanceConfigService,
   ) {}
 
   async getMyWallet(userId: string) {
     const wallet = await this.ledger.ensureWallet(userId);
-    return this.toWalletDto(wallet);
+    const dto = this.toWalletDto(wallet);
+    const pointUsdValue = await this.financeConfig.getPointUsdValue();
+    return { ...dto, pointUsdValue: String(pointUsdValue) };
   }
 
   async listTransactions(
@@ -243,14 +247,14 @@ export class WalletService {
       this.notify.toUser(
         actor.id,
         'Transfer sent',
-        `You sent ${amount} PTS to ${recipient.email}.`,
+        `You sent ${amount} points to ${recipient.email}.`,
         NotificationType.WALLET_TRANSFER_SENT,
         { amount, counterpartUserId: recipient.id },
       ),
       this.notify.toUser(
         recipient.id,
         'Transfer received',
-        `You received ${amount} PTS from ${senderLabel}.`,
+        `You received ${amount} points from ${senderLabel}.`,
         NotificationType.WALLET_TRANSFER_RECEIVED,
         { amount, counterpartUserId: actor.id },
       ),

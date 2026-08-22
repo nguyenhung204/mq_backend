@@ -13,10 +13,11 @@ import { AuditLogger } from '../../infra/logging/audit-logger';
 import { FxService } from '../fx/fx.service';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
+import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import {
   convertCommissionTwdToPoints,
-  POINT_USD_VALUE,
+  resolvePointUsdValue,
 } from './points-conversion';
 
 export interface CreateCommissionInput {
@@ -43,6 +44,7 @@ export class CommissionLedgerService {
     private readonly notify: WalletNotifyService,
     private readonly audit: AuditLogger,
     private readonly fxService: FxService,
+    private readonly financeConfig: FinanceConfigService,
   ) {}
 
   async creditIdempotent(input: CreateCommissionInput): Promise<CommissionLedger> {
@@ -163,7 +165,7 @@ export class CommissionLedgerService {
             payoutAmountTwd: amountTwd,
             points: pointsMeta.points,
             fxRateTwdUsd: pointsMeta.fxRateTwdUsd,
-            pointUsdValue: POINT_USD_VALUE,
+            pointUsdValue: pointsMeta.pointUsdValue,
           },
         },
         em,
@@ -275,7 +277,7 @@ export class CommissionLedgerService {
                 payoutAmountTwd: amountTwd,
                 points: pointsMeta.points,
                 fxRateTwdUsd: pointsMeta.fxRateTwdUsd,
-                pointUsdValue: POINT_USD_VALUE,
+                pointUsdValue: pointsMeta.pointUsdValue,
               },
             },
             em,
@@ -474,7 +476,7 @@ export class CommissionLedgerService {
       (typeof saved.meta?.points === 'number' ? saved.meta.points : null);
     const display =
       pts != null
-        ? `${Number(pts).toLocaleString('en-US')} PTS`
+        ? `${Number(pts).toLocaleString('en-US')} points`
         : `${Number(saved.payoutAmount).toLocaleString('en-US')} TWD`;
     switch (saved.type) {
       case CommissionType.REFERRAL: {
@@ -519,12 +521,22 @@ export class CommissionLedgerService {
     if (!(rate > 0)) {
       throw new Error('Missing FX rate for USD (TWD base)');
     }
-    const points = convertCommissionTwdToPoints(amountTwd, rate);
+    const fromMeta = resolvePointUsdValue(existingMeta?.pointUsdValue);
+    const pointUsdValue =
+      existingMeta?.pointUsdValue != null && fromMeta > 0
+        ? fromMeta
+        : await this.financeConfig.getPointUsdValue();
+    const points = convertCommissionTwdToPoints(
+      amountTwd,
+      rate,
+      2,
+      pointUsdValue,
+    );
     return {
       payoutAmountTwd: amountTwd,
       points,
       fxRateTwdUsd: rate,
-      pointUsdValue: POINT_USD_VALUE,
+      pointUsdValue,
       currency: 'PTS',
     };
   }

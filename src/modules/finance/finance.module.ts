@@ -8,7 +8,6 @@ import { Order } from '../orders/entities/order.entity';
 import { OrdersModule } from '../orders/orders.module';
 import { ShopsModule } from '../shops/shops.module';
 import { UsersModule } from '../users/users.module';
-import { WalletModule } from '../wallet/wallet.module';
 import { AdminFinanceConfigController } from './config/admin-finance-config.controller';
 import { FinanceConfigRepository } from './config/finance-config.repository';
 import { FinanceConfigService } from './config/finance-config.service';
@@ -43,7 +42,6 @@ import { FinanceCryptoService } from './shared/finance-crypto.service';
     StorageModule,
     RbacModule,
     LoggingModule,
-    WalletModule,
   ],
   controllers: [
     AdminFinanceConfigController,

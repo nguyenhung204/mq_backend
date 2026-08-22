@@ -19,6 +19,14 @@ export class CreateFinanceConfigDto {
   @IsNumberString()
   commissionPercent: string;
 
+  @ApiPropertyOptional({
+    example: '0.99999',
+    description: 'USD value of 1 PTS (default 0.99999). Super Admin only.',
+  })
+  @IsOptional()
+  @IsNumberString()
+  pointUsdValue?: string;
+
   @ApiPropertyOptional({ maxLength: 80 })
   @IsOptional()
   @IsString()
