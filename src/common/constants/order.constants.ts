@@ -33,8 +33,13 @@ export const RMA_SLA_BUYER_GOODS_CONFIRM_HOURS = 7 * 24;
  */
 export const ORDER_PENDING_EXPIRE_DAYS = 30;
 
-/** Auto-cancel PENDING with no payment proof after this many days. */
+/**
+ * Auto-cancel PENDING with no payment proof after this many elapsed days.
+ * Clock is createdAt + HOURS (not calendar days, not job wall-clock).
+ */
 export const ORDER_UNPAID_NO_BILL_EXPIRE_DAYS = 3;
+export const ORDER_UNPAID_NO_BILL_EXPIRE_HOURS =
+  ORDER_UNPAID_NO_BILL_EXPIRE_DAYS * 24;
 
 /** Escalate PENDING with proof awaiting seller review longer than this. */
 export const ORDER_BILL_SELLER_REVIEW_HOURS = 48;
@@ -44,6 +49,13 @@ export const ORDER_PAYMENT_MAX_SELLER_REJECTS = 2;
 
 /** Escalate paid orders that have not moved into fulfillment after this. */
 export const ORDER_PAID_NO_SHIP_HOURS = 72;
+
+/** Elapsed days from upload until S3 proof files are deleted. */
+export const PROOF_RETENTION_DAYS = 60;
+/** First in-app reminder: 30 days after upload (30 days remaining). */
+export const PROOF_NOTICE_DAY = 30;
+/** Second reminder: 45 days after upload (15 days remaining). */
+export const PROOF_REMIND_DAY = 45;
 
 /** Off-platform payment proof upload (single image). */
 export const PAYMENT_PROOF_MAX_BYTES = 5 * 1024 * 1024;

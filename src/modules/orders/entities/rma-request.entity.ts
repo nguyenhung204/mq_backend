@@ -41,6 +41,9 @@ export class RmaRequest {
   @Column({ name: 'evidence_urls', type: 'simple-json', default: '[]' })
   evidenceUrls: string[];
 
+  @Column({ name: 'evidence_purged_count', type: 'int', default: 0 })
+  evidencePurgedCount: number;
+
   @Column({ name: 'bank_info', type: 'simple-json' })
   bankInfo: RmaBankInfo;
 
@@ -112,6 +115,9 @@ export class RmaRequest {
 
   @Column({ name: 'refund_proof_uploaded_at', type: 'timestamptz', nullable: true })
   refundProofUploadedAt: Date | null;
+
+  @Column({ name: 'refund_proof_purged_at', type: 'timestamptz', nullable: true })
+  refundProofPurgedAt: Date | null;
 
   /** Seller → buyer: ship rejected goods back after uphold / no-dispute close. */
   @Column({

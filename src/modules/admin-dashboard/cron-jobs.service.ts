@@ -41,9 +41,31 @@ type CronJobRegistryEntry = Omit<CronJobInfo, 'nextRunAt' | 'nextRunInMs'>;
 const CRON_JOBS_REGISTRY: CronJobRegistryEntry[] = [
   {
     id: 'order-expiry',
-    name: 'Cancel unpaid orders',
+    name: 'Flag slow paid shipping',
     description:
-      'Daily: cancel orders still unpaid after 3 days; flag slow payment or shipping cases. Up to 100 orders per type each run.',
+      'Daily 03:00 GMT+8: escalate paid orders with no shipping progress (72h). Also retries unpaid-no-bill cancels. Up to 100 orders per type each run.',
+    category: 'orders',
+    cronExpression: '0 3 * * *',
+    schedule: `Every day at 03:00 ${SETTLEMENT_TIMEZONE}`,
+    timezone: CRON_TZ,
+    timezoneLabel: SETTLEMENT_TIMEZONE,
+  },
+  {
+    id: 'order-payment-hourly',
+    name: 'Unpaid bill cancel and payment-proof SLA',
+    description:
+      'Hourly GMT+8: auto-cancel PENDING with no payment proof after 72 elapsed hours; escalate seller bill review after 48 hours from first upload.',
+    category: 'orders',
+    cronExpression: '0 * * * *',
+    schedule: `Every hour ${SETTLEMENT_TIMEZONE}`,
+    timezone: CRON_TZ,
+    timezoneLabel: SETTLEMENT_TIMEZONE,
+  },
+  {
+    id: 'order-proof-retention',
+    name: 'Delete expired order proof files',
+    description:
+      'Daily 03:00 GMT+8: remind at 30 and 45 days after upload; delete S3 proof files after 60 elapsed days (payment bills, RMA evidence, refund proof).',
     category: 'orders',
     cronExpression: '0 3 * * *',
     schedule: `Every day at 03:00 ${SETTLEMENT_TIMEZONE}`,

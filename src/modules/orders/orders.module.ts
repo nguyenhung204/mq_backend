@@ -15,10 +15,13 @@ import { OrderFulfillmentComplaint } from './entities/order-fulfillment-complain
 import { OrderItem } from './entities/order-item.entity';
 import { OrderStatusHistory } from './entities/order-status-history.entity';
 import { Order } from './entities/order.entity';
+import { OrderProofFile } from './entities/order-proof-file.entity';
 import { RmaRequest } from './entities/rma-request.entity';
 import { SellerSettlement } from './entities/seller-settlement.entity';
 import { OrderCancelService } from './cancel/order-cancel.service';
 import { OrderExpiryJob } from './cancel/order-expiry.job';
+import { OrderProofFileRepository } from './proof-retention/order-proof-file.repository';
+import { OrderProofRetentionJob } from './proof-retention/order-proof-retention.job';
 import { OrderFulfillmentComplaintsService } from './fulfillment/order-fulfillment-complaints.service';
 import { OffPlatformPaymentService } from './payment/off-platform-payment.service';
 import { PaymentProofImageService } from './payment/payment-proof-image.service';
@@ -49,6 +52,7 @@ import { FxModule } from '../fx/fx.module';
   imports: [
     TypeOrmModule.forFeature([
       Order,
+      OrderProofFile,
       OrderFulfillmentComplaint,
       OrderItem,
       OrderStatusHistory,
@@ -97,6 +101,8 @@ import { FxModule } from '../fx/fx.module';
     OffPlatformPaymentService,
     OrderFulfillmentComplaintsService,
     OrderExpiryJob,
+    OrderProofFileRepository,
+    OrderProofRetentionJob,
   ],
   exports: [
     OrderRepository,

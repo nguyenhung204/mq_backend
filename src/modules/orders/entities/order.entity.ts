@@ -11,9 +11,10 @@ import { OrderStatus } from '../../../common/constants/order-status';
 import { PaymentMethod } from '../../../common/constants/payment-method';
 
 export type PaymentProofHistoryEntry = {
-  url: string;
+  url: string | null;
   uploadedAt: string;
   rejectedReason?: string | null;
+  purgedAt?: string | null;
 };
 
 export type OrderShippingAddress = {
@@ -96,6 +97,10 @@ export class Order {
   /** First successful proof upload — SLA 48h is anchored here and never resets. */
   @Column({ name: 'payment_first_proof_at', type: 'timestamptz', nullable: true })
   paymentFirstProofAt: Date | null;
+
+  /** Set when the current bill was removed after the 60-day retention window. */
+  @Column({ name: 'payment_proof_purged_at', type: 'timestamptz', nullable: true })
+  paymentProofPurgedAt: Date | null;
 
   @Column({ name: 'payment_rejected_reason', type: 'varchar', length: 500, nullable: true })
   paymentRejectedReason: string | null;

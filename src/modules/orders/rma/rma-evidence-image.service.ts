@@ -52,9 +52,15 @@ export class RmaEvidenceImageService {
   }
 
   async deleteUrls(urls: string[]): Promise<void> {
-    await Promise.all(
-      urls.map((url) => this.storageService.deleteByPublicUrl(url)),
+    await this.tryDeleteUrls(urls);
+  }
+
+  async tryDeleteUrls(urls: string[]): Promise<boolean> {
+    if (urls.length === 0) return true;
+    const results = await Promise.all(
+      urls.map((url) => this.storageService.tryDeleteByPublicUrl(url)),
     );
+    return results.every(Boolean);
   }
 
   async uploadOne(

@@ -1,0 +1,247 @@
+import { Injectable } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { NotificationType } from '../../../common/constants/notification-type';
+import { SETTLEMENT_IANA_TZ } from '../../commission/settlement-time';
+import {
+  OrderProofFile,
+  OrderProofKind,
+} from '../entities/order-proof-file.entity';
+import { Order } from '../entities/order.entity';
+import { RmaRequest } from '../entities/rma-request.entity';
+import { PaymentProofImageService } from '../payment/payment-proof-image.service';
+import { RmaEvidenceImageService } from '../rma/rma-evidence-image.service';
+import { RmaRepository } from '../rma/rma.repository';
+import { OrderNotifyService } from '../shared/order-notify.service';
+import { OrderRepository } from '../shared/order.repository';
+import { OrderProofFileRepository } from './order-proof-file.repository';
+
+const DAYS_LEFT_BY_MILESTONE = { 30: '30', 45: '15' } as const;
+
+@Injectable()
+export class OrderProofRetentionJob {
+  constructor(
+    private readonly proofFiles: OrderProofFileRepository,
+    private readonly orderRepo: OrderRepository,
+    private readonly rmaRepo: RmaRepository,
+    private readonly paymentImages: PaymentProofImageService,
+    private readonly rmaImages: RmaEvidenceImageService,
+    private readonly orderNotify: OrderNotifyService,
+    @InjectPinoLogger(OrderProofRetentionJob.name)
+    private readonly logger: PinoLogger,
+  ) {}
+
+  /** Daily 03:00 GMT+8 — 30/45-day reminders and 60-day S3 purge. */
+  @Cron('0 3 * * *', { timeZone: SETTLEMENT_IANA_TZ })
+  async runDailyRetention(): Promise<void> {
+    const now = new Date();
+    await this.purgeDue(now);
+    await this.notifyMilestone(45, now);
+    await this.notifyMilestone(30, now);
+  }
+
+  async purgeDue(now = new Date()): Promise<void> {
+    const files = await this.proofFiles.findDueForPurge(now);
+    if (files.length === 0) return;
+
+    this.logger.info(
+      { count: files.length },
+      '[OrderProofRetentionJob] Purging expired proof files',
+    );
+
+    const purgedByOrder = new Map<string, OrderProofFile[]>();
+
+    for (const group of this.groupByOrder(files)) {
+      const purged = await this.purgeOrderFiles(group.orderId, group.files, now);
+      if (purged.length > 0) {
+        purgedByOrder.set(group.orderId, purged);
+      }
+    }
+
+    for (const [orderId, purged] of purgedByOrder) {
+      await this.notifyOrder(orderId, purged, 'purged');
+    }
+  }
+
+  async notifyMilestone(milestone: 30 | 45, now = new Date()): Promise<void> {
+    const files =
+      milestone === 45
+        ? await this.proofFiles.findDueForRemind(now)
+        : await this.proofFiles.findDueForNotice(now);
+    if (files.length === 0) return;
+
+    this.logger.info(
+      { count: files.length, milestone },
+      '[OrderProofRetentionJob] Sending proof retention notices',
+    );
+
+    for (const group of this.groupByOrder(files)) {
+      const ids = group.files.map((f) => f.id);
+      if (milestone === 45) {
+        await this.proofFiles.stampNotice45(ids, now);
+      } else {
+        await this.proofFiles.stampNotice30(ids, now);
+      }
+      await this.notifyOrder(group.orderId, group.files, milestone);
+    }
+  }
+
+  private groupByOrder(
+    files: OrderProofFile[],
+  ): Array<{ orderId: string; files: OrderProofFile[] }> {
+    const map = new Map<string, OrderProofFile[]>();
+    for (const file of files) {
+      const list = map.get(file.orderId) ?? [];
+      list.push(file);
+      map.set(file.orderId, list);
+    }
+    return [...map.entries()].map(([orderId, groupFiles]) => ({
+      orderId,
+      files: groupFiles,
+    }));
+  }
+
+  private async purgeOrderFiles(
+    orderId: string,
+    files: OrderProofFile[],
+    now: Date,
+  ): Promise<OrderProofFile[]> {
+    const order = await this.orderRepo.findById(orderId);
+    const rmaIds = [
+      ...new Set(files.map((f) => f.rmaId).filter((id): id is string => Boolean(id))),
+    ];
+    const rmas = await this.rmaRepo.findByIds(rmaIds);
+    const rmaById = new Map(rmas.map((r) => [r.id, r]));
+    const succeeded: OrderProofFile[] = [];
+
+    for (const file of files) {
+      const deleted = await this.deleteStorage(file);
+      if (!deleted) {
+        this.logger.warn(
+          { fileId: file.id, url: file.url },
+          '[OrderProofRetentionJob] S3 delete failed; will retry',
+        );
+        continue;
+      }
+      if (order) this.applyOrderPurge(order, file, now);
+      const rma = file.rmaId ? rmaById.get(file.rmaId) : undefined;
+      if (rma) this.applyRmaPurge(rma, file, now);
+      succeeded.push(file);
+    }
+
+    if (succeeded.length === 0) return [];
+
+    if (order) await this.orderRepo.save(order);
+    for (const rma of rmas) {
+      await this.rmaRepo.save(rma);
+    }
+    await this.proofFiles.stampPurge(
+      succeeded.map((f) => f.id),
+      now,
+    );
+    return succeeded;
+  }
+
+  private async deleteStorage(file: OrderProofFile): Promise<boolean> {
+    if (
+      file.kind === OrderProofKind.PAYMENT ||
+      file.kind === OrderProofKind.PAYMENT_HISTORY
+    ) {
+      return this.paymentImages.tryDeleteByUrl(file.url);
+    }
+    return this.rmaImages.tryDeleteUrls([file.url]);
+  }
+
+  private applyOrderPurge(
+    order: Order,
+    file: OrderProofFile,
+    now: Date,
+  ): void {
+    if (
+      file.kind === OrderProofKind.PAYMENT &&
+      order.paymentProofUrl === file.url
+    ) {
+      order.paymentProofUrl = null;
+      order.paymentProofPurgedAt = now;
+    }
+    if (file.kind === OrderProofKind.PAYMENT_HISTORY) {
+      order.paymentProofHistory = (order.paymentProofHistory ?? []).map(
+        (entry) =>
+          entry.url === file.url
+            ? { ...entry, url: null, purgedAt: now.toISOString() }
+            : entry,
+      );
+    }
+  }
+
+  private applyRmaPurge(
+    rma: RmaRequest,
+    file: OrderProofFile,
+    now: Date,
+  ): void {
+    if (file.kind === OrderProofKind.RMA_EVIDENCE) {
+      const before = rma.evidenceUrls?.length ?? 0;
+      rma.evidenceUrls = (rma.evidenceUrls ?? []).filter((u) => u !== file.url);
+      if ((rma.evidenceUrls?.length ?? 0) < before) {
+        rma.evidencePurgedCount = (rma.evidencePurgedCount ?? 0) + 1;
+      }
+    }
+    if (
+      file.kind === OrderProofKind.RMA_REFUND &&
+      rma.refundProofUrl === file.url
+    ) {
+      rma.refundProofUrl = null;
+      rma.refundProofPurgedAt = now;
+    }
+  }
+
+  private async notifyOrder(
+    orderId: string,
+    files: OrderProofFile[],
+    milestone: 30 | 45 | 'purged',
+  ): Promise<void> {
+    const order = await this.orderRepo.findById(orderId);
+    if (!order) return;
+
+    const rmaId = files.find((f) => f.rmaId)?.rmaId ?? undefined;
+    const meta: Record<string, string> = {
+      orderId: order.id,
+      shopId: order.shopId,
+    };
+    if (rmaId) meta.rmaId = rmaId;
+
+    if (milestone === 'purged') {
+      await this.notifyParties(
+        order,
+        'Receipt files deleted',
+        `Receipt files for order ${order.code} were deleted because the storage period ended.`,
+        NotificationType.ORDER_PROOF_PURGED,
+        meta,
+      );
+      return;
+    }
+
+    meta.milestone = String(milestone);
+    meta.daysLeft = DAYS_LEFT_BY_MILESTONE[milestone];
+    await this.notifyParties(
+      order,
+      'Receipt files will be deleted soon',
+      `Receipt files for order ${order.code} will be deleted in ${meta.daysLeft} days. Please save a copy if you still need them.`,
+      NotificationType.ORDER_PROOF_RETENTION_WARNING,
+      meta,
+    );
+  }
+
+  private async notifyParties(
+    order: Order,
+    title: string,
+    body: string,
+    type: NotificationType,
+    meta: Record<string, string>,
+  ): Promise<void> {
+    await this.orderNotify.toUser(order.buyerId, title, body, type, meta);
+    await this.orderNotify.toShopOwner(order.shopId, title, body, type, meta, {
+      skipUserId: order.buyerId,
+    });
+  }
+}

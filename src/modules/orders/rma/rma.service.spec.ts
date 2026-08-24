@@ -31,6 +31,13 @@ describe('RmaService (seller-first)', () => {
   const evidenceImages = {
     uploadMany: jest.fn(),
     deleteUrls: jest.fn(),
+    uploadRefundProof: jest.fn(),
+    tryDeleteUrls: jest.fn(),
+  };
+  const proofFiles = {
+    record: jest.fn().mockResolvedValue(undefined),
+    recordMany: jest.fn().mockResolvedValue(undefined),
+    deleteByUrls: jest.fn().mockResolvedValue(undefined),
   };
   const usersService = {
     findActiveByShopAndRole: jest.fn().mockResolvedValue([{ id: 'cs-1' }]),
@@ -64,6 +71,7 @@ describe('RmaService (seller-first)', () => {
     orderRepo as never,
     historyRepo as never,
     evidenceImages as never,
+    proofFiles as never,
     usersService as never,
     orderNotify as never,
     access as never,
@@ -109,6 +117,8 @@ describe('RmaService (seller-first)', () => {
     escalatedAt: null as Date | null,
     refundProofUrl: null as string | null,
     refundProofUploadedAt: null as Date | null,
+    refundProofPurgedAt: null as Date | null,
+    evidencePurgedCount: 0,
     goodsReturnTrackingCode: null as string | null,
     goodsReturnCarrier: null as string | null,
     goodsReturnShippedAt: null as Date | null,

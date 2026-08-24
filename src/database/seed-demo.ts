@@ -64,6 +64,7 @@ import { DEFAULT_RANK_CONFIGS } from '../modules/mlm/mlm-rank-config.service';
 import { OrderItem } from '../modules/orders/entities/order-item.entity';
 import { OrderStatusHistory } from '../modules/orders/entities/order-status-history.entity';
 import { Order } from '../modules/orders/entities/order.entity';
+import { OrderProofFile } from '../modules/orders/entities/order-proof-file.entity';
 import { RmaRequest } from '../modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from '../modules/orders/entities/seller-settlement.entity';
 import { Category } from '../modules/products/entities/category.entity';
@@ -350,10 +351,17 @@ async function seed(): Promise<void> {
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reject_count INT NOT NULL DEFAULT 0;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_dispute_reason VARCHAR(500) NULL;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_proof_history JSONB NOT NULL DEFAULT '[]'::jsonb;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_proof_purged_at TIMESTAMPTZ NULL;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_escalated_at TIMESTAMPTZ NULL;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment_escalated_at TIMESTAMPTZ NULL;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS sales_eligible_at TIMESTAMPTZ NULL;
         EXECUTE 'CREATE INDEX IF NOT EXISTS "IDX_orders_sales_eligible_at" ON orders (sales_eligible_at)';
+      END IF;
+    END $$;
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'rma_requests') THEN
+        ALTER TABLE rma_requests ADD COLUMN IF NOT EXISTS evidence_purged_count INT NOT NULL DEFAULT 0;
+        ALTER TABLE rma_requests ADD COLUMN IF NOT EXISTS refund_proof_purged_at TIMESTAMPTZ NULL;
       END IF;
     END $$;
     CREATE TABLE IF NOT EXISTS commission_period_marks (
@@ -405,6 +413,7 @@ async function seed(): Promise<void> {
         'marketing_assets','marketing_folders','promotions','banners',
         'product_review_replies','product_reviews',
         'order_fulfillment_complaints',
+        'order_proof_files',
         'rma_requests','seller_settlements','order_status_history','order_items','orders',
         'stock_ledger','inventory_transfer_items','inventory_transfers',
         'inventory_slip_items','inventory_slips',
@@ -426,7 +435,7 @@ async function seed(): Promise<void> {
     entities: [
       User, Shop, Category, Product, Warehouse, WarehouseInventory, Variant,
       InventorySlip, InventorySlipItem, InventoryTransfer, InventoryTransferItem, StockLedger,
-      Order, OrderItem, OrderStatusHistory, SellerSettlement, RmaRequest,
+      Order, OrderProofFile, OrderItem, OrderStatusHistory, SellerSettlement, RmaRequest,
       AuditLog, Backup, DsarRequest, Promotion, Banner, MarketingFolder, MarketingAsset,
       FinanceConfig, SellerPayout, SellerPayoutItem, FxRate, PlatformFeePeriodMark,
       Wallet, WalletTransaction, PayoutRequest, MlmClosure, MlmRankConfig,

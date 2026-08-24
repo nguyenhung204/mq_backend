@@ -1,6 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, IsNull, LessThan, Not, Repository } from 'typeorm';
+import {
+  EntityManager,
+  In,
+  IsNull,
+  LessThan,
+  LessThanOrEqual,
+  Not,
+  Repository,
+} from 'typeorm';
 import { OrderStatus } from '../../../common/constants/order-status';
 import {
   getSkipTake,
@@ -75,6 +83,7 @@ export class OrderRepository {
       paymentProofUrl: null,
       paymentProofUploadedAt: null,
       paymentFirstProofAt: null,
+      paymentProofPurgedAt: null,
       paymentRejectedReason: null,
       paymentRejectCount: 0,
       paymentDisputeReason: null,
@@ -128,13 +137,18 @@ export class OrderRepository {
     });
   }
 
-  /** PENDING with no payment proof, older than `before` (anti-scam). */
+  /**
+   * PENDING that never had a bill: no live URL, no first-proof stamp, not retention-purged.
+   * createdAt <= `before` (elapsed 72h cutoff).
+   */
   async findUnpaidNoBillExpired(before: Date, limit = 100): Promise<Order[]> {
     return this.orm.find({
       where: {
         status: OrderStatus.PENDING,
         paymentProofUrl: IsNull(),
-        createdAt: LessThan(before),
+        paymentFirstProofAt: IsNull(),
+        paymentProofPurgedAt: IsNull(),
+        createdAt: LessThanOrEqual(before),
       },
       order: { createdAt: 'ASC' },
       take: limit,

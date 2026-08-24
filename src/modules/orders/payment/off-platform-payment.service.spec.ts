@@ -25,6 +25,11 @@ describe('OffPlatformPaymentService', () => {
   const proofImages = {
     upload: jest.fn(),
     deleteByUrl: jest.fn(),
+    tryDeleteByUrl: jest.fn(),
+  };
+  const proofFiles = {
+    record: jest.fn().mockResolvedValue(undefined),
+    reclassifyPaymentToHistory: jest.fn().mockResolvedValue(undefined),
   };
   const access = {
     assertResourceAccess: jest.fn().mockResolvedValue(undefined),
@@ -46,6 +51,7 @@ describe('OffPlatformPaymentService', () => {
     itemRepo as never,
     historyRepo as never,
     proofImages as never,
+    proofFiles as never,
     access as never,
     orderNotify as never,
     usersService as never,
@@ -192,6 +198,15 @@ describe('OffPlatformPaymentService', () => {
     );
 
     expect(proofImages.deleteByUrl).not.toHaveBeenCalled();
+    expect(proofFiles.reclassifyPaymentToHistory).toHaveBeenCalledWith(
+      pendingOrder.paymentProofUrl,
+    );
+    expect(proofFiles.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://cdn.example.com/proof-2.jpg',
+        orderId: 'order-1',
+      }),
+    );
     expect(orderRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({
         paymentFirstProofAt: firstAt,

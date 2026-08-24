@@ -20,6 +20,7 @@ import { WarehouseInventory } from '../modules/inventory/entities/warehouse-inve
 import { OrderItem } from '../modules/orders/entities/order-item.entity';
 import { OrderStatusHistory } from '../modules/orders/entities/order-status-history.entity';
 import { Order } from '../modules/orders/entities/order.entity';
+import { OrderProofFile } from '../modules/orders/entities/order-proof-file.entity';
 import { OrderFulfillmentComplaint } from '../modules/orders/entities/order-fulfillment-complaint.entity';
 import { RmaRequest } from '../modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from '../modules/orders/entities/seller-settlement.entity';
@@ -93,6 +94,7 @@ async function main(): Promise<void> {
       InventoryTransferItem,
       StockLedger,
       Order,
+      OrderProofFile,
       OrderItem,
       OrderStatusHistory,
       OrderFulfillmentComplaint,

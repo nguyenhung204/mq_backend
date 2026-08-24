@@ -38,6 +38,11 @@ export class RmaRepository {
     return this.orm.findOne({ where: { id } });
   }
 
+  async findByIds(ids: string[]): Promise<RmaRequest[]> {
+    if (ids.length === 0) return [];
+    return this.orm.find({ where: { id: In(ids) } });
+  }
+
   async findActiveByOrderId(
     orderId: string,
     manager?: EntityManager,
@@ -87,6 +92,7 @@ export class RmaRepository {
       status: RmaStatus.REQUESTED,
       reason: data.reason,
       evidenceUrls: [],
+      evidencePurgedCount: 0,
       bankInfo: data.bankInfo,
       reviewerId: null,
       reviewNote: null,
@@ -102,6 +108,7 @@ export class RmaRepository {
       escalatedAt: null,
       refundProofUrl: null,
       refundProofUploadedAt: null,
+      refundProofPurgedAt: null,
       goodsReturnTrackingCode: null,
       goodsReturnCarrier: null,
       goodsReturnShippedAt: null,

@@ -42,8 +42,11 @@ export class PaymentProofImageService {
   }
 
   async deleteByUrl(url: string | null | undefined): Promise<void> {
-    if (!url) return;
-    await this.storageService.deleteByPublicUrl(url);
+    await this.tryDeleteByUrl(url);
+  }
+
+  async tryDeleteByUrl(url: string | null | undefined): Promise<boolean> {
+    return this.storageService.tryDeleteByPublicUrl(url);
   }
 
   private async toWebp(buffer: Buffer): Promise<Buffer> {

@@ -4,11 +4,12 @@ import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import {
   ORDER_BILL_SELLER_REVIEW_HOURS,
   ORDER_PAID_NO_SHIP_HOURS,
-  ORDER_UNPAID_NO_BILL_EXPIRE_DAYS,
+  ORDER_UNPAID_NO_BILL_EXPIRE_HOURS,
 } from '../../../common/constants/order.constants';
 import { SETTLEMENT_IANA_TZ } from '../../commission/settlement-time';
 import { OrderFulfillmentComplaintsService } from '../fulfillment/order-fulfillment-complaints.service';
 import { OrderCancelService } from './order-cancel.service';
+import { unpaidNoBillCutoffAt } from './unpaid-no-bill';
 import { OffPlatformPaymentService } from '../payment/off-platform-payment.service';
 import { OrderRepository } from '../shared/order.repository';
 
@@ -23,22 +24,27 @@ export class OrderExpiryJob {
     private readonly logger: PinoLogger,
   ) {}
 
-  /** 03:00 GMT+8 daily — cancel unpaid no-proof + escalate paid-no-ship. */
+  /**
+   * 03:00 GMT+8 daily — escalate paid-no-ship; retry unpaid-no-bill (hourly is primary).
+   */
   @Cron(CronExpression.EVERY_DAY_AT_3AM, { timeZone: SETTLEMENT_IANA_TZ })
   async expirePendingOrders(): Promise<void> {
     await this.cancelUnpaidNoBill();
     await this.escalatePaidNoShip();
   }
 
-  /** Hourly GMT+8 — escalate stale payment-proof reviews (48h from first bill). */
+  /**
+   * Hourly GMT+8 — cancel PENDING with no bill after 72 elapsed hours;
+   * escalate stale payment-proof reviews (48h from first bill).
+   */
   @Cron(CronExpression.EVERY_HOUR, { timeZone: SETTLEMENT_IANA_TZ })
-  async escalateStaleProofReviewsHourly(): Promise<void> {
+  async runHourlyPaymentSla(): Promise<void> {
+    await this.cancelUnpaidNoBill();
     await this.escalateStaleProofReviews();
   }
 
   private async cancelUnpaidNoBill(): Promise<void> {
-    const before = new Date();
-    before.setUTCDate(before.getUTCDate() - ORDER_UNPAID_NO_BILL_EXPIRE_DAYS);
+    const before = unpaidNoBillCutoffAt();
 
     const expired = await this.orderRepo.findUnpaidNoBillExpired(before, 100);
     if (expired.length === 0) return;
@@ -48,7 +54,7 @@ export class OrderExpiryJob {
       '[OrderExpiryJob] Cancelling PENDING orders with no payment proof',
     );
 
-    const reason = `Auto-cancelled: unpaid PENDING (no payment proof) over ${ORDER_UNPAID_NO_BILL_EXPIRE_DAYS} days`;
+    const reason = `Auto-cancelled: unpaid PENDING (no payment proof) over ${ORDER_UNPAID_NO_BILL_EXPIRE_HOURS} hours`;
 
     for (const order of expired) {
       try {

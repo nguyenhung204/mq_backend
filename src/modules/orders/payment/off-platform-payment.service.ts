@@ -29,6 +29,8 @@ import { toOrderView } from '../shared/order.mapper';
 import { OrderRepository } from '../shared/order.repository';
 import { OrderStatusHistoryRepository } from '../shared/order-status-history.repository';
 import { PaymentProofImageService } from './payment-proof-image.service';
+import { OrderProofKind } from '../entities/order-proof-file.entity';
+import { OrderProofFileRepository } from '../proof-retention/order-proof-file.repository';
 
 const OFF_PLATFORM_METHODS = new Set<PaymentMethod>([
   PaymentMethod.OFF_PLATFORM,
@@ -43,6 +45,7 @@ export class OffPlatformPaymentService {
     private readonly itemRepo: OrderItemRepository,
     private readonly historyRepo: OrderStatusHistoryRepository,
     private readonly proofImages: PaymentProofImageService,
+    private readonly proofFiles: OrderProofFileRepository,
     private readonly access: OrderAccessService,
     private readonly orderNotify: OrderNotifyService,
     private readonly usersService: UsersService,
@@ -75,15 +78,23 @@ export class OffPlatformPaymentService {
         },
       ];
       order.paymentProofHistory = history;
+      await this.proofFiles.reclassifyPaymentToHistory(previousUrl);
     }
 
     order.paymentProofUrl = url;
     order.paymentProofUploadedAt = now;
+    order.paymentProofPurgedAt = null;
     if (!order.paymentFirstProofAt) {
       order.paymentFirstProofAt = now;
     }
     order.paymentRejectedReason = null;
     const saved = await this.orderRepo.save(order);
+    await this.proofFiles.record({
+      kind: OrderProofKind.PAYMENT,
+      orderId: saved.id,
+      url,
+      uploadedAt: now,
+    });
 
     this.audit.info({
       action: 'order.payment_proof.upload',

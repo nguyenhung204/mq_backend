@@ -252,20 +252,27 @@ export class StorageService implements OnModuleInit {
   }
 
   async deleteByPublicUrl(url: string | null | undefined): Promise<void> {
+    await this.tryDeleteByPublicUrl(url);
+  }
+
+  /** @returns false when the object still needs a retry (caller must not stamp purged). */
+  async tryDeleteByPublicUrl(url: string | null | undefined): Promise<boolean> {
     if (!url) {
-      return;
+      return true;
     }
     const key = this.extractKeyFromPublicUrl(url);
     if (!key) {
-      return;
+      return true;
     }
     try {
       await this.deleteObject(key);
+      return true;
     } catch (err) {
       this.logger.warn(
         { err, key, url },
         'Failed to delete storage object',
       );
+      return false;
     }
   }
 }

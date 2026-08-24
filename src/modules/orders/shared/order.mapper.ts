@@ -3,6 +3,11 @@ import { Order } from '../entities/order.entity';
 import { OrderStatusHistory } from '../entities/order-status-history.entity';
 import { RmaRequest } from '../entities/rma-request.entity';
 import { toRmaView } from '../rma/rma.mapper';
+import {
+  isAwaitingUnpaidProof,
+  unpaidNoBillDueAt,
+} from '../cancel/unpaid-no-bill';
+import { toProofRetentionView } from '../proof-retention/proof-retention';
 
 export function toOrderItemView(item: OrderItem) {
   return {
@@ -59,10 +64,21 @@ export function toOrderView(
     paymentProofUrl: order.paymentProofUrl,
     paymentProofUploadedAt: order.paymentProofUploadedAt,
     paymentFirstProofAt: order.paymentFirstProofAt,
+    paymentProofPurgedAt: order.paymentProofPurgedAt ?? null,
+    paymentProofRetention: toProofRetentionView({
+      url: order.paymentProofUrl,
+      uploadedAt: order.paymentProofUploadedAt,
+      purgedAt: order.paymentProofPurgedAt,
+    }),
     paymentRejectedReason: order.paymentRejectedReason,
     paymentRejectCount: order.paymentRejectCount ?? 0,
     paymentDisputeReason: order.paymentDisputeReason,
-    paymentProofHistory: order.paymentProofHistory ?? [],
+    paymentProofHistory: (order.paymentProofHistory ?? []).map((entry) => ({
+      url: entry.url,
+      uploadedAt: entry.uploadedAt,
+      rejectedReason: entry.rejectedReason,
+      purgedAt: entry.purgedAt ?? null,
+    })),
     paymentEscalatedAt: order.paymentEscalatedAt,
     fulfillmentEscalatedAt: order.fulfillmentEscalatedAt,
     shippingAddress: order.shippingAddress,
@@ -82,6 +98,10 @@ export function toOrderView(
     })),
     /** Populated on detail; list responses leave null (no N+1). */
     rma: rma ? toRmaView(rma) : null,
+    /** Set while PENDING with no bill — createdAt + 72 elapsed hours. */
+    unpaidProofDueAt: isAwaitingUnpaidProof(order)
+      ? unpaidNoBillDueAt(order.createdAt)
+      : null,
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
   };

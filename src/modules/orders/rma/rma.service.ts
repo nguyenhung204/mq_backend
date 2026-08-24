@@ -43,6 +43,8 @@ import { OrderRepository } from '../shared/order.repository';
 import { RmaEvidenceImageService } from './rma-evidence-image.service';
 import { toRmaView } from './rma.mapper';
 import { RmaRepository } from './rma.repository';
+import { OrderProofKind } from '../entities/order-proof-file.entity';
+import { OrderProofFileRepository } from '../proof-retention/order-proof-file.repository';
 
 const FORCE_COMPLETE_FROM: RmaStatus[] = [
   RmaStatus.REFUND_SENT,
@@ -58,6 +60,7 @@ export class RmaService {
     private readonly orderRepo: OrderRepository,
     private readonly historyRepo: OrderStatusHistoryRepository,
     private readonly evidenceImages: RmaEvidenceImageService,
+    private readonly proofFiles: OrderProofFileRepository,
     private readonly usersService: UsersService,
     private readonly orderNotify: OrderNotifyService,
     private readonly access: OrderAccessService,
@@ -142,6 +145,16 @@ export class RmaService {
     const urls = await this.evidenceImages.uploadMany(rma.id, files, remaining);
     rma.evidenceUrls = [...(rma.evidenceUrls ?? []), ...urls];
     const saved = await this.rmaRepo.save(rma);
+    const uploadedAt = new Date();
+    await this.proofFiles.recordMany(
+      urls.map((url) => ({
+        kind: OrderProofKind.RMA_EVIDENCE,
+        orderId: saved.orderId,
+        rmaId: saved.id,
+        url,
+        uploadedAt,
+      })),
+    );
 
     this.audit.info({
       action: 'rma.evidence.upload',
@@ -178,6 +191,7 @@ export class RmaService {
       (u) => !toRemove.includes(u),
     );
     const saved = await this.rmaRepo.save(rma);
+    await this.proofFiles.deleteByUrls(toRemove);
     await this.evidenceImages.deleteUrls(toRemove);
 
     this.audit.info({
@@ -212,12 +226,22 @@ export class RmaService {
 
     const previousUrl = existing.refundProofUrl;
     const url = await this.evidenceImages.uploadRefundProof(rmaId, file);
+    const uploadedAt = new Date();
     existing.refundProofUrl = url;
-    existing.refundProofUploadedAt = new Date();
+    existing.refundProofUploadedAt = uploadedAt;
+    existing.refundProofPurgedAt = null;
     const saved = await this.rmaRepo.save(existing);
     if (previousUrl && previousUrl !== url) {
+      await this.proofFiles.deleteByUrls([previousUrl]);
       await this.evidenceImages.deleteUrls([previousUrl]);
     }
+    await this.proofFiles.record({
+      kind: OrderProofKind.RMA_REFUND,
+      orderId: saved.orderId,
+      rmaId: saved.id,
+      url,
+      uploadedAt,
+    });
 
     this.audit.info({
       action: 'rma.refund_proof.upload',
