@@ -133,6 +133,7 @@ export const ROLE_PERMISSION_MATRIX: Record<Permission, RoleScopeMap> = {
   [Permission.VIEW_REVIEW]: row(A, A, A, A, A, A, A, A),
   [Permission.REPLY_REVIEW]: row(N, N, H, N, N, N, A, A),
   [Permission.MODERATE_REVIEW]: row(N, N, N, N, N, N, A, A),
+  [Permission.SEND_NOTIFICATION]: row(N, N, N, N, N, N, A, A),
 };
 
 const SCOPE_RANK: Record<PermissionScope, number> = {

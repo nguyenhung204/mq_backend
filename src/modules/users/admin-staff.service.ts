@@ -25,7 +25,7 @@ import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MailService, MailTemplate } from '../../infra/mail/mail.service';
 import { PasswordService } from '../auth/password.service';
 import { TokenService } from '../auth/token.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationCenter } from '../notifications/notification-center.service';
 import { Shop } from '../shops/entities/shop.entity';
 import { User } from './entities/user.entity';
 import {
@@ -47,7 +47,7 @@ export class AdminStaffService {
     private readonly passwordService: PasswordService,
     private readonly tokenService: TokenService,
     private readonly mailService: MailService,
-    private readonly notificationsService: NotificationsService,
+    private readonly notificationCenter: NotificationCenter,
     private readonly events: EventEmitter2,
     private readonly audit: AuditLogger,
     private readonly rbac: RbacService,
@@ -316,12 +316,15 @@ export class AdminStaffService {
     );
     await this.tokenService.revokeAllUserRefreshTokens(user.id);
 
-    await this.notificationsService.create({
-      userId: user.id,
-      title: 'Account locked',
-      body: 'Your staff account has been locked by an administrator',
+    await this.notificationCenter.dispatch({
       type: NotificationType.ACCOUNT_LOCKED,
       meta: { shopId: user.shopId!, userId: user.id },
+      context: {
+        userId: user.id,
+        shopId: user.shopId ?? undefined,
+        title: 'Account locked',
+        body: 'Your staff account has been locked by an administrator',
+      },
     });
     await this.sendMailSafe({
       action: 'admin.staff.lock_mail',
@@ -353,12 +356,15 @@ export class AdminStaffService {
       UserStatus.ACTIVE,
     );
 
-    await this.notificationsService.create({
-      userId: user.id,
-      title: 'Account unlocked',
-      body: 'Your staff account has been unlocked',
+    await this.notificationCenter.dispatch({
       type: NotificationType.ACCOUNT_UNLOCKED,
       meta: { shopId: user.shopId!, userId: user.id },
+      context: {
+        userId: user.id,
+        shopId: user.shopId ?? undefined,
+        title: 'Account unlocked',
+        body: 'Your staff account has been unlocked',
+      },
     });
     await this.sendMailSafe({
       action: 'admin.staff.unlock_mail',
@@ -390,12 +396,15 @@ export class AdminStaffService {
     await this.usersService.softDelete(user.id);
     await this.tokenService.revokeAllUserRefreshTokens(user.id);
 
-    await this.notificationsService.create({
-      userId: user.id,
-      title: 'Account deleted',
-      body: 'Your staff account has been removed from the system',
+    await this.notificationCenter.dispatch({
       type: NotificationType.ACCOUNT_DELETED,
       meta: { shopId: user.shopId!, userId: user.id },
+      context: {
+        userId: user.id,
+        shopId: user.shopId ?? undefined,
+        title: 'Account deleted',
+        body: 'Your staff account has been removed from the system',
+      },
     });
     await this.sendMailSafe({
       action: 'admin.staff.delete_mail',
@@ -559,12 +568,15 @@ export class AdminStaffService {
       ? ` Mật khẩu tạm: ${input.temporaryPassword}`
       : '';
 
-    await this.notificationsService.create({
-      userId: input.user.id,
-      title: 'Gán vai trò nhân viên shop',
-      body: `Bạn đang làm việc cho shop ${input.shopName} với vai trò ${roleLabel}.`,
+    await this.notificationCenter.dispatch({
       type: NotificationType.STAFF_ROLE_ASSIGNED,
       meta: { shopId: input.user.shopId!, userId: input.user.id },
+      context: {
+        userId: input.user.id,
+        shopId: input.user.shopId ?? undefined,
+        title: 'Gán vai trò nhân viên shop',
+        body: `Bạn đang làm việc cho shop ${input.shopName} với vai trò ${roleLabel}.`,
+      },
     });
 
     await this.sendMailSafe({

@@ -29,7 +29,7 @@ describe('SellerPayoutService', () => {
   const shopsRepo = { findById: jest.fn() };
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   const orders = { find: jest.fn() };
-  const notifications = { create: jest.fn() };
+  const notifications = { dispatch: jest.fn() };
   const mailService = { send: jest.fn() };
   const usersService = {
     findByIdOrFail: jest.fn().mockResolvedValue({

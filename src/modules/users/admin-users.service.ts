@@ -18,7 +18,7 @@ import { RbacService } from '../../common/rbac/rbac.service';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MailService } from '../../infra/mail/mail.service';
 import { TokenService } from '../auth/token.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationCenter } from '../notifications/notification-center.service';
 import { Order } from '../orders/entities/order.entity';
 import { RmaRequest } from '../orders/entities/rma-request.entity';
 import { Shop } from '../shops/entities/shop.entity';
@@ -47,7 +47,7 @@ export class AdminUsersService {
     private readonly usersService: UsersService,
     private readonly tokenService: TokenService,
     private readonly mailService: MailService,
-    private readonly notificationsService: NotificationsService,
+    private readonly notificationCenter: NotificationCenter,
     private readonly events: EventEmitter2,
     private readonly audit: AuditLogger,
     private readonly rbac: RbacService,
@@ -120,12 +120,14 @@ export class AdminUsersService {
     } catch {
       // Mail failure should not block the lock operation
     }
-    await this.notificationsService.create({
-      userId: user.id,
-      title: 'Account locked',
-      body: 'Your account has been locked by an administrator',
+    await this.notificationCenter.dispatch({
       type: NotificationType.ACCOUNT_LOCKED,
       meta: { userId: user.id },
+      context: {
+        userId: user.id,
+        title: 'Account locked',
+        body: 'Your account has been locked by an administrator',
+      },
     });
 
     this.events.emit('user.locked', {
@@ -179,12 +181,14 @@ export class AdminUsersService {
     } catch {
       // Mail failure should not block the unlock operation
     }
-    await this.notificationsService.create({
-      userId: user.id,
-      title: 'Account unlocked',
-      body: 'Your account has been unlocked',
+    await this.notificationCenter.dispatch({
       type: NotificationType.ACCOUNT_UNLOCKED,
       meta: { userId: user.id },
+      context: {
+        userId: user.id,
+        title: 'Account unlocked',
+        body: 'Your account has been unlocked',
+      },
     });
 
     this.events.emit('user.unlocked', {
@@ -245,12 +249,14 @@ export class AdminUsersService {
     } catch {
       // Mail failure should not block the delete operation
     }
-    await this.notificationsService.create({
-      userId: user.id,
-      title: 'Account deleted',
-      body: 'Your account has been removed from the system',
+    await this.notificationCenter.dispatch({
       type: NotificationType.ACCOUNT_DELETED,
       meta: { userId: user.id },
+      context: {
+        userId: user.id,
+        title: 'Account deleted',
+        body: 'Your account has been removed from the system',
+      },
     });
 
     this.events.emit('user.deleted', {

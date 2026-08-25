@@ -48,6 +48,7 @@ describe('RmaService (seller-first)', () => {
     toUser: jest.fn(),
     toUsers: jest.fn(),
     toShopOwner: jest.fn(),
+    dispatch: jest.fn(),
   };
   const access = {
     requirePermission: jest.fn(),
@@ -157,7 +158,16 @@ describe('RmaService (seller-first)', () => {
 
     expect(rmaRepo.insert).toHaveBeenCalled();
     expect(result.data.status).toBe(RmaStatus.REQUESTED);
-    expect(orderNotify.toShopOwner).toHaveBeenCalled();
+    expect(orderNotify.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'RMA_NEW',
+        context: expect.objectContaining({
+          shopId: deliveredOrder.shopId,
+          buyerId: 'buyer-1',
+          skipUserId: 'buyer-1',
+        }),
+      }),
+    );
   });
 
   it('rejects create when order is not delivered', async () => {
@@ -466,7 +476,7 @@ describe('RmaService (seller-first)', () => {
     const rma = { ...baseRma, escalatedAt: null };
     const saved = await service.escalateStale(rma, 'Seller delayed');
     expect(saved.escalatedAt).toBeInstanceOf(Date);
-    expect(orderNotify.toUsers).toHaveBeenCalled();
+    expect(orderNotify.dispatch).toHaveBeenCalled();
   });
 
   it('forbids approve without shop/review access', async () => {
@@ -829,7 +839,7 @@ describe('RmaService (seller-first)', () => {
       'Wrong tracking',
     );
     expect(same.data.goodsReturnIssueNote).toBe('Wrong tracking');
-    expect(orderNotify.toShopOwner).not.toHaveBeenCalled();
+    expect(orderNotify.dispatch).not.toHaveBeenCalled();
 
     dataSource.transaction.mockImplementation(
       async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
@@ -845,7 +855,7 @@ describe('RmaService (seller-first)', () => {
         return fn(manager);
       },
     );
-    orderNotify.toShopOwner.mockClear();
+    orderNotify.dispatch.mockClear();
     const updated = await service.reportGoodsReturnIssue(
       'buyer-1',
       [UserRole.BUYER],
@@ -853,7 +863,7 @@ describe('RmaService (seller-first)', () => {
       'Still not received — different note',
     );
     expect(updated.data.goodsReturnIssueNote).toContain('Still not received');
-    expect(orderNotify.toShopOwner).not.toHaveBeenCalled();
+    expect(orderNotify.dispatch).not.toHaveBeenCalled();
   });
 
   it('forceComplete rejects goods-return path; reopen blocked after goods returned', async () => {
@@ -1086,7 +1096,7 @@ describe('RmaService (seller-first)', () => {
     const saved = await service.escalateStale(already, 'again');
     expect(saved.escalatedAt).toEqual(already.escalatedAt);
     expect(rmaRepo.save).not.toHaveBeenCalled();
-    expect(orderNotify.toUsers).not.toHaveBeenCalled();
+    expect(orderNotify.dispatch).not.toHaveBeenCalled();
   });
 
   it('full happy path: approve → ship → receive → accept → refund sent → complete', async () => {

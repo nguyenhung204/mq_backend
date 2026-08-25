@@ -39,9 +39,7 @@ describe('OffPlatformPaymentService', () => {
     toUser: jest.fn(),
     toUsers: jest.fn(),
     toShopOwner: jest.fn(),
-  };
-  const usersService = {
-    findActiveByRole: jest.fn().mockResolvedValue([]),
+    dispatch: jest.fn(),
   };
   const audit = { info: jest.fn(), error: jest.fn() };
 
@@ -54,7 +52,6 @@ describe('OffPlatformPaymentService', () => {
     proofFiles as never,
     access as never,
     orderNotify as never,
-    usersService as never,
     audit as never,
   );
 
@@ -151,12 +148,15 @@ describe('OffPlatformPaymentService', () => {
       }),
       expect.anything(),
     );
-    expect(orderNotify.toUser).toHaveBeenCalledWith(
-      'buyer-1',
-      'Payment confirmed',
-      expect.stringContaining('ORD-1'),
-      'ORDER_PAYMENT_CONFIRMED',
-      expect.objectContaining({ orderId: 'order-1' }),
+    expect(orderNotify.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'ORDER_PAYMENT_CONFIRMED',
+        context: expect.objectContaining({
+          buyerId: 'buyer-1',
+          shopId: 'shop-1',
+          skipUserId: 'seller-1',
+        }),
+      }),
     );
   });
 
@@ -230,18 +230,14 @@ describe('OffPlatformPaymentService', () => {
       ...pendingOrder,
       paymentRejectCount: 1,
     });
-    usersService.findActiveByRole.mockImplementation(async (role: UserRole) =>
-      role === UserRole.ADMIN ? [{ id: 'admin-1' }] : [],
-    );
 
     await service.sellerRejectPaid(seller, 'order-1', 'Still wrong');
 
-    expect(orderNotify.toUsers).toHaveBeenCalledWith(
-      ['admin-1'],
-      expect.any(String),
-      expect.stringContaining('ORD-1'),
-      'ORDER_PAYMENT_ESCALATED',
-      expect.objectContaining({ orderId: 'order-1', orderCode: 'ORD-1' }),
+    expect(orderNotify.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'ORDER_PAYMENT_ESCALATED',
+        meta: expect.objectContaining({ orderId: 'order-1', orderCode: 'ORD-1' }),
+      }),
     );
   });
 
@@ -261,9 +257,6 @@ describe('OffPlatformPaymentService', () => {
       ...pendingOrder,
       paymentRejectedReason: 'Amount mismatch',
     });
-    usersService.findActiveByRole.mockImplementation(async (role: UserRole) =>
-      role === UserRole.ADMIN ? [{ id: 'admin-1' }] : [],
-    );
 
     const result = await service.buyerDisputePayment(
       'buyer-1',
@@ -275,19 +268,15 @@ describe('OffPlatformPaymentService', () => {
     expect(result.data.paymentDisputeReason).toBe(
       'I transferred the correct amount',
     );
-    expect(orderNotify.toUsers).toHaveBeenCalledWith(
-      ['admin-1'],
-      expect.any(String),
-      expect.stringContaining('ORD-1'),
-      'ORDER_PAYMENT_DISPUTED',
-      expect.objectContaining({ orderId: 'order-1', orderCode: 'ORD-1' }),
-    );
-    expect(orderNotify.toUser).toHaveBeenCalledWith(
-      'buyer-1',
-      expect.any(String),
-      expect.stringContaining('ORD-1'),
-      'ORDER_PAYMENT_DISPUTED',
-      expect.objectContaining({ orderCode: 'ORD-1' }),
+    expect(orderNotify.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'ORDER_PAYMENT_DISPUTED',
+        meta: expect.objectContaining({ orderId: 'order-1', orderCode: 'ORD-1' }),
+        context: expect.objectContaining({
+          buyerId: 'buyer-1',
+          skipUserId: 'buyer-1',
+        }),
+      }),
     );
   });
 
@@ -301,7 +290,40 @@ describe('OffPlatformPaymentService', () => {
 
     await service.buyerDisputePayment('buyer-1', 'order-1', 'Again');
 
-    expect(orderNotify.toUsers).not.toHaveBeenCalled();
+    expect(orderNotify.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('adminForcePaid notifies buyer and owner but skips the admin actor', async () => {
+    const admin: AuthUser = {
+      id: 'admin-1',
+      email: 'admin@example.com',
+      roles: [UserRole.ADMIN],
+      status: UserStatus.ACTIVE,
+    };
+    orderRepo.findById.mockResolvedValue({ ...pendingOrder });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock; save: jest.Mock }) => Promise<unknown>) => {
+        const locked = { ...pendingOrder };
+        const manager = {
+          findOne: jest.fn().mockResolvedValue(locked),
+          save: jest.fn(async (_e: unknown, o: typeof locked) => o),
+        };
+        return fn(manager);
+      },
+    );
+
+    await service.adminForcePaid(admin, 'order-1');
+
+    expect(orderNotify.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'ORDER_PAYMENT_CONFIRMED',
+        context: expect.objectContaining({
+          buyerId: 'buyer-1',
+          shopId: 'shop-1',
+          skipUserId: 'admin-1',
+        }),
+      }),
+    );
   });
 
   it('rejects missing order', async () => {

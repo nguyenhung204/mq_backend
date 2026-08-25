@@ -294,31 +294,45 @@ Unknown actions: BE fallback humanize (`custom.thing_done` → readable title) +
 
 ### 2.5 Notifications
 
+Inbox is **target-based** (not `user_id` on the notification row). One `Notification` + `notification_targets` (`USER` | `ROLE` | `ALL` | `SHOP_ROLE`) + lazy `notification_users` receipts (`readAt`, `deletedAt`). Domain modules call `NotificationCenter.dispatch({ type, meta, context })`; catalog fills targets. Admin compose uses `send({ targets })`.
+
 | UI | Method | Path | Ghi chú |
 |----|--------|------|---------|
-| List + badge | `GET` | `/notifications` | Lịch sử gần đây (tối đa 50) + `unreadCount` |
-| Đánh dấu 1 đã đọc | `POST` | `/notifications/:id/read` | |
-| Đánh dấu tất cả đã đọc | `POST` | `/notifications/read-all` | |
-| Realtime | `GET` (SSE) | `/notifications/stream` | **Không** replay lịch sử |
+| List + badge | `GET` | `/notifications` | Paginated inbox for **current user** (target match, not expired, not hidden). Query: `page`, `pageSize`, `category`, `unreadOnly`. `data.unreadCount` is global unread. |
+| Đánh dấu 1 đã đọc | `POST` | `/notifications/:id/read` | Upsert receipt `readAt` |
+| Đánh dấu tất cả đã đọc | `POST` | `/notifications/read-all` | Receipts for all currently visible ids |
+| Ẩn (chỉ mình) | `DELETE` | `/notifications/:id` | Receipt `deletedAt` — does not hide for others |
+| Realtime | `GET` (SSE) | `/notifications/stream` | **Không** replay lịch sử. Payload = notification view if the connected user matches targets |
+| Catalog (read-only) | `GET` | `/admin/notifications/catalog` | `SEND_NOTIFICATION` |
+| Ước lượng người nhận | `GET` | `/admin/notifications/recipient-count` | `all` / `roles` / `userIds` |
+| Lịch sử Admin đã gửi | `GET` | `/admin/notifications` | `createdBy` not null; `recipientCount` snapshot |
+| Soạn tay | `POST` | `/admin/notifications` | Broadcast types only (`SYSTEM_ANNOUNCEMENT`, `SYSTEM_MAINTENANCE`, `ADMIN_BROADCAST`, `GENERIC`). Body: `title`, `body`, `targets[]` |
 
 `GET /notifications` response `data`:
 
 ```ts
 {
-  items: Array<{ id, userId, title, body, readAt, createdAt }>,
+  items: Array<{
+    id, title, body, type, meta, metaNames, readAt, createdAt
+  }>,
+  meta: { page, pageSize, total, totalPages },
   unreadCount: number
 }
 ```
 
-SSE event payload (khi có noti **mới** trong lúc đang connect):
+SSE event payload (noti **mới** lúc đang connect):
 
 ```ts
-{ id, userId, title, body, readAt, createdAt }
+{ id, title, body, type, meta, metaNames, readAt, createdAt }
 ```
 
-**FE gợi ý:** login → `GET /notifications` (badge + list) → mở `EventSource` `/notifications/stream` (with credentials) để toast realtime.
+`userId` no longer lives on the notification view. FE matches via session user + catalog/targets on the server.
 
-Shop apply gửi noti tới user `ACTIVE` có role `ADMIN` hoặc `SUPER_ADMIN`.
+**FE gợi ý:** login → `GET /notifications` (badge + list) → `EventSource` `/notifications/stream` (credentials) → poll ~15–20s as safety net. Inbox page `/notifications`. Admin: `/admin/notifications/new`, `/admin/notifications`, `/admin/notifications/catalog`.
+
+Shop apply → catalog `SHOP_APPLICATION_NEW` → ROLE `ADMIN` + `SUPER_ADMIN` (not fan-out inserts).
+
+Audit: `admin.notification.create` on Admin send only (success / failure / denied). User read/hide is not audited.
 
 ---
 
@@ -1199,7 +1213,7 @@ Register: optional `referrerCode` trên `POST /auth/register`.
 
 ### 8.5 Notifications & audit (wallet / commission)
 
-BE đã soft-fail gắn in-app notifications (API § notifications / SSE). Chi tiết title/event: `fe-guide-mlm-wallet.md` §11b · `fe-guide-commission.md` §8b.
+BE soft-fail `NotificationCenter.dispatch` (catalog targets). Admin compose: `POST /admin/notifications` + audit `admin.notification.create`. Chi tiết: frontend-integration §2.5.
 
 Audit file persist cho mutating: `wallet.*`, `admin.wallet.*`, `admin.mlm.*`, `commission.*`.
 

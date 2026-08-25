@@ -330,6 +330,11 @@ const ACTION_COPY: Record<string, AuditActionCopy> = {
     summary: 'Admin rejected a slip — stock unchanged',
     category: 'Inventory',
   },
+  'admin.notification.create': {
+    title: 'In-app notification sent',
+    summary: 'Admin composed and sent an in-app notification',
+    category: 'Notifications',
+  },
 };
 
 function humanizeActionCode(action: string): string {

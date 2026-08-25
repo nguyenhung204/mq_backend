@@ -13,7 +13,7 @@ import {
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { VariantRepository } from '../../inventory/variant.repository';
-import { NotificationsService } from '../../notifications/notifications.service';
+import { NotificationCenter } from '../../notifications/notification-center.service';
 import { CategoriesRepository } from '../../products/categories/categories.repository';
 import { ShopsRepository } from '../../shops/shops.repository';
 import { Promotion } from '../entities/promotion.entity';
@@ -41,7 +41,7 @@ describe('PromotionsService', () => {
   const categoriesRepo = {
     findByIds: jest.fn(),
   };
-  const notifications = { create: jest.fn() };
+  const notifications = { dispatch: jest.fn() };
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
   const service = new PromotionsService(
@@ -49,7 +49,7 @@ describe('PromotionsService', () => {
     shopsRepo as unknown as ShopsRepository,
     variantRepo as unknown as VariantRepository,
     categoriesRepo as unknown as CategoriesRepository,
-    notifications as unknown as NotificationsService,
+    notifications as unknown as NotificationCenter,
     audit as unknown as AuditLogger,
   );
 
@@ -245,9 +245,8 @@ describe('PromotionsService', () => {
       const result = await service.approve(admin.id, pending.id);
 
       expect(result.data.status).toBe(PromotionStatus.ACTIVE);
-      expect(notifications.create).toHaveBeenCalledWith(
+      expect(notifications.dispatch).toHaveBeenCalledWith(
         expect.objectContaining({
-          userId: seller.id,
           type: 'PROMOTION_APPROVED',
           meta: expect.objectContaining({
             promotionId: pending.id,

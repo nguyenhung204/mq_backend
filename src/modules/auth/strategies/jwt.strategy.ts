@@ -23,6 +23,7 @@ export interface AuthUser {
   email: string;
   roles: UserRole[];
   status: UserStatus;
+  shopId?: string | null;
 }
 
 function extractAccessToken(request: Request): string | null {
@@ -62,6 +63,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       email: user.email,
       roles: user.roles,
       status: user.status,
+      shopId: user.shopId ?? null,
     };
   }
 }

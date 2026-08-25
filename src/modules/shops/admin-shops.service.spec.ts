@@ -9,7 +9,7 @@ import {
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MailService } from '../../infra/mail/mail.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationCenter } from '../notifications/notification-center.service';
 import { UsersService } from '../users/users.service';
 import { AdminShopsService } from './admin-shops.service';
 import { Shop } from './entities/shop.entity';
@@ -29,7 +29,7 @@ describe('AdminShopsService', () => {
     findByIdOrFail: jest.fn(),
     findById: jest.fn(),
   };
-  const notificationsService = { create: jest.fn() };
+  const notificationCenter = { dispatch: jest.fn() };
   const mailService = { send: jest.fn() };
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
@@ -47,7 +47,7 @@ describe('AdminShopsService', () => {
     shopsRepository as unknown as ShopsRepository,
     shopsService as unknown as ShopsService,
     usersService as unknown as UsersService,
-    notificationsService as unknown as NotificationsService,
+    notificationCenter as unknown as NotificationCenter,
     mailService as unknown as MailService,
     audit as unknown as AuditLogger,
     { emit: jest.fn() } as any,
@@ -146,10 +146,8 @@ describe('AdminShopsService', () => {
         expect.anything(),
         expect.objectContaining({ roles: [UserRole.BUYER, UserRole.SELLER] }),
       );
-      expect(notificationsService.create).toHaveBeenCalledWith(
+      expect(notificationCenter.dispatch).toHaveBeenCalledWith(
         expect.objectContaining({
-          userId: 'u1',
-          title: 'Shop approved',
           type: 'SHOP_APPROVED',
           meta: { shopId: 's1' },
         }),
@@ -239,7 +237,7 @@ describe('AdminShopsService', () => {
       const result = await service.violationLock('admin', 's1', 'Fake goods');
 
       expect(result.data.status).toBe(ShopStatus.REJECTED);
-      expect(notificationsService.create).toHaveBeenCalled();
+      expect(notificationCenter.dispatch).toHaveBeenCalled();
       expect(audit.error).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'admin.shop.notify_mail',
@@ -288,10 +286,9 @@ describe('AdminShopsService', () => {
           shopName: 'My Shop',
         }),
       });
-      expect(notificationsService.create).toHaveBeenCalledWith(
+      expect(notificationCenter.dispatch).toHaveBeenCalledWith(
         expect.objectContaining({
-          userId: 'u1',
-          title: 'Shop reinstated',
+          type: 'SHOP_REINSTATED',
         }),
       );
     });

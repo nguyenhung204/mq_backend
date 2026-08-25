@@ -720,21 +720,13 @@ export class RmaService {
 
     const order = await this.orderRepo.findById(rma.orderId);
     if (order) {
-      await this.notifyAdminsCs(
+      await this.dispatchRmaNotify(
+        NotificationType.RMA_DISPUTED,
         order,
         rma,
         'RMA disputed',
         `Buyer disputed return rejection for order ${order.code}`,
-        NotificationType.RMA_DISPUTED,
         actorId,
-      );
-      await this.orderNotify.toShopOwner(
-        order.shopId,
-        'RMA disputed',
-        `Buyer opened a dispute on order ${order.code}`,
-        NotificationType.RMA_DISPUTED,
-        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
-        { skipUserId: actorId },
       );
     }
 
@@ -808,28 +800,13 @@ export class RmaService {
 
     const order = await this.orderRepo.findById(rma.orderId);
     if (order) {
-      await this.notifyAdminsCs(
+      await this.dispatchRmaNotify(
+        NotificationType.RMA_DISPUTED,
         order,
         rma,
         'RMA dispute reopened',
         `Admin reopened dispute for order ${order.code}`,
-        NotificationType.RMA_DISPUTED,
         actorId,
-      );
-      await this.orderNotify.toUser(
-        rma.buyerId,
-        'Dispute reopened',
-        `Support reopened your return dispute for order ${order.code}.`,
-        NotificationType.RMA_DISPUTED,
-        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
-      );
-      await this.orderNotify.toShopOwner(
-        order.shopId,
-        'RMA dispute reopened',
-        `Admin reopened dispute on order ${order.code}`,
-        NotificationType.RMA_DISPUTED,
-        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
-        { skipUserId: actorId },
       );
     }
 
@@ -885,26 +862,17 @@ export class RmaService {
     const order = await this.orderRepo.findById(rma.orderId);
     if (order) {
       if (next === RmaStatus.REFUND_PENDING) {
-        await this.orderNotify.toUser(
-          rma.buyerId,
-          'Dispute resolved',
-          `Dispute on order ${order.code} resolved in your favor. Refund is pending outside the app.`,
+        await this.dispatchRmaNotify(
           NotificationType.RMA_REFUND_PENDING,
-          { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+          order,
+          rma,
+          'Dispute resolved',
+          `Dispute on order ${order.code} resolved in the buyer's favor. Refund is pending outside the app.`,
+          actorId,
         );
       } else {
         await this.notifyGoodsReturnPending(order, rma, actorId);
       }
-      await this.orderNotify.toShopOwner(
-        order.shopId,
-        'Dispute resolved',
-        next === RmaStatus.REFUND_PENDING
-          ? `Admin resolved dispute for order ${order.code}: REFUND_PENDING`
-          : `Admin upheld reject on order ${order.code} — ship goods back to buyer`,
-        NotificationType.RMA_DISPUTED,
-        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
-        { skipUserId: actorId },
-      );
     }
 
     this.audit.info({
@@ -966,12 +934,12 @@ export class RmaService {
 
     const order = await this.orderRepo.findById(rma.orderId);
     if (order) {
-      await this.orderNotify.toUser(
-        rma.buyerId,
-        'Goods shipped back',
-        `Seller shipped your items back for order ${order.code}. Tracking: ${tracking}. Confirm when received.`,
+      await this.dispatchRmaNotify(
         NotificationType.RMA_GOODS_RETURN_SHIPPED,
-        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+        order,
+        rma,
+        'Goods shipped back',
+        `Seller shipped items back for order ${order.code}. Tracking: ${tracking}. Confirm when received.`,
       );
     }
 
@@ -1053,20 +1021,12 @@ export class RmaService {
       ? null
       : await this.orderRepo.findById(rma.orderId);
     if (order) {
-      await this.orderNotify.toShopOwner(
-        order.shopId,
-        'Buyer reported goods-return issue',
-        `Order ${order.code}: buyer says goods not received or tracking wrong — ${note}. Please update tracking or contact support.`,
+      await this.dispatchRmaNotify(
         NotificationType.RMA_GOODS_RETURN_ISSUE,
-        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
-        { skipUserId: actorId },
-      );
-      await this.notifyAdminsCs(
         order,
         rma,
         'RMA goods-return issue',
         `Buyer reported not received / wrong tracking on order ${order.code}: ${note}`,
-        NotificationType.RMA_GOODS_RETURN_ISSUE,
         actorId,
       );
     }
@@ -1148,20 +1108,21 @@ export class RmaService {
     const { rma, notifyCsTrackingFix } = saved;
     const order = await this.orderRepo.findById(rma.orderId);
     if (order) {
-      await this.orderNotify.toUser(
-        rma.buyerId,
+      await this.dispatchRmaNotify(
+        NotificationType.RMA_GOODS_RETURN_SHIPPED,
+        order,
+        rma,
         'Goods-return tracking updated',
         `Seller updated return tracking for order ${order.code}: ${tracking}. Confirm when you receive the package.`,
-        NotificationType.RMA_GOODS_RETURN_SHIPPED,
-        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+        actorId,
       );
       if (notifyCsTrackingFix) {
-        await this.notifyAdminsCs(
+        await this.dispatchRmaNotify(
+          NotificationType.RMA_GOODS_RETURN_ISSUE,
           order,
           rma,
           'Seller updated goods-return tracking',
           `Order ${order.code}: seller corrected tracking to ${tracking}. Case remains escalated until buyer confirms or CS closes.`,
-          NotificationType.RMA_GOODS_RETURN_SHIPPED,
           actorId,
         );
       }
@@ -1522,19 +1483,12 @@ export class RmaService {
 
     const order = await this.orderRepo.findById(saved.orderId);
     if (order) {
-      await this.notifyAdminsCs(
+      await this.dispatchRmaNotify(
+        NotificationType.RMA_ESCALATED,
         order,
         saved,
         'RMA escalated',
         `RMA for order ${order.code} escalated: ${reason}`,
-        NotificationType.RMA_ESCALATED,
-      );
-      await this.orderNotify.toShopOwner(
-        order.shopId,
-        'RMA action overdue',
-        `Please review RMA for order ${order.code}: ${reason}`,
-        NotificationType.RMA_ESCALATED,
-        { orderId: order.id, shopId: order.shopId, rmaId: saved.id },
       );
     }
 
@@ -1607,22 +1561,13 @@ export class RmaService {
         );
       }
 
-      if (order.buyerId !== actorId) {
-        await this.orderNotify.toUser(
-          order.buyerId,
-          'Return closed',
-          `Return for order ${order.code} is closed. Goods should be back with you; no refund.`,
-          NotificationType.RMA_CLOSED,
-          { orderId: order.id, shopId: order.shopId, rmaId: savedRma.id },
-        );
-      }
-      await this.orderNotify.toShopOwner(
-        order.shopId,
-        'Return closed',
-        `Goods-return RMA closed for order ${order.code}`,
+      await this.dispatchRmaNotify(
         NotificationType.RMA_CLOSED,
-        { orderId: order.id, shopId: order.shopId, rmaId: savedRma.id },
-        { skipUserId: actorId },
+        order,
+        savedRma,
+        'Return closed',
+        `Return for order ${order.code} is closed.`,
+        actorId,
       );
 
       return { rma: savedRma, order };
@@ -1638,20 +1583,13 @@ export class RmaService {
     rma: RmaRequest,
     skipUserId?: string | null,
   ): Promise<void> {
-    await this.orderNotify.toUser(
-      rma.buyerId,
+    await this.dispatchRmaNotify(
+      NotificationType.RMA_GOODS_RETURN_PENDING,
+      order,
+      rma,
       'Goods will be returned',
-      `No refund for order ${order.code}. Seller must ship your items back — confirm when received.`,
-      NotificationType.RMA_GOODS_RETURN_PENDING,
-      { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
-    );
-    await this.orderNotify.toShopOwner(
-      order.shopId,
-      'Ship goods back to buyer',
-      `Return rejected upheld for order ${order.code}. Ship the goods back to the buyer with tracking.`,
-      NotificationType.RMA_GOODS_RETURN_PENDING,
-      { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
-      { skipUserId },
+      `No refund for order ${order.code}. Seller must ship the goods back to the buyer.`,
+      skipUserId,
     );
   }
 
@@ -1865,36 +1803,17 @@ export class RmaService {
     rma: RmaRequest,
     skipUserId?: string | null,
   ): Promise<void> {
-    const title = 'New RMA request';
-    const body = `Buyer opened RMA for order ${order.code}`;
-
-    await this.orderNotify.toShopOwner(
-      order.shopId,
-      title,
-      body,
-      NotificationType.RMA_NEW,
-      { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
-      { skipUserId },
-    );
-
-    const recipientIds = new Set<string>();
-    try {
-      const csStaff = await this.usersService.findActiveByShopAndRole(
-        order.shopId,
-        UserRole.CS,
-      );
-      for (const u of csStaff) recipientIds.add(u.id);
-    } catch {
-      // non-blocking
-    }
-    await this.orderNotify.toUsers(
-      [...recipientIds],
-      title,
-      body,
-      NotificationType.RMA_NEW,
-      { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
-      { skipUserId },
-    );
+    await this.orderNotify.dispatch({
+      type: NotificationType.RMA_NEW,
+      meta: { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+      context: {
+        shopId: order.shopId,
+        buyerId: rma.buyerId,
+        skipUserId,
+        title: 'New RMA request',
+        body: `Buyer opened RMA for order ${order.code}`,
+      },
+    });
   }
 
   private async notifyBuyerDecision(
@@ -1902,14 +1821,14 @@ export class RmaService {
     order: Order,
     approved: boolean,
   ): Promise<void> {
-    await this.orderNotify.toUser(
-      rma.buyerId,
+    await this.dispatchRmaNotify(
+      approved ? NotificationType.RMA_APPROVED : NotificationType.RMA_REJECTED,
+      order,
+      rma,
       approved ? 'RMA approved' : 'RMA rejected',
       approved
         ? `RMA for order ${order.code} was approved. Please ship the return with tracking.`
         : `RMA for order ${order.code} was rejected${rma.reviewNote ? `: ${rma.reviewNote}` : ''}`,
-      approved ? NotificationType.RMA_APPROVED : NotificationType.RMA_REJECTED,
-      { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
     );
   }
 
@@ -1921,11 +1840,7 @@ export class RmaService {
   ): Promise<void> {
     const order = await this.orderRepo.findById(rma.orderId);
     if (!order) return;
-    await this.orderNotify.toUser(rma.buyerId, title, body, type, {
-      orderId: order.id,
-      shopId: order.shopId,
-      rmaId: rma.id,
-    });
+    await this.dispatchRmaNotify(type, order, rma, title, body);
   }
 
   private async notifyAccountants(
@@ -1933,49 +1848,35 @@ export class RmaService {
     rma: RmaRequest,
     skipUserId?: string | null,
   ): Promise<void> {
-    try {
-      const accountants = await this.usersService.findActiveByRole(
-        UserRole.ACCOUNTANT,
-      );
-      await this.orderNotify.toUsers(
-        accountants.map((u) => u.id),
-        'RMA approved — external refund',
-        `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${rma.bankInfo.accountNumber}`,
-        NotificationType.RMA_APPROVED_EXTERNAL_REFUND,
-        { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
-        { skipUserId },
-      );
-    } catch {
-      // non-blocking
-    }
+    await this.orderNotify.dispatch({
+      type: NotificationType.RMA_APPROVED_EXTERNAL_REFUND,
+      meta: { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+      context: {
+        skipUserId,
+        title: 'RMA approved — external refund',
+        body: `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${rma.bankInfo.accountNumber}`,
+      },
+    });
   }
 
-  private async notifyAdminsCs(
+  private async dispatchRmaNotify(
+    type: NotificationType,
     order: Order,
     rma: RmaRequest,
     title: string,
     body: string,
-    type: NotificationType,
     skipUserId?: string | null,
   ): Promise<void> {
-    try {
-      const [admins, superAdmins, csUsers] = await Promise.all([
-        this.usersService.findActiveByRole(UserRole.ADMIN),
-        this.usersService.findActiveByRole(UserRole.SUPER_ADMIN),
-        this.usersService.findActiveByRole(UserRole.CS),
-      ]);
-      const ids = [
-        ...new Set(
-          [...admins, ...superAdmins, ...csUsers].map((u) => u.id),
-        ),
-      ];
-      await this.orderNotify.toUsers(ids, title, body, type, {
-        orderId: order.id,
+    await this.orderNotify.dispatch({
+      type,
+      meta: { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+      context: {
         shopId: order.shopId,
-        rmaId: rma.id,
-      }, { skipUserId });
-    } catch {
-      // non-blocking
-    }
+        buyerId: rma.buyerId,
+        skipUserId,
+        title,
+        body,
+      },
+    });
   }
 }

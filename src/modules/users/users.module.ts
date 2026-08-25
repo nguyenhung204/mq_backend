@@ -30,7 +30,7 @@ import { UsersService } from './users.service';
   imports: [
     TypeOrmModule.forFeature([User, Shop, DsarRequest, Order, RmaRequest, Wallet, PayoutRequest]),
     forwardRef(() => AuthModule),
-    NotificationsModule,
+    forwardRef(() => NotificationsModule),
   ],
   controllers: [
     UsersController,

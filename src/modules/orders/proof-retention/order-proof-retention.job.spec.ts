@@ -24,6 +24,7 @@ describe('OrderProofRetentionJob', () => {
   const orderNotify = {
     toUser: jest.fn(),
     toShopOwner: jest.fn(),
+    dispatch: jest.fn(),
   };
   const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
@@ -72,26 +73,28 @@ describe('OrderProofRetentionJob', () => {
     proofFiles.findDueForNotice.mockResolvedValueOnce([{ ...file, id: 'n30' }]);
     await job.notifyMilestone(30);
     expect(proofFiles.stampNotice30).toHaveBeenCalledWith(['n30'], expect.any(Date));
-    expect(orderNotify.toUser).toHaveBeenCalledWith(
-      'buyer-1',
-      expect.any(String),
-      expect.any(String),
-      NotificationType.ORDER_PROOF_RETENTION_WARNING,
-      expect.objectContaining({ milestone: '30', daysLeft: '30', orderId: 'order-1' }),
+    expect(orderNotify.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: NotificationType.ORDER_PROOF_RETENTION_WARNING,
+        meta: expect.objectContaining({
+          milestone: '30',
+          daysLeft: '30',
+          orderId: 'order-1',
+        }),
+      }),
     );
-    expect(orderNotify.toUser).toHaveBeenCalledTimes(1);
+    expect(orderNotify.dispatch).toHaveBeenCalledTimes(1);
 
     proofFiles.findDueForRemind.mockResolvedValueOnce([{ ...file, id: 'n45' }]);
     await job.notifyMilestone(45);
     expect(proofFiles.stampNotice45).toHaveBeenCalledWith(['n45'], expect.any(Date));
-    expect(orderNotify.toUser).toHaveBeenCalledWith(
-      'buyer-1',
-      expect.any(String),
-      expect.any(String),
-      NotificationType.ORDER_PROOF_RETENTION_WARNING,
-      expect.objectContaining({ milestone: '45', daysLeft: '15' }),
+    expect(orderNotify.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: NotificationType.ORDER_PROOF_RETENTION_WARNING,
+        meta: expect.objectContaining({ milestone: '45', daysLeft: '15' }),
+      }),
     );
-    expect(orderNotify.toUser).toHaveBeenCalledTimes(2);
+    expect(orderNotify.dispatch).toHaveBeenCalledTimes(2);
   });
 
   it('deletes S3 and stamps purge on day 60', async () => {
@@ -105,12 +108,11 @@ describe('OrderProofRetentionJob', () => {
       }),
     );
     expect(proofFiles.stampPurge).toHaveBeenCalledWith(['file-1'], expect.any(Date));
-    expect(orderNotify.toUser).toHaveBeenCalledWith(
-      'buyer-1',
-      expect.any(String),
-      expect.any(String),
-      NotificationType.ORDER_PROOF_PURGED,
-      expect.objectContaining({ orderId: 'order-1' }),
+    expect(orderNotify.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: NotificationType.ORDER_PROOF_PURGED,
+        meta: expect.objectContaining({ orderId: 'order-1' }),
+      }),
     );
   });
 
@@ -120,6 +122,6 @@ describe('OrderProofRetentionJob', () => {
     await job.purgeDue();
     expect(orderRepo.save).not.toHaveBeenCalled();
     expect(proofFiles.stampPurge).not.toHaveBeenCalled();
-    expect(orderNotify.toUser).not.toHaveBeenCalled();
+    expect(orderNotify.dispatch).not.toHaveBeenCalled();
   });
 });

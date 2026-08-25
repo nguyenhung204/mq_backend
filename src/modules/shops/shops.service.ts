@@ -13,7 +13,7 @@ import {
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
-import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationCenter } from '../notifications/notification-center.service';
 import { UsersService } from '../users/users.service';
 import { Shop } from './entities/shop.entity';
 import {
@@ -47,7 +47,7 @@ export class ShopsService {
     private readonly shopDocumentService: ShopDocumentService,
     private readonly shopBrandingImageService: ShopBrandingImageService,
     private readonly usersService: UsersService,
-    private readonly notificationsService: NotificationsService,
+    private readonly notificationCenter: NotificationCenter,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -370,26 +370,15 @@ export class ShopsService {
   }
 
   private async notifyAdmins(shop: Shop): Promise<void> {
-    const [admins, superAdmins] = await Promise.all([
-      this.usersService.findActiveByRole(UserRole.ADMIN),
-      this.usersService.findActiveByRole(UserRole.SUPER_ADMIN),
-    ]);
-
-    const recipients = new Map(
-      [...admins, ...superAdmins].map((user) => [user.id, user]),
-    );
-
-    await Promise.all(
-      [...recipients.values()].map((admin) =>
-        this.notificationsService.create({
-          userId: admin.id,
-          title: 'New shop application',
-          body: `Shop "${shop.name}" is pending review`,
-          type: NotificationType.SHOP_APPLICATION_NEW,
-          meta: { shopId: shop.id },
-        }),
-      ),
-    );
+    await this.notificationCenter.dispatch({
+      type: NotificationType.SHOP_APPLICATION_NEW,
+      meta: { shopId: shop.id },
+      context: {
+        shopId: shop.id,
+        title: 'New shop application',
+        body: `Shop "${shop.name}" is pending review`,
+      },
+    });
   }
 
   async updateBankInfo(

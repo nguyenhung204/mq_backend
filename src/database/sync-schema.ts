@@ -39,6 +39,8 @@ import { Shop } from '../modules/shops/entities/shop.entity';
 import { DsarRequest } from '../modules/users/entities/dsar-request.entity';
 import { User } from '../modules/users/entities/user.entity';
 import { Notification } from '../modules/notifications/entities/notification.entity';
+import { NotificationTarget } from '../modules/notifications/entities/notification-target.entity';
+import { NotificationUser } from '../modules/notifications/entities/notification-user.entity';
 import { CommissionLedger } from '../modules/commission/entities/commission-ledger.entity';
 import { CommissionPeriodMark } from '../modules/commission/entities/commission-period-mark.entity';
 import { MonthlyVolumeSnapshot } from '../modules/commission/entities/monthly-volume-snapshot.entity';
@@ -71,6 +73,8 @@ async function main(): Promise<void> {
     entities: [
       User,
       Notification,
+      NotificationTarget,
+      NotificationUser,
     CommissionLedger,
     CommissionPeriodMark,
     MonthlyVolumeSnapshot,

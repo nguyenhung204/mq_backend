@@ -10,7 +10,7 @@ describe('isMutatingAction', () => {
     expect(isMutatingAction('user.password.change')).toBe(true);
     expect(isMutatingAction('wallet.transfer')).toBe(true);
     expect(isMutatingAction('wallet.withdraw.create')).toBe(true);
-    expect(isMutatingAction('admin.wallet.payout.approve')).toBe(true);
+    expect(isMutatingAction('admin.notification.create')).toBe(true);
     expect(isMutatingAction('commission.referral.credit')).toBe(true);
   });
 

@@ -9,7 +9,7 @@ import {
   TaxIdTakenException,
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
-import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationCenter } from '../notifications/notification-center.service';
 import { UsersService } from '../users/users.service';
 import { Shop } from './entities/shop.entity';
 import { ShopBrandingImageService } from './shop-branding-image.service';
@@ -42,8 +42,8 @@ describe('ShopsService', () => {
       fullName: 'Seller',
     }),
   };
-  const notificationsService = {
-    create: jest.fn(),
+  const notificationCenter = {
+    dispatch: jest.fn(),
   };
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
@@ -52,7 +52,7 @@ describe('ShopsService', () => {
     shopDocumentService as unknown as ShopDocumentService,
     shopBrandingImageService as unknown as ShopBrandingImageService,
     usersService as unknown as UsersService,
-    notificationsService as unknown as NotificationsService,
+    notificationCenter as unknown as NotificationCenter,
     audit as unknown as AuditLogger,
   );
 
@@ -147,13 +147,8 @@ describe('ShopsService', () => {
     );
 
     expect(shopsRepository.insert).toHaveBeenCalled();
-    expect(usersService.findActiveByRole).toHaveBeenCalledWith(UserRole.ADMIN);
-    expect(usersService.findActiveByRole).toHaveBeenCalledWith(
-      UserRole.SUPER_ADMIN,
-    );
-    expect(notificationsService.create).toHaveBeenCalledWith(
+    expect(notificationCenter.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
-        userId: 'admin-1',
         type: 'SHOP_APPLICATION_NEW',
         meta: expect.objectContaining({ shopId: expect.any(String) }),
       }),

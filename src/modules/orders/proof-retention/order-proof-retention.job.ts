@@ -239,9 +239,15 @@ export class OrderProofRetentionJob {
     type: NotificationType,
     meta: Record<string, string>,
   ): Promise<void> {
-    await this.orderNotify.toUser(order.buyerId, title, body, type, meta);
-    await this.orderNotify.toShopOwner(order.shopId, title, body, type, meta, {
-      skipUserId: order.buyerId,
+    await this.orderNotify.dispatch({
+      type,
+      meta,
+      context: {
+        shopId: order.shopId,
+        buyerId: order.buyerId,
+        title,
+        body,
+      },
     });
   }
 }

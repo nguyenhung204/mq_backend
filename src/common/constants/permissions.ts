@@ -75,6 +75,7 @@ export enum Permission {
   VIEW_REVIEW = 'VIEW_REVIEW',
   REPLY_REVIEW = 'REPLY_REVIEW',
   MODERATE_REVIEW = 'MODERATE_REVIEW',
+  SEND_NOTIFICATION = 'SEND_NOTIFICATION',
 }
 
 export enum PermissionScope {
@@ -152,4 +153,6 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   [Permission.VIEW_REVIEW]: 'View product reviews',
   [Permission.REPLY_REVIEW]: 'Reply to product reviews (shop)',
   [Permission.MODERATE_REVIEW]: 'Hide / unhide product reviews',
+  [Permission.SEND_NOTIFICATION]:
+    'Compose and send in-app notifications (USER / ROLE / ALL)',
 };

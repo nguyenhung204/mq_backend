@@ -17,7 +17,7 @@ import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationCenter } from '../notifications/notification-center.service';
 import { ProductsRepository } from '../products/catalog/products.repository';
 import { ShopsRepository } from '../shops/shops.repository';
 import { UsersService } from '../users/users.service';
@@ -41,7 +41,7 @@ export class ReviewsService {
     private readonly productsRepository: ProductsRepository,
     private readonly shopsRepository: ShopsRepository,
     private readonly usersService: UsersService,
-    private readonly notifications: NotificationsService,
+    private readonly notificationCenter: NotificationCenter,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -102,15 +102,17 @@ export class ReviewsService {
 
     const shop = await this.shopsRepository.findById(product.shopId);
     if (shop?.ownerId) {
-      await this.notifications.create({
-        userId: shop.ownerId,
-        title: 'New product review',
-        body: `${review.rating}★ on "${product.title}"`,
+      await this.notificationCenter.dispatch({
         type: NotificationType.REVIEW_NEW,
         meta: {
           productId: product.id,
           shopId: product.shopId,
           reviewId: review.id,
+        },
+        context: {
+          shopId: product.shopId,
+          title: 'New product review',
+          body: `${review.rating}★ on "${product.title}"`,
         },
       });
     }
@@ -346,17 +348,19 @@ export class ReviewsService {
     });
 
     const product = await this.productsRepository.findById(productId);
-    await this.notifications.create({
-      userId: review.buyerId,
-      title: 'Seller replied to your review',
-      body: product?.title
-        ? `Seller replied on "${product.title}"`
-        : 'Seller replied to your review',
+    await this.notificationCenter.dispatch({
       type: NotificationType.REVIEW_SELLER_REPLIED,
       meta: {
         productId: review.productId,
         shopId: review.shopId,
         reviewId: review.id,
+      },
+      context: {
+        userId: review.buyerId,
+        title: 'Seller replied to your review',
+        body: product?.title
+          ? `Seller replied on "${product.title}"`
+          : 'Seller replied to your review',
       },
     });
 
@@ -460,15 +464,17 @@ export class ReviewsService {
       reason,
     });
 
-    await this.notifications.create({
-      userId: review.buyerId,
-      title: 'Your review was hidden',
-      body: reason?.trim() || 'Your review was hidden by an administrator',
+    await this.notificationCenter.dispatch({
       type: NotificationType.REVIEW_HIDDEN,
       meta: {
         productId: review.productId,
         shopId: review.shopId,
         reviewId: review.id,
+      },
+      context: {
+        userId: review.buyerId,
+        title: 'Your review was hidden',
+        body: reason?.trim() || 'Your review was hidden by an administrator',
       },
     });
 
@@ -500,15 +506,17 @@ export class ReviewsService {
       resourceId: review.id,
     });
 
-    await this.notifications.create({
-      userId: review.buyerId,
-      title: 'Your review is visible again',
-      body: 'An administrator made your review visible again',
+    await this.notificationCenter.dispatch({
       type: NotificationType.REVIEW_UNHIDDEN,
       meta: {
         productId: review.productId,
         shopId: review.shopId,
         reviewId: review.id,
+      },
+      context: {
+        userId: review.buyerId,
+        title: 'Your review is visible again',
+        body: 'An administrator made your review visible again',
       },
     });
 

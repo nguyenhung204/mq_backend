@@ -18,7 +18,7 @@ import { resolvePermissionScope } from '../../../common/rbac/role-permission.mat
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { MailService } from '../../../infra/mail/mail.service';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
-import { NotificationsService } from '../../notifications/notifications.service';
+import { NotificationCenter } from '../../notifications/notification-center.service';
 import { Order } from '../../orders/entities/order.entity';
 import { SellerSettlementRepository } from '../../orders/settlements/seller-settlement.repository';
 import { UsersService } from '../../users/users.service';
@@ -39,7 +39,7 @@ export class SellerPayoutService {
     private readonly financeConfig: FinanceConfigService,
     private readonly shopsRepo: ShopsRepository,
     private readonly audit: AuditLogger,
-    private readonly notifications: NotificationsService,
+    private readonly notificationCenter: NotificationCenter,
     private readonly mailService: MailService,
     private readonly usersService: UsersService,
     @InjectRepository(Order)
@@ -312,12 +312,14 @@ export class SellerPayoutService {
     const shop = await this.shopsRepo.findById(payout.shopId);
     if (!shop) return;
 
-    await this.notifications.create({
-      userId: shop.ownerId,
-      title: input.title,
-      body: input.body,
+    await this.notificationCenter.dispatch({
       type: input.type,
       meta: { payoutId: payout.id, shopId: payout.shopId, amount: payout.netAmount },
+      context: {
+        shopId: payout.shopId,
+        title: input.title,
+        body: input.body,
+      },
     });
 
     try {

@@ -1,43 +1,41 @@
 import { Injectable } from '@nestjs/common';
 import { Subject } from 'rxjs';
 import {
-  NotificationMeta,
   NotificationType,
+  type NotificationCategory,
 } from '../../common/constants/notification-type';
+import { UserRole } from '../../common/constants/user-role';
 import { NotificationNotFoundException } from '../../common/errors/domain.exceptions';
 import {
   PaginationInput,
   toPaginatedData,
 } from '../../common/pagination';
-import { NotificationEnricherService } from './notification-enricher.service';
 import { Notification } from './entities/notification.entity';
+import { NotificationEnricherService } from './notification-enricher.service';
+import { NOTIFICATION_CATALOG } from './notification-catalog';
+import { userMatchesTargets } from './notification-target.util';
 import { NotificationsRepository } from './notifications.repository';
-
-export interface CreateNotificationInput {
-  userId: string;
-  title: string;
-  body: string;
-  type: NotificationType;
-  meta?: NotificationMeta | null;
-}
-
-export type NotificationView = {
-  id: string;
-  userId: string;
-  title: string;
-  body: string;
-  type: NotificationType;
-  meta: NotificationMeta | null;
-  /** Human-readable names resolved from IDs in meta (e.g. orderCode, shopName, userName). */
-  metaNames: Record<string, string>;
-  readAt: Date | null;
-  createdAt: Date;
-};
+import {
+  NotificationView,
+  inboxToView,
+  toNotificationView,
+} from './notification-view';
 
 export interface NotificationEvent {
-  userId: string;
+  targets: Notification['targets'];
   notification: NotificationView;
+  skipUserId?: string | null;
 }
+
+const CATEGORY_TYPES: Record<string, NotificationType[]> = (() => {
+  const map: Record<string, NotificationType[]> = {};
+  for (const [type, entry] of Object.entries(NOTIFICATION_CATALOG)) {
+    const cat = entry.category;
+    if (!map[cat]) map[cat] = [];
+    map[cat].push(type as NotificationType);
+  }
+  return map;
+})();
 
 @Injectable()
 export class NotificationsService {
@@ -52,26 +50,37 @@ export class NotificationsService {
     return this.stream$.asObservable();
   }
 
-  async create(input: CreateNotificationInput): Promise<Notification> {
-    const saved = await this.notificationsRepository.insert({
-      userId: input.userId,
-      title: input.title,
-      body: input.body,
-      type: input.type,
-      meta: input.meta ?? null,
-    });
-    const metaNames = await this.enricher.enrichOne(saved);
+  async emitCreated(
+    notification: Notification,
+    skipUserId?: string | null,
+  ): Promise<void> {
+    const withTargets =
+      notification.targets ??
+      (await this.notificationsRepository.findByIdWithTargets(notification.id))
+        ?.targets ??
+      [];
+    const metaNames = await this.enricher.enrichOne(notification);
     this.stream$.next({
-      userId: input.userId,
-      notification: this.toView(saved, metaNames),
+      targets: withTargets,
+      notification: toNotificationView(notification, metaNames, null),
+      skipUserId: skipUserId ?? null,
     });
-    return saved;
   }
 
-  async listForUser(userId: string, pagination: PaginationInput) {
+  async listForUser(
+    user: { id: string; roles: UserRole[]; shopId: string | null },
+    pagination: PaginationInput,
+    filter?: { category?: NotificationCategory; unreadOnly?: boolean },
+  ) {
+    const categoryTypes = filter?.category
+      ? CATEGORY_TYPES[filter.category]
+      : undefined;
     const [result, unreadCount] = await Promise.all([
-      this.notificationsRepository.listByUserId(userId, pagination),
-      this.notificationsRepository.countUnreadByUserId(userId),
+      this.notificationsRepository.listInbox(user, pagination, {
+        categoryTypes,
+        unreadOnly: filter?.unreadOnly,
+      }),
+      this.notificationsRepository.countUnread(user),
     ]);
 
     const namesMap = await this.enricher.enrichBatch(result.items);
@@ -80,7 +89,9 @@ export class NotificationsService {
       message: 'Notifications retrieved successfully',
       data: {
         ...toPaginatedData(
-          result.items.map((item) => this.toView(item, namesMap.get(item.id) ?? {})),
+          result.items.map((item) =>
+            inboxToView(item, namesMap.get(item.id) ?? {}),
+          ),
           result.total,
           { page: result.page, pageSize: result.pageSize },
         ),
@@ -89,49 +100,70 @@ export class NotificationsService {
     };
   }
 
-  async markRead(userId: string, notificationId: string) {
-    const notification = await this.notificationsRepository.findOwnedById(
-      userId,
+  async markRead(
+    user: { id: string; roles: UserRole[]; shopId: string | null },
+    notificationId: string,
+  ) {
+    const notification = await this.notificationsRepository.findVisibleById(
+      user,
       notificationId,
     );
     if (!notification) {
       throw new NotificationNotFoundException();
     }
-
-    if (!notification.readAt) {
-      notification.readAt = new Date();
-      await this.notificationsRepository.save(notification);
-    }
-
+    const receipt = await this.notificationsRepository.upsertRead(
+      user.id,
+      notificationId,
+    );
     const metaNames = await this.enricher.enrichOne(notification);
-
     return {
       message: 'Notification marked as read',
-      data: this.toView(notification, metaNames),
+      data: toNotificationView(notification, metaNames, receipt.readAt),
     };
   }
 
-  async markAllRead(userId: string) {
-    const markedCount =
-      await this.notificationsRepository.markAllReadByUserId(userId);
-
+  async markAllRead(user: {
+    id: string;
+    roles: UserRole[];
+    shopId: string | null;
+  }) {
+    const markedCount = await this.notificationsRepository.markAllRead(user);
     return {
       message: 'All notifications marked as read',
       data: { markedCount },
     };
   }
 
-  toView(notification: Notification, metaNames: Record<string, string> = {}): NotificationView {
+  async hide(
+    user: { id: string; roles: UserRole[]; shopId: string | null },
+    notificationId: string,
+  ) {
+    const notification = await this.notificationsRepository.findVisibleById(
+      user,
+      notificationId,
+    );
+    if (!notification) {
+      throw new NotificationNotFoundException();
+    }
+    await this.notificationsRepository.upsertDeleted(user.id, notificationId);
     return {
-      id: notification.id,
-      userId: notification.userId,
-      title: notification.title,
-      body: notification.body,
-      type: notification.type ?? NotificationType.GENERIC,
-      meta: notification.meta ?? null,
-      metaNames,
-      readAt: notification.readAt,
-      createdAt: notification.createdAt,
+      message: 'Notification hidden',
+      data: { id: notificationId },
     };
+  }
+
+  matchesUser(
+    user: { id: string; roles: UserRole[]; shopId: string | null },
+    targets: NotificationEvent['targets'],
+  ): boolean {
+    return userMatchesTargets(user, targets ?? []);
+  }
+
+  toView(
+    notification: Notification,
+    metaNames: Record<string, string> = {},
+    readAt: Date | null = null,
+  ): NotificationView {
+    return toNotificationView(notification, metaNames, readAt);
   }
 }

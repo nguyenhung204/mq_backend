@@ -20,6 +20,7 @@ export enum NotificationType {
   SHOP_REJECTED = 'SHOP_REJECTED',
   SHOP_SUSPENDED = 'SHOP_SUSPENDED',
   SHOP_REINSTATED = 'SHOP_REINSTATED',
+  SHOP_BANK_INFO_SETUP = 'SHOP_BANK_INFO_SETUP',
   SHOP_BANK_INFO_REMINDER = 'SHOP_BANK_INFO_REMINDER',
   SELLER_PAYOUT_COMPLETED = 'SELLER_PAYOUT_COMPLETED',
   SELLER_PAYOUT_REJECTED = 'SELLER_PAYOUT_REJECTED',
@@ -107,6 +108,40 @@ export enum NotificationType {
   MLM_REFERRER_UPDATED = 'MLM_REFERRER_UPDATED',
   MLM_DOWNLINE_ASSIGNED = 'MLM_DOWNLINE_ASSIGNED',
   MLM_REFERRAL_RATE_UPDATED = 'MLM_REFERRAL_RATE_UPDATED',
+
+  // Admin / system broadcast (targets chosen at send time)
+  SYSTEM_ANNOUNCEMENT = 'SYSTEM_ANNOUNCEMENT',
+  SYSTEM_MAINTENANCE = 'SYSTEM_MAINTENANCE',
+  ADMIN_BROADCAST = 'ADMIN_BROADCAST',
+}
+
+export enum NotificationTargetType {
+  USER = 'USER',
+  ROLE = 'ROLE',
+  ALL = 'ALL',
+  SHOP_ROLE = 'SHOP_ROLE',
+}
+
+export type NotificationCategory =
+  | 'account'
+  | 'shop'
+  | 'product'
+  | 'order'
+  | 'rma'
+  | 'review'
+  | 'promo'
+  | 'wallet'
+  | 'inventory'
+  | 'commission'
+  | 'mlm'
+  | 'system';
+
+export type NotificationMode = 'system' | 'broadcast';
+
+export interface NotificationSendTarget {
+  type: NotificationTargetType;
+  value?: string | null;
+  shopId?: string | null;
 }
 
 export type NotificationMeta = Record<string, string>;

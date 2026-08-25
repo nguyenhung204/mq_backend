@@ -15,7 +15,7 @@ import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MailService, MailTemplate } from '../../infra/mail/mail.service';
 import { PasswordService } from '../auth/password.service';
 import { TokenService } from '../auth/token.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationCenter } from '../notifications/notification-center.service';
 import { User } from './entities/user.entity';
 import {
   actorIsSuperAdmin,
@@ -36,7 +36,7 @@ export class PlatformStaffService {
     private readonly passwordService: PasswordService,
     private readonly tokenService: TokenService,
     private readonly mailService: MailService,
-    private readonly notificationsService: NotificationsService,
+    private readonly notificationCenter: NotificationCenter,
     private readonly audit: AuditLogger,
     private readonly rbac: RbacService,
   ) {}
@@ -238,12 +238,14 @@ export class PlatformStaffService {
   }
 
   private async notifyActivated(user: User, temporaryPassword: string) {
-    await this.notificationsService.create({
-      userId: user.id,
-      title: 'Platform admin account',
-      body: 'Your platform admin account is active',
+    await this.notificationCenter.dispatch({
       type: NotificationType.PLATFORM_ADMIN_ACCOUNT,
       meta: { userId: user.id },
+      context: {
+        userId: user.id,
+        title: 'Platform admin account',
+        body: 'Your platform admin account is active',
+      },
     });
     try {
       await this.mailService.send({

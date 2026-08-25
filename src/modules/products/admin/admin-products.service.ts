@@ -8,7 +8,7 @@ import {
 } from '../../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../../common/pagination';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
-import { NotificationsService } from '../../notifications/notifications.service';
+import { NotificationCenter } from '../../notifications/notification-center.service';
 import { ShopsRepository } from '../../shops/shops.repository';
 import { Product } from '../entities/product.entity';
 import {
@@ -23,7 +23,7 @@ export class AdminProductsService {
     private readonly productsRepository: ProductsRepository,
     private readonly productsService: ProductsService,
     private readonly shopsRepository: ShopsRepository,
-    private readonly notificationsService: NotificationsService,
+    private readonly notificationCenter: NotificationCenter,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -183,12 +183,14 @@ export class AdminProductsService {
       throw new ShopNotFoundException();
     }
 
-    await this.notificationsService.create({
-      userId: shop.ownerId,
-      title: input.title,
-      body: input.body,
+    await this.notificationCenter.dispatch({
       type: input.type,
       meta: { productId: product.id, shopId: product.shopId },
+      context: {
+        shopId: product.shopId,
+        title: input.title,
+        body: input.body,
+      },
     });
   }
 }

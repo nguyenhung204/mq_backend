@@ -7,7 +7,6 @@ import {
 } from '../../../common/constants/order.constants';
 import { PaymentMethod } from '../../../common/constants/payment-method';
 import { Permission } from '../../../common/constants/permissions';
-import { UserRole } from '../../../common/constants/user-role';
 import {
   ForbiddenActionException,
   OrderNotFoundException,
@@ -17,7 +16,6 @@ import {
 } from '../../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
-import { UsersService } from '../../users/users.service';
 import {
   Order,
   PaymentProofHistoryEntry,
@@ -48,7 +46,6 @@ export class OffPlatformPaymentService {
     private readonly proofFiles: OrderProofFileRepository,
     private readonly access: OrderAccessService,
     private readonly orderNotify: OrderNotifyService,
-    private readonly usersService: UsersService,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -143,13 +140,17 @@ export class OffPlatformPaymentService {
       meta: { shopId: saved.shopId },
     });
 
-    await this.orderNotify.toUser(
-      saved.buyerId,
-      'Payment confirmed',
-      `Seller confirmed payment for order ${saved.code}. Your order will be prepared soon.`,
-      NotificationType.ORDER_PAYMENT_CONFIRMED,
-      { orderId: saved.id, shopId: saved.shopId },
-    );
+    await this.orderNotify.dispatch({
+      type: NotificationType.ORDER_PAYMENT_CONFIRMED,
+      meta: { orderId: saved.id, shopId: saved.shopId },
+      context: {
+        shopId: saved.shopId,
+        buyerId: saved.buyerId,
+        skipUserId: actor.id,
+        title: 'Payment confirmed',
+        body: `Seller confirmed payment for order ${saved.code}. Your order will be prepared soon.`,
+      },
+    });
 
     const items = await this.itemRepo.findByOrderId(saved.id);
     return {
@@ -210,13 +211,7 @@ export class OffPlatformPaymentService {
         NotificationType.ORDER_PAYMENT_DISPUTED,
         'Buyer disputed rejected payment proof',
         `Buyer disputed rejected payment proof for order ${saved.code}. Reason: ${trimmed}`,
-      );
-      await this.orderNotify.toUser(
-        saved.buyerId,
-        'Payment dispute submitted',
-        `Your complaint for order ${saved.code} was sent to Admin. They will review the bill.`,
-        NotificationType.ORDER_PAYMENT_DISPUTED,
-        this.paymentMeta(saved),
+        buyerId,
       );
     }
 
@@ -259,20 +254,17 @@ export class OffPlatformPaymentService {
       meta: { shopId: saved.shopId, note: note?.trim() ?? null },
     });
 
-    await this.orderNotify.toUser(
-      saved.buyerId,
-      'Payment confirmed',
-      `Support marked order ${saved.code} as paid.`,
-      NotificationType.ORDER_PAYMENT_CONFIRMED,
-      { orderId: saved.id, shopId: saved.shopId },
-    );
-    await this.orderNotify.toShopOwner(
-      saved.shopId,
-      'Payment force-confirmed',
-      `Support marked order ${saved.code} as paid.`,
-      NotificationType.ORDER_PAYMENT_CONFIRMED,
-      { orderId: saved.id, shopId: saved.shopId },
-    );
+    await this.orderNotify.dispatch({
+      type: NotificationType.ORDER_PAYMENT_CONFIRMED,
+      meta: { orderId: saved.id, shopId: saved.shopId },
+      context: {
+        shopId: saved.shopId,
+        buyerId: saved.buyerId,
+        skipUserId: actor.id,
+        title: 'Payment confirmed',
+        body: `Support marked order ${saved.code} as paid.`,
+      },
+    });
 
     const items = await this.itemRepo.findByOrderId(saved.id);
     return {
@@ -372,22 +364,19 @@ export class OffPlatformPaymentService {
     type: NotificationType,
     title: string,
     body: string,
+    skipUserId?: string | null,
   ): Promise<void> {
-    const [admins, superAdmins, csUsers] = await Promise.all([
-      this.usersService.findActiveByRole(UserRole.ADMIN),
-      this.usersService.findActiveByRole(UserRole.SUPER_ADMIN),
-      this.usersService.findActiveByRole(UserRole.CS),
-    ]);
-    const recipients = new Map(
-      [...admins, ...superAdmins, ...csUsers].map((u) => [u.id, u]),
-    );
-    await this.orderNotify.toUsers(
-      [...recipients.keys()],
-      title,
-      body,
+    await this.orderNotify.dispatch({
       type,
-      this.paymentMeta(order),
-    );
+      meta: this.paymentMeta(order),
+      context: {
+        shopId: order.shopId,
+        buyerId: order.buyerId,
+        skipUserId,
+        title,
+        body,
+      },
+    });
   }
 
   private async markPaid(

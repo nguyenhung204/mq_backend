@@ -23,7 +23,7 @@ import { resolvePermissionScope } from '../../../common/rbac/role-permission.mat
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { VariantRepository } from '../../inventory/variant.repository';
-import { NotificationsService } from '../../notifications/notifications.service';
+import { NotificationCenter } from '../../notifications/notification-center.service';
 import { CategoriesRepository } from '../../products/categories/categories.repository';
 import { ShopsRepository } from '../../shops/shops.repository';
 import {
@@ -45,7 +45,7 @@ export class PromotionsService {
     private readonly shopsRepo: ShopsRepository,
     private readonly variantRepo: VariantRepository,
     private readonly categoriesRepo: CategoriesRepository,
-    private readonly notifications: NotificationsService,
+    private readonly notificationCenter: NotificationCenter,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -568,12 +568,14 @@ export class PromotionsService {
     if (!promo.shopId) return;
     const shop = await this.shopsRepo.findById(promo.shopId);
     if (!shop) return;
-    await this.notifications.create({
-      userId: shop.ownerId,
-      title: content.title,
-      body: content.body,
+    await this.notificationCenter.dispatch({
       type: content.type,
       meta: { promotionId: promo.id, shopId: promo.shopId },
+      context: {
+        shopId: promo.shopId,
+        title: content.title,
+        body: content.body,
+      },
     });
   }
 }

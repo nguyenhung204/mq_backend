@@ -307,12 +307,19 @@ Headers: { "Idempotency-Key": "uuid-v4" }
 
 ## 14. Notifications — `/notifications`
 
+Target model: content (`notifications`) + audience (`notification_targets`) + per-user receipt (`notification_users`). Inbox = `ALL` OR `ROLE` ∈ user.roles OR `USER` = userId OR `SHOP_ROLE` + same `shopId`. Unread = match and `read_at` IS NULL (missing receipt counts as unread).
+
 | Method | Endpoint | Mô tả | Permission |
 |--------|----------|--------|-----------|
-| GET | `/notifications` | Danh sách notification | (authenticated) |
-| PATCH | `/notifications/:id/read` | Đánh dấu đã đọc | (authenticated) |
-| PATCH | `/notifications/read-all` | Đọc tất cả | (authenticated) |
-| GET | `/notifications/sse` | Server-Sent Events stream | (authenticated) |
+| GET | `/notifications` | Inbox (paginated; `category`, `unreadOnly`) | (authenticated) |
+| POST | `/notifications/:id/read` | Đánh dấu đã đọc | (authenticated) |
+| POST | `/notifications/read-all` | Đọc tất cả đang hiện | (authenticated) |
+| DELETE | `/notifications/:id` | Ẩn khỏi inbox của mình | (authenticated) |
+| GET | `/notifications/stream` | SSE (không replay) | (authenticated) |
+| GET | `/admin/notifications/catalog` | Catalog type × role (read-only) | SEND_NOTIFICATION |
+| GET | `/admin/notifications/recipient-count` | Ước lượng người nhận | SEND_NOTIFICATION |
+| GET | `/admin/notifications` | Lịch sử Admin đã gửi | SEND_NOTIFICATION |
+| POST | `/admin/notifications` | Soạn tay (broadcast types only) | SEND_NOTIFICATION |
 
 ---
 
@@ -389,4 +396,7 @@ Response meta:
 | `WALLET_PIN_REQUIRED` | 400 | Cần nhập PIN ví |
 | `RMA_EXPIRED` | 400 | Quá hạn trả hàng (>7 ngày) |
 | `RATE_LIMIT_EXCEEDED` | 429 | Quá nhiều request |
+| `NOTIFICATION_NOT_FOUND` | 404 | Notification không thuộc inbox user |
+| `NOTIFICATION_BROADCAST_FORBIDDEN` | 400 | Admin gửi type `system` (catalog khóa) |
+| `NOTIFICATION_INVALID_TARGETS` | 400 | Targets rỗng / không hợp lệ |
 | `INTERNAL_ERROR` | 500 | Lỗi hệ thống |

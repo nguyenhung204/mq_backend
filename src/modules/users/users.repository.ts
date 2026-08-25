@@ -218,6 +218,30 @@ export class UsersRepository {
       .getMany();
   }
 
+  async countActive(): Promise<number> {
+    return this.orm.count({ where: { status: UserStatus.ACTIVE } });
+  }
+
+  async countActiveByRoles(roles: UserRole[]): Promise<number> {
+    if (roles.length === 0) return 0;
+    const qb = this.orm
+      .createQueryBuilder('user')
+      .where('user.status = :status', { status: UserStatus.ACTIVE });
+    const parts = roles.map(
+      (_r, i) => `:role${i} = ANY(string_to_array(user.roles, ','))`,
+    );
+    qb.andWhere(`(${parts.join(' OR ')})`);
+    roles.forEach((role, i) => qb.setParameter(`role${i}`, role));
+    return qb.getCount();
+  }
+
+  async countActiveByIds(ids: string[]): Promise<number> {
+    if (ids.length === 0) return 0;
+    return this.orm.count({
+      where: { id: In(ids), status: UserStatus.ACTIVE },
+    });
+  }
+
   async listCustomers(
     filter: ListUsersFilter,
   ): Promise<PaginatedResult<User>> {

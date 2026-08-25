@@ -49,7 +49,7 @@ describe('ReviewsService', () => {
     findByOwnerId: jest.Mock;
   };
   let usersService: { findById: jest.Mock; findByIds: jest.Mock };
-  let notifications: { create: jest.Mock };
+  let notifications: { dispatch: jest.Mock };
   let audit: { info: jest.Mock };
   let service: ReviewsService;
 
@@ -98,7 +98,7 @@ describe('ReviewsService', () => {
       findById: jest.fn().mockResolvedValue({ id: actor.id, fullName: 'Buyer' }),
       findByIds: jest.fn().mockResolvedValue([]),
     };
-    notifications = { create: jest.fn().mockResolvedValue({}) };
+    notifications = { dispatch: jest.fn().mockResolvedValue({}) };
     audit = { info: jest.fn() };
 
     service = new ReviewsService(
@@ -139,10 +139,13 @@ describe('ReviewsService', () => {
     expect(reviewsRepository.recomputeProductAggregates).toHaveBeenCalledWith(
       'prod-1',
     );
-    expect(notifications.create).toHaveBeenCalledWith(
+    expect(notifications.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
-        userId: seller.id,
-        title: 'New product review',
+        type: 'REVIEW_NEW',
+        context: expect.objectContaining({
+          shopId: expect.any(String),
+          title: 'New product review',
+        }),
       }),
     );
   });
@@ -173,10 +176,13 @@ describe('ReviewsService', () => {
       buyerId: actor.id,
     });
     await service.upsertReply(seller, 'prod-1', 'rev-1', 'Thanks!');
-    expect(notifications.create).toHaveBeenCalledWith(
+    expect(notifications.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
-        userId: actor.id,
-        title: 'Seller replied to your review',
+        type: 'REVIEW_SELLER_REPLIED',
+        context: expect.objectContaining({
+          userId: actor.id,
+          title: 'Seller replied to your review',
+        }),
       }),
     );
   });
@@ -199,10 +205,13 @@ describe('ReviewsService', () => {
     expect(reviewsRepository.recomputeProductAggregates).toHaveBeenCalledWith(
       'prod-1',
     );
-    expect(notifications.create).toHaveBeenCalledWith(
+    expect(notifications.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
-        userId: actor.id,
-        title: 'Your review was hidden',
+        type: 'REVIEW_HIDDEN',
+        context: expect.objectContaining({
+          userId: actor.id,
+          title: 'Your review was hidden',
+        }),
       }),
     );
   });

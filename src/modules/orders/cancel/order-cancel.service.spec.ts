@@ -41,6 +41,7 @@ describe('OrderCancelService', () => {
     toUser: jest.fn(),
     toUsers: jest.fn(),
     toShopOwner: jest.fn(),
+    dispatch: jest.fn(),
   };
   const mailService = { send: jest.fn() };
   const audit = { info: jest.fn(), error: jest.fn() };
@@ -105,15 +106,15 @@ describe('OrderCancelService', () => {
     );
 
     expect(stock.release).toHaveBeenCalled();
-    expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
-      'shop-1',
-      'Order cancelled',
-      expect.stringContaining('ORD-1'),
-      'ORDER_CANCELLED',
-      expect.objectContaining({ orderId: 'order-1', shopId: 'shop-1' }),
-      { skipUserId: 'buyer-1' },
+    expect(orderNotify.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'ORDER_CANCELLED',
+        context: expect.objectContaining({
+          skipUserId: 'buyer-1',
+          buyerId: 'buyer-1',
+        }),
+      }),
     );
-    expect(orderNotify.toUser).not.toHaveBeenCalled();
     expect(mailService.send).not.toHaveBeenCalled();
   });
 
@@ -127,20 +128,14 @@ describe('OrderCancelService', () => {
       'Out of stock',
     );
 
-    expect(orderNotify.toUser).toHaveBeenCalledWith(
-      'buyer-1',
-      'Order cancelled',
-      expect.stringContaining('ORD-1'),
-      'ORDER_CANCELLED',
-      expect.objectContaining({ orderId: 'order-1', shopId: 'shop-1' }),
-    );
-    expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
-      'shop-1',
-      'Order cancelled',
-      expect.stringContaining('ORD-1'),
-      'ORDER_CANCELLED',
-      expect.objectContaining({ orderId: 'order-1', shopId: 'shop-1' }),
-      { skipUserId: 'seller-1' },
+    expect(orderNotify.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'ORDER_CANCELLED',
+        context: expect.objectContaining({
+          skipUserId: 'seller-1',
+          buyerId: 'buyer-1',
+        }),
+      }),
     );
     expect(mailService.send).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -183,20 +178,14 @@ describe('OrderCancelService', () => {
     );
 
     expect(access.requireReviewScope).toHaveBeenCalled();
-    expect(orderNotify.toUser).toHaveBeenCalledWith(
-      'buyer-1',
-      'Order cancelled',
-      expect.stringContaining('ORD-1'),
-      'ORDER_CANCELLED',
-      expect.objectContaining({ orderId: 'order-1', shopId: 'shop-1' }),
-    );
-    expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
-      'shop-1',
-      'Order cancelled',
-      expect.stringContaining('ORD-1'),
-      'ORDER_CANCELLED',
-      expect.objectContaining({ orderId: 'order-1', shopId: 'shop-1' }),
-      { skipUserId: 'admin-1' },
+    expect(orderNotify.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'ORDER_CANCELLED',
+        context: expect.objectContaining({
+          skipUserId: 'admin-1',
+          buyerId: 'buyer-1',
+        }),
+      }),
     );
     expect(mailService.send).toHaveBeenCalled();
     expect(stock.release).toHaveBeenCalled();
@@ -234,13 +223,11 @@ describe('OrderCancelService', () => {
       expect.objectContaining({ actorId: null }),
       expect.anything(),
     );
-    expect(orderNotify.toShopOwner).toHaveBeenCalledWith(
-      'shop-1',
-      'Order cancelled',
-      expect.stringContaining('ORD-1'),
-      'ORDER_CANCELLED',
-      expect.objectContaining({ orderId: 'order-1', shopId: 'shop-1' }),
-      { skipUserId: undefined },
+    expect(orderNotify.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'ORDER_CANCELLED',
+        context: expect.objectContaining({ buyerId: 'buyer-1' }),
+      }),
     );
   });
 });

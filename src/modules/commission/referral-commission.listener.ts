@@ -96,6 +96,13 @@ export class ReferralCommissionListener {
           referrerMustBeSeller: true,
         },
       });
+      await this.notify.toUser(
+        referrer.id,
+        'Commission not credited',
+        'Referral commission was skipped — referrer must be a seller (approved shop).',
+        NotificationType.COMMISSION_REFERRAL_SKIPPED_NOT_SELLER,
+        { orderId: order.id, referrerId: referrer.id },
+      );
       return;
     }
 

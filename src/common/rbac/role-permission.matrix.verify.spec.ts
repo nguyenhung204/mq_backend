@@ -252,6 +252,7 @@ describe('RBAC Matrix — ADMIN', () => {
     [Permission.CALC_LAND_COST, A],
     [Permission.EDIT_SHOP, A],
     [Permission.VIEW_LEADERBD, A],
+    [Permission.SEND_NOTIFICATION, A],
     // Approve (dual-control with Super Admin)
     [Permission.APPROVE_SELLER, P],
     [Permission.APPROVE_PRODUCT, P],
@@ -340,5 +341,6 @@ describe('RBAC Matrix — SUPER_ADMIN', () => {
     [Permission.CREATE_REVIEW, A],
     [Permission.VIEW_REVIEW, A],
     [Permission.REPLY_REVIEW, A],
+    [Permission.SEND_NOTIFICATION, A],
   ]);
 });

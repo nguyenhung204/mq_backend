@@ -23,7 +23,7 @@ import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MailService } from '../../infra/mail/mail.service';
 import { MailTemplate } from '../../infra/mail/mail.types';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationCenter } from '../notifications/notification-center.service';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { Shop } from './entities/shop.entity';
@@ -36,7 +36,7 @@ export class AdminShopsService {
     private readonly shopsRepository: ShopsRepository,
     private readonly shopsService: ShopsService,
     private readonly usersService: UsersService,
-    private readonly notificationsService: NotificationsService,
+    private readonly notificationCenter: NotificationCenter,
     private readonly mailService: MailService,
     private readonly audit: AuditLogger,
     private readonly eventEmitter: EventEmitter2,
@@ -289,12 +289,14 @@ export class AdminShopsService {
   ): Promise<void> {
     const owner = await this.usersService.findByIdOrFail(shop.ownerId);
 
-    await this.notificationsService.create({
-      userId: shop.ownerId,
-      title: input.title,
-      body: input.body,
+    await this.notificationCenter.dispatch({
       type: input.type,
       meta: { shopId: shop.id },
+      context: {
+        shopId: shop.id,
+        title: input.title,
+        body: input.body,
+      },
     });
 
     try {

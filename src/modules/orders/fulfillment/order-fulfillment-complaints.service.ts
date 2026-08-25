@@ -10,7 +10,6 @@ import { Permission } from '../../../common/constants/permissions';
 import { UserRole } from '../../../common/constants/user-role';
 import { OrderNotFoundException } from '../../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
-import { UsersService } from '../../users/users.service';
 import {
   OrderFulfillmentComplaint,
   OrderFulfillmentComplaintStatus,
@@ -41,7 +40,6 @@ export class OrderFulfillmentComplaintsService {
     private readonly orderRepo: OrderRepository,
     private readonly access: OrderAccessService,
     private readonly orderNotify: OrderNotifyService,
-    private readonly usersService: UsersService,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -156,29 +154,16 @@ export class OrderFulfillmentComplaintsService {
   }
 
   private async notifyEscalation(order: Order, reason: string): Promise<void> {
-    await this.orderNotify.toShopOwner(
-      order.shopId,
-      'Fulfillment escalation',
-      `Order ${order.code}: ${reason}.`,
-      NotificationType.ORDER_FULFILLMENT_ESCALATED,
-      { orderId: order.id, shopId: order.shopId },
-    );
-
-    const [admins, superAdmins, csUsers] = await Promise.all([
-      this.usersService.findActiveByRole(UserRole.ADMIN),
-      this.usersService.findActiveByRole(UserRole.SUPER_ADMIN),
-      this.usersService.findActiveByRole(UserRole.CS),
-    ]);
-    const recipients = new Set(
-      [...admins, ...superAdmins, ...csUsers].map((u) => u.id),
-    );
-    await this.orderNotify.toUsers(
-      recipients,
-      'Fulfillment escalation',
-      `Order ${order.code}: ${reason}.`,
-      NotificationType.ORDER_FULFILLMENT_ESCALATED,
-      { orderId: order.id, shopId: order.shopId },
-    );
+    await this.orderNotify.dispatch({
+      type: NotificationType.ORDER_FULFILLMENT_ESCALATED,
+      meta: { orderId: order.id, shopId: order.shopId },
+      context: {
+        shopId: order.shopId,
+        buyerId: order.buyerId,
+        title: 'Fulfillment escalation',
+        body: `Order ${order.code}: ${reason}.`,
+      },
+    });
   }
 }
 

@@ -25,6 +25,8 @@ export {
   InvalidProductImageException,
   ProductImageTooLargeException,
   NotificationNotFoundException,
+  NotificationBroadcastForbiddenException,
+  NotificationInvalidTargetsException,
   InvalidShopImageException,
   ShopImageTooLargeException,
   WarehouseNotFoundException,

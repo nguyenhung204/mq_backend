@@ -19,7 +19,7 @@ import {
 } from '../../common/errors/domain.exceptions';
 import { getSkipTake, PaginatedResult } from '../../common/pagination';
 import { AuditLogger } from '../../infra/logging/audit-logger';
-import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationCenter } from '../notifications/notification-center.service';
 import { Order } from '../orders/entities/order.entity';
 import { RmaRequest } from '../orders/entities/rma-request.entity';
 import { Product } from '../products/entities/product.entity';
@@ -71,7 +71,7 @@ export class DsarService {
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly tokenService: TokenService,
-    private readonly notifications: NotificationsService,
+    private readonly notificationCenter: NotificationCenter,
     private readonly audit: AuditLogger,
   ) {}
 
@@ -442,27 +442,13 @@ export class DsarService {
   }
 
   private async notifyAdmins(request: DsarRequest): Promise<void> {
-    const admins = await this.users
-      .createQueryBuilder('user')
-      .where(
-        `(:admin = ANY(string_to_array(user.roles, ',')) OR :superAdmin = ANY(string_to_array(user.roles, ',')))`,
-        {
-          admin: UserRole.ADMIN,
-          superAdmin: UserRole.SUPER_ADMIN,
-        },
-      )
-      .andWhere('user.status = :status', { status: UserStatus.ACTIVE })
-      .getMany();
-    await Promise.all(
-      admins.map((admin) =>
-        this.notifications.create({
-          userId: admin.id,
-          title: 'New data deletion request',
-          body: `DSAR request ${request.id} is awaiting review`,
-          type: NotificationType.DSAR_REQUEST_NEW,
-          meta: { dsarRequestId: request.id },
-        }),
-      ),
-    );
+    await this.notificationCenter.dispatch({
+      type: NotificationType.DSAR_REQUEST_NEW,
+      meta: { dsarRequestId: request.id },
+      context: {
+        title: 'New data deletion request',
+        body: `DSAR request ${request.id} is awaiting review`,
+      },
+    });
   }
 }

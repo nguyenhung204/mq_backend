@@ -141,7 +141,7 @@ graph TD
 | `WalletModule` | Ví nội bộ, giao dịch, rút tiền | `Wallet`, `WalletTransaction`, `PayoutRequest` |
 | `MarketingModule` | Banner, promotion, marketing assets | `Promotion`, `Banner`, `MarketingFolder`, `MarketingAsset` |
 | `ReviewsModule` | Đánh giá sản phẩm, trả lời | `ProductReview`, `ProductReviewReply` |
-| `NotificationsModule` | Real-time notification (SSE/polling) | `Notification` |
+| `NotificationsModule` | Real-time notification (SSE/polling); catalog + Admin compose | `Notification`, `NotificationTarget`, `NotificationUser` |
 | `AuditModule` | Ghi log hành động quan trọng | `AuditLog` |
 | `BackupsModule` | Backup/restore database | `Backup` |
 | `RbacAdminModule` | Quản lý permission override | `RbacPermissionOverride` |
@@ -228,7 +228,7 @@ sequenceDiagram
     API->>ORD: Create Order + OrderItems
     ORD-->>API: Order created (status=PENDING/PAID)
     API->>EVT: emit('order.created', order)
-    EVT->>NOTIF: Send notification to seller
+    EVT->>NOTIF: NotificationCenter.dispatch (catalog targets)
     API-->>B: 201 { order }
 
     Note over B,API: Seller confirms → ships → delivered
@@ -279,7 +279,7 @@ src/
 │   ├── wallet/                # Wallet, transactions, payout
 │   ├── marketing/             # Banner, promotion, assets
 │   ├── reviews/               # Product reviews
-│   ├── notifications/         # Notification CRUD + dispatch
+│   ├── notifications/         # Center.dispatch/send, inbox by target, Admin compose
 │   ├── audit/                 # Audit log viewer
 │   ├── backups/               # DB backup/restore
 │   ├── admin-dashboard/       # Admin statistics

@@ -419,7 +419,7 @@ async function seed(): Promise<void> {
         'inventory_slip_items','inventory_slips',
         'warehouse_inventories','inventory_variants','warehouses',
         'products','shops',
-        'dsar_requests','audit_logs','backups','notifications'
+        'dsar_requests','audit_logs','backups','notification_users','notification_targets','notifications'
       ]) LOOP
         IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = t) THEN
           EXECUTE 'TRUNCATE TABLE ' || t || ' RESTART IDENTITY CASCADE';

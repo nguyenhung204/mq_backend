@@ -226,6 +226,18 @@ export class UsersService {
     return this.usersRepository.findActiveByShopAndRole(shopId, role);
   }
 
+  async countActive(): Promise<number> {
+    return this.usersRepository.countActive();
+  }
+
+  async countActiveByRoles(roles: UserRole[]): Promise<number> {
+    return this.usersRepository.countActiveByRoles(roles);
+  }
+
+  async countActiveByIds(ids: string[]): Promise<number> {
+    return this.usersRepository.countActiveByIds(ids);
+  }
+
   toProfile(user: User) {
     return {
       id: user.id,

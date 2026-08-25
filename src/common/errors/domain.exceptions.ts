@@ -323,6 +323,26 @@ export class NotificationNotFoundException extends DomainException {
   }
 }
 
+export class NotificationBroadcastForbiddenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.NOTIFICATION_BROADCAST_FORBIDDEN,
+      'This notification type cannot be sent by admin',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class NotificationInvalidTargetsException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.NOTIFICATION_INVALID_TARGETS,
+      'Choose at least one target: ALL, ROLE, or USER',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
 export class InvalidShopImageException extends DomainException {
   constructor(
     message = 'Shop image must be a valid JPEG, PNG, WebP, or GIF',

@@ -82,8 +82,7 @@ export class OrderCancelService {
       return this.releaseAndMarkCancelled(order, reason, null, manager);
     });
     if (!updated) return false;
-    await this.notifyBuyerCancelled(updated, reason);
-    await this.notifySellerCancelled(updated, reason);
+    await this.notifyCancelled(updated, reason);
     return true;
   }
 
@@ -134,12 +133,12 @@ export class OrderCancelService {
       return this.releaseAndMarkCancelled(order, reason, actorId, manager);
     });
 
-    // Buyer self-cancel: no buyer notify. Seller/Admin cancel: in-app + email to buyer.
-    if (opts.adminPath || actorId !== updated.buyerId) {
-      await this.notifyBuyerCancelled(updated, reason);
-    }
-    // Always in-app notify shop owner (skip if they were the actor).
-    await this.notifySellerCancelled(updated, reason, actorId);
+    // Buyer self-cancel: skip the buyer target. Seller/Admin cancel: email buyer.
+    const emailBuyer = opts.adminPath || actorId !== updated.buyerId;
+    await this.notifyCancelled(updated, reason, {
+      skipUserId: actorId,
+      emailBuyer,
+    });
 
     this.audit.info({
       action: opts.adminPath ? 'admin.order.cancel' : 'order.cancel',
@@ -190,18 +189,24 @@ export class OrderCancelService {
     return saved;
   }
 
-  private async notifyBuyerCancelled(
+  private async notifyCancelled(
     order: Order,
     reason: string,
+    opts?: { skipUserId?: string | null; emailBuyer?: boolean },
   ): Promise<void> {
-    await this.orderNotify.toUser(
-      order.buyerId,
-      'Order cancelled',
-      `Order ${order.code} was cancelled: ${reason}`,
-      NotificationType.ORDER_CANCELLED,
-      { orderId: order.id, shopId: order.shopId },
-    );
+    await this.orderNotify.dispatch({
+      type: NotificationType.ORDER_CANCELLED,
+      meta: { orderId: order.id, shopId: order.shopId },
+      context: {
+        shopId: order.shopId,
+        buyerId: order.buyerId,
+        skipUserId: opts?.skipUserId ?? null,
+        title: 'Order cancelled',
+        body: `Order ${order.code} was cancelled: ${reason}`,
+      },
+    });
 
+    if (opts?.emailBuyer === false) return;
     try {
       const buyer = await this.usersService.findById(order.buyerId);
       if (!buyer?.email) return;
@@ -224,21 +229,5 @@ export class OrderCancelService {
         err,
       });
     }
-  }
-
-  /** In-app only — shop owner when an order on their shop is cancelled. */
-  private async notifySellerCancelled(
-    order: Order,
-    reason: string,
-    actorId?: string | null,
-  ): Promise<void> {
-    await this.orderNotify.toShopOwner(
-      order.shopId,
-      'Order cancelled',
-      `Order ${order.code} was cancelled: ${reason}`,
-      NotificationType.ORDER_CANCELLED,
-      { orderId: order.id, shopId: order.shopId },
-      { skipUserId: actorId },
-    );
   }
 }

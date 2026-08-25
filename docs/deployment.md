@@ -178,7 +178,7 @@ Thứ tự chạy trong `deploy/initdb/`:
 | 06 | wallet_finance.sql | Wallet, transactions, finance config |
 | 07 | mlm_commission.sql | MLM closure, ranks, commission |
 | 08 | marketing.sql | Promotions, banners, assets |
-| 09 | notifications_misc.sql | Notifications, backups, audit |
+| 09 | notifications_misc.sql | Notifications + targets + receipts, backups, audit |
 | 10 | seed.sql | Seed data |
 | 11 | rbac.sql | RBAC permission overrides |
 
@@ -213,7 +213,7 @@ Production deploy uses `mq-seed` container:
 | Queue | Job | Mô tả |
 |-------|-----|--------|
 | commission | referral-commission | Tính hoa hồng referral khi order delivered |
-| notifications | send-notification | Gửi notification async |
+| notifications | send-notification | (legacy queue name; v1 sends in-process via NotificationCenter) |
 | backups | create-backup | Tạo DB backup |
 
 ---

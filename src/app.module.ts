@@ -32,6 +32,8 @@ import { OrdersModule } from './modules/orders/orders.module';
 import { User } from './modules/users/entities/user.entity';
 import { DsarRequest } from './modules/users/entities/dsar-request.entity';
 import { Notification } from './modules/notifications/entities/notification.entity';
+import { NotificationTarget } from './modules/notifications/entities/notification-target.entity';
+import { NotificationUser } from './modules/notifications/entities/notification-user.entity';
 import { Shop } from './modules/shops/entities/shop.entity';
 import { Product } from './modules/products/entities/product.entity';
 import { Category } from './modules/products/entities/category.entity';
@@ -118,6 +120,8 @@ import { FxModule } from './modules/fx/fx.module';
           User,
           DsarRequest,
           Notification,
+          NotificationTarget,
+          NotificationUser,
           Shop,
           Product,
           Category,
