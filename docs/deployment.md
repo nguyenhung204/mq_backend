@@ -260,15 +260,23 @@ Dùng trong Docker healthcheck và load balancer probe.
 
 | # | Step | Command/Action |
 |---|------|----------------|
-| 1 | Prepare `.env` | Copy `.env.example`, fill all REQUIRED vars |
+| 1 | Prepare `.env` | Copy `.env.example`, fill all REQUIRED vars (`NODE_ENV=production`) |
 | 2 | Create data dirs | `mkdir -p data/postgres data/redis data/minio` |
 | 3 | Set permissions | `sudo chown -R 1000:1000 data` |
 | 4 | Pull images | `docker compose pull` |
 | 5 | Start services | `docker compose up -d` |
-| 6 | Verify health | `curl http://localhost:4000/api/v1/health` |
-| 7 | Check logs | `docker logs mq-backend` |
-| 8 | Setup reverse proxy | Caddy/Nginx → :4000 (BE), :4001 (FE) |
-| 9 | Enable HTTPS | Via reverse proxy (Let's Encrypt) |
+| 6 | Seed initial auth & FX | `pnpm seed:users && pnpm seed:fx` |
+| 7 | (Optional Staging/Demo) | `pnpm seed:mock-products` (bổ sung an toàn 117 sản phẩm cho 5 thị trường) |
+| 8 | Verify health | `curl http://localhost:4000/api/v1/health` |
+| 9 | Check logs | `docker logs mq-backend` |
+| 10 | Setup reverse proxy | Caddy/Nginx → :4000 (BE), :4001 (FE) |
+| 11 | Enable HTTPS | Via reverse proxy (Let's Encrypt) |
+
+> [!CAUTION]
+> **Quy định an toàn dữ liệu trên Production:**
+> - **KHÔNG BAO GIỜ** chạy `pnpm seed:demo` trên Production (sẽ truncate các bảng và ghi đè dữ liệu test).
+> - **KHÔNG BAO GIỜ** chạy `pnpm seed:mock-products --reset` trên Production (đã có Security Guard chặn tự động).
+> - Khi cần cập nhật hoặc bổ sung danh mục sản phẩm mẫu trên Staging hoặc Production, chỉ sử dụng `pnpm seed:mock-products` (lệnh này là idempotent, an toàn tuyệt đối và không ảnh hưởng dữ liệu người dùng hay đơn hàng).
 
 ---
 

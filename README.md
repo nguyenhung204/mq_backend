@@ -50,12 +50,14 @@ cp .env.example .env
 
 # 4. Seed dữ liệu
 pnpm seed:users
+pnpm seed:fx
 pnpm seed:demo
+pnpm seed:mock-products
 
 # 5. Chạy dev
 pnpm start:dev
-# → http://localhost:3000
-# → Swagger: http://localhost:3000/docs
+# → http://localhost:3005
+# → Swagger: http://localhost:3005/docs
 ```
 
 ## Scripts
@@ -71,8 +73,55 @@ pnpm start:dev
 | `pnpm infra:up` | Start Postgres + Redis + MinIO |
 | `pnpm infra:down` | Stop infra containers |
 | `pnpm seed:users` | Seed admin & demo users |
-| `pnpm seed:demo` | Seed demo data |
+| `pnpm seed:fx` | Seed tỷ giá ngoại tệ công khai (TWD, VND, USD, SGD, MYR) |
+| `pnpm seed:demo` | Seed demo data MLM, ví, đơn hàng cơ bản |
+| `pnpm seed:mock-products` | Seed / Upsert bộ sản phẩm đa dạng cho toàn bộ 5 thị trường (TW, VN, US, SG, MY) |
+| `pnpm seed:mock-products --reset` | Dọn dẹp và reset lại toàn bộ sản phẩm mock test (Chặn chạy trên production) |
 | `pnpm db:sync` | Sync DB schema (dev only) |
+
+## Quản lý Seed dữ liệu & Lưu ý khi lên Production
+
+Hệ thống cung cấp các lệnh seed chuyên biệt phục vụ các môi trường khác nhau:
+
+### 1. Seed danh mục sản phẩm đa thị trường (`seed:mock-products`)
+- **Lệnh cập nhật/bổ sung (An toàn, Idempotent):**
+  ```bash
+  pnpm seed:mock-products
+  ```
+  - **Cơ chế:** Kiểm tra sản phẩm theo SKU và tiêu đề; nếu đã tồn tại thì chỉ cập nhật thông tin và `countryCodes`, nếu chưa có thì tạo mới.
+  - **Mức độ an toàn:** **Tuyệt đối an toàn**. Không xóa dữ liệu người dùng, không ảnh hưởng đơn hàng, không can thiệp cây hoa hồng MLM. Có thể chạy nhiều lần mà không tạo bản ghi trùng lặp.
+  - **Dữ liệu được tạo:** 117 sản phẩm phong phú bao phủ đầy đủ 5 thị trường:
+    - Đài Loan (`TW` / `zh-TW` / `TWD`): 53 sản phẩm (16 đặc thù + 37 flagship).
+    - Việt Nam (`VN` / `vi` / `VND`): 75 sản phẩm (16 đặc thù + 37 flagship + demo).
+    - Hoa Kỳ (`US` / `en` / `USD`): 53 sản phẩm (16 đặc thù + 37 flagship).
+    - Singapore (`SG` / `en` / `SGD`): 53 sản phẩm (16 đặc thù + 37 flagship).
+    - Malaysia (`MY` / `en` / `MYR`): 53 sản phẩm (16 đặc thù + 37 flagship).
+
+- **Lệnh dọn dẹp và reset sản phẩm mock (`--reset`):**
+  ```bash
+  pnpm seed:mock-products --reset
+  ```
+  - **Mục đích:** Xóa toàn bộ sản phẩm mock test và tồn kho liên quan để chuẩn bị dữ liệu mới trong môi trường Staging/Dev.
+  - **Bảo vệ Production:** Script được trang bị sẵn **Security Guard** tự động kiểm tra `NODE_ENV`. Nếu phát hiện `NODE_ENV=production`, script sẽ lập tức dừng và quăng lỗi (`SECURITY GUARD: Refusing to reset mock products in production environment!`).
+
+### 2. Quy trình Seed chuẩn khi Deploy Production
+Khi đưa ứng dụng lên máy chủ Production, thực hiện lần lượt:
+```bash
+# Bước 1: Khởi tạo tài khoản Super Admin & cấu hình cơ bản
+pnpm seed:users
+
+# Bước 2: Khởi tạo bảng tỷ giá tiền tệ thực tế
+pnpm seed:fx
+
+# Bước 3 (Tùy chọn): Nếu triển khai bản Staging/Demo có catalog sản phẩm mẫu:
+pnpm seed:mock-products
+
+# LƯU Ý QUAN TRỌNG:
+# KHÔNG BAO GIỜ chạy các lệnh sau trên Production thật:
+# - KHÔNG chạy `pnpm seed:mock-products --reset` (đã có guard chặn tự động)
+# - KHÔNG chạy `pnpm seed:demo` (vì lệnh này sẽ truncate và tạo dữ liệu test MLM)
+# - KHÔNG bật `TYPEORM_SYNC=true` trong .env
+```
 
 ## API
 
