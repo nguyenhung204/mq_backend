@@ -25,6 +25,7 @@
     "seed:users": "pnpm exec ts-node -r dotenv/config src/database/seed-users.ts",
     "seed:fx": "pnpm exec ts-node -r dotenv/config src/database/seed-fx-rates.ts",
     "seed:demo": "pnpm exec ts-node -r dotenv/config src/database/seed-demo.ts",
+    "seed:mock-products": "pnpm exec ts-node -r dotenv/config src/database/seed-mock-products.ts",
     "db:sync": "pnpm exec ts-node -r dotenv/config src/database/sync-schema.ts"
   },
   "dependencies": {

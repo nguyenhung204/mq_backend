@@ -81,8 +81,34 @@ import { AuditLog } from '../infra/logging/audit-log.entity';
 import { Backup, BackupStatus, BackupType } from '../modules/backups/entities/backup.entity';
 import { seedUcaseCommission } from './seed-ucase-commission';
 import { seedFxRates } from './seed-fx-rates';
+import { seedMockProducts } from './seed-mock-products';
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
+
+const DEMO_PRODUCT_IMAGES: Record<string, string> = {
+  'Wireless Mouse Pro': '/images/products/10.jpg',
+  'Mechanical Keyboard RGB': '/images/products/19.jpg',
+  'USB-C Hub 7-in-1': '/images/products/20.jpg',
+  'Phone Case Clear': '/images/products/18.jpg',
+  'Wireless Earbuds ANC': '/images/products/13.jpg',
+  'Cotton T-Shirt': '/images/products/02.jpg',
+  'Men Oxford Shirt': '/images/products/22.jpg',
+  'Running Shoes Lite': '/images/products/09.jpg',
+  'Hydrating Toner 200ml': '/images/products/15.jpg',
+  'Matte Lipstick': '/images/products/28.jpg',
+  'Desk Lamp LED': '/images/products/11.jpg',
+  'Non-stick Pan 28cm': '/images/products/26.jpg',
+  'Yoga Mat Pro 6mm': '/images/products/16.jpg',
+  'Camping Tent 2-Person': '/images/products/32.jpg',
+  'Mystery Novel Vol.1': '/images/products/34.jpg',
+  'English Grammar B1': '/images/products/35.jpg',
+  'Potato Chips Classic': '/images/products/03.jpg',
+  'Sparkling Water 6-pack': '/images/products/36.jpg',
+  'Face Serum Vitamin C': '/images/products/27.jpg',
+  'Building Blocks 200pcs': '/images/products/29.jpg',
+  'Cotton T-Shirt Pending': '/images/products/02.jpg',
+  'Gold Enrollment Package': '/images/products/01.jpg',
+};
 
 const PLACEHOLDER_IMG = (label: string) =>
   `https://placehold.co/800x800/png?text=${encodeURIComponent(label)}`;
@@ -685,7 +711,7 @@ async function seed(): Promise<void> {
   for (const sp of seedProducts) {
     const prod = await upsertProduct(productsRepo, {
       shopId: approvedShop.id, title: sp.title, description: sp.desc,
-      categoryId: sp.cat, images: [PLACEHOLDER_IMG(sp.title.toLowerCase().replace(/\s+/g, '-').slice(0, 20))],
+      categoryId: sp.cat, images: [DEMO_PRODUCT_IMAGES[sp.title] || PLACEHOLDER_IMG(sp.title.toLowerCase().replace(/\s+/g, '-').slice(0, 20))],
       attributes: sp.attrs, status: sp.status, rejectionReason: sp.rejectionReason,
     });
     for (const v of sp.variants) {
@@ -1521,6 +1547,9 @@ async function seed(): Promise<void> {
 │ Wallet PIN (all MLM users): 123456 — balances in PTS                       │
 └───────────────────────────────────────────────────────────────────────────┘
 `);
+
+  console.log('\n=== Seeding Enriched Mock Products ===');
+  await seedMockProducts(dataSource);
 
   await dataSource.destroy();
   console.log('Done.');
