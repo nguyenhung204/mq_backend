@@ -49,6 +49,18 @@ export class OrderStatusService {
     note?: string,
   ) {
     this.access.requirePermission(actorRoles, Permission.UPDATE_ORDER);
+    // A5: CONFIRMED and DELIVERED decide commission-eligible sales, so they
+    // need the payment-confirmation grant (SELLER/ADMIN/SUPER_ADMIN). WAREHOUSE
+    // and CS keep PACKED/SHIPPED only.
+    if (
+      nextStatus === OrderStatus.CONFIRMED ||
+      nextStatus === OrderStatus.DELIVERED
+    ) {
+      this.access.requirePermission(
+        actorRoles,
+        Permission.CONFIRM_ORDER_PAYMENT,
+      );
+    }
     if (
       !SHIPPING_PROGRESS_STATUSES.includes(
         nextStatus as (typeof SHIPPING_PROGRESS_STATUSES)[number],

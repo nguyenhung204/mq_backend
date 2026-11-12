@@ -4,9 +4,12 @@ import {
 } from '../../../common/constants/order-status';
 import { UserRole } from '../../../common/constants/user-role';
 import {
+  ForbiddenActionException,
   OrderInvalidTransitionException,
   OrderNotFoundException,
 } from '../../../common/errors/domain.exceptions';
+import { RbacService } from '../../../common/rbac/rbac.service';
+import { OrderAccessService } from '../shared/order-access.service';
 import { OrderStatusService } from './order-status.service';
 
 describe('OrderStatusService', () => {
@@ -180,5 +183,64 @@ describe('OrderStatusService', () => {
       }),
     );
     expect(result.data.status).toBe(OrderStatus.DELIVERED);
+  });
+
+  // A5: WAREHOUSE/CS (UPDATE_ORDER=ALL) must not confirm/deliver orders because
+  // DELIVERED starts the commission-eligibility clock. Real RBAC matrix here.
+  describe('role gate on commission-relevant transitions (A5)', () => {
+    const real = new OrderStatusService(
+      dataSource as never,
+      orderRepo as never,
+      itemRepo as never,
+      historyRepo as never,
+      stock as never,
+      ordersService as never,
+      new OrderAccessService(new RbacService(), {} as never),
+      orderNotify as never,
+      audit as never,
+      events as never,
+    );
+
+    it.each([UserRole.WAREHOUSE, UserRole.CS])(
+      '%s cannot move an order to CONFIRMED or DELIVERED',
+      async (role) => {
+        for (const next of [OrderStatus.CONFIRMED, OrderStatus.DELIVERED]) {
+          await expect(
+            real.updateStatus('u1', [role], 'order-1', next),
+          ).rejects.toBeInstanceOf(ForbiddenActionException);
+        }
+        expect(orderRepo.findById).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([UserRole.WAREHOUSE, UserRole.CS])(
+      '%s still passes the gate for PACKED and SHIPPED',
+      async (role) => {
+        orderRepo.findById.mockResolvedValue(null);
+        for (const next of [OrderStatus.PACKED, OrderStatus.SHIPPED]) {
+          await expect(
+            real.updateStatus('u1', [role], 'order-1', next),
+          ).rejects.toBeInstanceOf(OrderNotFoundException);
+        }
+      },
+    );
+
+    it.each([UserRole.SELLER, UserRole.ADMIN, UserRole.SUPER_ADMIN])(
+      '%s passes the gate for CONFIRMED and DELIVERED',
+      async (role) => {
+        orderRepo.findById.mockResolvedValue(null);
+        for (const next of [OrderStatus.CONFIRMED, OrderStatus.DELIVERED]) {
+          await expect(
+            real.updateStatus('u1', [role], 'order-1', next),
+          ).rejects.toBeInstanceOf(OrderNotFoundException);
+        }
+      },
+    );
+
+    it('BUYER has no UPDATE_ORDER at all', async () => {
+      await expect(
+        real.updateStatus('u1', [UserRole.BUYER], 'order-1', OrderStatus.PACKED),
+      ).rejects.toBeInstanceOf(ForbiddenActionException);
+    });
   });
 });
