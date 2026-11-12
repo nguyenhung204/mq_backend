@@ -1,6 +1,8 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { AuthModule } from '../auth/auth.module';
+import { Order } from '../orders/entities/order.entity';
 import { UsersModule } from '../users/users.module';
 import { AdminShopsController } from './admin-shops.controller';
 import { AdminShopsService } from './admin-shops.service';
@@ -15,7 +17,8 @@ import { ShopsService } from './shops.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Shop]),
+    TypeOrmModule.forFeature([Shop, Order]),
+    forwardRef(() => AuthModule),
     UsersModule,
     NotificationsModule,
   ],

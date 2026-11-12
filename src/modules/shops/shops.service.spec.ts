@@ -2,11 +2,14 @@ import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import {
   ForbiddenActionException,
+  InvalidShopImageException,
   ShopAlreadyExistsException,
   ShopNameTakenException,
   ShopNotEligibleException,
   ShopNotFoundException,
   TaxIdTakenException,
+  WalletPinInvalidException,
+  WalletPinRequiredException,
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { NotificationCenter } from '../notifications/notification-center.service';
@@ -33,8 +36,14 @@ describe('ShopsService', () => {
   const shopBrandingImageService = {
     upload: jest.fn(),
     deleteByUrl: jest.fn(),
+    // Mirrors ShopBrandingImageService.isOwnedUrl for the 'http://minio/' fake host.
+    isOwnedUrl: jest.fn(
+      (shopId: string, kind: string, url: string) =>
+        url.startsWith(`http://minio/shops/${shopId}/${kind}/`),
+    ),
   };
   const usersService = {
+    findByIdOrFail: jest.fn(),
     findActiveByRole: jest.fn(),
     findById: jest.fn().mockResolvedValue({
       id: 'user-1',
@@ -46,6 +55,8 @@ describe('ShopsService', () => {
     dispatch: jest.fn(),
   };
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  const orders = { count: jest.fn() };
+  const password = { verify: jest.fn() };
 
   const service = new ShopsService(
     shopsRepository as unknown as ShopsRepository,
@@ -54,6 +65,8 @@ describe('ShopsService', () => {
     usersService as unknown as UsersService,
     notificationCenter as unknown as NotificationCenter,
     audit as unknown as AuditLogger,
+    orders as never,
+    password as never,
   );
 
   const applyInput = {
@@ -91,6 +104,8 @@ describe('ShopsService', () => {
     jest.clearAllMocks();
     usersService.findActiveByRole.mockResolvedValue([]);
     shopDocumentService.upload.mockResolvedValue('http://minio/doc.webp');
+    usersService.findByIdOrFail.mockResolvedValue({ id: 'u1', walletPinHash: 'hash' });
+    password.verify.mockResolvedValue(true);
   });
 
   it('rejects non-buyer applicants', async () => {
@@ -214,6 +229,8 @@ describe('ShopsService', () => {
     expect(result.data.logoUrl).toBe('http://minio/new-logo.webp');
     expect(shopBrandingImageService.deleteByUrl).toHaveBeenCalledWith(
       'http://minio/old-logo.webp',
+      's1',
+      'logo',
     );
     expect(audit.info).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'shop.logo.update' }),
@@ -249,6 +266,8 @@ describe('ShopsService', () => {
     );
     expect(shopBrandingImageService.deleteByUrl).toHaveBeenCalledWith(
       'http://minio/old-qr.webp',
+      's1',
+      'qr',
     );
     expect(audit.info).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'shop.payment_qr.update' }),
@@ -271,6 +290,7 @@ describe('ShopsService', () => {
       bankName: 'ACB',
       accountNumber: '0011004012345',
       accountName: 'NGUYEN VAN A',
+      pin: '123456',
     });
 
     expect(result.data.bankInfo?.bankName).toBe('ACB');
@@ -324,5 +344,162 @@ describe('ShopsService', () => {
     await expect(service.getStorefront('s1')).rejects.toBeInstanceOf(
       ShopNotFoundException,
     );
+  });
+
+  // ── N6: payout-destination changes need the wallet PIN ───────────────
+  describe('updateBankInfo re-auth (N6)', () => {
+    const base = { bankName: 'ACB', accountNumber: '0011004012345', accountName: 'NGUYEN VAN A' };
+    beforeEach(() => {
+      shopsRepository.findByOwnerId.mockResolvedValue({
+        ...eligibleShop,
+        bankInfo: { bankName: 'VCB', accountNumber: '111', accountName: 'X', qrUrl: null },
+      });
+      shopsRepository.save.mockImplementation(async (shop) => shop);
+    });
+
+    it('rejects a wrong PIN and does not save', async () => {
+      password.verify.mockResolvedValue(false);
+      await expect(
+        service.updateBankInfo('u1', [UserRole.SELLER], { ...base, pin: '000000' }),
+      ).rejects.toBeInstanceOf(WalletPinInvalidException);
+      expect(shopsRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the seller has no wallet PIN yet', async () => {
+      usersService.findByIdOrFail.mockResolvedValue({ id: 'u1', walletPinHash: null });
+      await expect(
+        service.updateBankInfo('u1', [UserRole.SELLER], { ...base, pin: '123456' }),
+      ).rejects.toBeInstanceOf(WalletPinRequiredException);
+      expect(shopsRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('saves with a valid PIN and audits which fields changed (never the values)', async () => {
+      await service.updateBankInfo('u1', [UserRole.SELLER], { ...base, pin: '123456' });
+      expect(password.verify).toHaveBeenCalledWith('hash', '123456');
+      const call = audit.info.mock.calls.find(
+        ([e]) => e.action === 'shop.bank_info.update',
+      )?.[0];
+      expect(call.meta).toEqual({
+        pinVerified: true,
+        changed: ['bankName', 'accountNumber', 'accountName'],
+      });
+      expect(JSON.stringify(call)).not.toContain('0011004012345');
+    });
+  });
+
+  // ── P4: QR url ownership ─────────────────────────────────────────────
+  describe('qrUrl ownership (P4)', () => {
+    const base = { bankName: 'ACB', accountNumber: '0011004012345', accountName: 'NGUYEN VAN A', pin: '123456' };
+    beforeEach(() => {
+      shopsRepository.findByOwnerId.mockResolvedValue({
+        ...eligibleShop,
+        bankInfo: { bankName: 'VCB', accountNumber: '111', accountName: 'X', qrUrl: null },
+      });
+      shopsRepository.save.mockImplementation(async (shop) => shop);
+    });
+
+    it.each([
+      'http://minio/orders/o1/payment-proof/x.webp',
+      'http://minio/shops/other-shop/qr/x.webp',
+      'http://minio/shops/s1/logo/x.webp',
+      'http://minio/shops/s1/qr/../../orders/o1/x.webp',
+    ])('rejects a foreign qrUrl %s', async (qrUrl) => {
+      shopBrandingImageService.isOwnedUrl.mockImplementationOnce(() => false);
+      await expect(
+        service.updateBankInfo('u1', [UserRole.SELLER], { ...base, qrUrl }),
+      ).rejects.toBeInstanceOf(InvalidShopImageException);
+      expect(shopsRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('accepts the shop own QR url and null', async () => {
+      const own = 'http://minio/shops/s1/qr/a.webp';
+      const r = await service.updateBankInfo('u1', [UserRole.SELLER], { ...base, qrUrl: own });
+      expect(r.data.bankInfo?.qrUrl).toBe(own);
+      const r2 = await service.updateBankInfo('u1', [UserRole.SELLER], { ...base, qrUrl: null });
+      expect(r2.data.bankInfo?.qrUrl).toBeNull();
+    });
+
+    it('an unchanged legacy qrUrl does not block unrelated edits', async () => {
+      shopsRepository.findByOwnerId.mockResolvedValue({
+        ...eligibleShop,
+        bankInfo: { bankName: 'VCB', accountNumber: '111', accountName: 'X', qrUrl: 'http://legacy/x.png' },
+      });
+      await expect(
+        service.updateBankInfo('u1', [UserRole.SELLER], { ...base, qrUrl: 'http://legacy/x.png' }),
+      ).resolves.toBeDefined();
+    });
+
+    it('apply rejects a qrUrl for a brand-new shop (nothing to own yet)', async () => {
+      shopsRepository.findByOwnerId.mockResolvedValue(null);
+      shopsRepository.findByName.mockResolvedValue(null);
+      shopsRepository.findByTaxIdAndCountry.mockResolvedValue(null);
+      await expect(
+        service.apply(
+          'u1',
+          [UserRole.BUYER],
+          { ...applyInput, qrUrl: 'http://minio/orders/o1/proof.webp' },
+          documentFile,
+        ),
+      ).rejects.toBeInstanceOf(InvalidShopImageException);
+      expect(shopsRepository.insert).not.toHaveBeenCalled();
+    });
+  });
+
+  // ── N6: payment-profile visibility ───────────────────────────────────
+  describe('getPaymentProfile (N6)', () => {
+    const shop = {
+      ...eligibleShop,
+      ownerId: 'owner-1',
+      name: 'Shop',
+      bankInfo: { bankName: 'VCB', accountNumber: '111', accountName: 'X', qrUrl: null },
+    };
+    beforeEach(() => shopsRepository.findById.mockResolvedValue(shop));
+
+    it('a buyer with no order at the shop gets not-found (no existence oracle)', async () => {
+      orders.count.mockResolvedValue(0);
+      await expect(
+        service.getPaymentProfile('s1', { id: 'b1', roles: [UserRole.BUYER] }),
+      ).rejects.toBeInstanceOf(ShopNotFoundException);
+      expect(orders.count).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ buyerId: 'b1', shopId: 's1' }),
+        }),
+      );
+    });
+
+    it('queries only non-final order statuses', async () => {
+      orders.count.mockResolvedValue(0);
+      await service
+        .getPaymentProfile('s1', { id: 'b1', roles: [UserRole.BUYER] })
+        .catch(() => undefined);
+      const statuses = JSON.stringify(orders.count.mock.calls[0][0].where.status);
+      expect(statuses).toContain('PENDING');
+      for (const final of ['CANCELLED', 'REFUNDED', 'DELIVERED']) {
+        expect(statuses).not.toContain(final);
+      }
+    });
+
+    it('a buyer with a non-final order sees the profile', async () => {
+      orders.count.mockResolvedValue(1);
+      const r = await service.getPaymentProfile('s1', { id: 'b1', roles: [UserRole.BUYER] });
+      expect(r.data.accountNumber).toBe('111');
+    });
+
+    it('the shop owner and platform staff see it without an order', async () => {
+      await expect(
+        service.getPaymentProfile('s1', { id: 'owner-1', roles: [UserRole.SELLER] }),
+      ).resolves.toBeDefined();
+      await expect(
+        service.getPaymentProfile('s1', { id: 'a1', roles: [UserRole.ACCOUNTANT] }),
+      ).resolves.toBeDefined();
+      expect(orders.count).not.toHaveBeenCalled();
+    });
+
+    it('another seller (not owner, no order) is refused', async () => {
+      orders.count.mockResolvedValue(0);
+      await expect(
+        service.getPaymentProfile('s1', { id: 'other-seller', roles: [UserRole.SELLER] }),
+      ).rejects.toBeInstanceOf(ShopNotFoundException);
+    });
   });
 });

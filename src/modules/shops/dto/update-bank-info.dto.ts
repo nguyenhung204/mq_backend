@@ -3,6 +3,7 @@ import {
   IsOptional,
   IsString,
   IsUrl,
+  Matches,
   MaxLength,
   MinLength,
   ValidateIf,
@@ -37,4 +38,9 @@ export class UpdateBankInfoDto {
   @IsUrl({ require_tld: false })
   @MaxLength(2048)
   qrUrl?: string | null;
+
+  @ApiProperty({ description: 'Wallet PIN (6 digits) — re-auth for payout destination changes' })
+  @IsString()
+  @Matches(/^\d{6}$/)
+  pin: string;
 }

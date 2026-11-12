@@ -1,19 +1,27 @@
 import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
 import { NotificationType } from '../../common/constants/notification-type';
 import { Permission, PermissionScope } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
+import { OrderStatus } from '../../common/constants/order-status';
 import { ShopStatus } from '../../common/constants/shop-status';
 import {
   ForbiddenActionException,
+  InvalidShopImageException,
   ShopAlreadyExistsException,
   ShopNameTakenException,
   ShopNotEligibleException,
   ShopNotFoundException,
   TaxIdTakenException,
+  WalletPinInvalidException,
+  WalletPinRequiredException,
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
+import { PasswordService } from '../auth/password.service';
 import { NotificationCenter } from '../notifications/notification-center.service';
+import { Order } from '../orders/entities/order.entity';
 import { UsersService } from '../users/users.service';
 import { Shop } from './entities/shop.entity';
 import {
@@ -40,6 +48,15 @@ export type ShopBankInfo = {
   qrUrl?: string | null;
 };
 
+/** Non-final orders: the buyer may still need to pay or follow the shop. */
+const PAYMENT_PROFILE_ORDER_STATUSES: OrderStatus[] = [
+  OrderStatus.PENDING,
+  OrderStatus.PAID,
+  OrderStatus.CONFIRMED,
+  OrderStatus.PACKED,
+  OrderStatus.SHIPPED,
+];
+
 @Injectable()
 export class ShopsService {
   constructor(
@@ -49,6 +66,9 @@ export class ShopsService {
     private readonly usersService: UsersService,
     private readonly notificationCenter: NotificationCenter,
     private readonly audit: AuditLogger,
+    @InjectRepository(Order)
+    private readonly orders: Repository<Order>,
+    private readonly password: PasswordService,
   ) {}
 
   async apply(
@@ -83,11 +103,14 @@ export class ShopsService {
       document,
     );
 
+    const qrUrl = input.qrUrl?.trim() || null;
+    this.assertOwnQrUrl(existing?.id ?? null, qrUrl, existing?.bankInfo?.qrUrl);
+
     const bankInfo: ShopBankInfo = {
       bankName: input.bankName.trim(),
       accountNumber: input.accountNumber.trim(),
       accountName: input.accountName.trim(),
-      qrUrl: input.qrUrl?.trim() || null,
+      qrUrl,
     };
 
     const shop = existing
@@ -153,15 +176,24 @@ export class ShopsService {
   }
 
   /**
-   * Buyer checkout helper — bank profile only (no tax) for APPROVED shops.
+   * Bank profile only (no tax) for APPROVED shops. N6: readable by the shop
+   * owner, by platform staff (VIEW_ORDER=ALL), or by a buyer who has a
+   * non-final order at this shop (they need it to pay). Anyone else gets the
+   * same not-found as an unknown shop.
    */
-  async getPaymentProfile(shopId: string) {
+  async getPaymentProfile(
+    shopId: string,
+    actor: { id: string; roles: UserRole[] },
+  ) {
     const shop = await this.shopsRepository.findById(shopId);
     if (
       !shop ||
       shop.status !== ShopStatus.APPROVED ||
       shop.isSuspended
     ) {
+      throw new ShopNotFoundException();
+    }
+    if (!(await this.canReadPaymentProfile(shop, actor))) {
       throw new ShopNotFoundException();
     }
     const bank = shop.bankInfo;
@@ -176,6 +208,27 @@ export class ShopsService {
         qrUrl: bank?.qrUrl ?? null,
       },
     };
+  }
+
+  private async canReadPaymentProfile(
+    shop: Shop,
+    actor: { id: string; roles: UserRole[] },
+  ): Promise<boolean> {
+    if (shop.ownerId === actor.id) return true;
+    if (
+      resolvePermissionScope(actor.roles, Permission.VIEW_ORDER) ===
+      PermissionScope.ALL
+    ) {
+      return true;
+    }
+    const open = await this.orders.count({
+      where: {
+        buyerId: actor.id,
+        shopId: shop.id,
+        status: In(PAYMENT_PROFILE_ORDER_STATUSES),
+      },
+    });
+    return open > 0;
   }
 
   toStorefrontView(shop: Shop, contactEmail: string | null = null) {
@@ -222,7 +275,7 @@ export class ShopsService {
     };
 
     const saved = await this.shopsRepository.save(shop);
-    await this.shopBrandingImageService.deleteByUrl(previousUrl);
+    await this.shopBrandingImageService.deleteByUrl(previousUrl, shop.id, 'qr');
 
     this.audit.info({
       action: 'shop.payment_qr.update',
@@ -286,7 +339,7 @@ export class ShopsService {
     }
 
     const saved = await this.shopsRepository.save(shop);
-    await this.shopBrandingImageService.deleteByUrl(previousUrl);
+    await this.shopBrandingImageService.deleteByUrl(previousUrl, shop.id, kind);
 
     this.audit.info({
       action: kind === 'logo' ? 'shop.logo.update' : 'shop.banner.update',
@@ -304,6 +357,36 @@ export class ShopsService {
           : 'Shop banner updated successfully',
       data: this.toShopView(saved, await this.usersService.findById(saved.ownerId)),
     };
+  }
+
+  private async assertWalletPin(userId: string, pin: string): Promise<void> {
+    const user = await this.usersService.findByIdOrFail(userId);
+    if (!user.walletPinHash) throw new WalletPinRequiredException();
+    if (!(await this.password.verify(user.walletPinHash, pin))) {
+      throw new WalletPinInvalidException();
+    }
+  }
+
+  /**
+   * P4: a payment QR URL must be one this shop uploaded itself; otherwise a
+   * seller could point it at any bucket object (another shop's image, a
+   * buyer's payment proof) and have it presigned or deleted later. An
+   * unchanged legacy value is tolerated so unrelated edits keep working.
+   */
+  private assertOwnQrUrl(
+    shopId: string | null,
+    qrUrl: string | null,
+    currentQrUrl?: string | null,
+  ): void {
+    if (!qrUrl || qrUrl === currentQrUrl) return;
+    if (
+      !shopId ||
+      !this.shopBrandingImageService.isOwnedUrl(shopId, 'qr', qrUrl)
+    ) {
+      throw new InvalidShopImageException(
+        'qrUrl must be a payment QR uploaded for your own shop',
+      );
+    }
   }
 
   private async assertEligibleShop(
@@ -389,18 +472,25 @@ export class ShopsService {
       accountNumber: string;
       accountName: string;
       qrUrl?: string | null;
+      pin: string;
     },
   ) {
     const shop = await this.assertEligibleShop(ownerId, ownerRoles);
+    // N6: changing the payout destination needs the wallet PIN (re-auth).
+    await this.assertWalletPin(ownerId, input.pin);
+
+    const previous = shop.bankInfo;
+    const nextQrUrl =
+      input.qrUrl === undefined
+        ? (previous?.qrUrl ?? null)
+        : input.qrUrl?.trim() || null;
+    this.assertOwnQrUrl(shop.id, nextQrUrl, previous?.qrUrl);
 
     shop.bankInfo = {
       bankName: input.bankName.trim(),
       accountNumber: input.accountNumber.trim(),
       accountName: input.accountName.trim(),
-      qrUrl:
-        input.qrUrl === undefined
-          ? (shop.bankInfo?.qrUrl ?? null)
-          : input.qrUrl?.trim() || null,
+      qrUrl: nextQrUrl,
     };
 
     const saved = await this.shopsRepository.save(shop);
@@ -411,6 +501,11 @@ export class ShopsService {
       actorId: ownerId,
       resourceType: 'shop',
       resourceId: saved.id,
+      meta: {
+        pinVerified: true,
+        changed: (['bankName', 'accountNumber', 'accountName', 'qrUrl'] as const)
+          .filter((k) => (previous?.[k] ?? null) !== (shop.bankInfo?.[k] ?? null)),
+      },
     });
 
     return {
