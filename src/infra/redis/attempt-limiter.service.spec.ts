@@ -101,4 +101,14 @@ describe('AttemptLimiterService (N4)', () => {
     });
     expect(audit.warn.mock.calls[4][0]).toMatchObject({ reason: 'locked' });
   });
+
+  it('password-reset audit keeps the email out of varchar(64) resource_id', async () => {
+    const { svc, audit } = setup();
+    const longEmail = `${'x'.repeat(70)}@example.com`;
+    const n = await svc.begin('password-reset-otp', longEmail);
+    await svc.finish('password-reset-otp', longEmail, false, n);
+    const call = audit.warn.mock.calls[0][0];
+    expect(call.resourceId).toBeUndefined();
+    expect(call.meta.email).toBe(longEmail);
+  });
 });

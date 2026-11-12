@@ -16,6 +16,7 @@ type Row = Record<string, any>;
  * unique index on seller_payout_items.settlement_id.
  */
 function harness() {
+  const locks: Array<{ table: string; mode: string }> = [];
   const tables: Record<string, Row[]> = {
     payout: [],
     item: [],
@@ -39,9 +40,14 @@ function harness() {
           getRepository: (e: unknown) => {
             const t = key(e);
             return {
-              find: async ({ where }: any) => draft[t].filter((r) => matches(r, where)),
-              findOne: async ({ where }: any) =>
-                draft[t].find((r) => matches(r, where)) ?? null,
+              find: async ({ where, lock }: any) => {
+                if (lock) locks.push({ table: t, mode: lock.mode });
+                return draft[t].filter((r) => matches(r, where));
+              },
+              findOne: async ({ where, lock }: any) => {
+                if (lock) locks.push({ table: t, mode: lock.mode });
+                return draft[t].find((r) => matches(r, where)) ?? null;
+              },
               create: (x: Row) => ({ ...x }),
               save: async (x: Row) => {
                 if (t === 'item' && draft.item.some((i) => i.settlementId === x.settlementId))
@@ -86,7 +92,7 @@ function harness() {
     createdByUserId: 'maker',
     items: ids.map((id) => ({ settlementId: id, orderId: `o-${id}`, amount: '50.00' })),
   });
-  return { repo, tables, seed, input };
+  return { repo, tables, seed, input, locks };
 }
 
 // TypeORM's In() as understood by the fake
@@ -96,6 +102,35 @@ jest.mock('typeorm', () => {
 });
 
 describe('SellerPayoutRepository atomic slip lifecycle (M8)', () => {
+  it('mutation guard: settlements and the slip are locked pessimistic_write', async () => {
+    const h = harness();
+    h.seed(1);
+    const p = await h.repo.insertWithItems(h.input(['set-1']));
+    expect(h.locks).toEqual([{ table: 'settlement', mode: 'pessimistic_write' }]);
+    h.locks.length = 0;
+    await h.repo.approvePending(p.id, 'c1');
+    expect(h.locks).toEqual([{ table: 'payout', mode: 'pessimistic_write' }]);
+    const p2 = await (async () => {
+      h.tables.settlement.push({ id: 'set-9', orderId: 'o9', status: 'PENDING_RECONCILE' });
+      return h.repo.insertWithItems(h.input(['set-9']));
+    })();
+    h.locks.length = 0;
+    await h.repo.rejectPending(p2.id, 'c1', 'x');
+    expect(h.locks).toEqual([{ table: 'payout', mode: 'pessimistic_write' }]);
+  });
+
+  it('approve does not flip a settlement VOIDED meanwhile to PAID_OUT', async () => {
+    const h = harness();
+    h.seed(2);
+    const p = await h.repo.insertWithItems(h.input(['set-1', 'set-2']));
+    h.tables.settlement[1].status = SettlementStatus.VOIDED;
+    await h.repo.approvePending(p.id, 'c1');
+    expect(h.tables.settlement.map((s) => s.status)).toEqual([
+      SettlementStatus.PAID_OUT,
+      SettlementStatus.VOIDED,
+    ]);
+  });
+
   it('create: payout + items + settlements INCLUDED happen together', async () => {
     const h = harness();
     h.seed(2);

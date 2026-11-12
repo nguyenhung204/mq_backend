@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { EntityManager, Repository } from 'typeorm';
@@ -374,6 +375,59 @@ export class CommissionLedgerService {
       if (outcome.row) last = outcome.row;
     }
     return last;
+  }
+
+  /**
+   * M1 retry: ORDER_REFUNDED fires once per order, so reversals parked with
+   * meta.reversalPending (balance shortfall) are retried here. Hourly; also
+   * callable by hand. Admins were already notified on the first failure, so
+   * retries only audit.
+   */
+  @Cron('17 * * * *')
+  async retryPendingReversals(limit = 200): Promise<{ retried: number; reversed: number }> {
+    const rows = await this.ledger
+      .createQueryBuilder('c')
+      .where('c.status = :status', { status: CommissionLedgerStatus.CREDITED })
+      .andWhere("c.meta->>'reversalPending' = 'true'")
+      .orderBy('c.created_at', 'ASC')
+      .take(Math.min(Math.max(limit, 1), 1000))
+      .getMany();
+    let reversed = 0;
+    for (const row of rows) {
+      try {
+        const outcome = await this.ledger.manager.transaction((em) =>
+          this.reverseLocked(em, row.id, `REVERSE:${row.idempotencyKey}`),
+        );
+        if (outcome.shortfall) {
+          this.audit.error({
+            action: 'commission.reversal.failed',
+            outcome: 'failure',
+            resourceType: 'commission_ledger',
+            resourceId: row.id,
+            reason: outcome.shortfall.reason,
+            meta: {
+              sourceOrderId: row.sourceOrderId,
+              beneficiaryUserId: row.beneficiaryUserId,
+              points: outcome.shortfall.points,
+              attempts: outcome.shortfall.attempts,
+              retry: true,
+            },
+          });
+        } else if (outcome.row) {
+          reversed += 1;
+        }
+      } catch (err) {
+        this.audit.error({
+          action: 'commission.reversal.failed',
+          outcome: 'failure',
+          resourceType: 'commission_ledger',
+          resourceId: row.id,
+          reason: err instanceof Error ? err.message : String(err),
+          meta: { retry: true },
+        });
+      }
+    }
+    return { retried: rows.length, reversed };
   }
 
   private async reverseLocked(

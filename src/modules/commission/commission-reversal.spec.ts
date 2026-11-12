@@ -245,6 +245,45 @@ describe('commission reversal (M1, R1)', () => {
     });
   });
 
+  describe('M1 retry sweep (ORDER_REFUNDED fires once)', () => {
+    const withSweepQb = (h: ReturnType<typeof makeHarness>) => {
+      (h.ledgerRepo as any).createQueryBuilder = () => {
+        const qb: any = {
+          where: () => qb,
+          andWhere: () => qb,
+          orderBy: () => qb,
+          take: () => qb,
+          getMany: async () =>
+            h.ledgerRows.filter(
+              (r) => r.status === 'CREDITED' && r.meta?.reversalPending === true,
+            ),
+        };
+        return qb;
+      };
+    };
+
+    it('a parked reversal completes once the balance recovers, without a new refund event', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      const h = makeHarness({ available: 0 });
+      const row = await credit(h);
+      h.wallet.available = 10;
+      await h.svc.reverseBySourceOrderIdempotent('ord-1'); // parks it
+      withSweepQb(h);
+
+      await expect(h.svc.retryPendingReversals()).resolves.toEqual({ retried: 1, reversed: 0 });
+      expect(h.wallet.available).toBe(10);
+      expect(h.notify.toPayoutStaff).toHaveBeenCalledTimes(1); // only the first failure notifies
+
+      h.wallet.available = 31;
+      await expect(h.svc.retryPendingReversals()).resolves.toEqual({ retried: 1, reversed: 1 });
+      expect(h.wallet.available).toBe(0);
+      expect(h.ledgerRows.find((r) => r.id === row.id)!.status).toBe(
+        CommissionLedgerStatus.VOID,
+      );
+      await expect(h.svc.retryPendingReversals()).resolves.toEqual({ retried: 0, reversed: 0 });
+    });
+  });
+
   describe('R1 lock + re-read', () => {
     it('PENDING snapshot but row was flushed to CREDITED meanwhile: reversal sees CREDITED under lock and debits (no VOID over CREDITED)', async () => {
       process.env.COMMISSION_PAYOUT_HOLD = 'true';

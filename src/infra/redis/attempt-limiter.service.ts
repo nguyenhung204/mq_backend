@@ -80,9 +80,14 @@ export class AttemptLimiterService {
       outcome: 'failure',
       actorId: ctx?.actorId ?? undefined,
       resourceType: ctx?.resourceType ?? 'user',
-      resourceId: subject,
+      // audit_logs.resource_id is varchar(64): an email subject goes to meta instead
+      resourceId: scope === 'password-reset-otp' ? undefined : subject,
       reason: locked ? 'locked' : 'invalid',
-      meta: { attempt, locked },
+      meta: {
+        attempt,
+        locked,
+        ...(scope === 'password-reset-otp' ? { email: subject } : {}),
+      },
     });
   }
 }

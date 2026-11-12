@@ -322,12 +322,35 @@ export class WalletPayoutService {
       return locked;
     });
 
-    const gatewayResult = await this.gateway.transfer({
-      payoutId: claimed.id,
-      userId: claimed.userId,
-      amountPts: claimed.amount,
-      fiatAmountTwd: claimed.fiatAmount as string,
-    });
+    let gatewayResult: Awaited<ReturnType<WalletPayoutGatewayStub['transfer']>>;
+    try {
+      gatewayResult = await this.gateway.transfer({
+        payoutId: claimed.id,
+        userId: claimed.userId,
+        amountPts: claimed.amount,
+        fiatAmountTwd: claimed.fiatAmount as string,
+      });
+    } catch (err) {
+      // Outcome unknown (e.g. timeout): the money may have left. Stay PROCESSING
+      // (frozen funds intact, not re-sendable) and leave a record for ops.
+      this.audit.error({
+        action: 'admin.wallet.payout.process',
+        outcome: 'failure',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        resourceType: 'payout_request',
+        resourceId: claimed.id,
+        reason: err instanceof Error ? err.message : String(err),
+        meta: { stage: 'gateway_exception_outcome_unknown' },
+      });
+      await this.notify.toPayoutStaff(
+        'Withdrawal PROCESSING needs check',
+        `Payout ${claimed.id}: gateway call failed with unknown outcome; verify with the bank before any retry.`,
+        NotificationType.WALLET_WITHDRAW_STAFF_PAY_FAILED,
+        { payoutId: claimed.id, userId: claimed.userId },
+      );
+      throw err;
+    }
 
     let result: ProcessResult;
     try {

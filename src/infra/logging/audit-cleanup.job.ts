@@ -10,6 +10,16 @@ import { SETTLEMENT_IANA_TZ } from '../../modules/commission/settlement-time';
 @Injectable()
 export class AuditCleanupJob {
   private static readonly RETENTION_DAYS = 90;
+  /**
+   * Money-integrity records that admins must still be able to act on after the
+   * generic retention window (late orders, stuck commission reversals,
+   * payouts paid out but not reconciled).
+   */
+  static readonly RETAINED_ACTIONS = [
+    'commission.late_order',
+    'commission.reversal.failed',
+    'admin.wallet.payout.unreconciled',
+  ] as const;
 
   constructor(
     private readonly dataSource: DataSource,
@@ -23,9 +33,10 @@ export class AuditCleanupJob {
     cutoff.setDate(cutoff.getDate() - AuditCleanupJob.RETENTION_DAYS);
 
     try {
-      await this.dataSource.query(`DELETE FROM audit_logs WHERE ts < $1`, [
-        cutoff,
-      ]);
+      await this.dataSource.query(
+        `DELETE FROM audit_logs WHERE ts < $1 AND action <> ALL($2::text[])`,
+        [cutoff, [...AuditCleanupJob.RETAINED_ACTIONS]],
+      );
 
       this.logger.info(
         { cutoff },

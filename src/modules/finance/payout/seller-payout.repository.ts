@@ -162,7 +162,10 @@ export class SellerPayoutRepository {
         .find({ where: { payoutId } });
       if (items.length) {
         await manager.getRepository(SellerSettlement).update(
-          { id: In(items.map((i) => i.settlementId)) },
+          {
+            id: In(items.map((i) => i.settlementId)),
+            status: SettlementStatus.INCLUDED_IN_PAYOUT,
+          },
           { status: SettlementStatus.PAID_OUT },
         );
       }

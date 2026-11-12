@@ -24,6 +24,7 @@ function harness(initial: Partial<Row> = {}) {
   };
   let tail: Promise<unknown> = Promise.resolve();
   const lockedBeforeGateway: string[] = [];
+  const lockModes: Array<{ status: string; mode: string }> = [];
   const payouts: any = {
     findOne: jest.fn(async () => ({ ...db })),
     manager: {
@@ -34,7 +35,10 @@ function harness(initial: Partial<Row> = {}) {
             getRepository: () => ({
               createQueryBuilder: () => {
                 const qb: any = {
-                  setLock: () => qb,
+                  setLock: (mode: string) => {
+                    lockModes.push({ status: draft.status, mode });
+                    return qb;
+                  },
                   where: () => qb,
                   getOne: async () => draft,
                 };
@@ -77,7 +81,7 @@ function harness(initial: Partial<Row> = {}) {
     {} as never,
     {} as never,
   );
-  return { svc, db, payouts, ledger, gateway, notify, audit, lockedBeforeGateway };
+  return { svc, db, payouts, ledger, gateway, notify, audit, lockedBeforeGateway, lockModes };
 }
 
 const admin: AuthUser = {
@@ -180,6 +184,45 @@ describe('WalletPayoutService.process (M6)', () => {
     );
     expect(h.notify.toPayoutStaff).toHaveBeenCalled();
     // and it cannot be paid again
+    await expect(h.svc.process(admin, 'p1')).rejects.toBeInstanceOf(
+      MlmUserPayoutInvalidStatusException,
+    );
+    expect(h.gateway.transfer).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('payout row lock mode (mutation guard)', () => {
+  it('process claim and settle both take pessimistic_write', async () => {
+    const h = harness();
+    await h.svc.process(admin, 'p1');
+    expect(h.lockModes).toEqual([
+      { status: PayoutRequestStatus.APPROVED, mode: 'pessimistic_write' },
+      { status: PayoutRequestStatus.PROCESSING, mode: 'pessimistic_write' },
+    ]);
+  });
+
+  it('approve takes pessimistic_write', async () => {
+    const h = harness({ status: PayoutRequestStatus.PENDING, userId: 'buyer' });
+    await h.svc.approve(admin, 'p1');
+    expect(h.lockModes).toEqual([
+      { status: PayoutRequestStatus.PENDING, mode: 'pessimistic_write' },
+    ]);
+  });
+});
+
+describe('gateway exception (unknown outcome)', () => {
+  it('stays PROCESSING (not re-sendable), audited and staff notified, error rethrown', async () => {
+    const h = harness();
+    h.gateway.transfer.mockRejectedValueOnce(new Error('ETIMEDOUT'));
+    await expect(h.svc.process(admin, 'p1')).rejects.toThrow('ETIMEDOUT');
+    expect(h.db.status).toBe(PayoutRequestStatus.PROCESSING);
+    expect(h.audit.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resourceId: 'p1',
+        meta: { stage: 'gateway_exception_outcome_unknown' },
+      }),
+    );
+    expect(h.notify.toPayoutStaff).toHaveBeenCalled();
     await expect(h.svc.process(admin, 'p1')).rejects.toBeInstanceOf(
       MlmUserPayoutInvalidStatusException,
     );

@@ -244,7 +244,7 @@ app.enableCors({
 - Tất cả thay đổi role/permission
 - Login/logout events
 - Financial operations (commission, payout, adjust)
-- Money-integrity events: `commission.reversal.failed`, `commission.late_order`, `admin.wallet.payout.unreconciled`, PIN/OTP failures (see 1.4)
+- Money-integrity events: `commission.reversal.failed`, `commission.late_order`, `admin.wallet.payout.unreconciled` (these three are exempt from the 90-day `AuditCleanupJob` purge), PIN/OTP failures (see 1.4)
 - Order status changes
 - Admin actions (approve/reject/suspend)
 - DSAR requests
