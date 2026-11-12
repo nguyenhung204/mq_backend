@@ -7,6 +7,7 @@ import {
   ForbiddenActionException,
 } from '../../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../../common/pagination';
+import { assertMakerChecker } from '../../../common/rbac/maker-checker';
 import { resolvePermissionScope } from '../../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
@@ -78,6 +79,7 @@ export class FinanceConfigService {
   async approve(actor: AuthUser, configId: string) {
     this.assertCanApprove(actor);
     const cfg = await this.findOrFail(configId);
+    const { selfApproved } = assertMakerChecker(actor, cfg.createdByUserId);
     if (cfg.status !== FinanceConfigStatus.PENDING_APPROVAL) {
       throw new FinanceConfigNotPendingException();
     }
@@ -96,6 +98,7 @@ export class FinanceConfigService {
       actorId: actor.id,
       resourceType: 'finance_config',
       resourceId: saved.id,
+      meta: { selfApproved },
     });
 
     return {
@@ -107,6 +110,7 @@ export class FinanceConfigService {
   async reject(actor: AuthUser, configId: string, reason: string) {
     this.assertCanApprove(actor);
     const cfg = await this.findOrFail(configId);
+    const { selfApproved } = assertMakerChecker(actor, cfg.createdByUserId);
     if (cfg.status !== FinanceConfigStatus.PENDING_APPROVAL) {
       throw new FinanceConfigNotPendingException();
     }
@@ -123,6 +127,7 @@ export class FinanceConfigService {
       actorId: actor.id,
       resourceType: 'finance_config',
       resourceId: saved.id,
+      meta: { selfApproved },
     });
 
     return {

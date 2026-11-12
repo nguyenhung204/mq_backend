@@ -21,6 +21,7 @@ import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { Permission } from '../../../common/constants/permissions';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../../common/decorators/require-permissions.decorator';
+import { ApprovalAction, ScopedAdminRoute } from '../../../common/decorators/approval-action.decorator';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
@@ -55,9 +56,13 @@ export class AdminPlatformFeePeriodsController {
 
   @Get('fee-periods')
   @RequirePermissions(Permission.PAYOUT_SELLER)
+  @ScopedAdminRoute()
   @ApiOperation({ summary: 'List platform fee period marks' })
-  list(@Query() query: ListFeePeriodsQueryDto) {
-    return this.marks.list({
+  list(
+    @CurrentUser() actor: AuthUser,
+    @Query() query: ListFeePeriodsQueryDto,
+  ) {
+    return this.marks.list(actor, {
       shopId: query.shopId,
       yearMonth: query.yearMonth,
     });
@@ -65,17 +70,20 @@ export class AdminPlatformFeePeriodsController {
 
   @Get('shops/:shopId/fee-periods')
   @RequirePermissions(Permission.PAYOUT_SELLER)
+  @ScopedAdminRoute()
   @ApiOperation({ summary: 'List platform fee period marks for a shop' })
   listByShop(
+    @CurrentUser() actor: AuthUser,
     @Param('shopId', ParseUUIDPipe) shopId: string,
     @Query() query: ListFeePeriodsQueryDto,
   ) {
-    return this.marks.list({ shopId, yearMonth: query.yearMonth });
+    return this.marks.list(actor, { shopId, yearMonth: query.yearMonth });
   }
 
   @Post('shops/:shopId/fee-periods/:yearMonth/mark-collected')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions(Permission.PAYOUT_SELLER)
+  @RequirePermissions(Permission.PAYOUT_SELLER, Permission.CONFIG_FEE)
+  @ApprovalAction()
   @ApiOperation({
     summary:
       'Mark shop platform fee period as collected (reconciliation bookkeeping)',

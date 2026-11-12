@@ -16,6 +16,7 @@ import {
   PaginatedResult,
   PaginationInput,
 } from '../../common/pagination';
+import { assertMakerChecker } from '../../common/rbac/maker-checker';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { FxService } from '../fx/fx.service';
@@ -185,6 +186,7 @@ export class WalletPayoutService {
 
   async approve(actor: AuthUser, payoutId: string) {
     const payout = await this.findOrFail(payoutId);
+    const { selfApproved } = assertMakerChecker(actor, payout.userId);
     if (payout.status !== PayoutRequestStatus.PENDING) {
       throw new MlmUserPayoutInvalidStatusException();
     }
@@ -200,7 +202,7 @@ export class WalletPayoutService {
       actorEmail: actor.email,
       resourceType: 'payout_request',
       resourceId: saved.id,
-      meta: { userId: saved.userId, amount: saved.amount },
+      meta: { userId: saved.userId, amount: saved.amount, selfApproved },
     });
     await this.notify.toUser(
       saved.userId,
@@ -221,6 +223,7 @@ export class WalletPayoutService {
 
   async reject(actor: AuthUser, payoutId: string, reason: string) {
     const payout = await this.findOrFail(payoutId);
+    const { selfApproved } = assertMakerChecker(actor, payout.userId);
     if (payout.status !== PayoutRequestStatus.PENDING) {
       throw new MlmUserPayoutInvalidStatusException();
     }
@@ -260,7 +263,7 @@ export class WalletPayoutService {
         resourceType: 'payout_request',
         resourceId: locked.id,
         reason,
-        meta: { userId: locked.userId, amount: locked.amount },
+        meta: { userId: locked.userId, amount: locked.amount, selfApproved },
       });
       await this.notify.toUser(
         locked.userId,

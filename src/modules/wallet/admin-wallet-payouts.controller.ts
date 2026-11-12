@@ -16,6 +16,7 @@ import { PayoutRequestStatus } from '../../common/constants/wallet.constants';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Idempotent } from '../../common/decorators/idempotent.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
+import { ApprovalAction } from '../../common/decorators/approval-action.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { normalizePagination } from '../../common/pagination';
@@ -58,6 +59,7 @@ export class AdminWalletPayoutsController {
   @Post(':payoutId/approve')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.APPROVE_PAYOUT)
+  @ApprovalAction()
   @ApiOperation({ summary: 'Approve wallet payout request' })
   approve(
     @CurrentUser() actor: AuthUser,
@@ -69,6 +71,7 @@ export class AdminWalletPayoutsController {
   @Post(':payoutId/reject')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.APPROVE_PAYOUT)
+  @ApprovalAction()
   @ApiOperation({ summary: 'Reject wallet payout and release frozen balance' })
   reject(
     @CurrentUser() actor: AuthUser,
