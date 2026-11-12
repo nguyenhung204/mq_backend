@@ -15,21 +15,27 @@ describe('order.util', () => {
     expect(set.size).toBe(5000);
   });
 
-  it('isOrderCodeCollision only matches unique violations on code', () => {
+  it('isOrderCodeCollision only matches a unique violation on orders.code', () => {
+    const pg = (over: Record<string, unknown>) => ({
+      driverError: {
+        code: '23505',
+        table: 'orders',
+        constraint: 'IDX_abc',
+        detail: 'Key (code)=(ORD-X) already exists.',
+        ...over,
+      },
+    });
+    expect(isOrderCodeCollision(pg({}))).toBe(true);
+    // other table, same column name
+    expect(isOrderCodeCollision(pg({ table: 'promotions' }))).toBe(false);
+    // same table, other column containing "code"
     expect(
-      isOrderCodeCollision({
-        driverError: { code: '23505', constraint: 'uq_orders_code' },
-      }),
-    ).toBe(true);
-    expect(
-      isOrderCodeCollision({ code: '23505', detail: 'Key (code)=(X) exists' }),
-    ).toBe(true);
-    expect(
-      isOrderCodeCollision({
-        driverError: { code: '23505', constraint: 'uq_payout_items_settlement' },
-      }),
+      isOrderCodeCollision(
+        pg({ detail: 'Key (promo_code)=(X) already exists.', constraint: 'uq_orders_promo_code' }),
+      ),
     ).toBe(false);
-    expect(isOrderCodeCollision({ code: '40001' })).toBe(false);
+    expect(isOrderCodeCollision(pg({ code: '40001' }))).toBe(false);
+    expect(isOrderCodeCollision({ code: '23505' })).toBe(false);
     expect(isOrderCodeCollision(null)).toBe(false);
   });
 });

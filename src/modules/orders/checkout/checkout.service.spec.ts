@@ -548,6 +548,7 @@ describe('CheckoutService', () => {
       Object.assign(new Error('duplicate key'), {
         driverError: {
           code: '23505',
+          table: 'orders',
           constraint: 'uq_orders_code',
           detail: 'Key (code)=(ORD-X) already exists.',
         },
@@ -584,6 +585,9 @@ describe('CheckoutService', () => {
       expect(stock.reserve).toHaveBeenCalledTimes(2);
       const codes = orderRepo.insert.mock.calls.map((c) => c[0].code);
       expect(codes[0]).toMatch(/^ORD-\d{8}-[0-9A-F]{8}$/);
+      // CO01: the retry must draw a fresh code, not reuse the colliding one
+      expect(codes[1]).toMatch(/^ORD-\d{8}-[0-9A-F]{8}$/);
+      expect(codes[1]).not.toBe(codes[0]);
     });
 
     it('gives up after 3 attempts and rethrows', async () => {

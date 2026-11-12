@@ -3,7 +3,8 @@
  * `lock: { mode: 'pessimistic_write' }` with a real per-row mutex and whose
  * reads yield to the event loop, so two concurrent transactions genuinely
  * interleave. A service that reads WITHOUT the lock sees stale data exactly
- * like it would on Postgres.
+ * like it would on Postgres. Locks are reentrant within one transaction.
+ * Excluded from the production build (tsconfig.build.json).
  */
 type Row = Record<string, unknown>;
 type EntityRef = { name: string } | string;
@@ -36,6 +37,7 @@ export class FakeLockDb {
 
   async transaction<T>(fn: (manager: FakeManager) => Promise<T>): Promise<T> {
     const held: Array<() => void> = [];
+    const heldKeys = new Set<string>();
     const pending = new Map<string, Row>();
     const pendingInserts: Array<{ entity: string; row: Row }> = [];
     const manager: FakeManager = {
@@ -45,7 +47,11 @@ export class FakeLockDb {
         const mode = opts.lock?.mode ?? null;
         this.reads.push({ key, lock: mode });
         if (mode === 'pessimistic_write') {
-          await this.acquire(key, held);
+          // reentrant: a second lock on the same row in one tx is a no-op
+          if (!heldKeys.has(key)) {
+            await this.acquire(key, held);
+            heldKeys.add(key);
+          }
         }
         await tick();
         const row = pending.get(key) ?? this.rows.get(key);

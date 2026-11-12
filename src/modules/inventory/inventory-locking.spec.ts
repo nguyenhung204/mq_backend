@@ -138,6 +138,9 @@ describe('P2/P3: inventory transfer locking and receive validation', () => {
   function setup(
     status = InventoryTransferStatus.IN_TRANSIT,
     destHasSku = true,
+    lines: Array<{ id: string; sku: string; quantity: number }> = [
+      { id: 'item-1', sku: 'SKU-A', quantity: 10 },
+    ],
   ) {
     const db = new FakeLockDb();
     db.seed(InventoryTransfer, {
@@ -155,9 +158,7 @@ describe('P2/P3: inventory transfer locking and receive validation', () => {
       'wh-b:vb': 0,
     });
     const ledger: Array<{ type: string; slipItemId: string; quantity: number }> = [];
-    const items = [
-      { id: 'item-1', transferId: 'tf-1', sku: 'SKU-A', quantity: 10, receivedQuantity: 0 },
-    ];
+    const items = lines.map((l) => ({ transferId: 'tf-1', receivedQuantity: 0, ...l }));
     const transferRepo = {
       findById: jest.fn((id: string) => db.read(InventoryTransfer, id)),
       findItemsByTransferId: jest.fn(async () => items.map((i) => ({ ...i }))),
@@ -194,7 +195,7 @@ describe('P2/P3: inventory transfer locking and receive validation', () => {
       notify as never,
       {} as never,
     );
-    return { db, service, stock, ledger };
+    return { db, service, stock, ledger, ledgerRepo, warehouseInvRepo, transferRepo };
   }
   const full = { items: [{ sku: 'SKU-A', receivedQuantity: 10 }] };
 
@@ -284,4 +285,74 @@ describe('P2/P3: inventory transfer locking and receive validation', () => {
     });
     expect(stock['wh-b:vb']).toBe(10);
   });
+  it('B-1: duplicate-SKU lines cannot hide a shortage (5+3 shipped, 5 declared)', async () => {
+    const { service, stock, ledger, db } = setup(
+      InventoryTransferStatus.IN_TRANSIT,
+      true,
+      [
+        { id: 'i1', sku: 'SKU-A', quantity: 5 },
+        { id: 'i2', sku: 'SKU-A', quantity: 3 },
+      ],
+    );
+    const err = await service
+      .receive('r1', WH, 'tf-1', { items: [{ sku: 'SKU-A', receivedQuantity: 5 }] })
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(InventoryTransferReceiveMismatchException);
+    expect(err.getResponse().error.details.lines).toEqual([
+      { sku: 'SKU-A', shipped: 8, received: 5, reason: 'SHORT' },
+    ]);
+    expect(stock['wh-b:vb']).toBe(0);
+    expect(ledger).toHaveLength(0);
+    expect(db.get<{ status: string }>(InventoryTransfer, 'tf-1').status).toBe(
+      'IN_TRANSIT',
+    );
+  });
+
+  it('B-1: duplicate-SKU lines are received when the full sum is declared', async () => {
+    const { service, stock, ledger } = setup(InventoryTransferStatus.IN_TRANSIT, true, [
+      { id: 'i1', sku: 'SKU-A', quantity: 5 },
+      { id: 'i2', sku: 'SKU-A', quantity: 3 },
+    ]);
+    await service.receive('r1', WH, 'tf-1', {
+      items: [{ sku: 'SKU-A', receivedQuantity: 8 }],
+    });
+    expect(stock['wh-b:vb']).toBe(8);
+    expect(ledger).toHaveLength(2);
+  });
+
+  it('B-1: the same SKU split across declared lines is summed', async () => {
+    const { service, stock } = setup(InventoryTransferStatus.IN_TRANSIT, true, [
+      { id: 'i1', sku: 'SKU-A', quantity: 5 },
+      { id: 'i2', sku: 'SKU-A', quantity: 3 },
+    ]);
+    await service.receive('r1', WH, 'tf-1', {
+      items: [
+        { sku: 'SKU-A', receivedQuantity: 5 },
+        { sku: 'SKU-A', receivedQuantity: 3 },
+      ],
+    });
+    expect(stock['wh-b:vb']).toBe(8);
+  });
+
+  it('deadlock avoidance: stock rows are locked in SKU order whatever the item order', async () => {
+    const s = setup(InventoryTransferStatus.PENDING, true, [
+      { id: 'i1', sku: 'SKU-Z', quantity: 1 },
+      { id: 'i2', sku: 'SKU-B', quantity: 1 },
+      { id: 'i3', sku: 'SKU-M', quantity: 1 },
+    ]);
+    const order: string[] = [];
+    s.warehouseInvRepo.findOrCreateForUpdate.mockImplementation(
+      async (wid: string, vid: string) => {
+        order.push(vid);
+        return { id: `${wid}:${vid}`, availableStock: 50 };
+      },
+    );
+    await s.service.approve('a1', WH, 'tf-1');
+    expect(order).toHaveLength(3);
+    // variantRepo mock maps every SKU to 'va'; assert via ledger sku order
+    expect(
+      (s.ledgerRepo.insert.mock.calls as Array<[{ sku: string }]>).map((c) => c[0].sku),
+    ).toEqual(['SKU-B', 'SKU-M', 'SKU-Z']);
+  });
+
 });

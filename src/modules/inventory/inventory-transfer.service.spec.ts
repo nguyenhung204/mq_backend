@@ -109,6 +109,40 @@ describe('InventoryTransferService', () => {
       );
     });
 
+    it('retries with a fresh code on a transfer code collision (max 3)', async () => {
+      const collision = () =>
+        Object.assign(new Error('dup'), {
+          driverError: {
+            code: '23505',
+            table: 'inventory_transfers',
+            detail: 'Key (code)=(TF-X) already exists.',
+          },
+        });
+      transferRepo.insert
+        .mockRejectedValueOnce(collision())
+        .mockImplementationOnce(async (d: Record<string, unknown>) => ({ id: 'tf-1', ...d }));
+      await service.create('actor-1', [UserRole.WAREHOUSE], {
+        fromWarehouseId: 'wh-a',
+        toWarehouseId: 'wh-b',
+        items: [{ sku: 'SKU-A', quantity: 10 }],
+      });
+      const codes = transferRepo.insert.mock.calls.map((c) => c[0].code);
+      expect(codes).toHaveLength(2);
+      expect(codes[0]).toMatch(/^TF-\d{8}-[0-9A-F]{8}$/);
+      expect(codes[1]).not.toBe(codes[0]);
+
+      transferRepo.insert.mockReset();
+      transferRepo.insert.mockRejectedValue(collision());
+      await expect(
+        service.create('actor-1', [UserRole.WAREHOUSE], {
+          fromWarehouseId: 'wh-a',
+          toWarehouseId: 'wh-b',
+          items: [{ sku: 'SKU-A', quantity: 10 }],
+        }),
+      ).rejects.toThrow('dup');
+      expect(transferRepo.insert).toHaveBeenCalledTimes(3);
+    });
+
     it('rejects transfer to same warehouse', async () => {
       await expect(
         service.create('actor-1', [UserRole.WAREHOUSE], {

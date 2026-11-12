@@ -14,6 +14,7 @@ import {
   VariantNotFoundException,
   WarehouseNotFoundException,
 } from '../../common/errors/domain.exceptions';
+import { isUniqueViolationOn } from '../../common/db/unique-violation';
 import { toPaginatedData } from '../../common/pagination';
 import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../infra/logging/audit-logger';
@@ -92,8 +93,7 @@ export class InventoryTransferService {
       }
     }
 
-    const transfer = await this.transferRepo.insert({
-      code: this.generateCode(),
+    const transfer = await this.insertWithCodeRetry({
       fromWarehouseId: input.fromWarehouseId,
       toWarehouseId: input.toWarehouseId,
       status: InventoryTransferStatus.PENDING,
@@ -195,7 +195,11 @@ export class InventoryTransferService {
       if (transfer.status !== InventoryTransferStatus.PENDING) {
         throw new ForbiddenActionException('Transfer is not pending');
       }
-      const items = await this.transferRepo.findItemsByTransferId(transfer.id);
+      // Lock warehouse rows in a stable (SKU) order so two transfers sharing
+      // SKUs cannot deadlock.
+      const items = sortBySku(
+        await this.transferRepo.findItemsByTransferId(transfer.id),
+      );
 
       for (const item of items) {
         const variant = await this.variantRepo.findByShopAndSku(
@@ -284,7 +288,12 @@ export class InventoryTransferService {
     const toWh = await this.warehouseRepo.findById(unlocked.toWarehouseId);
     if (!toWh) throw new WarehouseNotFoundException();
 
-    const receivedMap = new Map(input.items.map((i) => [i.sku, i.receivedQuantity]));
+    // Sum per SKU (the DTO rejects duplicates; this is defence in depth for
+    // direct callers).
+    const receivedMap = new Map<string, number>();
+    for (const i of input.items) {
+      receivedMap.set(i.sku, (receivedMap.get(i.sku) ?? 0) + i.receivedQuantity);
+    }
 
     // P2: lock the row and re-check status so a transfer is received once.
     const done = await this.dataSource.transaction(async (manager) => {
@@ -292,38 +301,43 @@ export class InventoryTransferService {
       if (transfer.status !== InventoryTransferStatus.IN_TRANSIT) {
         throw new ForbiddenActionException('Transfer is not in transit');
       }
-      const items = await this.transferRepo.findItemsByTransferId(transfer.id);
+      const items = sortBySku(
+        await this.transferRepo.findItemsByTransferId(transfer.id),
+      );
 
-      // P3: validate EVERY line before applying anything. The source was
+      // P3: validate EVERY SKU before applying anything. The source was
       // already debited at approve, so a short or unmatched line would
-      // silently destroy stock.
+      // silently destroy stock. Shipped is summed per SKU so two lines of the
+      // same SKU cannot hide a shortage behind one declared quantity (B-1).
+      const shippedBySku = new Map<string, number>();
+      for (const item of items) {
+        shippedBySku.set(
+          item.sku,
+          (shippedBySku.get(item.sku) ?? 0) + item.quantity,
+        );
+      }
       const mismatches: TransferReceiveMismatchLine[] = [];
       const variants = new Map<string, { id: string }>();
-      for (const item of items) {
-        const received = receivedMap.get(item.sku) ?? 0;
-        if (received < item.quantity) {
-          mismatches.push({
-            sku: item.sku,
-            shipped: item.quantity,
-            received,
-            reason: 'SHORT',
-          });
+      for (const [sku, shipped] of shippedBySku) {
+        const received = receivedMap.get(sku) ?? 0;
+        if (received < shipped) {
+          mismatches.push({ sku, shipped, received, reason: 'SHORT' });
           continue;
         }
         const variant = await this.variantRepo.findByShopAndSku(
           toWh.shopId,
-          item.sku,
+          sku,
         );
         if (!variant) {
           mismatches.push({
-            sku: item.sku,
-            shipped: item.quantity,
+            sku,
+            shipped,
             received,
             reason: 'DESTINATION_SKU_MISSING',
           });
           continue;
         }
-        variants.set(item.sku, variant);
+        variants.set(sku, variant);
       }
       if (mismatches.length > 0) {
         throw new InventoryTransferReceiveMismatchException(mismatches);
@@ -515,9 +529,38 @@ export class InventoryTransferService {
     }
   }
 
+  /** Unique violation on the code -> fresh code, max 3 attempts (same as orders). */
+  private async insertWithCodeRetry(
+    data: Partial<InventoryTransfer>,
+  ): Promise<InventoryTransfer> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.transferRepo.insert({
+          ...data,
+          code: this.generateCode(),
+        });
+      } catch (err) {
+        if (
+          !isUniqueViolationOn(err, 'inventory_transfers', 'code') ||
+          attempt >= 3
+        ) {
+          throw err;
+        }
+      }
+    }
+  }
+
   private generateCode(): string {
     const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const suffix = randomBytes(2).toString('hex').toUpperCase();
+    const suffix = randomBytes(4).toString('hex').toUpperCase();
     return `TF-${day}-${suffix}`;
   }
+}
+
+function sortBySku<T extends { sku: string; id?: string }>(items: T[]): T[] {
+  return [...items].sort(
+    (a, b) =>
+      (a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0) ||
+      String(a.id ?? '').localeCompare(String(b.id ?? '')),
+  );
 }
