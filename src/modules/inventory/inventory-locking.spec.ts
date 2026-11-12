@@ -65,7 +65,7 @@ describe('P2: inventory slip locking', () => {
       existsForSlip: jest.fn(async () => ledger.length > 0),
     };
     const slipRepo = {
-      save: jest.fn(async (s: never, m: { save: Function }) =>
+      save: jest.fn(async (s: never, m: { save: (e: unknown, r: unknown) => Promise<unknown> }) =>
         m.save(InventorySlip, s),
       ),
     };

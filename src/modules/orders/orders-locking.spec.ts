@@ -47,7 +47,7 @@ function cancelSetup(over: Record<string, unknown> = {}) {
   const audit = { info: jest.fn(), error: jest.fn() };
   const orderRepo = {
     findById: jest.fn((id: string) => db.read(Order, id)),
-    save: jest.fn(async (o: Order, m: { save: Function }) => m.save(Order, o)),
+    save: jest.fn(async (o: Order, m: { save: (e: unknown, r: unknown) => Promise<unknown> }) => m.save(Order, o)),
   };
   const service = new OrderCancelService(
     db as never,
@@ -67,13 +67,13 @@ function cancelSetup(over: Record<string, unknown> = {}) {
 
 describe('M9: who can cancel in which status', () => {
   const actors = {
-    buyer: (s: ReturnType<typeof cancelSetup>, st: string) =>
+    buyer: (s: ReturnType<typeof cancelSetup>) =>
       s.service.cancelAsActor('buyer', [UserRole.BUYER], 'o1', 'changed mind'),
-    seller: (s: ReturnType<typeof cancelSetup>, st: string) =>
+    seller: (s: ReturnType<typeof cancelSetup>) =>
       s.service.cancelAsActor('seller', [UserRole.SELLER], 'o1', 'out of stock'),
-    cs: (s: ReturnType<typeof cancelSetup>, st: string) =>
+    cs: (s: ReturnType<typeof cancelSetup>) =>
       s.service.cancelAsActor('cs', [UserRole.CS], 'o1', 'support decision'),
-    admin: (s: ReturnType<typeof cancelSetup>, st: string) =>
+    admin: (s: ReturnType<typeof cancelSetup>) =>
       s.service.cancelAsAdmin('admin', [UserRole.ADMIN], 'o1', 'admin decision'),
   } as const;
   const S = OrderStatus;
@@ -91,7 +91,7 @@ describe('M9: who can cancel in which status', () => {
 
   it.each(table)('%s cancelling a %s order -> allowed=%s', async (who, status, allowed) => {
     const s = cancelSetup({ status });
-    const run = actors[who](s, status);
+    const run = actors[who](s);
     if (allowed) {
       await run;
       expect(s.db.get<{ status: string }>(Order, 'o1').status).toBe('CANCELLED');

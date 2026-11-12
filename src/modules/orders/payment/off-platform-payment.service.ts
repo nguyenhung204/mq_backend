@@ -16,10 +16,7 @@ import {
 } from '../../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
-import {
-  Order,
-  PaymentProofHistoryEntry,
-} from '../entities/order.entity';
+import { Order } from '../entities/order.entity';
 import { OrderAccessService } from '../shared/order-access.service';
 import { OrderItemRepository } from '../shared/order-item.repository';
 import { OrderNotifyService } from '../shared/order-notify.service';
