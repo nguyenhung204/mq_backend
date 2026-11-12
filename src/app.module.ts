@@ -174,6 +174,10 @@ import { FxModule } from './modules/fx/fx.module';
         migrations: [__dirname + '/database/migrations/*{.ts,.js}'],
         logging: ['error', 'warn'],
       }),
+      // WARNING: pending migrations run on EVERY boot (below), so a failing
+      // migration blocks startup. TYPEORM_SYNC=true additionally runs
+      // synchronize() first and can alter/drop schema to match entities —
+      // never enable it in production. Test migrations on a DB copy first.
       dataSourceFactory: async (options) => {
         const shouldSync = process.env.TYPEORM_SYNC === 'true';
         const dataSource = new DataSource({
