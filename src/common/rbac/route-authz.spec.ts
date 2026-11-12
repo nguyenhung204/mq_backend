@@ -78,7 +78,7 @@ function loadRoutes(): Route[] {
         if (methodId === undefined) continue;
         const sub = Reflect.getMetadata('path', handler) as string;
         const method = RequestMethod[methodId];
-        const fullPath = join(String(base), sub);
+        const fullPath = join(base as string, sub);
         const targets = [handler, cls];
         routes.push({
           key: `${method} ${fullPath}`,
