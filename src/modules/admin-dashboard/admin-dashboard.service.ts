@@ -304,8 +304,13 @@ export class AdminDashboardService {
     return snapshot;
   }
 
+  /**
+   * Platform-wide (ALL/APPROVE) grant. SELF/SHOP grants (BUYER RMA, SELLER
+   * payouts) must not unlock platform-wide queue counts.
+   */
   private hasAnyScope(roles: UserRole[], permission: Permission): boolean {
-    return this.rbac.getScope(roles, permission) !== PermissionScope.NONE;
+    const scope = this.rbac.getScope(roles, permission);
+    return scope === PermissionScope.ALL || scope === PermissionScope.APPROVE;
   }
 
   private hasAllScope(roles: UserRole[], permission: Permission): boolean {

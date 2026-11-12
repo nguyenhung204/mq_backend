@@ -169,4 +169,25 @@ describe('AdminDashboardService', () => {
     });
     expect(result.data.generatedAt).toEqual(expect.any(String));
   });
+
+  it('BUYER/SELLER SELF/SHOP grants never unlock platform-wide queue counts (INV1)', async () => {
+    rbac.getScope.mockImplementation(
+      (_roles: UserRole[], permission: string) => {
+        if (permission === 'PROCESS_RMA') return PermissionScope.SELF;
+        if (permission === 'PAYOUT_SELLER') return PermissionScope.SHOP;
+        if (permission === 'VIEW_ORDER') return PermissionScope.SHOP;
+        return PermissionScope.NONE;
+      },
+    );
+
+    const result = await service.build(
+      [UserRole.BUYER, UserRole.SELLER],
+      new Set(['queues', 'snapshot']),
+    );
+
+    expect(result.data.queues).toEqual({});
+    expect(result.data.snapshot).toEqual({});
+    expect(repo.countRmaPending).not.toHaveBeenCalled();
+    expect(repo.countSellerPayoutsPending).not.toHaveBeenCalled();
+  });
 });
