@@ -1,10 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { ORDER_CURRENCY_TWD } from '../../../common/constants/order.constants';
 import { OrderStatus } from '../../../common/constants/order-status';
 import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
 import { PaymentMethod } from '../../../common/constants/payment-method';
+import { ProductStatus } from '../../../common/constants/product-status';
 import { ShopStatus } from '../../../common/constants/shop-status';
 import { UserRole } from '../../../common/constants/user-role';
 import { UserStatus } from '../../../common/constants/user-status';
@@ -13,6 +14,7 @@ import {
   InsufficientStockException,
   OrderMultiShopException,
   OrderOwnShopForbiddenException,
+  ProductNotActiveException,
   ShopBankInfoRequiredException,
   ShopNotEligibleException,
   UserNotFoundException,
@@ -38,6 +40,8 @@ import { toOrderView } from '../shared/order.mapper';
 import { OrderRepository } from '../shared/order.repository';
 import {
   generateOrderCode,
+  isOrderCodeCollision,
+  ORDER_CODE_MAX_ATTEMPTS,
   moneyAdd,
   moneyMul,
   toMoneyString,
@@ -247,7 +251,7 @@ export class CheckoutService {
       input.fxAsOf,
     );
 
-    const order = await this.dataSource.transaction(async (manager) => {
+    const order = await this.inTxWithOrderCodeRetry(async (manager) => {
       await this.stock.reserve(
         lineRows.map((r) => ({
           variantId: r.variantId,
@@ -424,6 +428,24 @@ export class CheckoutService {
     }
   }
 
+  /**
+   * A unique violation aborts the whole Postgres transaction (stock reserve
+   * included), so retry the entire transaction with a fresh code.
+   */
+  private async inTxWithOrderCodeRetry<T>(
+    run: (manager: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.dataSource.transaction(run);
+      } catch (err) {
+        if (!isOrderCodeCollision(err) || attempt >= ORDER_CODE_MAX_ATTEMPTS) {
+          throw err;
+        }
+      }
+    }
+  }
+
   private async resolveCartShop(
     buyerId: string,
     items: Array<{ variantId: string; quantity: number }>,
@@ -514,12 +536,14 @@ export class CheckoutService {
     const map = new Map<string, { title: string; images: string[] }>();
     for (const id of productIds) {
       const product = await this.productsRepo.findById(id);
-      if (product) {
-        map.set(id, {
-          title: product.title,
-          images: product.images ?? [],
-        });
+      // P1: only catalog-visible (ACTIVE) products are purchasable.
+      if (!product || product.status !== ProductStatus.ACTIVE) {
+        throw new ProductNotActiveException();
       }
+      map.set(id, {
+        title: product.title,
+        images: product.images ?? [],
+      });
     }
     return map;
   }
