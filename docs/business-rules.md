@@ -289,7 +289,8 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 | AZ-07 | Duyệt shop/sản phẩm/khuyến mãi/DSAR: ADMIN, SUPER_ADMIN |
 | AZ-08 | Seller chỉ đọc phiếu đối soát và mark phí sàn của shop mình; chỉ tìm khách đã mua tại shop mình |
 | AZ-09 | WAREHOUSE/CS cập nhật trạng thái đơn chỉ tới PACKED/SHIPPED; CONFIRMED/DELIVERED cần quyền xác nhận thanh toán (SELLER/ADMIN/SUPER_ADMIN) |
-| AZ-10 | RMA force-complete / force-close-* / mark-refunded: ADMIN, SUPER_ADMIN |
+| AZ-10 | RMA force-complete / force-close-* / force-receive / force-accept-return / force-refund-sent / mark-refunded: ADMIN, SUPER_ADMIN (resolve-dispute vẫn CS) |
 | AZ-11 | Chuyển kho: kho nguồn/đích phải thuộc shop người gọi (trừ ALL scope) |
+| AZ-12 | Đổi tài khoản ngân hàng hoặc QR thanh toán của shop cần PIN ví (6 số) và được audit |
 
 Chi tiết kỹ thuật và bảng role x hành động: `security.md` mục 2.4a.

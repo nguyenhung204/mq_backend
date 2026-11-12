@@ -141,7 +141,18 @@ Danh sách route có `@ApprovalAction()` được khóa bởi test `common/rbac/
 
 **Phạm vi dữ liệu (Phase 1):** `/admin/mlm/*` và `/admin/commission/*` chỉ ALL/APPROVE (staff); người dùng xem cây/hoa hồng của mình qua `/mlm/*`. Seller đọc phiếu đối soát và mark phí sàn chỉ của shop mình. `/cs/customers` với SELLER chỉ trả khách đã đặt hàng tại shop của seller. Chuyển kho (`/inventory/transfers`) phải thuộc kho của shop người gọi (ALL scope không giới hạn). WAREHOUSE/CS không chuyển đơn sang CONFIRMED/DELIVERED (cần `CONFIRM_ORDER_PAYMENT`); force-complete / force-close-* / mark-refunded của RMA cần thêm `FORCE_ORDER_PAYMENT` (ADMIN/SUPER_ADMIN).
 
-**Dữ liệu ngân hàng & storage (N6, P4):** `GET /shops/:id/payment-profile` chỉ cho chủ shop, staff, hoặc buyer có đơn chưa kết thúc (PENDING..SHIPPED) tại shop. `PATCH /shops/me/bank-info` yêu cầu `pin` (PIN ví 6 số; chưa đặt PIN thì phải đặt trước) và audit ghi tên trường đổi. `qrUrl` phải là QR do chính shop upload (`shops/{shopId}/qr/`). `ResponseInterceptor` chỉ ký URL private theo nhóm route (orders/rma, shops, finance/reports, admin/backups) và với khóa gắn user id (shop-documents, reports/finance) chỉ ký cho chính chủ ngoài `/admin`. Xóa file thương hiệu chỉ trong `shops/{shopId}/{kind}/`.
+**Dữ liệu ngân hàng & storage (N6, P4):** `GET /shops/:id/payment-profile` đọc được bởi mọi user đã đăng nhập cho shop APPROVED và không bị suspend (checkout hiển thị trước khi có đơn; shop khác trả 404). Bảo vệ N6 là **PIN ví 6 số** khi đổi nơi nhận tiền: cả `PATCH /shops/me/bank-info` (field `pin`) và `POST /shops/me/qr` (field multipart `pin`); chưa đặt PIN thì phải đặt trước; audit ghi `pinVerified` và tên trường đổi. `qrUrl` phải là QR do chính shop upload (`shops/{shopId}/qr/`). `ResponseInterceptor` chỉ ký URL private theo nhóm route (orders/rma, shops, finance/reports, admin/backups) và với khóa gắn user id (shop-documents, reports/finance) chỉ ký cho chính chủ ngoài `/admin` (không ký khi không có user id). Xóa file thương hiệu chỉ trong `shops/{shopId}/{kind}/`.
+
+**A3 (RMA):** force-complete, force-close-goods-returned, force-close-abandoned, force-receive, force-accept-return, force-refund-sent và mark-refunded cần thêm `FORCE_ORDER_PAYMENT` (ADMIN/SUPER_ADMIN). `resolve-dispute` vẫn thuộc CS.
+
+**Triển khai - kiểm tra `rbac_permission_overrides` trước khi deploy:** override runtime được áp dụng sau ma trận mặc định. Một dòng override cũ (vd. `ADMIN:APPROVE_MLM`, hoặc nâng ô `P` lên `ALL`) có thể khôi phục quyền cũ và vượt qua các thay đổi mặc định của Phase 1; route ghi trực tiếp như wallet adjust không có maker-checker. Liệt kê và rà soát các dòng này trên môi trường đích trước khi deploy.
+
+**Rủi ro còn lại đã biết (chấp nhận / chuyển phase):**
+- Tài khoản nhiều role (SELLER + WAREHOUSE/CS): bước CONFIRMED/DELIVERED đã kiểm tra theo `CONFIRM_ORDER_PAYMENT` (phạm vi shop), nhưng `SYNC_INVENTORY=ALL` của WAREHOUSE vẫn gỡ giới hạn shop của chuyển kho và `UPDATE_ORDER=ALL` vẫn áp dụng cho PACKED/SHIPPED. Cần Admin/Super Admin gán role hỗn hợp; nên tránh gán SELLER cùng WAREHOUSE/CS (chấp nhận).
+- WAREHOUSE/CS giữ phạm vi ALL trên `UPDATE_ORDER`, `SYNC_INVENTORY`, `PROCESS_RMA` (chưa bị giới hạn theo shop; xem S-06). Ngoài phạm vi Phase 1.
+- `GET /admin/shops[/:id]` cho WAREHOUSE (VIEW_INVENTORY=ALL) và trả `taxId`/`bankInfo`: chuyển Phase 3.
+- PIN ví và OTP chưa có bộ đếm số lần thử (audit N4): endpoint đổi bank-info/QR là nơi thử PIN thêm; xử lý Phase 2.
+- Trong nhóm route orders/rma, một trường văn bản tự do do buyer nhập mà đúng bằng một URL `orders/...` vẫn có thể được ký (cần biết khóa UUID).
 
 ### 2.5 RBAC Permission Override
 
