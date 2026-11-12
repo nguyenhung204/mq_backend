@@ -271,10 +271,11 @@ describe('commission reversal (M1, R1)', () => {
           andWhere: () => qb,
           orderBy: () => qb,
           take: () => qb,
+          // the sweep gets a SNAPSHOT (like a DB read), not the live rows
           getMany: async () =>
-            h.ledgerRows.filter(
-              (r) => r.status === 'CREDITED' && r.meta?.reversalPending === true,
-            ),
+            h.ledgerRows
+              .filter((r) => r.status === 'CREDITED' && r.meta?.reversalPending === true)
+              .map((r) => ({ ...r, meta: { ...r.meta } })),
         };
         return qb;
       };
@@ -347,6 +348,17 @@ describe('commission reversal (M1, R1)', () => {
         expect(live.meta.concurrent).toBe(true);
         expect(live.meta.reversalPending).toBe(true);
         expect(live.meta.reversalRetryError).toBe('boom');
+      });
+
+      it('parking again for a balance shortfall replaces the stale error marker', async () => {
+        const h = await parked();
+        h.walletLedger.debitAvailable.mockRejectedValueOnce(new Error('boom'));
+        await h.svc.retryPendingReversals();
+        expect(h.ledgerRows[0].meta.reversalRetryError).toBe('boom');
+        h.walletLedger.debitAvailable.mockRejectedValueOnce(new WalletInsufficientBalanceException());
+        await h.svc.retryPendingReversals();
+        expect(h.ledgerRows[0].meta.reversalPending).toBe(true);
+        expect(h.ledgerRows[0].meta.reversalRetryError).toBeUndefined();
       });
 
       it('a later successful reversal clears the stale error marker', async () => {

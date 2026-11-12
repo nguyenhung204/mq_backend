@@ -191,6 +191,11 @@ describe('email normalisation, audit resource id, IPv6 bucket (N23, N24, e)', ()
     await fromIp('1.1.1.1', () => svc.verifyRegistrationOtp(email, '000000')).catch(() => undefined);
     const call = audit.warn.mock.calls[0][0];
     expect(call.action).toBe('user.registration_otp.verify_failed');
+    // N23: the audited email is the lower-cased one even for mixed-case input
+    await svc.saveRegistrationOtp('Mixed@Case.IO', 'h', '123456');
+    audit.warn.mockClear();
+    await fromIp('1.1.1.1', () => svc.verifyRegistrationOtp('Mixed@Case.IO', '000000')).catch(() => undefined);
+    expect(audit.warn.mock.calls[0][0].meta.email).toBe('mixed@case.io');
     expect(call.resourceId).toBeUndefined();
     expect(call.meta.email).toBe(email.toLowerCase());
   });
