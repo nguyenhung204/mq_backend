@@ -4,7 +4,6 @@ import { In, Repository } from 'typeorm';
 import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
 import { PayoutStatus } from '../../../common/constants/payout-status';
-import { SettlementStatus } from '../../../common/constants/settlement-status';
 import {
   ForbiddenActionException,
   PayoutNoSettlementsException,
@@ -106,11 +105,6 @@ export class SellerPayoutService {
       })),
     });
 
-    await this.settlementRepo.updateStatusByIds(
-      settlements.map((s) => s.id),
-      SettlementStatus.INCLUDED_IN_PAYOUT,
-    );
-
     this.audit.info({
       action: 'admin.finance.payout.create',
       outcome: 'success',
@@ -168,18 +162,8 @@ export class SellerPayoutService {
     if (!shop) throw new ShopNotFoundException();
 
     // Off-platform: reconciliation only — do NOT credit seller wallet.
-    payout.status = PayoutStatus.COMPLETED;
-    payout.approvedByUserId = actor.id;
-    payout.completedAt = new Date();
-    payout.gatewayRef = null;
-    payout.rejectionReason = null;
-    const saved = await this.payoutRepo.save(payout);
-
-    const items = await this.payoutRepo.listItems(saved.id);
-    await this.settlementRepo.updateStatusByIds(
-      items.map((i) => i.settlementId),
-      SettlementStatus.PAID_OUT,
-    );
+    // Locked + status re-checked + settlements PAID_OUT in one transaction.
+    const saved = await this.payoutRepo.approvePending(payoutId, actor.id);
 
     this.audit.info({
       action: 'admin.finance.payout.approve',
@@ -217,15 +201,10 @@ export class SellerPayoutService {
       throw new PayoutNotPendingException();
     }
 
-    payout.status = PayoutStatus.REJECTED;
-    payout.rejectionReason = reason.trim();
-    payout.approvedByUserId = actor.id;
-    const saved = await this.payoutRepo.save(payout);
-
-    const items = await this.payoutRepo.listItems(saved.id);
-    await this.settlementRepo.updateStatusByIds(
-      items.map((i) => i.settlementId),
-      SettlementStatus.PENDING_RECONCILE,
+    const { payout: saved, settlementIds } = await this.payoutRepo.rejectPending(
+      payoutId,
+      actor.id,
+      reason.trim(),
     );
 
     this.audit.info({
@@ -234,7 +213,7 @@ export class SellerPayoutService {
       actorId: actor.id,
       resourceType: 'seller_payout',
       resourceId: saved.id,
-      meta: { selfApproved },
+      meta: { selfApproved, settlementIds },
     });
 
     // Notify seller

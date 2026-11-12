@@ -1,5 +1,4 @@
 import { PayoutStatus } from '../../../common/constants/payout-status';
-import { SettlementStatus } from '../../../common/constants/settlement-status';
 import { UserRole } from '../../../common/constants/user-role';
 import { UserStatus } from '../../../common/constants/user-status';
 import { PayoutNoSettlementsException, PayoutNotFoundException, ForbiddenActionException } from '../../../common/errors/domain.exceptions';
@@ -18,6 +17,8 @@ describe('SellerPayoutService', () => {
     findById: jest.fn(),
     listItems: jest.fn(),
     save: jest.fn(),
+    approvePending: jest.fn(),
+    rejectPending: jest.fn(),
   };
   const settlementRepo = {
     findPendingReconcileForShopInPeriod: jest.fn(),
@@ -64,7 +65,28 @@ describe('SellerPayoutService', () => {
     status: UserStatus.ACTIVE,
   };
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    // Atomic repo transitions echo the (locked) slip with the new status.
+    payoutRepo.approvePending.mockImplementation(async (id: string, actorId: string) => ({
+      ...(await payoutRepo.findById(id)),
+      status: PayoutStatus.COMPLETED,
+      approvedByUserId: actorId,
+      completedAt: new Date(),
+      gatewayRef: null,
+    }));
+    payoutRepo.rejectPending.mockImplementation(
+      async (id: string, actorId: string, reason: string) => ({
+        payout: {
+          ...(await payoutRepo.findById(id)),
+          status: PayoutStatus.REJECTED,
+          rejectionReason: reason,
+          approvedByUserId: actorId,
+        },
+        settlementIds: ['set-1'],
+      }),
+    );
+  });
 
   it('forbids Accountant from creating a shop reconciliation slip', async () => {
     await expect(
@@ -147,10 +169,13 @@ describe('SellerPayoutService', () => {
     });
 
     expect(result.data.netAmount).toBe('85.00');
-    expect(settlementRepo.updateStatusByIds).toHaveBeenCalledWith(
-      ['set-1'],
-      SettlementStatus.INCLUDED_IN_PAYOUT,
+    // settlements flip to INCLUDED_IN_PAYOUT inside the repo transaction (M8)
+    expect(payoutRepo.insertWithItems).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [{ settlementId: 'set-1', orderId: 'ord-1', amount: '100.00' }],
+      }),
     );
+    expect(settlementRepo.updateStatusByIds).not.toHaveBeenCalled();
   });
 
   it('computes multi-settlement fee books: gross − fee% − shipping', async () => {
@@ -371,7 +396,7 @@ describe('SellerPayoutService', () => {
       expect(audit.info).toHaveBeenLastCalledWith(
         expect.objectContaining({
           action: 'admin.finance.payout.reject',
-          meta: { selfApproved: true },
+          meta: expect.objectContaining({ selfApproved: true }),
         }),
       );
     });
@@ -473,17 +498,9 @@ describe('SellerPayoutService', () => {
     const result = await service.approve(superAdmin, 'pay-1');
 
     expect(result.data.status).toBe(PayoutStatus.COMPLETED);
-    expect(payoutRepo.save).toHaveBeenCalledWith(
-      expect.objectContaining({
-        status: PayoutStatus.COMPLETED,
-        approvedByUserId: superAdmin.id,
-        gatewayRef: null,
-      }),
-    );
-    expect(settlementRepo.updateStatusByIds).toHaveBeenCalledWith(
-      ['set-1', 'set-2'],
-      SettlementStatus.PAID_OUT,
-    );
+    expect(payoutRepo.approvePending).toHaveBeenCalledWith('pay-1', superAdmin.id);
+    expect(result.data.approvedByUserId).toBe(superAdmin.id);
+    expect(result.data.gatewayRef).toBeNull();
     expect(audit.info).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'admin.finance.payout.approve',

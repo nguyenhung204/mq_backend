@@ -7,7 +7,6 @@ import { NotificationType } from '../../common/constants/notification-type';
 import { WalletInsufficientBalanceException } from '../../common/errors/domain.exceptions';
 import { WalletTransaction } from '../wallet/entities/wallet-transaction.entity';
 import { CommissionLedgerService } from './commission-ledger.service';
-import { CommissionLedger } from './entities/commission-ledger.entity';
 
 type Row = Record<string, any>;
 
