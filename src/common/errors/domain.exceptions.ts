@@ -488,10 +488,10 @@ export class OrderNotFoundException extends DomainException {
 }
 
 export class OrderNotCancellableException extends DomainException {
-  constructor() {
+  constructor(message = 'Order cannot be cancelled in its current status') {
     super(
       ErrorCode.ORDER_NOT_CANCELLABLE,
-      'Order cannot be cancelled in its current status',
+      message,
       HttpStatus.BAD_REQUEST,
     );
   }

@@ -84,8 +84,22 @@ describe('OffPlatformPaymentService', () => {
     paidAt: null as Date | null,
   };
 
+  /** Locked re-read inside the transaction returns a fresh copy of the "DB" row. */
+  const managerSave = jest.fn(async (_e: unknown, o: unknown) => o);
+
   beforeEach(() => {
     jest.clearAllMocks();
+    managerSave.mockImplementation(async (_e: unknown, o: unknown) => o);
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: unknown) => Promise<unknown>) =>
+        fn({
+          findOne: jest.fn(async () => {
+            const row = await orderRepo.findById();
+            return row ? { ...row } : null;
+          }),
+          save: managerSave,
+        }),
+    );
     access.assertResourceAccess.mockResolvedValue(undefined);
     itemRepo.findByOrderId.mockResolvedValue([]);
   });
@@ -169,7 +183,8 @@ describe('OffPlatformPaymentService', () => {
       '  Amount mismatch  ',
     );
 
-    expect(orderRepo.save).toHaveBeenCalledWith(
+    expect(managerSave).toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({
         paymentRejectedReason: 'Amount mismatch',
         paymentProofUrl: pendingOrder.paymentProofUrl,
@@ -207,7 +222,8 @@ describe('OffPlatformPaymentService', () => {
         orderId: 'order-1',
       }),
     );
-    expect(orderRepo.save).toHaveBeenCalledWith(
+    expect(managerSave).toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({
         paymentFirstProofAt: firstAt,
         paymentEscalatedAt: escalatedAt,

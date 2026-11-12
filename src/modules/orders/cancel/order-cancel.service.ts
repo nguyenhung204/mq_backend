@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import {
-  CANCELLABLE_ORDER_STATUSES,
+  canCancelOrderStatus,
   OrderStatus,
+  REFUND_OBLIGATION_ORDER_STATUSES,
 } from '../../../common/constants/order-status';
 import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission } from '../../../common/constants/permissions';
@@ -15,6 +16,7 @@ import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { MailService } from '../../../infra/mail/mail.service';
 import { UsersService } from '../../users/users.service';
 import { Order } from '../entities/order.entity';
+import { OrderRefundObligation } from '../entities/order-refund-obligation.entity';
 import { OrderAccessService } from '../shared/order-access.service';
 import { OrderItemRepository } from '../shared/order-item.repository';
 import { OrderNotifyService } from '../shared/order-notify.service';
@@ -65,7 +67,7 @@ export class OrderCancelService {
 
   /**
    * Cron / system auto-cancel unpaid PENDING.
-   * Returns false if order missing or no longer PENDING.
+   * Returns false if order missing, no longer PENDING, or a bill arrived.
    */
   async cancelExpiredPending(
     orderId: string,
@@ -77,6 +79,15 @@ export class OrderCancelService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!order || order.status !== OrderStatus.PENDING) {
+        return null;
+      }
+      // M10/M11: the candidate list was read before the lock. A bill uploaded
+      // (or purged) in between means the order is no longer "unpaid, no bill".
+      if (
+        order.paymentProofUrl ||
+        order.paymentFirstProofAt ||
+        order.paymentProofPurgedAt
+      ) {
         return null;
       }
       return this.releaseAndMarkCancelled(order, reason, null, manager);
@@ -95,6 +106,11 @@ export class OrderCancelService {
   ) {
     this.access.requirePermission(actorRoles, Permission.CANCEL_ORDER);
 
+    const trimmedReason = reason?.trim() ?? '';
+    if (trimmedReason.length < 3) {
+      throw new BadRequestException('A cancellation reason is required');
+    }
+
     const existing = await this.orderRepo.findById(orderId);
     if (!existing) throw new OrderNotFoundException();
 
@@ -109,35 +125,43 @@ export class OrderCancelService {
       });
     }
 
-    if (
-      !CANCELLABLE_ORDER_STATUSES.includes(
-        existing.status as (typeof CANCELLABLE_ORDER_STATUSES)[number],
-      )
-    ) {
-      throw new OrderNotCancellableException();
-    }
+    // M9: buyer/seller may cancel PENDING only; staff may also cancel
+    // PAID / CONFIRMED / PACKED (never SHIPPED or later).
+    const isStaff =
+      opts.adminPath ||
+      this.access.hasReviewScope(actorRoles, Permission.CANCEL_ORDER);
+    this.assertCancellable(existing.status, isStaff);
 
-    const updated = await this.dataSource.transaction(async (manager) => {
-      const order = await manager.findOne(Order, {
-        where: { id: orderId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!order) throw new OrderNotFoundException();
-      if (
-        !CANCELLABLE_ORDER_STATUSES.includes(
-          order.status as (typeof CANCELLABLE_ORDER_STATUSES)[number],
-        )
-      ) {
-        throw new OrderNotCancellableException();
-      }
-      return this.releaseAndMarkCancelled(order, reason, actorId, manager);
-    });
+    const { updated, refundObligation } = await this.dataSource.transaction(
+      async (manager) => {
+        const order = await manager.findOne(Order, {
+          where: { id: orderId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!order) throw new OrderNotFoundException();
+        this.assertCancellable(order.status, isStaff);
+        const fromStatus = order.status;
+        const saved = await this.releaseAndMarkCancelled(
+          order,
+          trimmedReason,
+          actorId,
+          manager,
+        );
+        return {
+          updated: saved,
+          refundObligation: REFUND_OBLIGATION_ORDER_STATUSES.includes(
+            fromStatus,
+          ),
+        };
+      },
+    );
 
     // Buyer self-cancel: skip the buyer target. Seller/Admin cancel: email buyer.
     const emailBuyer = opts.adminPath || actorId !== updated.buyerId;
-    await this.notifyCancelled(updated, reason, {
+    await this.notifyCancelled(updated, trimmedReason, {
       skipUserId: actorId,
       emailBuyer,
+      refundOwed: refundObligation,
     });
 
     this.audit.info({
@@ -146,13 +170,42 @@ export class OrderCancelService {
       actorId,
       resourceType: 'order',
       resourceId: updated.id,
-      meta: { reason, shopId: updated.shopId },
+      meta: {
+        reason: trimmedReason,
+        shopId: updated.shopId,
+        refundObligation,
+      },
     });
+    if (refundObligation) {
+      this.audit.info({
+        action: 'order.refund_obligation.open',
+        outcome: 'success',
+        actorId,
+        resourceType: 'order',
+        resourceId: updated.id,
+        meta: {
+          amount: updated.total,
+          currency: updated.currency,
+          shopId: updated.shopId,
+          buyerId: updated.buyerId,
+        },
+      });
+    }
 
     return {
       message: 'Order cancelled successfully',
       data: await this.ordersService.toDetailView(updated),
     };
+  }
+
+  private assertCancellable(status: OrderStatus, isStaff: boolean): void {
+    if (canCancelOrderStatus(status, isStaff)) return;
+    const paidStage = REFUND_OBLIGATION_ORDER_STATUSES.includes(status);
+    throw new OrderNotCancellableException(
+      paidStage && !isStaff
+        ? 'This order is already paid; only customer support can cancel it. Please contact support.'
+        : undefined,
+    );
   }
 
   private async releaseAndMarkCancelled(
@@ -176,6 +229,18 @@ export class OrderCancelService {
     order.cancelReason = reason;
     const saved = await this.orderRepo.save(order, manager);
 
+    // M9: the buyer already paid the seller off-platform. Record the refund
+    // owed (one row per order, unique on order_id) in the same transaction.
+    if (REFUND_OBLIGATION_ORDER_STATUSES.includes(fromStatus)) {
+      await manager.insert(OrderRefundObligation, {
+        orderId: saved.id,
+        amount: saved.total,
+        currency: saved.currency,
+        reason,
+        createdBy: actorId,
+      });
+    }
+
     await this.historyRepo.insert(
       {
         orderId: saved.id,
@@ -192,8 +257,15 @@ export class OrderCancelService {
   private async notifyCancelled(
     order: Order,
     reason: string,
-    opts?: { skipUserId?: string | null; emailBuyer?: boolean },
+    opts?: {
+      skipUserId?: string | null;
+      emailBuyer?: boolean;
+      refundOwed?: boolean;
+    },
   ): Promise<void> {
+    const refundNote = opts?.refundOwed
+      ? ` The seller owes the buyer a refund of ${order.total} ${order.currency}.`
+      : '';
     await this.orderNotify.dispatch({
       type: NotificationType.ORDER_CANCELLED,
       meta: { orderId: order.id, shopId: order.shopId },
@@ -202,7 +274,7 @@ export class OrderCancelService {
         buyerId: order.buyerId,
         skipUserId: opts?.skipUserId ?? null,
         title: 'Order cancelled',
-        body: `Order ${order.code} was cancelled: ${reason}`,
+        body: `Order ${order.code} was cancelled: ${reason}${refundNote ? `.${refundNote}` : ''}`,
       },
     });
 
@@ -215,7 +287,7 @@ export class OrderCancelService {
         to: buyer.email,
         variables: {
           orderCode: order.code,
-          message: reason,
+          message: `${reason}${refundNote ? `.${refundNote}` : ''}`,
         },
       });
     } catch (err) {

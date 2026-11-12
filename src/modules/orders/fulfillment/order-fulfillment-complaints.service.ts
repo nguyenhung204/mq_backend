@@ -118,20 +118,45 @@ export class OrderFulfillmentComplaintsService {
     });
   }
 
+  /**
+   * Cron: flag a paid order with no shipping progress. `order` came from a
+   * list read earlier and may be stale (cancelled, shipped, already
+   * escalated), so the row is re-read under lock before saving.
+   */
   async escalatePaidNoShip(order: Order): Promise<Order> {
-    order.fulfillmentEscalatedAt = new Date();
-    const saved = await this.orderRepo.save(order);
-    await this.notifyEscalation(saved, 'Paid order has no shipping progress');
+    const { current, escalated } = await this.orders.manager.transaction(
+      async (manager) => {
+        const locked = await manager.findOne(Order, {
+          where: { id: order.id },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (
+          !locked ||
+          !CRON_ESCALATION_STATUSES.includes(locked.status) ||
+          locked.fulfillmentEscalatedAt
+        ) {
+          return { current: locked ?? order, escalated: false };
+        }
+        locked.fulfillmentEscalatedAt = new Date();
+        return {
+          current: await manager.save(Order, locked),
+          escalated: true,
+        };
+      },
+    );
+    if (!escalated) return current;
+
+    await this.notifyEscalation(current, 'Paid order has no shipping progress');
 
     this.audit.info({
       action: 'order.fulfillment.escalate',
       outcome: 'success',
       resourceType: 'order',
-      resourceId: saved.id,
-      meta: { shopId: saved.shopId },
+      resourceId: current.id,
+      meta: { shopId: current.shopId },
     });
 
-    return saved;
+    return current;
   }
 
   private assertComplaintAllowed(order: Order): void {

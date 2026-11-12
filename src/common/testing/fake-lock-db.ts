@@ -15,6 +15,8 @@ export class FakeLockDb {
   readonly rows = new Map<string, Row>();
   /** Every findOne call: entity name + lock mode (for lock-mode assertions). */
   readonly reads: Array<{ key: string; lock: string | null }> = [];
+  /** Rows added through manager.insert (committed only if the tx commits). */
+  readonly inserted: Array<{ entity: string; row: Row }> = [];
   private readonly tails = new Map<string, Promise<void>>();
 
   seed(entity: EntityRef, row: Row & { id: string }): void {
@@ -35,6 +37,7 @@ export class FakeLockDb {
   async transaction<T>(fn: (manager: FakeManager) => Promise<T>): Promise<T> {
     const held: Array<() => void> = [];
     const pending = new Map<string, Row>();
+    const pendingInserts: Array<{ entity: string; row: Row }> = [];
     const manager: FakeManager = {
       findOne: async (entity, opts) => {
         const id = (opts.where as { id: unknown }).id;
@@ -48,6 +51,11 @@ export class FakeLockDb {
         const row = pending.get(key) ?? this.rows.get(key);
         return row ? { ...row } : null;
       },
+      insert: async (entity, row) => {
+        const name = typeof entity === 'string' ? entity : entity.name;
+        pendingInserts.push({ entity: name, row: { ...row } });
+        await tick();
+      },
       save: async (entity, row) => {
         const target = Array.isArray(row) ? row : [row];
         for (const r of target) {
@@ -60,6 +68,7 @@ export class FakeLockDb {
     try {
       const result = await fn(manager);
       for (const [k, v] of pending) this.rows.set(k, v);
+      this.inserted.push(...pendingInserts);
       return result;
     } finally {
       for (const release of held) release();
@@ -87,6 +96,7 @@ export interface FakeManager {
     opts: { where: Row; lock?: { mode: string } },
   ) => Promise<Row | null>;
   save: (entity: EntityRef, row: Row | Row[]) => Promise<Row | Row[]>;
+  insert: (entity: EntityRef, row: Row) => Promise<void>;
 }
 
 export const tick = () => new Promise<void>((resolve) => setImmediate(resolve));

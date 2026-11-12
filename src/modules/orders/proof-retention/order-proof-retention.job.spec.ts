@@ -26,6 +26,15 @@ describe('OrderProofRetentionJob', () => {
     toShopOwner: jest.fn(),
     dispatch: jest.fn(),
   };
+  const managerSave = jest.fn(async (_e: unknown, o: unknown) => o);
+  const dataSource = {
+    transaction: jest.fn(async (fn: (m: unknown) => Promise<unknown>) =>
+      fn({
+        findOne: jest.fn(async () => ({ ...(await orderRepo.findById()) })),
+        save: managerSave,
+      }),
+    ),
+  };
   const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
   const job = new OrderProofRetentionJob(
@@ -35,6 +44,7 @@ describe('OrderProofRetentionJob', () => {
     paymentImages as never,
     rmaImages as never,
     orderNotify as never,
+    dataSource as never,
     logger as never,
   );
 
@@ -101,7 +111,8 @@ describe('OrderProofRetentionJob', () => {
     proofFiles.findDueForPurge.mockResolvedValueOnce([{ ...file }]);
     await job.purgeDue();
     expect(paymentImages.tryDeleteByUrl).toHaveBeenCalledWith(file.url);
-    expect(orderRepo.save).toHaveBeenCalledWith(
+    expect(managerSave).toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({
         paymentProofUrl: null,
         paymentProofPurgedAt: expect.any(Date),
@@ -120,8 +131,47 @@ describe('OrderProofRetentionJob', () => {
     paymentImages.tryDeleteByUrl.mockResolvedValueOnce(false);
     proofFiles.findDueForPurge.mockResolvedValueOnce([{ ...file }]);
     await job.purgeDue();
-    expect(orderRepo.save).not.toHaveBeenCalled();
+    expect(managerSave).not.toHaveBeenCalled();
     expect(proofFiles.stampPurge).not.toHaveBeenCalled();
     expect(orderNotify.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('H4: keeps the live bill of a PENDING order (no S3 delete, no stamp)', async () => {
+    orderRepo.findById.mockResolvedValue({ ...order, status: 'PENDING' });
+    proofFiles.findDueForPurge.mockResolvedValueOnce([{ ...file }]);
+    await job.purgeDue();
+    expect(paymentImages.tryDeleteByUrl).not.toHaveBeenCalled();
+    expect(managerSave).not.toHaveBeenCalled();
+    expect(proofFiles.stampPurge).not.toHaveBeenCalled();
+  });
+
+  it('H4: still purges history files of a PENDING order', async () => {
+    orderRepo.findById.mockResolvedValue({ ...order, status: 'PENDING' });
+    proofFiles.findDueForPurge.mockResolvedValueOnce([
+      { ...file, id: 'h1', kind: OrderProofKind.PAYMENT_HISTORY, url: 'https://cdn.example/old.webp' },
+    ]);
+    await job.purgeDue();
+    expect(paymentImages.tryDeleteByUrl).toHaveBeenCalled();
+    expect(proofFiles.stampPurge).toHaveBeenCalledWith(['h1'], expect.any(Date));
+  });
+
+  it('M10: applies the purge to the freshly locked row, not the early read', async () => {
+    // Early read: PAID with old bill. Under lock: re-uploaded bill must survive.
+    orderRepo.findById.mockResolvedValue({ ...order, status: 'PAID' });
+    dataSource.transaction.mockImplementationOnce(async (fn: (m: unknown) => Promise<unknown>) =>
+      fn({
+        findOne: jest.fn(async () => ({
+          ...order,
+          status: 'CANCELLED',
+          paymentProofUrl: 'https://cdn.example/new.webp',
+        })),
+        save: managerSave,
+      }),
+    );
+    proofFiles.findDueForPurge.mockResolvedValueOnce([{ ...file }]);
+    await job.purgeDue();
+    const saved = managerSave.mock.calls[0][1] as Record<string, unknown>;
+    expect(saved.status).toBe('CANCELLED');
+    expect(saved.paymentProofUrl).toBe('https://cdn.example/new.webp');
   });
 });

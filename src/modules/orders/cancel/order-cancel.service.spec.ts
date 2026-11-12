@@ -30,6 +30,7 @@ describe('OrderCancelService', () => {
     requirePermission: jest.fn(),
     requireReviewScope: jest.fn(),
     assertResourceAccess: jest.fn(),
+    hasReviewScope: jest.fn().mockReturnValue(false),
   };
   const usersService = {
     findById: jest.fn().mockResolvedValue({
@@ -73,8 +74,11 @@ describe('OrderCancelService', () => {
     cancelReason: null as string | null,
   };
 
+  const pendingOrder = { ...paidOrder, status: OrderStatus.PENDING };
+
   beforeEach(() => {
     jest.clearAllMocks();
+    access.hasReviewScope.mockReturnValue(false);
     access.assertResourceAccess.mockResolvedValue(undefined);
     itemRepo.findByOrderId.mockResolvedValue([
       { variantId: 'v1', quantity: 1 },
@@ -88,7 +92,8 @@ describe('OrderCancelService', () => {
     dataSource.transaction.mockImplementation(
       async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
         const manager = {
-          findOne: jest.fn().mockResolvedValue({ ...paidOrder }),
+          findOne: jest.fn(async () => ({ ...(await orderRepo.findById()) })),
+          insert: jest.fn(),
         };
         return fn(manager);
       },
@@ -96,7 +101,7 @@ describe('OrderCancelService', () => {
   });
 
   it('buyer self-cancel notifies seller in-app only', async () => {
-    orderRepo.findById.mockResolvedValue({ ...paidOrder });
+    orderRepo.findById.mockResolvedValue({ ...pendingOrder });
 
     await service.cancelAsActor(
       'buyer-1',
@@ -119,7 +124,7 @@ describe('OrderCancelService', () => {
   });
 
   it('seller cancel notifies buyer in-app and email, not self', async () => {
-    orderRepo.findById.mockResolvedValue({ ...paidOrder });
+    orderRepo.findById.mockResolvedValue({ ...pendingOrder });
 
     await service.cancelAsActor(
       'seller-1',
