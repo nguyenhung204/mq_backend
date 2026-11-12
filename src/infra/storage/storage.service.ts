@@ -146,32 +146,53 @@ export class StorageService implements OnModuleInit {
     );
   }
 
-  async signIfPrivateUrl(url: string): Promise<string> {
+  /**
+   * @param canSign optional per-key policy (P4); a private key it rejects is
+   *   returned unsigned, i.e. unreadable. Omitted = sign every private key.
+   */
+  async signIfPrivateUrl(
+    url: string,
+    canSign?: (key: string) => boolean,
+  ): Promise<string> {
     const key = this.extractKeyFromPublicUrl(url);
     if (!key || !this.isPrivateObjectKey(key)) {
+      return url;
+    }
+    if (canSign && !canSign(key)) {
       return url;
     }
     return this.getSignedGetUrl(key);
   }
 
-  async signPrivateUrlsIn<T>(value: T): Promise<T> {
-    return (await this.walkAndSign(value)) as T;
+  async signPrivateUrlsIn<T>(
+    value: T,
+    canSign?: (key: string) => boolean,
+  ): Promise<T> {
+    return (await this.walkAndSign(value, canSign)) as T;
   }
 
-  private async walkAndSign(value: unknown): Promise<unknown> {
+  private async walkAndSign(
+    value: unknown,
+    canSign?: (key: string) => boolean,
+  ): Promise<unknown> {
     if (typeof value === 'string') {
-      return this.signIfPrivateUrl(value);
+      return this.signIfPrivateUrl(value, canSign);
     }
     if (value instanceof Date || value instanceof Buffer) {
       return value;
     }
     if (Array.isArray(value)) {
-      return Promise.all(value.map((item) => this.walkAndSign(item)));
+      return Promise.all(
+        value.map((item) => this.walkAndSign(item, canSign)),
+      );
     }
     if (value && typeof value === 'object') {
       const entries = await Promise.all(
         Object.entries(value as Record<string, unknown>).map(
-          async ([key, nested]) => [key, await this.walkAndSign(nested)],
+          async ([key, nested]) => [
+            key,
+            await this.walkAndSign(nested, canSign),
+          ],
         ),
       );
       return Object.fromEntries(entries);
