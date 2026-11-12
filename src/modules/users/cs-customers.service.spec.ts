@@ -144,6 +144,26 @@ describe('CsCustomersService (N2: seller sees only own-shop customers)', () => {
     });
   });
 
+  it('C24: APPROVE scope stays unrestricted (no shop lookup, no EXISTS clause)', async () => {
+    setRuntimePermissionOverrides(
+      new Map([
+        [
+          permissionOverrideKey(UserRole.ACCOUNTANT, Permission.VIEW_CUST_DATA),
+          PermissionScope.APPROVE,
+        ],
+      ]),
+    );
+    try {
+      await service.search({ id: 'a1', roles: [UserRole.ACCOUNTANT] }, {});
+      expect(shopsOrm.findOne).not.toHaveBeenCalled();
+      expect(
+        qb.andWhere.mock.calls.some(([sql]) => String(sql).includes('EXISTS')),
+      ).toBe(false);
+    } finally {
+      clearRuntimePermissionOverrides();
+    }
+  });
+
   it('M-7: any non-platform scope is shop-restricted (fail closed), even SELF via override', async () => {
     setRuntimePermissionOverrides(
       new Map([

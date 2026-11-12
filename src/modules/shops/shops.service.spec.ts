@@ -479,6 +479,26 @@ describe('ShopsService', () => {
       expect(shopBrandingImageService.upload).not.toHaveBeenCalled();
     });
 
+    it('Q19: replacing the QR keeps the bank text fields and changes only qrUrl', async () => {
+      shopsRepository.findByOwnerId.mockResolvedValue({
+        ...eligibleShop,
+        bankInfo: {
+          bankName: 'VCB',
+          accountNumber: '111222',
+          accountName: 'HOLDER',
+          qrUrl: 'http://minio/shops/s1/qr/old.webp',
+        },
+      });
+      await service.updatePaymentQr('u1', [UserRole.SELLER], file, '123456');
+      const saved = shopsRepository.save.mock.calls[0][0];
+      expect(saved.bankInfo).toEqual({
+        bankName: 'VCB',
+        accountNumber: '111222',
+        accountName: 'HOLDER',
+        qrUrl: 'http://minio/shops/s1/qr/n.webp',
+      });
+    });
+
     it('valid PIN: audited with pinVerified and the field name', async () => {
       await service.updatePaymentQr('u1', [UserRole.SELLER], file, '123456');
       expect(audit.info).toHaveBeenCalledWith(
@@ -503,6 +523,26 @@ describe('ShopsService', () => {
       const r = await service.getPaymentProfile('s1');
       expect(r.data.accountNumber).toBe('111');
       expect(r.data).not.toHaveProperty('taxId');
+    });
+
+    it('PP7/PP8: exact response keys, qrUrl present, no owner/tax data', async () => {
+      shopsRepository.findById.mockResolvedValue({
+        ...shop,
+        ownerId: 'owner-9',
+        taxId: 'TAX',
+        bankInfo: { ...shop.bankInfo, qrUrl: 'http://minio/shops/s1/qr/a.webp' },
+      });
+      const r = await service.getPaymentProfile('s1');
+      expect(Object.keys(r.data).sort()).toEqual([
+        'accountName',
+        'accountNumber',
+        'bankName',
+        'qrUrl',
+        'shopId',
+        'shopName',
+      ]);
+      expect(r.data.qrUrl).toBe('http://minio/shops/s1/qr/a.webp');
+      expect(JSON.stringify(r)).not.toMatch(/owner-9|TAX/);
     });
 
     it.each([
