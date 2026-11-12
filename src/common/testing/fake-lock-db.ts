@@ -4,7 +4,8 @@
  * reads yield to the event loop, so two concurrent transactions genuinely
  * interleave. A service that reads WITHOUT the lock sees stale data exactly
  * like it would on Postgres. Locks are reentrant within one transaction.
- * Excluded from the production build (tsconfig.build.json).
+ * Excluded from the production build (nest-cli.json swc `ignore` and
+ * tsconfig.build.json).
  */
 type Row = Record<string, unknown>;
 type EntityRef = { name: string } | string;

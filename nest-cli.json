@@ -3,7 +3,15 @@
   "collection": "@nestjs/schematics",
   "sourceRoot": "src",
   "compilerOptions": {
-    "builder": "swc",
+    "builder": {
+      "type": "swc",
+      "options": {
+        "ignore": [
+          "src/common/testing/**",
+          "src/**/*.spec.ts"
+        ]
+      }
+    },
     "typeCheck": true,
     "deleteOutDir": false,
     "assets": [

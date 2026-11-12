@@ -6,7 +6,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
-import { parseTrustProxy } from './config/trust-proxy';
+import { parseTrustProxy, trustProxyWarning } from './config/trust-proxy';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -19,7 +19,10 @@ async function bootstrap() {
 
   // N5: default false; set TRUST_PROXY=<hops> behind a reverse proxy so
   // req.ip (throttler, audit) is the client, not the proxy.
-  app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
+  const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
+  app.set('trust proxy', trustProxy);
+  const proxyWarning = trustProxyWarning(config.get<string>('nodeEnv'), trustProxy);
+  if (proxyWarning) logger.warn(proxyWarning);
 
   app.use(cookieParser());
   app.setGlobalPrefix('api/v1');

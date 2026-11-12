@@ -19,3 +19,21 @@ export function parseTrustProxy(raw: string | undefined): number | false {
     `TRUST_PROXY must be "false" or a number of proxy hops (1-99), got "${raw}"`,
   );
 }
+
+/**
+ * R2-02: in production a reverse proxy is the norm. With TRUST_PROXY unset
+ * `req.ip` is the proxy for every client, so the login throttler is one global
+ * bucket and the per-(email, IP) OTP lock collapses into a per-email lock.
+ * Returns the startup warning, or null when nothing needs saying.
+ */
+export function trustProxyWarning(
+  nodeEnv: string | undefined,
+  trustProxy: number | false,
+): string | null {
+  if (nodeEnv !== 'production' || trustProxy !== false) return null;
+  return (
+    'TRUST_PROXY is unset/false in production: req.ip is the socket address. ' +
+    'Behind a reverse proxy every client shares one IP (global login throttle, ' +
+    'per-email OTP lock, proxy IP in audit logs). Set TRUST_PROXY=<number of proxy hops>.'
+  );
+}
