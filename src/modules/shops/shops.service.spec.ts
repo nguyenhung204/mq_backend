@@ -557,4 +557,36 @@ describe('ShopsService', () => {
       );
     });
   });
+  // N-4: violation-lock writes status REJECTED + violationFlag + isSuspended,
+  // so storefront and payment-profile (both gate on APPROVED && !isSuspended)
+  // must treat a violation-locked shop as unavailable.
+  describe('N-4: violation-locked shop is unavailable', () => {
+    const locked = {
+      ...eligibleShop,
+      name: 'Shop',
+      status: ShopStatus.REJECTED,
+      violationFlag: true,
+      isSuspended: true,
+      bankInfo: { bankName: 'VCB', accountNumber: '111', accountName: 'X', qrUrl: null },
+    };
+    it('payment-profile and storefront return 404', async () => {
+      shopsRepository.findById.mockResolvedValue(locked);
+      await expect(service.getPaymentProfile('s1')).rejects.toBeInstanceOf(
+        ShopNotFoundException,
+      );
+      await expect(service.getStorefront('s1')).rejects.toBeInstanceOf(
+        ShopNotFoundException,
+      );
+    });
+    it('even a flag-only lock (isSuspended false, still APPROVED) is not served', async () => {
+      shopsRepository.findById.mockResolvedValue({
+        ...locked,
+        status: ShopStatus.APPROVED,
+        isSuspended: false,
+      });
+      await expect(service.getPaymentProfile('s1')).rejects.toBeInstanceOf(
+        ShopNotFoundException,
+      );
+    });
+  });
 });

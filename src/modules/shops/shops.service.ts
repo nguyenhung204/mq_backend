@@ -151,7 +151,8 @@ export class ShopsService {
     if (
       !shop ||
       shop.status !== ShopStatus.APPROVED ||
-      shop.isSuspended
+      shop.isSuspended ||
+      shop.violationFlag
     ) {
       throw new ShopNotFoundException();
     }
@@ -172,7 +173,8 @@ export class ShopsService {
     if (
       !shop ||
       shop.status !== ShopStatus.APPROVED ||
-      shop.isSuspended
+      shop.isSuspended ||
+      shop.violationFlag
     ) {
       throw new ShopNotFoundException();
     }
