@@ -49,6 +49,8 @@ const ACTIVE_ORDER_STATUSES: OrderStatus[] = [
 const PENDING_PAYOUT_STATUSES: PayoutRequestStatus[] = [
   PayoutRequestStatus.PENDING,
   PayoutRequestStatus.APPROVED,
+  PayoutRequestStatus.PROCESSING,
+  PayoutRequestStatus.PAID_UNRECONCILED,
 ];
 
 @Injectable()

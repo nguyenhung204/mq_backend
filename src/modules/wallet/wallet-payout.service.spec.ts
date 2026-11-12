@@ -45,6 +45,23 @@ describe('WalletPayoutService maker-checker (A2/A6)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     payouts.save.mockImplementation(async (p: unknown) => p);
+    // approve() re-reads the row under a pessimistic lock inside a transaction
+    payouts.manager.transaction.mockImplementation(
+      async (fn: (m: unknown) => unknown) => {
+        const row = await payouts.findOne();
+        const qb = {
+          setLock: jest.fn().mockReturnThis(),
+          where: jest.fn().mockReturnThis(),
+          getOne: jest.fn().mockResolvedValue(row),
+        };
+        return fn({
+          getRepository: () => ({
+            createQueryBuilder: () => qb,
+            save: async (x: unknown) => x,
+          }),
+        });
+      },
+    );
   });
 
   it.each([UserRole.ACCOUNTANT, UserRole.ADMIN])(

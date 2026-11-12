@@ -158,7 +158,7 @@ export class ListMyWithdrawalsQueryDto {
   pageSize?: number;
 
   @ApiPropertyOptional({
-    description: 'PENDING | APPROVED | COMPLETED | REJECTED | PAY_FAILED',
+    description: 'PENDING | APPROVED | PROCESSING | COMPLETED | REJECTED | PAY_FAILED | PAID_UNRECONCILED',
   })
   @IsOptional()
   @IsString()

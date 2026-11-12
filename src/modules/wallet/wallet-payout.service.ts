@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { NotificationType } from '../../common/constants/notification-type';
 import {
   PayoutRequestStatus,
@@ -31,6 +31,11 @@ import { WalletLedgerService } from './wallet-ledger.service';
 import { WalletNotifyService } from './wallet-notify.service';
 import { WalletPayoutGatewayStub } from './wallet-payout-gateway.stub';
 import { WalletService } from './wallet.service';
+
+type ProcessResult =
+  | { kind: 'ok'; locked: PayoutRequest }
+  | { kind: 'failed'; locked: PayoutRequest; error: string }
+  | { kind: 'unreconciled'; locked: PayoutRequest; error: string };
 
 @Injectable()
 export class WalletPayoutService {
@@ -187,13 +192,19 @@ export class WalletPayoutService {
   async approve(actor: AuthUser, payoutId: string) {
     const payout = await this.findOrFail(payoutId);
     const { selfApproved } = assertMakerChecker(actor, payout.userId);
-    if (payout.status !== PayoutRequestStatus.PENDING) {
-      throw new MlmUserPayoutInvalidStatusException();
-    }
-    payout.status = PayoutRequestStatus.APPROVED;
-    payout.reviewedByUserId = actor.id;
-    payout.reviewedAt = new Date();
-    const saved = await this.payouts.save(payout);
+
+    // M7: same row lock + status re-check as reject(); a stale approve can no
+    // longer overwrite REJECTED/APPROVED/COMPLETED.
+    const saved = await this.payouts.manager.transaction(async (em) => {
+      const locked = await this.lockPayout(em, payoutId);
+      if (!locked || locked.status !== PayoutRequestStatus.PENDING) {
+        throw new MlmUserPayoutInvalidStatusException();
+      }
+      locked.status = PayoutRequestStatus.APPROVED;
+      locked.reviewedByUserId = actor.id;
+      locked.reviewedAt = new Date();
+      return em.getRepository(PayoutRequest).save(locked);
+    });
 
     this.audit.info({
       action: 'admin.wallet.payout.approve',
@@ -229,12 +240,7 @@ export class WalletPayoutService {
     }
 
     return this.payouts.manager.transaction(async (em) => {
-      const locked = await em
-        .getRepository(PayoutRequest)
-        .createQueryBuilder('p')
-        .setLock('pessimistic_write')
-        .where('p.id = :id', { id: payoutId })
-        .getOne();
+      const locked = await this.lockPayout(em, payoutId);
       if (!locked || locked.status !== PayoutRequestStatus.PENDING) {
         throw new MlmUserPayoutInvalidStatusException();
       }
@@ -282,138 +288,247 @@ export class WalletPayoutService {
     });
   }
 
+  /**
+   * M6. Exactly-once payout:
+   *  1. lock the row and claim APPROVED -> PROCESSING (committed) BEFORE any
+   *     gateway call, so a concurrent/repeated process() gets 409 and never
+   *     reaches the gateway; a crash after the claim leaves PROCESSING (frozen
+   *     funds stay frozen, reconcile manually) instead of re-sendable APPROVED.
+   *  2. call the gateway outside any DB transaction.
+   *  3. settle the wallet in a second transaction.
+   *  4. if settlement fails AFTER gateway success, persist PAID_UNRECONCILED +
+   *     gatewayRef in its own transaction and audit it (money-out is never
+   *     left without a record).
+   */
   async process(actor: AuthUser, payoutId: string) {
-    const payout = await this.findOrFail(payoutId);
-    if (payout.status !== PayoutRequestStatus.APPROVED) {
-      throw new MlmUserPayoutInvalidStatusException(
-        'Payout must be APPROVED before process',
-      );
-    }
-
-    const gatewayResult = await this.gateway.transfer({
-      payoutId: payout.id,
-      amount: payout.amount,
-      userId: payout.userId,
-    });
-
-    return this.payouts.manager.transaction(async (em) => {
-      const locked = await em
-        .getRepository(PayoutRequest)
-        .createQueryBuilder('p')
-        .setLock('pessimistic_write')
-        .where('p.id = :id', { id: payoutId })
-        .getOne();
-      if (!locked || locked.status !== PayoutRequestStatus.APPROVED) {
+    const claimed = await this.payouts.manager.transaction(async (em) => {
+      const locked = await this.lockPayout(em, payoutId);
+      if (!locked) throw new MlmUserPayoutNotFoundException();
+      if (locked.status !== PayoutRequestStatus.APPROVED) {
         throw new MlmUserPayoutInvalidStatusException(
           'Payout must be APPROVED before process',
         );
       }
+      const fiat = Number(locked.fiatAmount);
+      if (!(fiat > 0)) {
+        throw new MlmUserPayoutInvalidStatusException(
+          'Payout has no fiat amount to transfer',
+        );
+      }
+      locked.status = PayoutRequestStatus.PROCESSING;
+      locked.processedByUserId = actor.id;
+      locked.processedAt = new Date();
+      await em.getRepository(PayoutRequest).save(locked);
+      return locked;
+    });
 
-      if (!gatewayResult.success) {
-        locked.status = PayoutRequestStatus.PAY_FAILED;
+    const gatewayResult = await this.gateway.transfer({
+      payoutId: claimed.id,
+      userId: claimed.userId,
+      amountPts: claimed.amount,
+      fiatAmountTwd: claimed.fiatAmount as string,
+    });
+
+    let result: ProcessResult;
+    try {
+      result = await this.payouts.manager.transaction(async (em) => {
+        const locked = await this.lockPayout(em, payoutId);
+        if (!locked || locked.status !== PayoutRequestStatus.PROCESSING) {
+          throw new MlmUserPayoutInvalidStatusException(
+            'Payout is no longer PROCESSING',
+          );
+        }
+
+        if (!gatewayResult.success) {
+          locked.status = PayoutRequestStatus.PAY_FAILED;
+          locked.processedByUserId = actor.id;
+          locked.processedAt = new Date();
+          locked.rejectionReason = gatewayResult.error;
+          locked.gatewayRef = null;
+          await em.getRepository(PayoutRequest).save(locked);
+          await this.ledger.releaseFrozen(
+            {
+              userId: locked.userId,
+              amount: locked.amount,
+              reason: WalletTxReason.WITHDRAW_RELEASE,
+              refType: 'payout_request',
+              refId: locked.id,
+              meta: { payFailed: true, error: gatewayResult.error },
+            },
+            em,
+          );
+          return { kind: 'failed' as const, locked, error: gatewayResult.error };
+        }
+
+        locked.status = PayoutRequestStatus.COMPLETED;
         locked.processedByUserId = actor.id;
         locked.processedAt = new Date();
-        locked.rejectionReason = gatewayResult.error;
-        locked.gatewayRef = null;
+        locked.gatewayRef = gatewayResult.gatewayRef;
         await em.getRepository(PayoutRequest).save(locked);
-        await this.ledger.releaseFrozen(
+        await this.ledger.completeFrozen(
           {
             userId: locked.userId,
             amount: locked.amount,
-            reason: WalletTxReason.WITHDRAW_RELEASE,
+            reason: WalletTxReason.WITHDRAW_COMPLETE,
             refType: 'payout_request',
             refId: locked.id,
-            meta: { payFailed: true, error: gatewayResult.error },
+            meta: { gatewayRef: gatewayResult.gatewayRef },
           },
           em,
         );
-        return { kind: 'failed' as const, locked, error: gatewayResult.error };
-      }
-
-      locked.status = PayoutRequestStatus.COMPLETED;
-      locked.processedByUserId = actor.id;
-      locked.processedAt = new Date();
-      locked.gatewayRef = gatewayResult.gatewayRef;
-      await em.getRepository(PayoutRequest).save(locked);
-      await this.ledger.completeFrozen(
-        {
-          userId: locked.userId,
-          amount: locked.amount,
-          reason: WalletTxReason.WITHDRAW_COMPLETE,
-          refType: 'payout_request',
-          refId: locked.id,
-          meta: { gatewayRef: gatewayResult.gatewayRef },
-        },
-        em,
-      );
-      return { kind: 'ok' as const, locked };
-    }).then(async (result) => {
-      if (result.kind === 'failed') {
+        return { kind: 'ok' as const, locked };
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      if (!gatewayResult.success) {
+        // Nothing was sent; row stays PROCESSING (frozen funds intact) for retry-by-ops.
         this.audit.error({
           action: 'admin.wallet.payout.process',
           outcome: 'failure',
           actorId: actor.id,
           actorEmail: actor.email,
           resourceType: 'payout_request',
-          resourceId: result.locked.id,
-          reason: result.error,
-          meta: {
-            userId: result.locked.userId,
-            amount: result.locked.amount,
-            status: PayoutRequestStatus.PAY_FAILED,
-          },
+          resourceId: payoutId,
+          reason,
+          meta: { stage: 'release_after_gateway_failure' },
         });
-        await Promise.all([
-          this.notify.toUser(
-            result.locked.userId,
-            'Withdrawal payment failed',
-            `Bank transfer failed for ${result.locked.amount} points. Funds were returned to available balance.`,
-            NotificationType.WALLET_WITHDRAW_PAY_FAILED,
-            { payoutId: result.locked.id, userId: result.locked.userId },
-          ),
-          this.notify.toPayoutStaff(
-            'Withdrawal PAY_FAILED',
-            `Payout ${result.locked.id} failed: ${result.error}`,
-            NotificationType.WALLET_WITHDRAW_STAFF_PAY_FAILED,
-            { payoutId: result.locked.id, userId: result.locked.userId },
-          ),
-        ]);
-        return {
-          message: 'Payout payment failed',
-          data: this.toDto(result.locked),
-        };
+        throw err;
       }
+      result = await this.recordUnreconciled(
+        actor,
+        payoutId,
+        gatewayResult.gatewayRef,
+        reason,
+      );
+    }
 
-      this.audit.info({
+    return this.finishProcess(actor, result);
+  }
+
+  private async recordUnreconciled(
+    actor: AuthUser,
+    payoutId: string,
+    gatewayRef: string,
+    reason: string,
+  ): Promise<ProcessResult> {
+    // Log first: even if the DB write below fails, the money-out is on record.
+    this.audit.error({
+      action: 'admin.wallet.payout.unreconciled',
+      outcome: 'failure',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'payout_request',
+      resourceId: payoutId,
+      reason,
+      meta: { gatewayRef },
+    });
+    const locked = await this.payouts.manager.transaction(async (em) => {
+      const row = await this.lockPayout(em, payoutId);
+      if (!row) throw new MlmUserPayoutNotFoundException();
+      row.status = PayoutRequestStatus.PAID_UNRECONCILED;
+      row.processedByUserId = actor.id;
+      row.processedAt = new Date();
+      row.gatewayRef = gatewayRef;
+      row.rejectionReason = `Gateway paid but wallet settlement failed: ${reason}`.slice(
+        0,
+        500,
+      );
+      return em.getRepository(PayoutRequest).save(row);
+    });
+    return { kind: 'unreconciled' as const, locked, error: reason };
+  }
+
+  private async finishProcess(actor: AuthUser, result: ProcessResult) {
+    if (result.kind === 'unreconciled') {
+      await this.notify.toPayoutStaff(
+        'Withdrawal PAID but UNRECONCILED',
+        `Payout ${result.locked.id}: gateway ref ${result.locked.gatewayRef} was paid out but the wallet settlement failed (${result.error}). Reconcile manually.`,
+        NotificationType.WALLET_WITHDRAW_STAFF_PAY_FAILED,
+        { payoutId: result.locked.id, userId: result.locked.userId },
+      );
+      return {
+        message:
+          'Payout was sent by the gateway but wallet settlement failed; flagged PAID_UNRECONCILED for manual reconcile',
+        data: this.toDto(result.locked),
+      };
+    }
+    if (result.kind === 'failed') {
+      this.audit.error({
         action: 'admin.wallet.payout.process',
-        outcome: 'success',
+        outcome: 'failure',
         actorId: actor.id,
         actorEmail: actor.email,
         resourceType: 'payout_request',
         resourceId: result.locked.id,
+        reason: result.error,
         meta: {
           userId: result.locked.userId,
           amount: result.locked.amount,
-          gatewayRef: result.locked.gatewayRef,
+          status: PayoutRequestStatus.PAY_FAILED,
         },
       });
       await Promise.all([
         this.notify.toUser(
           result.locked.userId,
-          'Withdrawal completed',
-          `Your withdrawal of ${result.locked.amount} points (≈ ${result.locked.fiatAmount ?? '—'} TWD) was paid out (ref ${result.locked.gatewayRef}).`,
-          NotificationType.WALLET_WITHDRAW_COMPLETED,
+          'Withdrawal payment failed',
+          `Bank transfer failed for ${result.locked.amount} points. Funds were returned to available balance.`,
+          NotificationType.WALLET_WITHDRAW_PAY_FAILED,
           { payoutId: result.locked.id, userId: result.locked.userId },
         ),
         this.notify.toPayoutStaff(
-          'Withdrawal processed',
-          `Payout ${result.locked.id} completed (ref ${result.locked.gatewayRef}).`,
-          NotificationType.WALLET_WITHDRAW_STAFF_PROCESSED,
+          'Withdrawal PAY_FAILED',
+          `Payout ${result.locked.id} failed: ${result.error}`,
+          NotificationType.WALLET_WITHDRAW_STAFF_PAY_FAILED,
           { payoutId: result.locked.id, userId: result.locked.userId },
         ),
       ]);
-      return { message: 'Payout processed', data: this.toDto(result.locked) };
+      return {
+        message: 'Payout payment failed',
+        data: this.toDto(result.locked),
+      };
+    }
+
+    this.audit.info({
+      action: 'admin.wallet.payout.process',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'payout_request',
+      resourceId: result.locked.id,
+      meta: {
+        userId: result.locked.userId,
+        amount: result.locked.amount,
+        gatewayRef: result.locked.gatewayRef,
+      },
     });
+    await Promise.all([
+      this.notify.toUser(
+        result.locked.userId,
+        'Withdrawal completed',
+        `Your withdrawal of ${result.locked.amount} points (≈ ${result.locked.fiatAmount ?? '—'} TWD) was paid out (ref ${result.locked.gatewayRef}).`,
+        NotificationType.WALLET_WITHDRAW_COMPLETED,
+        { payoutId: result.locked.id, userId: result.locked.userId },
+      ),
+      this.notify.toPayoutStaff(
+        'Withdrawal processed',
+        `Payout ${result.locked.id} completed (ref ${result.locked.gatewayRef}).`,
+        NotificationType.WALLET_WITHDRAW_STAFF_PROCESSED,
+        { payoutId: result.locked.id, userId: result.locked.userId },
+      ),
+    ]);
+    return { message: 'Payout processed', data: this.toDto(result.locked) };
+  }
+
+  private lockPayout(
+    em: EntityManager,
+    id: string,
+  ): Promise<PayoutRequest | null> {
+    return em
+      .getRepository(PayoutRequest)
+      .createQueryBuilder('p')
+      .setLock('pessimistic_write')
+      .where('p.id = :id', { id })
+      .getOne();
   }
 
   private async findOrFail(id: string): Promise<PayoutRequest> {
