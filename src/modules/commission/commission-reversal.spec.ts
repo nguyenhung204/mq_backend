@@ -1,0 +1,306 @@
+import { randomUUID } from 'crypto';
+import {
+  CommissionLedgerStatus,
+  CommissionType,
+} from '../../common/constants/commission.constants';
+import { NotificationType } from '../../common/constants/notification-type';
+import { WalletInsufficientBalanceException } from '../../common/errors/domain.exceptions';
+import { WalletTransaction } from '../wallet/entities/wallet-transaction.entity';
+import { CommissionLedgerService } from './commission-ledger.service';
+import { CommissionLedger } from './entities/commission-ledger.entity';
+
+type Row = Record<string, any>;
+
+/**
+ * Stateful in-memory stand-in for the ledger + wallet. Rows are shared by
+ * reference with the "database", while `find` (the unlocked candidate scan) can
+ * be served from a stale snapshot to simulate an interleaved writer.
+ */
+function makeHarness(opts: { available: number; hold?: boolean }) {
+  const ledgerRows: Row[] = [];
+  const walletTxs: Row[] = [];
+  const wallet = { available: opts.available, debits: [] as Row[] };
+  const lockedIds: string[] = [];
+
+  const ledgerRepo = {
+    find: jest.fn(async ({ where }: any) =>
+      ledgerRows
+        .filter(
+          (r) => r.sourceOrderId === where.sourceOrderId && r.type === where.type,
+        )
+        .map((r) => ({ ...r })),
+    ),
+    findOne: jest.fn(async ({ where }: any) => {
+      if (where.id)
+        return ledgerRows.find((r) => r.id === where.id) ?? null;
+      if (where.idempotencyKey)
+        return (
+          ledgerRows.find((r) => r.idempotencyKey === where.idempotencyKey) ?? null
+        );
+      return null;
+    }),
+    create: (x: Row) => ({ ...x }),
+    save: jest.fn(async (x: Row) => {
+      if (!x.id) x.id = randomUUID();
+      const i = ledgerRows.findIndex((r) => r.id === x.id);
+      if (i >= 0) ledgerRows[i] = x;
+      else ledgerRows.push(x);
+      return x;
+    }),
+    manager: {} as any,
+  };
+  const em = {
+    getRepository: (entity: unknown) => {
+      if (entity === WalletTransaction) {
+        return {
+          findOne: async ({ where }: any) =>
+            walletTxs.find((t) => t.id === where.id) ?? null,
+        };
+      }
+      return {
+        ...ledgerRepo,
+        findOne: async (o: any) => {
+          if (o.lock?.mode === 'pessimistic_write' && o.where.id)
+            lockedIds.push(o.where.id);
+          return ledgerRepo.findOne(o);
+        },
+      };
+    },
+  };
+  ledgerRepo.manager = { transaction: jest.fn(async (fn: any) => fn(em)) };
+
+  const walletLedger = {
+    credit: jest.fn(async (input: Row) => {
+      wallet.available += Number(input.amount);
+      const tx = {
+        id: `wtx-${walletTxs.length + 1}`,
+        amount: Number(input.amount).toFixed(2),
+        meta: input.meta,
+      };
+      walletTxs.push(tx);
+      return tx;
+    }),
+    debitAvailable: jest.fn(async (input: Row) => {
+      if (wallet.available < Number(input.amount))
+        throw new WalletInsufficientBalanceException();
+      wallet.available -= Number(input.amount);
+      wallet.debits.push(input);
+      return { id: `debit-${wallet.debits.length}` };
+    }),
+  };
+  const notify = { toUser: jest.fn(), toPayoutStaff: jest.fn() };
+  const audit = { info: jest.fn(), error: jest.fn() };
+  const fx = {
+    getLatestRates: jest.fn().mockResolvedValue({ rates: { TWD: 1, USD: 0.031 } }),
+  };
+  const svc = new CommissionLedgerService(
+    ledgerRepo as never,
+    walletLedger as never,
+    notify as never,
+    audit as never,
+    fx as never,
+    { getPointUsdValue: jest.fn().mockResolvedValue(0.99999) } as never,
+  );
+  return { svc, ledgerRows, walletTxs, wallet, walletLedger, notify, audit, lockedIds, ledgerRepo };
+}
+
+describe('commission reversal (M1, R1)', () => {
+  const prevHold = process.env.COMMISSION_PAYOUT_HOLD;
+  afterAll(() => {
+    if (prevHold === undefined) delete process.env.COMMISSION_PAYOUT_HOLD;
+    else process.env.COMMISSION_PAYOUT_HOLD = prevHold;
+  });
+
+  const credit = (
+    h: ReturnType<typeof makeHarness>,
+    type = CommissionType.REFERRAL,
+    key = 'REFERRAL:ord-1',
+  ) =>
+    h.svc.creditIdempotent({
+      type,
+      beneficiaryUserId: 'u1',
+      beneficiaryRank: 5,
+      payoutAmount: 1000,
+      baseAmount: 10000,
+      ratePercent: 10,
+      idempotencyKey: key,
+      sourceOrderId: 'ord-1',
+    });
+
+  describe('M1 exact points', () => {
+    it.each([
+      CommissionType.REFERRAL,
+      CommissionType.TEAM,
+      CommissionType.GLOBAL,
+      CommissionType.LOYALTY,
+    ])('%s: 1000 TWD @0.031 credits 31 PTS and reversal debits 31, not 1000', async (type) => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      const h = makeHarness({ available: 0 });
+      const row = await credit(h, type, `${type}:ord-1`);
+      expect(h.wallet.available).toBeCloseTo(31, 2);
+
+      const rev = await h.svc.reverseBySourceOrderIdempotent('ord-1', type);
+
+      expect(h.walletLedger.debitAvailable).toHaveBeenCalledTimes(1);
+      expect(h.walletLedger.debitAvailable.mock.calls[0][0].amount).toBe('31.00');
+      expect(h.wallet.available).toBeCloseTo(0, 2);
+      expect(rev?.status).toBe(CommissionLedgerStatus.VOID);
+      expect(rev?.walletTxId).toBe('debit-1');
+      expect(h.ledgerRows.find((r) => r.id === row.id)?.status).toBe(
+        CommissionLedgerStatus.VOID,
+      );
+    });
+
+    it('uses credited points even if the FX rate / point value changed since', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      const h = makeHarness({ available: 0 });
+      await credit(h);
+      h.walletTxs.length = 0; // force the ledger meta.points fallback
+      (h as any).ledgerRows[0].walletTxId = 'gone';
+      const fx = (h.svc as any).fxService.getLatestRates as jest.Mock;
+      fx.mockResolvedValue({ rates: { TWD: 1, USD: 0.5 } });
+      await h.svc.reverseBySourceOrderIdempotent('ord-1');
+      expect(h.walletLedger.debitAvailable.mock.calls[0][0].amount).toBe('31.00');
+    });
+
+    it('is idempotent: second reversal debits nothing more', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      const h = makeHarness({ available: 0 });
+      await credit(h);
+      await h.svc.reverseBySourceOrderIdempotent('ord-1');
+      const again = await h.svc.reverseBySourceOrderIdempotent('ord-1');
+      expect(again).toBeNull();
+      expect(h.walletLedger.debitAvailable).toHaveBeenCalledTimes(1);
+    });
+
+    it('shortfall fails closed: no debit, no negative, row stays CREDITED + pending flag, audited, admins notified', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      const h = makeHarness({ available: 0 });
+      const row = await credit(h);
+      h.wallet.available = 10; // beneficiary already spent 21 of 31
+      const rev = await h.svc.reverseBySourceOrderIdempotent('ord-1');
+
+      expect(rev).toBeNull();
+      expect(h.wallet.available).toBe(10);
+      expect(h.wallet.debits).toHaveLength(0);
+      const stored = h.ledgerRows.find((r) => r.id === row.id)!;
+      expect(stored.status).toBe(CommissionLedgerStatus.CREDITED);
+      expect(stored.meta.reversalPending).toBe(true);
+      expect(stored.meta.reversalPendingReason).toBe('insufficient_available_balance');
+      expect(h.audit.error).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'commission.reversal.failed', resourceId: row.id }),
+      );
+      expect(h.notify.toPayoutStaff).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(String),
+        NotificationType.COMMISSION_JOB_FAILED,
+        expect.anything(),
+      );
+      expect(h.ledgerRows.some((r) => String(r.idempotencyKey).startsWith('REVERSE:'))).toBe(false);
+    });
+
+    it('retry after the balance recovers completes the reversal and clears the pending flag', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      const h = makeHarness({ available: 0 });
+      const row = await credit(h);
+      h.wallet.available = 10;
+      await h.svc.reverseBySourceOrderIdempotent('ord-1');
+      h.wallet.available = 31;
+      const rev = await h.svc.reverseBySourceOrderIdempotent('ord-1');
+      expect(rev?.status).toBe(CommissionLedgerStatus.VOID);
+      expect(h.wallet.available).toBe(0);
+      const stored = h.ledgerRows.find((r) => r.id === row.id)!;
+      expect(stored.status).toBe(CommissionLedgerStatus.VOID);
+      expect(stored.meta.reversalPending).toBeUndefined();
+    });
+
+    it('unknown credited points fails closed instead of debiting the TWD amount', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      const h = makeHarness({ available: 5000 });
+      await credit(h);
+      const stored = h.ledgerRows[0];
+      stored.meta = {};
+      h.walletTxs.length = 0;
+      await h.svc.reverseBySourceOrderIdempotent('ord-1');
+      expect(h.walletLedger.debitAvailable).not.toHaveBeenCalled();
+      expect(stored.status).toBe(CommissionLedgerStatus.CREDITED);
+      expect(stored.meta.reversalPendingReason).toBe('credited_points_unknown');
+    });
+
+    it('zero-point credit reverses without a wallet debit', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      const h = makeHarness({ available: 0 });
+      await h.svc.creditIdempotent({
+        type: CommissionType.REFERRAL,
+        beneficiaryUserId: 'u1',
+        beneficiaryRank: 5,
+        payoutAmount: 0.01,
+        baseAmount: 1,
+        ratePercent: 1,
+        idempotencyKey: 'REFERRAL:ord-1',
+        sourceOrderId: 'ord-1',
+      });
+      const rev = await h.svc.reverseBySourceOrderIdempotent('ord-1');
+      expect(h.walletLedger.debitAvailable).not.toHaveBeenCalled();
+      expect(rev?.status).toBe(CommissionLedgerStatus.VOID);
+    });
+  });
+
+  describe('R1 lock + re-read', () => {
+    it('PENDING snapshot but row was flushed to CREDITED meanwhile: reversal sees CREDITED under lock and debits (no VOID over CREDITED)', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'true';
+      const h = makeHarness({ available: 0 });
+      const row = await credit(h); // PENDING
+      expect(row.status).toBe(CommissionLedgerStatus.PENDING);
+      // flush wins the race: after the candidate scan, before the reversal tx
+      const origFind = h.ledgerRepo.find.getMockImplementation()!;
+      h.ledgerRepo.find.mockImplementationOnce(async (a: any) => {
+        const snap = await origFind(a);
+        process.env.COMMISSION_PAYOUT_HOLD = 'false';
+        await h.svc.flushPendingCredits();
+        return snap;
+      });
+      // flush needs a query builder
+      (h.ledgerRepo as any).createQueryBuilder = () => {
+        const qb: any = {
+          where: () => qb,
+          andWhere: () => qb,
+          orderBy: () => qb,
+          take: () => qb,
+          getMany: async () => h.ledgerRows.filter((r) => r.status === 'PENDING' && !r.walletTxId),
+        };
+        return qb;
+      };
+      const rev = await h.svc.reverseBySourceOrderIdempotent('ord-1');
+      expect(h.walletLedger.credit).toHaveBeenCalledTimes(1);
+      expect(h.walletLedger.debitAvailable).toHaveBeenCalledTimes(1);
+      expect(h.wallet.available).toBeCloseTo(0, 2);
+      expect(rev?.status).toBe(CommissionLedgerStatus.VOID);
+    });
+
+    it('CREDITED snapshot but row already reversed by a concurrent worker: no second debit', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      const h = makeHarness({ available: 0 });
+      await credit(h);
+      const origFind = h.ledgerRepo.find.getMockImplementation()!;
+      h.ledgerRepo.find.mockImplementationOnce(async (a: any) => {
+        const snap = await origFind(a);
+        await h.svc.reverseBySourceOrderIdempotent('ord-1'); // other worker finishes first
+        return snap;
+      });
+      await h.svc.reverseBySourceOrderIdempotent('ord-1');
+      expect(h.walletLedger.debitAvailable).toHaveBeenCalledTimes(1);
+      expect(h.wallet.available).toBeCloseTo(0, 2);
+    });
+
+    it('PENDING reversal takes the row lock inside a transaction', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'true';
+      const h = makeHarness({ available: 0 });
+      const row = await credit(h);
+      const rev = await h.svc.reverseBySourceOrderIdempotent('ord-1');
+      expect(rev?.status).toBe(CommissionLedgerStatus.VOID);
+      expect(h.lockedIds).toContain(row.id);
+      expect(h.walletLedger.debitAvailable).not.toHaveBeenCalled();
+    });
+  });
+});

@@ -184,6 +184,29 @@ describe('CommissionLedgerService hold + reversal', () => {
     else process.env.COMMISSION_PAYOUT_HOLD = prevHold;
   });
 
+
+  /** Fake transactional manager over a single stored ledger row (R1: reads happen under lock). */
+  function txOver(rows: Array<Record<string, unknown>>) {
+    ledgerRepo.manager.transaction.mockImplementation(
+      async (fn: (em: unknown) => unknown) => {
+        const em = {
+          getRepository: () => ({
+            findOne: async ({ where }: { where: Record<string, unknown> }) =>
+              rows.find((r) =>
+                where.id ? r.id === where.id : r.idempotencyKey === where.idempotencyKey,
+              ) ?? null,
+            create: (x: unknown) => x,
+            save: async (x: Record<string, unknown>) => {
+              if (!x.id) x.id = 'rev-x';
+              return x;
+            },
+          }),
+        };
+        return fn(em);
+      },
+    );
+  }
+
   it('HOLD-EDGE-01: hold=true → PENDING, no wallet credit', async () => {
     process.env.COMMISSION_PAYOUT_HOLD = 'true';
     expect(isCommissionPayoutHeld()).toBe(true);
@@ -260,10 +283,10 @@ describe('CommissionLedgerService hold + reversal', () => {
       },
     ]);
     ledgerRepo.findOne.mockResolvedValue(null);
+    txOver(await ledgerRepo.find());
 
     const reversed = await svc.reverseBySourceOrderIdempotent('ord-9');
     expect(reversed?.status).toBe(CommissionLedgerStatus.VOID);
-    expect(ledgerRepo.save).toHaveBeenCalled();
   });
 
   it('REF-REV-IDEMPOTENT: second reverse is no-op when REVERSE key exists', async () => {
@@ -282,11 +305,14 @@ describe('CommissionLedgerService hold + reversal', () => {
         meta: {},
       },
     ]);
-    ledgerRepo.findOne.mockResolvedValue({
-      id: 'led-rev',
-      idempotencyKey: 'REVERSE:REFERRAL:ord-8',
-      status: CommissionLedgerStatus.VOID,
-    });
+    txOver([
+      ...(await ledgerRepo.find()),
+      {
+        id: 'led-rev',
+        idempotencyKey: 'REVERSE:REFERRAL:ord-8',
+        status: CommissionLedgerStatus.VOID,
+      },
+    ]);
 
     const reversed = await svc.reverseBySourceOrderIdempotent('ord-8');
     expect(reversed?.id).toBe('led-rev');
@@ -366,7 +392,7 @@ describe('CommissionLedgerService hold + reversal', () => {
         ratePercent: '9.0000',
         payoutAmount: '9.00',
         walletTxId: 'tx-orig',
-        meta: {},
+        meta: { points: 0.28, currency: 'PTS' },
       },
     ]);
     ledgerRepo.findOne.mockResolvedValue(null);
@@ -388,7 +414,7 @@ describe('CommissionLedgerService hold + reversal', () => {
                 ratePercent: '9.0000',
                 payoutAmount: '9.00',
                 walletTxId: 'tx-orig',
-                meta: {},
+                meta: { points: 0.28, currency: 'PTS' },
               };
             }
             if (where.idempotencyKey) {
@@ -410,6 +436,8 @@ describe('CommissionLedgerService hold + reversal', () => {
 
     const reversed = await svc.reverseBySourceOrderIdempotent('ord-debit');
     expect(walletLedger.debitAvailable).toHaveBeenCalledTimes(1);
+    // debit == credited POINTS (meta.points), never the TWD payoutAmount (9.00)
+    expect(walletLedger.debitAvailable.mock.calls[0][0].amount).toBe('0.28');
     expect(reversed?.walletTxId).toBe('tx-debit');
   });
 });
