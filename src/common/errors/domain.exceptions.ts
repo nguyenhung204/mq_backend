@@ -958,6 +958,16 @@ export class MlmReferralRateOverrideDisabledException extends DomainException {
   }
 }
 
+export class WalletAmountInvalidException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WALLET_AMOUNT_INVALID,
+      'Wallet amount must be a finite, non-negative number',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
 export class WalletAdjustInvalidException extends DomainException {
   constructor(message = 'Adjust amount must be non-zero') {
     super(

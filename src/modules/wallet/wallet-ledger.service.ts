@@ -8,6 +8,7 @@ import {
   WalletTxReason,
 } from '../../common/constants/wallet.constants';
 import {
+  WalletAmountInvalidException,
   WalletInsufficientBalanceException,
   WalletNotFoundException,
 } from '../../common/errors/domain.exceptions';
@@ -16,6 +17,20 @@ import { Wallet } from './entities/wallet.entity';
 
 function money(n: number | string): string {
   return Number(n).toFixed(2);
+}
+
+/**
+ * Ledger-level guard (the HTTP DTOs only protect the API edge): reject
+ * NaN/Infinity and negative amounts, which would otherwise corrupt balances
+ * or invert a debit into a credit. Zero is allowed on purpose: commission
+ * credits can legitimately round to 0.00 points and must keep working.
+ */
+function ledgerAmount(n: number | string): string {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v < 0) {
+    throw new WalletAmountInvalidException();
+  }
+  return money(v);
 }
 
 function asNum(v: string | number): number {
@@ -117,9 +132,9 @@ export class WalletLedgerService {
     manager?: EntityManager,
   ): Promise<WalletTransaction> {
     const run = async (em: EntityManager) => {
+      const amount = ledgerAmount(input.amount);
       await this.ensureWallet(input.userId, em);
       const wallet = await this.lockWallet(em, input.userId);
-      const amount = money(input.amount);
       wallet.availableBalance = money(
         asNum(wallet.availableBalance) + asNum(amount),
       );
@@ -145,8 +160,8 @@ export class WalletLedgerService {
     manager?: EntityManager,
   ): Promise<WalletTransaction> {
     const run = async (em: EntityManager) => {
+      const amount = ledgerAmount(input.amount);
       const wallet = await this.lockWallet(em, input.userId);
-      const amount = money(input.amount);
       if (asNum(wallet.availableBalance) < asNum(amount)) {
         throw new WalletInsufficientBalanceException();
       }
@@ -180,8 +195,8 @@ export class WalletLedgerService {
     manager?: EntityManager,
   ): Promise<WalletTransaction> {
     const run = async (em: EntityManager) => {
+      const amount = ledgerAmount(input.amount);
       const wallet = await this.lockWallet(em, input.userId);
-      const amount = money(input.amount);
       if (asNum(wallet.frozenBalance) < asNum(amount)) {
         throw new WalletInsufficientBalanceException();
       }
@@ -211,8 +226,8 @@ export class WalletLedgerService {
     manager?: EntityManager,
   ): Promise<WalletTransaction> {
     const run = async (em: EntityManager) => {
+      const amount = ledgerAmount(input.amount);
       const wallet = await this.lockWallet(em, input.userId);
-      const amount = money(input.amount);
       if (asNum(wallet.frozenBalance) < asNum(amount)) {
         throw new WalletInsufficientBalanceException();
       }
@@ -238,6 +253,7 @@ export class WalletLedgerService {
     toUserId: string;
     amount: number | string;
   }): Promise<{ outTx: WalletTransaction; inTx: WalletTransaction }> {
+    const amount = ledgerAmount(input.amount);
     return this.wallets.manager.transaction(async (em) => {
       await this.ensureWallet(input.fromUserId, em);
       await this.ensureWallet(input.toUserId, em);
@@ -254,7 +270,6 @@ export class WalletLedgerService {
       await this.lockWallet(em, first);
       await this.lockWallet(em, second);
 
-      const amount = money(input.amount);
       const pairId = randomUUID();
 
       const outTx = await this.debitAvailable(
