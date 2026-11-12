@@ -54,6 +54,7 @@ describe('WalletService — P2P Transfer', () => {
     closure as never,
     txs as never,
     { getPointUsdValue: jest.fn().mockResolvedValue(0.99999) } as never,
+    { begin: jest.fn().mockResolvedValue(1), finish: jest.fn() } as never,
   );
 
   const sender: AuthUser = {

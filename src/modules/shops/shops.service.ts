@@ -18,6 +18,7 @@ import { AuditLogger } from '../../infra/logging/audit-logger';
 import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
 import { PasswordService } from '../auth/password.service';
 import { NotificationCenter } from '../notifications/notification-center.service';
+import { AttemptLimiterService } from '../../infra/redis/attempt-limiter.service';
 import { UsersService } from '../users/users.service';
 import { Shop } from './entities/shop.entity';
 import {
@@ -54,6 +55,7 @@ export class ShopsService {
     private readonly notificationCenter: NotificationCenter,
     private readonly audit: AuditLogger,
     private readonly password: PasswordService,
+    private readonly attempts: AttemptLimiterService,
   ) {}
 
   async apply(
@@ -322,9 +324,12 @@ export class ShopsService {
   private async assertWalletPin(userId: string, pin: string): Promise<void> {
     const user = await this.usersService.findByIdOrFail(userId);
     if (!user.walletPinHash) throw new WalletPinRequiredException();
-    if (!(await this.password.verify(user.walletPinHash, pin))) {
-      throw new WalletPinInvalidException();
-    }
+    const attempt = await this.attempts.begin('wallet-pin', userId);
+    const ok = await this.password.verify(user.walletPinHash, pin);
+    await this.attempts.finish('wallet-pin', userId, ok, attempt, {
+      actorId: userId,
+    });
+    if (!ok) throw new WalletPinInvalidException();
   }
 
   /**

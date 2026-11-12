@@ -28,6 +28,7 @@ import { UsersService } from '../users/users.service';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { WalletTransaction } from './entities/wallet-transaction.entity';
+import { AttemptLimiterService } from '../../infra/redis/attempt-limiter.service';
 import { WalletLedgerService } from './wallet-ledger.service';
 import { WalletNotifyService } from './wallet-notify.service';
 import { Wallet } from './entities/wallet.entity';
@@ -46,6 +47,7 @@ export class WalletService {
     @InjectRepository(WalletTransaction)
     private readonly txs: Repository<WalletTransaction>,
     private readonly financeConfig: FinanceConfigService,
+    private readonly attempts: AttemptLimiterService,
   ) {}
 
   async getMyWallet(userId: string) {
@@ -140,7 +142,11 @@ export class WalletService {
     if (!dbUser.walletPinHash) {
       throw new WalletPinRequiredException();
     }
+    const attempt = await this.attempts.begin('wallet-pin', userId);
     const ok = await this.password.verify(dbUser.walletPinHash, pin);
+    await this.attempts.finish('wallet-pin', userId, ok, attempt, {
+      actorId: userId,
+    });
     if (!ok) throw new WalletPinInvalidException();
   }
 

@@ -68,6 +68,7 @@ describe('ShopsService', () => {
     notificationCenter as unknown as NotificationCenter,
     audit as unknown as AuditLogger,
     password as never,
+    { begin: jest.fn().mockResolvedValue(1), finish: jest.fn() } as never,
   );
 
   const applyInput = {

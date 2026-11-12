@@ -7,6 +7,7 @@ import {
   InvalidOtpException,
   RegistrationNotFoundException,
 } from '../../common/errors/domain.exceptions';
+import { AttemptLimiterService } from '../../infra/redis/attempt-limiter.service';
 import { RedisService } from '../../infra/redis/redis.service';
 import { PasswordService } from './password.service';
 
@@ -41,6 +42,7 @@ export class OtpService {
     private readonly config: ConfigService,
     @InjectPinoLogger(OtpService.name)
     private readonly logger: PinoLogger,
+    private readonly attempts: AttemptLimiterService,
   ) {
     const ttlMinutes = this.config.get<number>('otp.ttlMinutes') ?? 10;
     this.ttlSeconds = ttlMinutes * 60;
@@ -122,7 +124,12 @@ export class OtpService {
     if (!pending) {
       throw new InvalidOtpException();
     }
-    await this.assertOtp(pending.otpHash, otp);
+    await this.assertOtpLimited(
+      'password-reset-otp',
+      email.toLowerCase(),
+      pending.otpHash,
+      otp,
+    );
   }
 
   async clearPasswordResetOtp(email: string): Promise<void> {
@@ -179,11 +186,26 @@ export class OtpService {
     if (!pending) {
       throw new InvalidOtpException();
     }
-    await this.assertOtp(pending.otpHash, otp);
+    await this.assertOtpLimited('wallet-pin-otp', userId, pending.otpHash, otp);
   }
 
   async clearWalletPinOtp(userId: string): Promise<void> {
     await this.redis.del(RedisKeys.walletPinOtp(userId));
+  }
+
+  /** assertOtp with a per-subject failure counter (5 failures -> 15 min lock). */
+  private async assertOtpLimited(
+    scope: 'wallet-pin-otp' | 'password-reset-otp',
+    subject: string,
+    otpHash: string,
+    otp: string,
+  ): Promise<void> {
+    const attempt = await this.attempts.begin(scope, subject);
+    const ok = await this.passwordService.verify(otpHash, otp);
+    await this.attempts.finish(scope, subject, ok, attempt, {
+      actorId: scope === 'wallet-pin-otp' ? subject : undefined,
+    });
+    if (!ok) throw new InvalidOtpException();
   }
 
   private async assertOtp(otpHash: string, otp: string): Promise<void> {
