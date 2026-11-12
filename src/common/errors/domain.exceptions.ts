@@ -432,6 +432,25 @@ export class InventorySlipDuplicateSkuException extends DomainException {
   }
 }
 
+export type TransferReceiveMismatchLine = {
+  sku: string;
+  shipped: number;
+  received: number;
+  reason: 'SHORT' | 'DESTINATION_SKU_MISSING';
+};
+
+/** P3: receiving less than shipped, or into a warehouse shop without the SKU. */
+export class InventoryTransferReceiveMismatchException extends DomainException {
+  constructor(lines: TransferReceiveMismatchLine[]) {
+    super(
+      ErrorCode.INVENTORY_TRANSFER_RECEIVE_MISMATCH,
+      'Received quantity must match the shipped quantity and every SKU must exist in the destination shop; nothing was received',
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      { lines },
+    );
+  }
+}
+
 export class InsufficientStockException extends DomainException {
   constructor(message = 'Insufficient available stock') {
     super(

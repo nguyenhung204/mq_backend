@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { randomBytes } from 'crypto';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { InventoryTransferStatus } from '../../common/constants/inventory-transfer-status';
 import { InventorySlipType } from '../../common/constants/inventory-slip-type';
 import { Permission, PermissionScope } from '../../common/constants/permissions';
@@ -8,7 +8,9 @@ import { UserRole } from '../../common/constants/user-role';
 import {
   ForbiddenActionException,
   InsufficientStockException,
+  InventoryTransferReceiveMismatchException,
   InventorySlipNotFoundException,
+  TransferReceiveMismatchLine,
   VariantNotFoundException,
   WarehouseNotFoundException,
 } from '../../common/errors/domain.exceptions';
@@ -178,16 +180,21 @@ export class InventoryTransferService {
    */
   async approve(actorId: string, actorRoles: UserRole[], transferId: string) {
     this.assertSyncPermission(actorRoles);
-    const transfer = await this.findOrFail(transferId);
-    await this.assertTransferAccess(actorId, actorRoles, transfer, 'from');
-    if (transfer.status !== InventoryTransferStatus.PENDING) {
+    const unlocked = await this.findOrFail(transferId);
+    await this.assertTransferAccess(actorId, actorRoles, unlocked, 'from');
+    if (unlocked.status !== InventoryTransferStatus.PENDING) {
       throw new ForbiddenActionException('Transfer is not pending');
     }
 
-    const fromWh = await this.warehouseRepo.findById(transfer.fromWarehouseId);
+    const fromWh = await this.warehouseRepo.findById(unlocked.fromWarehouseId);
     if (!fromWh) throw new WarehouseNotFoundException();
 
-    await this.dataSource.transaction(async (manager) => {
+    // P2: lock the row and re-check status so two approvals cannot both deduct.
+    const done = await this.dataSource.transaction(async (manager) => {
+      const transfer = await this.lockTransfer(manager, transferId);
+      if (transfer.status !== InventoryTransferStatus.PENDING) {
+        throw new ForbiddenActionException('Transfer is not pending');
+      }
       const items = await this.transferRepo.findItemsByTransferId(transfer.id);
 
       for (const item of items) {
@@ -230,7 +237,7 @@ export class InventoryTransferService {
       transfer.status = InventoryTransferStatus.IN_TRANSIT;
       transfer.approvedByUserId = actorId;
       transfer.processedAt = new Date();
-      await manager.save(InventoryTransfer, transfer);
+      return manager.save(InventoryTransfer, transfer);
     });
 
     this.audit.info({
@@ -238,22 +245,22 @@ export class InventoryTransferService {
       outcome: 'success',
       actorId,
       resourceType: 'inventory_transfer',
-      resourceId: transfer.id,
-      meta: { code: transfer.code },
+      resourceId: done.id,
+      meta: { code: done.code },
     });
 
     // Notify creator + warehouse staff about approved transfer
     this.notify.notifyTransferApproved({
       shopId: fromWh.shopId,
-      transferCode: transfer.code,
-      transferId: transfer.id,
-      createdByUserId: transfer.createdByUserId,
+      transferCode: done.code,
+      transferId: done.id,
+      createdByUserId: done.createdByUserId,
     }).catch(() => {});
 
-    const items = await this.transferRepo.findItemsByTransferId(transfer.id);
+    const items = await this.transferRepo.findItemsByTransferId(done.id);
     return {
       message: 'Transfer approved — stock deducted from source warehouse',
-      data: this.toView(transfer, items),
+      data: this.toView(done, items),
     };
   }
 
@@ -268,56 +275,87 @@ export class InventoryTransferService {
     input: ReceiveTransferInput,
   ) {
     this.assertSyncPermission(actorRoles);
-    const transfer = await this.findOrFail(transferId);
-    await this.assertTransferAccess(actorId, actorRoles, transfer, 'to');
-    if (transfer.status !== InventoryTransferStatus.IN_TRANSIT) {
+    const unlocked = await this.findOrFail(transferId);
+    await this.assertTransferAccess(actorId, actorRoles, unlocked, 'to');
+    if (unlocked.status !== InventoryTransferStatus.IN_TRANSIT) {
       throw new ForbiddenActionException('Transfer is not in transit');
     }
 
-    const toWh = await this.warehouseRepo.findById(transfer.toWarehouseId);
+    const toWh = await this.warehouseRepo.findById(unlocked.toWarehouseId);
     if (!toWh) throw new WarehouseNotFoundException();
 
     const receivedMap = new Map(input.items.map((i) => [i.sku, i.receivedQuantity]));
 
-    await this.dataSource.transaction(async (manager) => {
+    // P2: lock the row and re-check status so a transfer is received once.
+    const done = await this.dataSource.transaction(async (manager) => {
+      const transfer = await this.lockTransfer(manager, transferId);
+      if (transfer.status !== InventoryTransferStatus.IN_TRANSIT) {
+        throw new ForbiddenActionException('Transfer is not in transit');
+      }
       const items = await this.transferRepo.findItemsByTransferId(transfer.id);
 
+      // P3: validate EVERY line before applying anything. The source was
+      // already debited at approve, so a short or unmatched line would
+      // silently destroy stock.
+      const mismatches: TransferReceiveMismatchLine[] = [];
+      const variants = new Map<string, { id: string }>();
       for (const item of items) {
         const received = receivedMap.get(item.sku) ?? 0;
-        item.receivedQuantity = Math.min(received, item.quantity);
-
-        if (item.receivedQuantity > 0) {
-          const variant = await this.variantRepo.findByShopAndSku(
-            toWh.shopId,
-            item.sku,
-          );
-          if (variant) {
-            const inv = await this.warehouseInvRepo.findOrCreateForUpdate(
-              toWh.id,
-              variant.id,
-              manager,
-            );
-
-            const before = inv.availableStock;
-            inv.availableStock = before + item.receivedQuantity;
-            await this.warehouseInvRepo.save(inv, manager);
-
-            await this.ledgerRepo.insert(
-              {
-                slipId: transfer.id,
-                slipItemId: item.id,
-                shopId: toWh.shopId,
-                warehouseId: toWh.id,
-                sku: item.sku,
-                type: 'TRANSFER_IN' as InventorySlipType,
-                quantity: item.receivedQuantity,
-                quantityBefore: before,
-                quantityAfter: inv.availableStock,
-              },
-              manager,
-            );
-          }
+        if (received < item.quantity) {
+          mismatches.push({
+            sku: item.sku,
+            shipped: item.quantity,
+            received,
+            reason: 'SHORT',
+          });
+          continue;
         }
+        const variant = await this.variantRepo.findByShopAndSku(
+          toWh.shopId,
+          item.sku,
+        );
+        if (!variant) {
+          mismatches.push({
+            sku: item.sku,
+            shipped: item.quantity,
+            received,
+            reason: 'DESTINATION_SKU_MISSING',
+          });
+          continue;
+        }
+        variants.set(item.sku, variant);
+      }
+      if (mismatches.length > 0) {
+        throw new InventoryTransferReceiveMismatchException(mismatches);
+      }
+
+      for (const item of items) {
+        // Over-receipt cannot create stock: credit exactly what was shipped.
+        item.receivedQuantity = item.quantity;
+        const inv = await this.warehouseInvRepo.findOrCreateForUpdate(
+          toWh.id,
+          variants.get(item.sku)!.id,
+          manager,
+        );
+
+        const before = inv.availableStock;
+        inv.availableStock = before + item.receivedQuantity;
+        await this.warehouseInvRepo.save(inv, manager);
+
+        await this.ledgerRepo.insert(
+          {
+            slipId: transfer.id,
+            slipItemId: item.id,
+            shopId: toWh.shopId,
+            warehouseId: toWh.id,
+            sku: item.sku,
+            type: 'TRANSFER_IN' as InventorySlipType,
+            quantity: item.receivedQuantity,
+            quantityBefore: before,
+            quantityAfter: inv.availableStock,
+          },
+          manager,
+        );
       }
 
       await manager.save(InventoryTransferItem, items);
@@ -330,7 +368,7 @@ export class InventoryTransferService {
           .filter(Boolean)
           .join(' | ');
       }
-      await manager.save(InventoryTransfer, transfer);
+      return manager.save(InventoryTransfer, transfer);
     });
 
     this.audit.info({
@@ -338,50 +376,57 @@ export class InventoryTransferService {
       outcome: 'success',
       actorId,
       resourceType: 'inventory_transfer',
-      resourceId: transfer.id,
-      meta: { code: transfer.code },
+      resourceId: done.id,
+      meta: { code: done.code },
     });
 
     // Notify creator + approver about received transfer
     this.notify.notifyTransferReceived({
-      transferCode: transfer.code,
-      transferId: transfer.id,
-      createdByUserId: transfer.createdByUserId,
-      approvedByUserId: transfer.approvedByUserId,
+      transferCode: done.code,
+      transferId: done.id,
+      createdByUserId: done.createdByUserId,
+      approvedByUserId: done.approvedByUserId,
       receivedByUserId: actorId,
     }).catch(() => {});
 
-    const items = await this.transferRepo.findItemsByTransferId(transfer.id);
+    const items = await this.transferRepo.findItemsByTransferId(done.id);
     return {
       message: 'Transfer received — stock added to destination warehouse',
-      data: this.toView(transfer, items),
+      data: this.toView(done, items),
     };
   }
 
   async cancel(actorId: string, actorRoles: UserRole[], transferId: string) {
     this.assertSyncPermission(actorRoles);
-    const transfer = await this.findOrFail(transferId);
-    await this.assertTransferAccess(actorId, actorRoles, transfer, 'from');
-    if (transfer.status !== InventoryTransferStatus.PENDING) {
+    const unlocked = await this.findOrFail(transferId);
+    await this.assertTransferAccess(actorId, actorRoles, unlocked, 'from');
+    if (unlocked.status !== InventoryTransferStatus.PENDING) {
       throw new ForbiddenActionException('Only PENDING transfers can be cancelled');
     }
 
-    transfer.status = InventoryTransferStatus.CANCELLED;
-    await this.transferRepo.save(transfer);
+    // P2: cancel vs approve race — only one may win.
+    const done = await this.dataSource.transaction(async (manager) => {
+      const transfer = await this.lockTransfer(manager, transferId);
+      if (transfer.status !== InventoryTransferStatus.PENDING) {
+        throw new ForbiddenActionException('Only PENDING transfers can be cancelled');
+      }
+      transfer.status = InventoryTransferStatus.CANCELLED;
+      return manager.save(InventoryTransfer, transfer);
+    });
 
     this.audit.info({
       action: 'inventory.transfer.cancel',
       outcome: 'success',
       actorId,
       resourceType: 'inventory_transfer',
-      resourceId: transfer.id,
-      meta: { code: transfer.code },
+      resourceId: done.id,
+      meta: { code: done.code },
     });
 
-    const items = await this.transferRepo.findItemsByTransferId(transfer.id);
+    const items = await this.transferRepo.findItemsByTransferId(done.id);
     return {
       message: 'Transfer cancelled',
-      data: this.toView(transfer, items),
+      data: this.toView(done, items),
     };
   }
 
@@ -406,6 +451,18 @@ export class InventoryTransferService {
         receivedQuantity: i.receivedQuantity,
       })),
     };
+  }
+
+  private async lockTransfer(
+    manager: EntityManager,
+    id: string,
+  ): Promise<InventoryTransfer> {
+    const locked = await manager.findOne(InventoryTransfer, {
+      where: { id },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!locked) throw new InventorySlipNotFoundException();
+    return locked;
   }
 
   private async findOrFail(id: string): Promise<InventoryTransfer> {

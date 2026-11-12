@@ -196,7 +196,10 @@ describe('InventoryTransferService', () => {
         warehouseInvRepo.findOrCreateForUpdate.mockResolvedValue({
           availableStock: 50,
         });
-        const manager = { save: jest.fn() };
+        const manager = {
+          save: jest.fn(async (_e: unknown, t: unknown) => t),
+          findOne: jest.fn().mockResolvedValue({ ...pendingTransfer }),
+        };
         return fn(manager);
       });
       transferRepo.findItemsByTransferId.mockResolvedValue(items);
@@ -261,26 +264,29 @@ describe('InventoryTransferService', () => {
         warehouseInvRepo.findOrCreateForUpdate.mockResolvedValue({
           availableStock: 5,
         });
-        const manager = { save: jest.fn() };
+        const manager = {
+          save: jest.fn(async (_e: unknown, t: unknown) => t),
+          findOne: jest.fn().mockResolvedValue({ ...inTransitTransfer }),
+        };
         return fn(manager);
       });
       transferRepo.findItemsByTransferId.mockResolvedValue(items);
 
       const result = await service.receive('receiver-1', [UserRole.WAREHOUSE], 'tf-1', {
-        items: [{ sku: 'SKU-A', receivedQuantity: 8 }],
+        items: [{ sku: 'SKU-A', receivedQuantity: 10 }],
       });
 
       expect(result.data.status).toBe(InventoryTransferStatus.RECEIVED);
       expect(warehouseInvRepo.save).toHaveBeenCalledWith(
-        expect.objectContaining({ availableStock: 13 }),
+        expect.objectContaining({ availableStock: 15 }),
         expect.anything(),
       );
       expect(ledgerRepo.insert).toHaveBeenCalledWith(
         expect.objectContaining({
           type: 'TRANSFER_IN',
-          quantity: 8,
+          quantity: 10,
           quantityBefore: 5,
-          quantityAfter: 13,
+          quantityAfter: 15,
         }),
         expect.anything(),
       );
@@ -313,6 +319,16 @@ describe('InventoryTransferService', () => {
         status: InventoryTransferStatus.PENDING,
       });
       transferRepo.findItemsByTransferId.mockResolvedValue([]);
+      dataSource.transaction.mockImplementation(async (fn: (m: unknown) => Promise<unknown>) =>
+        fn({
+          findOne: jest.fn().mockResolvedValue({
+            id: 'tf-1',
+            code: 'TF-20260731-ABCD',
+            status: InventoryTransferStatus.PENDING,
+          }),
+          save: jest.fn(async (_e: unknown, t: unknown) => t),
+        }),
+      );
 
       const result = await service.cancel('actor-1', [UserRole.WAREHOUSE], 'tf-1');
 

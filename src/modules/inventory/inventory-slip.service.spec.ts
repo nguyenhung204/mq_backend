@@ -38,6 +38,7 @@ describe('InventorySlipService', () => {
   };
   const ledgerRepo = {
     insert: jest.fn(),
+    existsForSlip: jest.fn().mockResolvedValue(false),
   };
   const shopsService = {
     resolveShopForInventoryActor: jest.fn(),

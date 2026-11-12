@@ -8,6 +8,10 @@ import {
 import { InventorySlipType } from '../../../common/constants/inventory-slip-type';
 
 @Entity({ name: 'stock_ledger' })
+// P2: an item is applied to stock at most once per direction (OUT/IN).
+@Index('uq_stock_ledger_slip_item_type', ['slipItemId', 'type'], {
+  unique: true,
+})
 export class StockLedger {
   @PrimaryGeneratedColumn('uuid')
   id: string;

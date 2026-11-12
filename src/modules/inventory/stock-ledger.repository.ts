@@ -57,6 +57,14 @@ export class StockLedgerRepository {
     return manager.save(StockLedger, entry);
   }
 
+  /** True when any ledger row already references this slip / transfer. */
+  async existsForSlip(
+    slipId: string,
+    manager: EntityManager,
+  ): Promise<boolean> {
+    return manager.exists(StockLedger, { where: { slipId } });
+  }
+
   async list(
     filter: ListLedgerFilter,
   ): Promise<PaginatedResult<StockLedger>> {

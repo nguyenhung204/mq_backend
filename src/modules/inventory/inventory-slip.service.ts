@@ -231,7 +231,12 @@ export class InventorySlipService {
   ) {
     return this.dataSource.transaction(async (manager) => {
       const where = shopId ? { id: slipId, shopId } : { id: slipId };
-      const slip = await manager.findOne(InventorySlip, { where });
+      // P2: lock the slip row so two concurrent approvals serialize; the
+      // loser re-reads a non-PENDING status and is rejected.
+      const slip = await manager.findOne(InventorySlip, {
+        where,
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!slip) throw new InventorySlipNotFoundException();
       if (slip.status !== InventorySlipStatus.PENDING) {
         throw new InventorySlipAlreadyProcessedException();
@@ -243,6 +248,11 @@ export class InventorySlipService {
       );
 
       if (action === 'approve') {
+        // Defense in depth: a PENDING slip that already has ledger rows was
+        // applied before (legacy race); never apply it twice.
+        if (await this.ledgerRepo.existsForSlip(slip.id, manager)) {
+          throw new InventorySlipAlreadyProcessedException();
+        }
         // Resolve warehouse from slip.warehouseCode
         const warehouse = await this.warehouseRepo.findByShopAndCode(
           slip.shopId,
