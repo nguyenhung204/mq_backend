@@ -21,7 +21,9 @@ export class WalletBalanceNonNegativeCheck1724500000000
     await queryRunner.query(`
       DO $$
       BEGIN
-        IF NOT EXISTS (
+        IF to_regclass('wallets') IS NULL THEN
+          RAISE NOTICE 'wallets does not exist; skipping chk_wallets_balances_non_negative';
+        ELSIF NOT EXISTS (
           SELECT 1 FROM pg_constraint
           WHERE conname = 'chk_wallets_balances_non_negative'
             AND conrelid = 'wallets'::regclass

@@ -11,7 +11,8 @@ describe('WalletBalanceNonNegativeCheck migration (M14)', () => {
 
   it('up is guarded (idempotent) and adds a NOT VALID check on both balances', async () => {
     const sql = await run('up');
-    expect(sql).toMatch(/IF NOT EXISTS \(\s*SELECT 1 FROM pg_constraint/);
+    expect(sql).toMatch(/IF to_regclass\('wallets'\) IS NULL THEN/);
+    expect(sql).toMatch(/ELSIF NOT EXISTS \(\s*SELECT 1 FROM pg_constraint/);
     expect(sql).toMatch(/"available_balance" >= 0 AND "frozen_balance" >= 0\) NOT VALID/);
     expect(sql).not.toMatch(/\bDROP\b|\bDELETE\b|\bUPDATE\b/i);
   });

@@ -53,9 +53,30 @@ describe('StockLedgerSlipItemUnique migration (P2)', () => {
     expect(await run(m, 'up')).toMatch(/\("slip_item_id", "type"\)/);
   });
 
+  it('M-10: index lookup is schema-scoped and NULL slip_item_id is not a duplicate', async () => {
+    const sql = await run(m, 'up');
+    expect(sql).toMatch(/schemaname = current_schema\(\)/);
+    expect(sql).toMatch(/WHERE slip_item_id IS NOT NULL\s+GROUP BY slip_item_id, type/);
+  });
+
   it('down drops only that index', async () => {
     expect(await run(m, 'down')).toMatch(
       /DROP INDEX IF EXISTS "uq_stock_ledger_slip_item_type"/,
     );
+  });
+});
+
+describe('stock_ledger entity keeps the migration index (SL01)', () => {
+  it('declares unique uq_stock_ledger_slip_item_type on (slipItemId, type)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getMetadataArgsStorage } = require('typeorm');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('../modules/inventory/entities/stock-ledger.entity');
+    const idx = getMetadataArgsStorage().indices.find(
+      (i: { name?: string }) => i.name === 'uq_stock_ledger_slip_item_type',
+    );
+    expect(idx).toBeDefined();
+    expect(idx.unique).toBe(true);
+    expect(idx.columns).toEqual(['slipItemId', 'type']);
   });
 });

@@ -91,7 +91,7 @@
 | I-06 | Transfer giữa 2 kho: source OUT → dest IN |
 | I-07 | Không cho phép available < 0 |
 | I-09 | Duyệt phiếu kho / chuyển kho khóa dòng phiếu (`pessimistic_write`) và kiểm lại trạng thái; unique `stock_ledger(slip_item_id, type)` (nếu không có dữ liệu trùng) |
-| I-10 | Nhận chuyển kho: phải nhận đủ số lượng đã gửi và SKU phải tồn tại ở shop đích, nếu không trả 422 `INVENTORY_TRANSFER_RECEIVE_MISMATCH` và không áp dụng gì. Chuyển kho IN_TRANSIT không hủy được |
+| I-10 | Nhận chuyển kho: phải nhận đủ số lượng đã gửi (so sánh tổng theo SKU; DTO tạo/nhận chuyển kho từ chối SKU trùng) và SKU phải tồn tại ở shop đích, nếu không trả 422 `INVENTORY_TRANSFER_RECEIVE_MISMATCH` và không áp dụng gì. Chuyển kho IN_TRANSIT không hủy được |
 | I-08 | Inventory slip types: STOCK_IN, STOCK_OUT, ADJUSTMENT |
 
 ### Edge Cases

@@ -319,3 +319,26 @@ Backups stored in MinIO bucket (configurable) hoặc local volume.
 | Alerts | — | Error rate spike, health check failure |
 | DB | pgAdmin / CloudWatch | Connection pool, slow queries |
 | Redis | redis-cli monitor | Memory usage, key count |
+
+---
+
+## 13. Phase 2 deploy notes and runbook
+
+### Before / during deploy
+- **TRUST_PROXY**: set to the number of reverse-proxy hops in front of the API (`1` for a single nginx/ALB). Default `false`. Without it every client shares one login-throttler bucket and audit IPs are the proxy's. Never `true`.
+- **Index on `stock_ledger`**: migration `1724610000000` creates `uq_stock_ledger_slip_item_type` with a plain `CREATE UNIQUE INDEX` (cannot be `CONCURRENTLY` inside the migration transaction), which blocks writes to `stock_ledger` while it builds. Schedule the deploy off-peak. If duplicates exist the index is skipped with a `NOTICE` (check the migration log); resolve them manually and create the index later.
+- **Wallet CHECK is `NOT VALID`** (`1724500000000`): it only guards new/updated rows. Check `SELECT id FROM wallets WHERE available_balance < 0 OR frozen_balance < 0;`, fix those rows, then run `ALTER TABLE wallets VALIDATE CONSTRAINT chk_wallets_balances_non_negative;` in a quiet window. Until then, any UPDATE (even of another column) on a legacy negative row is rejected.
+- **MLM rank config (M5)**: `ensureSeeded` no longer re-syncs `global_fund_tier`, names or i18n names on existing databases. Compare `mlm_rank_configs.global_fund_tier` with `DEFAULT_RANK_CONFIGS` once before relying on GLOBAL commission distribution.
+- `deploy/initdb` needs `order_refund_obligations` and the two indexes (see database-design.md section 5).
+
+### Runbook: payouts stuck in PROCESSING / PAID_UNRECONCILED
+There is no admin endpoint to resolve these yet (planned for Phase 3). Funds stay frozen in the user's wallet until a human resolves the row. Always take a DB backup / use a transaction, and record the decision in the ticket.
+1. Find them: `SELECT id, user_id, amount, fiat_amount, status, gateway_ref, processed_at FROM payout_requests WHERE status IN ('PROCESSING','PAID_UNRECONCILED') ORDER BY processed_at;` (audit action `admin.wallet.payout.unreconciled`; staff were notified).
+2. **Decide whether the money left**: check the gateway/bank dashboard for the payout id (`payout_requests.id` is the idempotency key) and `gateway_ref`.
+3. **PAID_UNRECONCILED** (money left, wallet settlement failed): in one transaction consume the frozen funds the way `completeFrozen` does (`wallets.frozen_balance -= amount`, insert the matching `wallet_transactions` OUT row with `ref_type='payout_request'`, `ref_id=<payout id>`), then `UPDATE payout_requests SET status='COMPLETED' WHERE id=...`. Never release the funds: the user was already paid.
+4. **PROCESSING** (claimed, outcome unknown):
+   - money did NOT leave: release the frozen funds (`frozen_balance -= amount`, `available_balance += amount`, insert the release `wallet_transactions` row) and set `status='PAY_FAILED'`;
+   - money DID leave: same as step 3 (complete it, set `gateway_ref`).
+   Do not set the row back to `APPROVED` (that makes it re-payable).
+5. Verify `available + frozen` for the wallet is unchanged by step 3 or only moved between the two columns by step 4, and add a manual-adjust style audit note.
+
