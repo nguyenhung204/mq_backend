@@ -329,12 +329,16 @@ describe('M10/M11: no stale overwrite of a newer status', () => {
       }
     });
 
-    it('OP05: escalateStaleProof vs cancel in flight never resurrects the cancelled order', async () => {
-      for (let i = 0; i < 6; i++) {
+    it('OP05: escalateStaleProof vs cancel in flight never resurrects the cancelled order (any interleaving)', async () => {
+      for (let k = 0; k <= 16; k++) {
         const s = paySetup(billed);
         const stale = { ...base, ...billed, status: OrderStatus.PENDING } as never;
+        const escalate = async () => {
+          for (let i = 0; i < k; i++) await new Promise((r) => setImmediate(r));
+          return s.payment.escalateStaleProof(stale);
+        };
         await Promise.allSettled([
-          s.payment.escalateStaleProof(stale),
+          escalate(),
           s.service.cancelAsAdmin('admin', [UserRole.ADMIN], 'o1', 'staff cancel'),
         ]);
         expect(s.db.get<{ status: string }>(Order, 'o1').status).toBe('CANCELLED');

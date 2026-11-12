@@ -154,7 +154,7 @@ Danh sách route có `@ApprovalAction()` được khóa bởi test `common/rbac/
 - Tài khoản nhiều role (SELLER + WAREHOUSE/CS): bước CONFIRMED/DELIVERED đã kiểm tra theo `CONFIRM_ORDER_PAYMENT` (phạm vi shop), nhưng `SYNC_INVENTORY=ALL` của WAREHOUSE vẫn gỡ giới hạn shop của chuyển kho và `UPDATE_ORDER=ALL` vẫn áp dụng cho PACKED/SHIPPED. Cần Admin/Super Admin gán role hỗn hợp; nên tránh gán SELLER cùng WAREHOUSE/CS (chấp nhận).
 - WAREHOUSE/CS giữ phạm vi ALL trên `UPDATE_ORDER`, `SYNC_INVENTORY`, `PROCESS_RMA` (chưa bị giới hạn theo shop; xem S-06). Ngoài phạm vi Phase 1.
 - `GET /admin/shops[/:id]` cho WAREHOUSE (VIEW_INVENTORY=ALL) và trả `taxId`/`bankInfo`: chuyển Phase 3.
-- PIN ví và OTP chưa có bộ đếm số lần thử (audit N4): endpoint đổi bank-info/QR là nơi thử PIN thêm; xử lý Phase 2.
+- PIN ví, OTP (đăng ký, đặt lại mật khẩu, đổi email, PIN ví) và đổi mật khẩu đã có bộ đếm số lần thử từ Phase 2 (xem 1.4).
 - Trong nhóm route orders/rma, một trường văn bản tự do do buyer nhập mà đúng bằng một URL `orders/...` vẫn có thể được ký (cần biết khóa UUID).
 
 ### 2.5 RBAC Permission Override

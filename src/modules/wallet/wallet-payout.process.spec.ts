@@ -222,6 +222,19 @@ describe('WalletPayoutService.process (M6)', () => {
   });
 });
 
+describe('WP10: settle re-checks PROCESSING under lock', () => {
+  it('a row that left PROCESSING while the gateway ran is not completed', async () => {
+    const h = harness();
+    h.gateway.transfer.mockImplementationOnce(async () => {
+      h.db.status = PayoutRequestStatus.REJECTED; // someone else resolved it meanwhile
+      return { success: true as const, gatewayRef: 'REF-9' };
+    });
+    await h.svc.process(admin, 'p1').catch(() => undefined);
+    expect(h.ledger.completeFrozen).not.toHaveBeenCalled();
+    expect(h.db.status).not.toBe(PayoutRequestStatus.COMPLETED);
+  });
+});
+
 describe('WP16: approve vs reject on one PENDING row (lock-mode aware fake)', () => {
   const approverB: AuthUser = { ...admin, id: 'adm2', email: 'adm2@x.io' };
 

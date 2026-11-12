@@ -162,6 +162,24 @@ describe('commission reversal (M1, R1)', () => {
       expect(h.walletLedger.debitAvailable.mock.calls[0][0].amount).toBe('31.00');
     });
 
+    it('CL14: the credit wallet-tx amount wins over a diverging ledger meta.points', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      const h = makeHarness({ available: 0 });
+      await credit(h);
+      (h as any).ledgerRows[0].meta = { ...(h as any).ledgerRows[0].meta, points: 99, currency: 'PTS' };
+      await h.svc.reverseBySourceOrderIdempotent('ord-1');
+      expect(h.walletLedger.debitAvailable.mock.calls[0][0].amount).toBe('31.00');
+    });
+
+    it('CL15: a CREDITED row without a wallet tx id is never debited', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      const h = makeHarness({ available: 50 });
+      await credit(h);
+      (h as any).ledgerRows[0].walletTxId = null;
+      await h.svc.reverseBySourceOrderIdempotent('ord-1');
+      expect(h.walletLedger.debitAvailable).not.toHaveBeenCalled();
+    });
+
     it('is idempotent: second reversal debits nothing more', async () => {
       process.env.COMMISSION_PAYOUT_HOLD = 'false';
       const h = makeHarness({ available: 0 });
