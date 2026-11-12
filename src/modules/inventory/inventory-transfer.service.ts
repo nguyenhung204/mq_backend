@@ -23,6 +23,7 @@ import { VariantRepository } from './variant.repository';
 import { WarehouseInventoryRepository } from './warehouse-inventory.repository';
 import { WarehouseRepository } from './warehouse.repository';
 import { InventoryNotifyService } from './inventory-notify.service';
+import { ShopsService } from '../shops/shops.service';
 
 export interface CreateTransferInput {
   fromWarehouseId: string;
@@ -47,6 +48,7 @@ export class InventoryTransferService {
     private readonly dataSource: DataSource,
     private readonly audit: AuditLogger,
     private readonly notify: InventoryNotifyService,
+    private readonly shopsService: ShopsService,
   ) {}
 
   async create(
@@ -64,6 +66,15 @@ export class InventoryTransferService {
     if (!fromWh) throw new WarehouseNotFoundException();
     const toWh = await this.warehouseRepo.findById(input.toWarehouseId);
     if (!toWh) throw new WarehouseNotFoundException();
+
+    // A4: non-ALL callers may only move stock between their own shop's warehouses.
+    const callerShopId = await this.callerShopId(actorId, actorRoles);
+    if (
+      callerShopId &&
+      (fromWh.shopId !== callerShopId || toWh.shopId !== callerShopId)
+    ) {
+      throw new WarehouseNotFoundException();
+    }
 
     // Validate SKUs exist and source warehouse has enough stock
     for (const line of input.items) {
@@ -125,9 +136,16 @@ export class InventoryTransferService {
     };
   }
 
-  async list(actorRoles: UserRole[], filter: ListTransfersFilter) {
+  async list(
+    actorId: string,
+    actorRoles: UserRole[],
+    filter: ListTransfersFilter,
+  ) {
     this.assertSyncPermission(actorRoles);
-    const result = await this.transferRepo.list(filter);
+    const shopId = await this.callerShopId(actorId, actorRoles);
+    const result = await this.transferRepo.list(
+      shopId ? { ...filter, shopId } : filter,
+    );
     const views = await Promise.all(
       result.items.map(async (t) => {
         const items = await this.transferRepo.findItemsByTransferId(t.id);
@@ -143,9 +161,10 @@ export class InventoryTransferService {
     };
   }
 
-  async getById(actorRoles: UserRole[], transferId: string) {
+  async getById(actorId: string, actorRoles: UserRole[], transferId: string) {
     this.assertSyncPermission(actorRoles);
     const transfer = await this.findOrFail(transferId);
+    await this.assertTransferAccess(actorId, actorRoles, transfer, 'either');
     const items = await this.transferRepo.findItemsByTransferId(transfer.id);
     return {
       message: 'Transfer retrieved successfully',
@@ -160,6 +179,7 @@ export class InventoryTransferService {
   async approve(actorId: string, actorRoles: UserRole[], transferId: string) {
     this.assertSyncPermission(actorRoles);
     const transfer = await this.findOrFail(transferId);
+    await this.assertTransferAccess(actorId, actorRoles, transfer, 'from');
     if (transfer.status !== InventoryTransferStatus.PENDING) {
       throw new ForbiddenActionException('Transfer is not pending');
     }
@@ -249,6 +269,7 @@ export class InventoryTransferService {
   ) {
     this.assertSyncPermission(actorRoles);
     const transfer = await this.findOrFail(transferId);
+    await this.assertTransferAccess(actorId, actorRoles, transfer, 'to');
     if (transfer.status !== InventoryTransferStatus.IN_TRANSIT) {
       throw new ForbiddenActionException('Transfer is not in transit');
     }
@@ -340,6 +361,7 @@ export class InventoryTransferService {
   async cancel(actorId: string, actorRoles: UserRole[], transferId: string) {
     this.assertSyncPermission(actorRoles);
     const transfer = await this.findOrFail(transferId);
+    await this.assertTransferAccess(actorId, actorRoles, transfer, 'from');
     if (transfer.status !== InventoryTransferStatus.PENDING) {
       throw new ForbiddenActionException('Only PENDING transfers can be cancelled');
     }
@@ -392,6 +414,41 @@ export class InventoryTransferService {
       throw new InventorySlipNotFoundException();
     }
     return transfer;
+  }
+
+  /** null = ALL scope (no shop restriction); otherwise the caller's own shop id. */
+  private async callerShopId(
+    actorId: string,
+    roles: UserRole[],
+  ): Promise<string | null> {
+    if (
+      resolvePermissionScope(roles, Permission.SYNC_INVENTORY) ===
+      PermissionScope.ALL
+    ) {
+      return null;
+    }
+    const shop = await this.shopsService.resolveShopForInventoryActor(actorId);
+    return shop.id;
+  }
+
+  /** Foreign transfers look like "not found" (no id enumeration). */
+  private async assertTransferAccess(
+    actorId: string,
+    roles: UserRole[],
+    transfer: InventoryTransfer,
+    side: 'from' | 'to' | 'either',
+  ): Promise<void> {
+    const shopId = await this.callerShopId(actorId, roles);
+    if (!shopId) return;
+    const [fromWh, toWh] = await Promise.all([
+      this.warehouseRepo.findById(transfer.fromWarehouseId),
+      this.warehouseRepo.findById(transfer.toWarehouseId),
+    ]);
+    const fromOk = fromWh?.shopId === shopId;
+    const toOk = toWh?.shopId === shopId;
+    const ok =
+      side === 'from' ? fromOk : side === 'to' ? toOk : fromOk || toOk;
+    if (!ok) throw new InventorySlipNotFoundException();
   }
 
   private assertSyncPermission(roles: UserRole[]): void {

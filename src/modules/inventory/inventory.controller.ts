@@ -241,7 +241,7 @@ export class InventoryController {
     @Query() query: ListTransfersQueryDto,
   ) {
     const pagination = normalizePagination(query.page, query.pageSize);
-    return this.transferService.list(user.roles, {
+    return this.transferService.list(user.id, user.roles, {
       status: query.status,
       fromWarehouseId: query.fromWarehouseId,
       toWarehouseId: query.toWarehouseId,
@@ -256,7 +256,7 @@ export class InventoryController {
     @CurrentUser() user: AuthUser,
     @Param('transferId', ParseUUIDPipe) transferId: string,
   ) {
-    return this.transferService.getById(user.roles, transferId);
+    return this.transferService.getById(user.id, user.roles, transferId);
   }
 
   @Post('transfers/:transferId/approve')

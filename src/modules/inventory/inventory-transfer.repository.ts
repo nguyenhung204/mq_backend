@@ -10,6 +10,8 @@ export interface ListTransfersFilter extends PaginationInput {
   status?: InventoryTransferStatus;
   fromWarehouseId?: string;
   toWarehouseId?: string;
+  /** Restrict to transfers touching a warehouse of this shop. */
+  shopId?: string;
 }
 
 @Injectable()
@@ -45,6 +47,14 @@ export class InventoryTransferRepository {
     }
     if (filter.toWarehouseId) {
       qb.andWhere('t.to_warehouse_id = :to', { to: filter.toWarehouseId });
+    }
+
+    if (filter.shopId) {
+      qb.andWhere(
+        `(t.from_warehouse_id IN (SELECT w.id FROM warehouses w WHERE w.shop_id = :shopId)
+          OR t.to_warehouse_id IN (SELECT w.id FROM warehouses w WHERE w.shop_id = :shopId))`,
+        { shopId: filter.shopId },
+      );
     }
 
     const { skip, take } = getSkipTake(filter);

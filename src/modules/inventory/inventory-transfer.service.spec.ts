@@ -3,6 +3,7 @@ import { UserRole } from '../../common/constants/user-role';
 import {
   ForbiddenActionException,
   InsufficientStockException,
+  InventorySlipNotFoundException,
   VariantNotFoundException,
   WarehouseNotFoundException,
 } from '../../common/errors/domain.exceptions';
@@ -38,6 +39,7 @@ describe('InventoryTransferService', () => {
     transaction: jest.fn(),
   };
   const audit = { info: jest.fn(), error: jest.fn() };
+  const shopsService = { resolveShopForInventoryActor: jest.fn() };
 
   const service = new InventoryTransferService(
     transferRepo as never,
@@ -48,6 +50,7 @@ describe('InventoryTransferService', () => {
     dataSource as never,
     audit as never,
     { notifyTransferPending: jest.fn().mockResolvedValue(undefined), notifyTransferApproved: jest.fn().mockResolvedValue(undefined), notifyTransferReceived: jest.fn().mockResolvedValue(undefined) } as never, // notify
+    shopsService as never,
   );
 
   const warehouseA = { id: 'wh-a', shopId: 'shop-1', code: 'KHO-HN', countryCode: 'VN' };
@@ -329,6 +332,122 @@ describe('InventoryTransferService', () => {
       await expect(
         service.cancel('actor-1', [UserRole.WAREHOUSE], 'tf-1'),
       ).rejects.toBeInstanceOf(ForbiddenActionException);
+    });
+  });
+
+  // ─── A4: shop ownership for SHOP-scoped callers (SELLER) ─────
+
+  describe('shop ownership (A4)', () => {
+    const SELLER = [UserRole.SELLER];
+    const warehouseA2 = { id: 'wh-a2', shopId: 'shop-1', code: 'KHO-2', countryCode: 'VN' };
+    const transferOf = (over: Record<string, unknown>) => ({
+      id: 'tf-1',
+      code: 'TF-1',
+      fromWarehouseId: 'wh-a',
+      toWarehouseId: 'wh-a2',
+      status: InventoryTransferStatus.PENDING,
+      createdByUserId: 'u',
+      ...over,
+    });
+
+    beforeEach(() => {
+      shopsService.resolveShopForInventoryActor.mockResolvedValue({ id: 'shop-1' });
+      const base = warehouseRepo.findById.getMockImplementation()!;
+      warehouseRepo.findById.mockImplementation(async (id: string) =>
+        id === 'wh-a2' ? { ...warehouseA2 } : base(id),
+      );
+      transferRepo.findItemsByTransferId.mockResolvedValue([]);
+    });
+
+    it('seller can create a transfer between own-shop warehouses', async () => {
+      const r = await service.create('seller-1', SELLER, {
+        fromWarehouseId: 'wh-a',
+        toWarehouseId: 'wh-a2',
+        items: [{ sku: 'SKU-A', quantity: 1 }],
+      });
+      expect(r.data.status).toBe(InventoryTransferStatus.PENDING);
+    });
+
+    it('seller cannot create a transfer into another shop warehouse', async () => {
+      await expect(
+        service.create('seller-1', SELLER, {
+          fromWarehouseId: 'wh-a',
+          toWarehouseId: 'wh-b',
+          items: [{ sku: 'SKU-A', quantity: 1 }],
+        }),
+      ).rejects.toBeInstanceOf(WarehouseNotFoundException);
+      expect(transferRepo.insert).not.toHaveBeenCalled();
+    });
+
+    it('seller cannot create a transfer out of another shop warehouse', async () => {
+      await expect(
+        service.create('seller-1', SELLER, {
+          fromWarehouseId: 'wh-b',
+          toWarehouseId: 'wh-a',
+          items: [{ sku: 'SKU-A', quantity: 1 }],
+        }),
+      ).rejects.toBeInstanceOf(WarehouseNotFoundException);
+    });
+
+    it('seller cannot approve or cancel a transfer sourced from another shop', async () => {
+      transferRepo.findById.mockResolvedValue(
+        transferOf({ fromWarehouseId: 'wh-b', toWarehouseId: 'wh-a' }),
+      );
+      await expect(
+        service.approve('seller-1', SELLER, 'tf-1'),
+      ).rejects.toBeInstanceOf(InventorySlipNotFoundException);
+      await expect(
+        service.cancel('seller-1', SELLER, 'tf-1'),
+      ).rejects.toBeInstanceOf(InventorySlipNotFoundException);
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('seller cannot receive a transfer destined for another shop', async () => {
+      transferRepo.findById.mockResolvedValue(
+        transferOf({
+          fromWarehouseId: 'wh-a',
+          toWarehouseId: 'wh-b',
+          status: InventoryTransferStatus.IN_TRANSIT,
+        }),
+      );
+      await expect(
+        service.receive('seller-1', SELLER, 'tf-1', { items: [] }),
+      ).rejects.toBeInstanceOf(InventorySlipNotFoundException);
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('seller cannot read a transfer touching only other shops', async () => {
+      transferRepo.findById.mockResolvedValue(
+        transferOf({ fromWarehouseId: 'wh-b', toWarehouseId: 'wh-b' }),
+      );
+      await expect(
+        service.getById('seller-1', SELLER, 'tf-1'),
+      ).rejects.toBeInstanceOf(InventorySlipNotFoundException);
+    });
+
+    it('seller can read own transfer; ALL scope can read any', async () => {
+      transferRepo.findById.mockResolvedValue(transferOf({}));
+      await expect(
+        service.getById('seller-1', SELLER, 'tf-1'),
+      ).resolves.toBeDefined();
+      transferRepo.findById.mockResolvedValue(
+        transferOf({ fromWarehouseId: 'wh-b', toWarehouseId: 'wh-b' }),
+      );
+      await expect(
+        service.getById('wh-user', [UserRole.WAREHOUSE], 'tf-1'),
+      ).resolves.toBeDefined();
+    });
+
+    it('list is filtered to the seller shop; ALL scope is unfiltered', async () => {
+      transferRepo.list.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 });
+      await service.list('seller-1', SELLER, { page: 1, pageSize: 20 });
+      expect(transferRepo.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ shopId: 'shop-1' }),
+      );
+      await service.list('wh-user', [UserRole.WAREHOUSE], { page: 1, pageSize: 20 });
+      expect(transferRepo.list).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ shopId: expect.anything() }),
+      );
     });
   });
 });
