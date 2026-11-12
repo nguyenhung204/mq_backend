@@ -156,8 +156,8 @@ describe('route authorization enumeration', () => {
   // Routes that BUYER and/or SELLER may still reach on /admin/*. Each is
   // SELF/SHOP-scoped inside its service (see the per-module regression tests).
   const SCOPED_ADMIN_PREFIXES: Array<[string, string]> = [
-    ['/admin/orders', 'Seller order desk: OrderAccessService scopes SELF/SHOP to own orders; force-paid/reject need ALL.'],
-    ['/admin/rma', 'RMA inbox: RmaService scopes SELF/SHOP; force-* additionally need FORCE_ORDER_PAYMENT (A3).'],
+    ['/admin/orders', 'Seller order desk (SHOP scope): OrderAccessService limits to own shop; force-paid/reject need ALL. BUYER (SELF) is denied here and uses /orders/*.'],
+    ['/admin/rma', 'Seller RMA desk (SHOP scope): RmaService limits to own shop; force-* additionally need FORCE_ORDER_PAYMENT (A3). BUYER uses /rma/*.'],
     ['/admin/inventory', 'Seller inventory: slips/ledger scoped to own shop; no transfers here.'],
     ['/admin/promotions', 'Seller promo create/update (MANAGE_PROMO=SHOP); list/get/approve need APPROVE_PROMO.'],
     ['/admin/payouts', 'Seller reads own-shop reconciliation slips only (A1); create/approve/reject are staff only.'],
@@ -165,14 +165,21 @@ describe('route authorization enumeration', () => {
     ['/admin/finance/shops', 'GET list only is reachable; mark-collected needs CONFIG_FEE (A1).'],
   ];
 
-  it('BUYER and SELLER get 403 on every /admin/* route except the documented scoped allow-list', () => {
+  it('BUYER gets 403 on every /admin/* route that declares permissions (no exceptions)', () => {
+    const offenders = routes
+      .filter(isAdmin)
+      .filter((x) => x.permissions.length)
+      .filter((r) => passes(r, [UserRole.BUYER]))
+      .map((r) => r.key);
+    expect(offenders).toEqual([]);
+  });
+
+  it('SELLER gets 403 on every /admin/* route except the documented scoped allow-list', () => {
     const offenders: string[] = [];
     for (const r of routes.filter(isAdmin).filter((x) => x.permissions.length)) {
-      for (const role of [UserRole.BUYER, UserRole.SELLER]) {
-        if (!passes(r, [role])) continue;
-        const listed = SCOPED_ADMIN_PREFIXES.some(([p]) => r.path.startsWith(p));
-        if (!listed) offenders.push(`${role} ${r.key}`);
-      }
+      if (!passes(r, [UserRole.SELLER])) continue;
+      const listed = SCOPED_ADMIN_PREFIXES.some(([p]) => r.path.startsWith(p));
+      if (!listed) offenders.push(`${r.key}`);
     }
     expect(offenders).toEqual([]);
   });
@@ -320,8 +327,11 @@ describe('route authorization enumeration', () => {
     ['POST /admin/rma/:rmaId/force-close-goods-returned', F, T, T, F, F, F, F],
     ['POST /admin/rma/:rmaId/force-close-abandoned', F, T, T, F, F, F, F],
     ['POST /admin/rma/:rmaId/mark-refunded', F, T, T, F, F, F, F],
-    ['POST /admin/rma/:rmaId/approve', F, T, T, T, T, T, T], // SELF/SHOP/ALL; service scopes (BUYER: not reviewer)
-    ['GET /admin/rma', F, T, T, T, T, T, T],
+    ['POST /admin/rma/:rmaId/approve', F, T, T, T, T, T, F], // SHOP seller desk + ALL staff; BUYER uses /rma/*
+    ['GET /admin/rma', F, T, T, T, T, T, F],
+    ['POST /admin/orders/checkout', F, T, T, F, F, F, F], // admin-on-behalf checkout: staff only
+    ['POST /admin/orders/shipping-quote', F, T, T, F, F, F, F],
+    ['GET /admin/orders', T, T, T, T, T, T, F],
   ];
 
   it.each(TRUTH)('truth table: %s', (key, acc, adm, sup, wh, cs, sel, buy) => {

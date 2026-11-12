@@ -73,10 +73,12 @@ export class PermissionsGuard implements CanActivate {
       if (mutating && scope === PermissionScope.APPROVE && !approvalAllowed) {
         return false;
       }
-      if (
-        staffOnly &&
-        (scope === PermissionScope.SELF || scope === PermissionScope.SHOP)
-      ) {
+      // SELF (BUYER) is never enough on /admin/*; SHOP (SELLER desk) only on
+      // handlers marked @ScopedAdminRoute.
+      if (scope === PermissionScope.SELF && isAdminController(context.getClass())) {
+        return false;
+      }
+      if (staffOnly && scope === PermissionScope.SHOP) {
         return false;
       }
       return true;

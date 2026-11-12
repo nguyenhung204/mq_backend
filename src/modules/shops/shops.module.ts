@@ -1,7 +1,7 @@
-import { Module, forwardRef } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { NotificationsModule } from '../notifications/notifications.module';
-import { AuthModule } from '../auth/auth.module';
+import { PasswordService } from '../auth/password.service';
 import { Order } from '../orders/entities/order.entity';
 import { UsersModule } from '../users/users.module';
 import { AdminShopsController } from './admin-shops.controller';
@@ -18,7 +18,6 @@ import { ShopsService } from './shops.service';
 @Module({
   imports: [
     TypeOrmModule.forFeature([Shop, Order]),
-    forwardRef(() => AuthModule),
     UsersModule,
     NotificationsModule,
   ],
@@ -26,6 +25,9 @@ import { ShopsService } from './shops.service';
   providers: [
     ShopsRepository,
     ShopsService,
+    // Stateless argon2 wrapper provided locally: importing AuthModule would close
+    // the cycle Shops -> Auth -> Wallet -> Finance -> Shops.
+    PasswordService,
     ShopDocumentService,
     ShopBrandingImageService,
     AdminShopsService,

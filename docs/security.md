@@ -114,7 +114,7 @@ graph TD
 | Quy tắc | Chi tiết |
 |---------|----------|
 | APPROVE chỉ để duyệt | Role có scope `APPROVE` (cell `P` trong ma trận) chỉ được **ghi** (POST/PUT/PATCH/DELETE) trên handler có `@ApprovalAction()`. Ghi trực tiếp vẫn cần ALL/SELF/SHOP. Đọc (GET) luôn được. |
-| `/admin/*` mặc định là staff | Controller `admin/*` từ chối scope SELF/SHOP (BUYER/SELLER) trừ khi handler/class có `@ScopedAdminRoute()` (service tự giới hạn theo user/shop). Route mới dưới `/admin` mặc định chỉ staff. |
+| `/admin/*` mặc định là staff | Controller `admin/*` luôn từ chối scope SELF (BUYER) và từ chối scope SHOP (SELLER) trừ khi handler/class có `@ScopedAdminRoute()` (seller desk; service tự giới hạn theo shop). Route mới dưới `/admin` mặc định chỉ staff. |
 | Nhiều permission | `@RequirePermissions(A, B)` yêu cầu **tất cả** đều đạt. Dùng để loại một role dùng chung cell `P` (vd. mark-collected = `PAYOUT_SELLER` + `CONFIG_FEE` => ADMIN bị loại). |
 | Runtime override | `rbac_permission_overrides` vẫn áp dụng sau ma trận mặc định; bảng dưới là **mặc định**. Super Admin có thể thay đổi bằng override, nhưng override APPROVE vẫn không mở được ghi trực tiếp. |
 

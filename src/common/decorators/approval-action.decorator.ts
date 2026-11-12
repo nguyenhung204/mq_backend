@@ -15,7 +15,8 @@ export const SCOPED_ADMIN_ROUTE_KEY = 'scopedAdminRoute';
 
 /**
  * Explicit allow marker for `/admin/*` handlers that legitimately serve
- * SELF/SHOP-scoped callers (the service enforces own-user/own-shop data).
- * Without it, `PermissionsGuard` requires ALL or APPROVE scope on `/admin/*`.
+ * SHOP-scoped callers (the seller desk; the service enforces own-shop data).
+ * Without it, `PermissionsGuard` requires ALL or APPROVE scope on `/admin/*`;
+ * SELF scope (BUYER) is never accepted there, marker or not.
  */
 export const ScopedAdminRoute = () => SetMetadata(SCOPED_ADMIN_ROUTE_KEY, true);

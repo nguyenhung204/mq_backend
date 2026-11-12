@@ -160,12 +160,15 @@ describe('PermissionsGuard', () => {
       (r) => denied(AdminDummy, 'staffRead', 'GET', [r]),
     );
 
-    it.each([UserRole.BUYER, UserRole.SELLER])(
-      '@ScopedAdminRoute lets %s through',
-      (r) => {
-        expect(allowed(AdminDummy, 'scopedRead', 'GET', [r])).toBe(true);
-      },
-    );
+    it('@ScopedAdminRoute lets a SHOP-scoped SELLER through', () => {
+      expect(allowed(AdminDummy, 'scopedRead', 'GET', [UserRole.SELLER])).toBe(
+        true,
+      );
+    });
+
+    it('SELF scope (BUYER) is denied on /admin/* even on a @ScopedAdminRoute', () => {
+      denied(AdminDummy, 'scopedRead', 'GET', [UserRole.BUYER]);
+    });
 
     it('staff with ALL scope pass without the marker', () => {
       expect(
