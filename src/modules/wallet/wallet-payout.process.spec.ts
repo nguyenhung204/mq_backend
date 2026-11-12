@@ -3,7 +3,10 @@ import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import { MlmUserPayoutInvalidStatusException } from '../../common/errors/domain.exceptions';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { WalletPayoutService } from './wallet-payout.service';
+import {
+  UNRECONCILED_PUBLIC_REASON,
+  WalletPayoutService,
+} from './wallet-payout.service';
 
 type Row = Record<string, any>;
 
@@ -22,37 +25,59 @@ function harness(initial: Partial<Row> = {}) {
     gatewayRef: null,
     ...initial,
   };
-  let tail: Promise<unknown> = Promise.resolve();
+  // Row lock model: only a transaction that asks for `pessimistic_write`
+  // (setLock) serializes on the row, holds it to the end of the transaction and
+  // then re-reads the latest committed row. A transaction that never locks works
+  // on its start-of-transaction snapshot and its commit overwrites the row, so a
+  // missing lock is observable (WP16).
+  let rowTail: Promise<void> = Promise.resolve();
   const lockedBeforeGateway: string[] = [];
   const lockModes: Array<{ status: string; mode: string }> = [];
   const payouts: any = {
     findOne: jest.fn(async () => ({ ...db })),
     manager: {
-      transaction: jest.fn((fn: (em: unknown) => Promise<unknown>) => {
-        const run = tail.then(async () => {
-          const draft: Row = { ...db };
-          const em = {
-            getRepository: () => ({
-              createQueryBuilder: () => {
-                const qb: any = {
-                  setLock: (mode: string) => {
-                    lockModes.push({ status: draft.status, mode });
-                    return qb;
-                  },
-                  where: () => qb,
-                  getOne: async () => draft,
-                };
-                return qb;
-              },
-              save: async (x: Row) => x,
-            }),
-          };
+      transaction: jest.fn(async (fn: (em: unknown) => Promise<unknown>) => {
+        const draft: Row = { ...db };
+        let release: (() => void) | null = null;
+        const acquire = async () => {
+          if (release) return;
+          const prev = rowTail;
+          let r!: () => void;
+          const mine = new Promise<void>((res) => (r = res));
+          rowTail = prev.then(() => mine);
+          await prev;
+          release = r;
+          Object.assign(draft, db); // locked read sees the latest committed row
+        };
+        const em = {
+          getRepository: () => ({
+            createQueryBuilder: () => {
+              let wantLock = false;
+              const qb: any = {
+                setLock: (mode: string) => {
+                  lockModes.push({ status: draft.status, mode });
+                  wantLock = mode === 'pessimistic_write';
+                  return qb;
+                },
+                where: () => qb,
+                getOne: async () => {
+                  if (wantLock) await acquire();
+                  await new Promise((res) => setImmediate(res));
+                  return draft;
+                },
+              };
+              return qb;
+            },
+            save: async (x: Row) => x,
+          }),
+        };
+        try {
           const out = await fn(em);
           Object.assign(db, draft);
           return out;
-        });
-        tail = run.catch(() => undefined);
-        return run;
+        } finally {
+          (release as null | (() => void))?.();
+        }
       }),
     },
   };
@@ -188,6 +213,42 @@ describe('WalletPayoutService.process (M6)', () => {
       MlmUserPayoutInvalidStatusException,
     );
     expect(h.gateway.transfer).toHaveBeenCalledTimes(1);
+    // SEC-P2-06: the owner-visible reason carries no internal error text
+    expect(h.db.rejectionReason).toBe(UNRECONCILED_PUBLIC_REASON);
+    expect(h.db.rejectionReason).not.toMatch(/frozen/);
+    expect(h.audit.error).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: expect.stringContaining('frozen < amount') }),
+    );
+  });
+});
+
+describe('WP16: approve vs reject on one PENDING row (lock-mode aware fake)', () => {
+  const approverB: AuthUser = { ...admin, id: 'adm2', email: 'adm2@x.io' };
+
+  it('exactly one wins; REJECTED releases funds once, APPROVED releases none', async () => {
+    for (let i = 0; i < 5; i++) {
+      const h = harness({ status: PayoutRequestStatus.PENDING });
+      const [a, r] = await Promise.allSettled([
+        h.svc.approve(admin, 'p1'),
+        h.svc.reject(approverB, 'p1', 'no'),
+      ]);
+      expect([a.status, r.status].sort()).toEqual(['fulfilled', 'rejected']);
+      const rejectedWon = r.status === 'fulfilled';
+      expect(h.db.status).toBe(
+        rejectedWon ? PayoutRequestStatus.REJECTED : PayoutRequestStatus.APPROVED,
+      );
+      expect(h.ledger.releaseFrozen).toHaveBeenCalledTimes(rejectedWon ? 1 : 0);
+    }
+  });
+
+  it('two concurrent rejects release the funds once', async () => {
+    const h = harness({ status: PayoutRequestStatus.PENDING });
+    const res = await Promise.allSettled([
+      h.svc.reject(admin, 'p1', 'x'),
+      h.svc.reject(approverB, 'p1', 'y'),
+    ]);
+    expect(res.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+    expect(h.ledger.releaseFrozen).toHaveBeenCalledTimes(1);
   });
 });
 

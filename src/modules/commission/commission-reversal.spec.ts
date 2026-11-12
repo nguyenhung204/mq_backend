@@ -262,6 +262,23 @@ describe('commission reversal (M1, R1)', () => {
       };
     };
 
+    it('hourly retries of a still-stuck row do not add audit rows (retention-exempt action)', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      const h = makeHarness({ available: 0 });
+      await credit(h);
+      h.wallet.available = 10;
+      await h.svc.reverseBySourceOrderIdempotent('ord-1'); // parks it, audits once
+      withSweepQb(h);
+      const failed = () =>
+        h.audit.error.mock.calls.filter(
+          (c: any[]) => c[0].action === 'commission.reversal.failed',
+        ).length;
+      expect(failed()).toBe(1);
+      for (let i = 0; i < 24; i++) await h.svc.retryPendingReversals();
+      expect(failed()).toBe(1);
+      expect(h.ledgerRows[0].meta.reversalAttempts).toBe(25); // still counted on the row
+    });
+
     it('a parked reversal completes once the balance recovers, without a new refund event', async () => {
       process.env.COMMISSION_PAYOUT_HOLD = 'false';
       const h = makeHarness({ available: 0 });

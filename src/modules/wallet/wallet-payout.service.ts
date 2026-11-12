@@ -37,6 +37,10 @@ type ProcessResult =
   | { kind: 'failed'; locked: PayoutRequest; error: string }
   | { kind: 'unreconciled'; locked: PayoutRequest; error: string };
 
+/** Shown to the payout owner for PAID_UNRECONCILED rows. */
+export const UNRECONCILED_PUBLIC_REASON =
+  'Your withdrawal was sent and is being reconciled by our team.';
+
 @Injectable()
 export class WalletPayoutService {
   constructor(
@@ -452,10 +456,9 @@ export class WalletPayoutService {
       row.processedByUserId = actor.id;
       row.processedAt = new Date();
       row.gatewayRef = gatewayRef;
-      row.rejectionReason = `Gateway paid but wallet settlement failed: ${reason}`.slice(
-        0,
-        500,
-      );
+      // Owner-visible (getMine/listMine): no internal error text. The detail
+      // stays in the audit row above and the staff notification.
+      row.rejectionReason = UNRECONCILED_PUBLIC_REASON;
       return em.getRepository(PayoutRequest).save(row);
     });
     return { kind: 'unreconciled' as const, locked, error: reason };

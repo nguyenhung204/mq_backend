@@ -47,6 +47,8 @@ interface ReversalShortfall {
   points: number | null;
   reason: string;
   attempts: number;
+  /** First time parked, or parked for a different reason than before. */
+  changed: boolean;
 }
 
 @Injectable()
@@ -399,6 +401,9 @@ export class CommissionLedgerService {
           this.reverseLocked(em, row.id, `REVERSE:${row.idempotencyKey}`),
         );
         if (outcome.shortfall) {
+          // Audit rows are exempt from retention, so an hourly retry of a row
+          // that stays stuck must not add one per hour: only on a state change.
+          if (!outcome.shortfall.changed) continue;
           this.audit.error({
             action: 'commission.reversal.failed',
             outcome: 'failure',
@@ -417,12 +422,21 @@ export class CommissionLedgerService {
           reversed += 1;
         }
       } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        // same bounded-audit rule for unexpected errors: only when the error
+        // text differs from the one already recorded on the row
+        if (row.meta?.reversalRetryError === reason) continue;
+        await this.ledger
+          .update(row.id, {
+            meta: { ...(row.meta ?? {}), reversalRetryError: reason },
+          })
+          .catch(() => undefined);
         this.audit.error({
           action: 'commission.reversal.failed',
           outcome: 'failure',
           resourceType: 'commission_ledger',
           resourceId: row.id,
-          reason: err instanceof Error ? err.message : String(err),
+          reason,
           meta: { retry: true },
         });
       }
@@ -577,6 +591,7 @@ export class CommissionLedgerService {
     points: number | null,
   ): Promise<{ row: null; shortfall: ReversalShortfall }> {
     const attempts = Number(locked.meta?.reversalAttempts ?? 0) + 1;
+    const changed = locked.meta?.reversalPendingReason !== reason;
     locked.meta = {
       ...(locked.meta ?? {}),
       reversalPending: true,
@@ -593,6 +608,7 @@ export class CommissionLedgerService {
         points,
         reason,
         attempts,
+        changed,
       },
     };
   }
