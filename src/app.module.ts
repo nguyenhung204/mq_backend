@@ -47,6 +47,7 @@ import { InventoryTransferItem } from './modules/inventory/entities/inventory-tr
 import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
 import { Order } from './modules/orders/entities/order.entity';
 import { OrderProofFile } from './modules/orders/entities/order-proof-file.entity';
+import { OrderRefundObligation } from './modules/orders/entities/order-refund-obligation.entity';
 import { OrderItem } from './modules/orders/entities/order-item.entity';
 import { OrderStatusHistory } from './modules/orders/entities/order-status-history.entity';
 import { RmaRequest } from './modules/orders/entities/rma-request.entity';
@@ -135,6 +136,7 @@ import { FxModule } from './modules/fx/fx.module';
           StockLedger,
           Order,
           OrderProofFile,
+          OrderRefundObligation,
           OrderItem,
           OrderStatusHistory,
           RmaRequest,
