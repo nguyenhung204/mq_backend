@@ -27,6 +27,7 @@ import {
   LoyaltyHistoryReport,
   LoyaltyMonthRow,
   ReferralCommissionEntry,
+  summarizePendingByType,
   TeamCommissionEntry,
 } from './dto/commission-report.types';
 
@@ -115,6 +116,34 @@ export class CommissionReportService {
           periodYearMonth: In([globalPeriodKey, yearMonth]),
         },
       }),
+    ]);
+
+    // M4: held (PENDING) rows of the same period, reported separately.
+    const [pendingMonthly, pendingReferral, pendingGlobal] = await Promise.all([
+      this.ledger.find({
+        where: { periodYearMonth: yearMonth, status: CommissionLedgerStatus.PENDING },
+      }),
+      this.ledger
+        .createQueryBuilder('c')
+        .innerJoin(Order, 'o', 'o.id = c.source_order_id')
+        .where('c.type = :type', { type: CommissionType.REFERRAL })
+        .andWhere('c.status = :status', { status: CommissionLedgerStatus.PENDING })
+        .andWhere('o.sales_eligible_at IS NOT NULL')
+        .andWhere('o.sales_eligible_at >= :start', { start })
+        .andWhere('o.sales_eligible_at < :end', { end })
+        .getMany(),
+      this.ledger.find({
+        where: {
+          type: CommissionType.GLOBAL,
+          status: CommissionLedgerStatus.PENDING,
+          periodYearMonth: In([globalPeriodKey, yearMonth]),
+        },
+      }),
+    ]);
+    const pendingSummary = summarizePendingByType([
+      ...pendingReferral,
+      ...pendingMonthly.filter((r) => r.type !== CommissionType.GLOBAL),
+      ...pendingGlobal,
     ]);
 
     const monthlyWithoutGlobal = monthlyRows.filter(
@@ -242,7 +271,8 @@ export class CommissionReportService {
       (s, t) => s + Number(t.companyKept),
       0,
     );
-    const hasBatchRows = monthlyWithoutGlobal.some(
+    // Held (PENDING) rows also prove the batch ran (M4).
+    const hasBatchRows = [...monthlyWithoutGlobal, ...pendingMonthly].some(
       (r) =>
         r.type === CommissionType.TEAM ||
         r.type === CommissionType.LOYALTY,
@@ -275,6 +305,8 @@ export class CommissionReportService {
       globalFundPercent: globalFundPercent * 100,
       globalPoolPerTier: globalPoolPerTier.toFixed(2),
       grandTotalPayout: grandTotal.toFixed(2),
+      pendingAmount: pendingSummary.pendingAmount,
+      pending: pendingSummary.pending,
       kpi,
       referral: this.buildTypeSummary(
         CommissionType.REFERRAL,

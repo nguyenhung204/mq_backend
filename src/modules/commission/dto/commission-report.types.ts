@@ -129,6 +129,13 @@ export type CommissionReport = {
   globalFundPercent: number;
   globalPoolPerTier: string;
   grandTotalPayout: string;
+  /**
+   * PENDING (held by COMMISSION_PAYOUT_HOLD) commissions of the same period,
+   * counted separately; `grandTotalPayout` and the per-type summaries keep
+   * meaning CREDITED only (M4). Amounts are TWD ledger amounts.
+   */
+  pendingAmount: string;
+  pending: Record<CommissionType, { count: number; amount: string }>;
   kpi: CommissionReportKpi;
   referral: CommissionTypeSummary<ReferralCommissionEntry>;
   team: CommissionTypeSummary<TeamCommissionEntry>;
@@ -168,3 +175,28 @@ export type LoyaltyHistoryReport = {
   /** All credited loyalty bonus entries for this user */
   bonusEntries: LoyaltyCommissionEntry[];
 };
+
+/** M4: fold PENDING ledger rows into per-type counts/amounts (TWD). */
+export function summarizePendingByType(
+  rows: Array<{ type: CommissionType; payoutAmount: string }>,
+): { pendingAmount: string; pending: CommissionReport['pending'] } {
+  const pending = Object.fromEntries(
+    Object.values(CommissionType).map((t) => [t, { count: 0, amount: 0 }]),
+  ) as Record<CommissionType, { count: number; amount: number }>;
+  let total = 0;
+  for (const r of rows) {
+    const amt = Number(r.payoutAmount);
+    pending[r.type].count += 1;
+    pending[r.type].amount += amt;
+    total += amt;
+  }
+  return {
+    pendingAmount: total.toFixed(2),
+    pending: Object.fromEntries(
+      Object.entries(pending).map(([t, v]) => [
+        t,
+        { count: v.count, amount: v.amount.toFixed(2) },
+      ]),
+    ) as CommissionReport['pending'],
+  };
+}

@@ -96,6 +96,17 @@ export type MonthlyCommissionOverviewRow = {
     loyaltyCount: number;
     loyaltyPayoutTotal: string;
   };
+  /**
+   * PENDING (held by COMMISSION_PAYOUT_HOLD) TEAM + LOYALTY ledger rows of the
+   * period, counted separately from `credited` (M4). Sum in TWD.
+   */
+  pendingAmount: string;
+  pending: {
+    teamCount: number;
+    teamPayoutTotal: string;
+    loyaltyCount: number;
+    loyaltyPayoutTotal: string;
+  };
   /** Hint for admin UI: which months are worth calling run-monthly. */
   suggestedAction: 'RUN' | 'RE_RUN_IDEMPOTENT' | 'NO_VOLUME';
 };
@@ -177,39 +188,50 @@ export class MonthlyCommissionJob {
       .getRawMany<{ yearMonth: string; orderCount: string; gmv: string }>();
 
     const yearMonths = gmvRows.map((r) => r.yearMonth).filter(Boolean);
-    const creditedByMonth = new Map<
-      string,
-      {
-        teamCount: number;
-        teamPayout: number;
-        loyaltyCount: number;
-        loyaltyPayout: number;
-      }
-    >();
+    type MonthTotals = {
+      teamCount: number;
+      teamPayout: number;
+      loyaltyCount: number;
+      loyaltyPayout: number;
+    };
+    const creditedByMonth = new Map<string, MonthTotals>();
+    const pendingByMonth = new Map<string, MonthTotals>();
 
     if (yearMonths.length > 0) {
       const ledgerRows = await this.ledger
         .createQueryBuilder('c')
         .select('c.period_year_month', 'yearMonth')
         .addSelect('c.type', 'type')
+        .addSelect('c.status', 'status')
         .addSelect('COUNT(*)', 'cnt')
         .addSelect('COALESCE(SUM(c.payout_amount), 0)', 'payout')
         .where('c.period_year_month IN (:...yms)', { yms: yearMonths })
-        .andWhere('c.status = :status', { status: CommissionLedgerStatus.CREDITED })
+        .andWhere('c.status IN (:...statuses)', {
+          statuses: [
+            CommissionLedgerStatus.CREDITED,
+            CommissionLedgerStatus.PENDING,
+          ],
+        })
         .andWhere('c.type IN (:...types)', {
           types: [CommissionType.TEAM, CommissionType.LOYALTY],
         })
         .groupBy('c.period_year_month')
         .addGroupBy('c.type')
+        .addGroupBy('c.status')
         .getRawMany<{
           yearMonth: string;
           type: CommissionType;
+          status: CommissionLedgerStatus;
           cnt: string;
           payout: string;
         }>();
 
       for (const row of ledgerRows) {
-        const cur = creditedByMonth.get(row.yearMonth) ?? {
+        const target =
+          row.status === CommissionLedgerStatus.PENDING
+            ? pendingByMonth
+            : creditedByMonth;
+        const cur = target.get(row.yearMonth) ?? {
           teamCount: 0,
           teamPayout: 0,
           loyaltyCount: 0,
@@ -224,16 +246,19 @@ export class MonthlyCommissionJob {
           cur.loyaltyCount = cnt;
           cur.loyaltyPayout = payout;
         }
-        creditedByMonth.set(row.yearMonth, cur);
+        target.set(row.yearMonth, cur);
       }
     }
 
     return gmvRows.map((r) => {
       const gmv = Number(r.gmv);
       const credited = creditedByMonth.get(r.yearMonth);
+      const pending = pendingByMonth.get(r.yearMonth);
       const hasVolume = gmv > 0;
+      // Held (PENDING) rows also prove the batch already ran for this month.
       const hasMonthlyCredits = Boolean(
-        credited && (credited.teamCount > 0 || credited.loyaltyCount > 0),
+        (credited && (credited.teamCount > 0 || credited.loyaltyCount > 0)) ||
+          (pending && (pending.teamCount > 0 || pending.loyaltyCount > 0)),
       );
 
       let suggestedAction: MonthlyCommissionOverviewRow['suggestedAction'] =
@@ -255,6 +280,15 @@ export class MonthlyCommissionJob {
           globalPayoutTotal: '0.00',
           loyaltyCount: credited?.loyaltyCount ?? 0,
           loyaltyPayoutTotal: (credited?.loyaltyPayout ?? 0).toFixed(2),
+        },
+        pendingAmount: (
+          (pending?.teamPayout ?? 0) + (pending?.loyaltyPayout ?? 0)
+        ).toFixed(2),
+        pending: {
+          teamCount: pending?.teamCount ?? 0,
+          teamPayoutTotal: (pending?.teamPayout ?? 0).toFixed(2),
+          loyaltyCount: pending?.loyaltyCount ?? 0,
+          loyaltyPayoutTotal: (pending?.loyaltyPayout ?? 0).toFixed(2),
         },
         suggestedAction,
       };

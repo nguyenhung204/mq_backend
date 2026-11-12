@@ -121,7 +121,8 @@ export class MlmService {
     const byId = new Map(users.map((u) => [u.id, u]));
 
     // Fetch total credited earnings for all users in the tree (including root)
-    const earningsMap = await this.getTotalEarningsBulk(allUserIds);
+    const { earned: earningsMap, pending: pendingMap } =
+      await this.getEarningsBulk(allUserIds);
 
     // Build nodes — start with root user at depth 0
     const rootUser = byId.get(rootUserId);
@@ -134,6 +135,7 @@ export class MlmService {
         mlmRank: rootUser?.mlmRank ?? null,
         referrerId: rootUser?.referrerId ?? null,
         totalEarnings: earningsMap.get(rootUserId) ?? '0.00',
+        pendingAmount: pendingMap.get(rootUserId) ?? '0.00',
       },
       ...rows.map((r) => {
         const u = byId.get(r.descendantId);
@@ -145,6 +147,7 @@ export class MlmService {
           mlmRank: u?.mlmRank ?? null,
           referrerId: u?.referrerId ?? null,
           totalEarnings: earningsMap.get(r.descendantId) ?? '0.00',
+          pendingAmount: pendingMap.get(r.descendantId) ?? '0.00',
         };
       }),
     ];
@@ -195,7 +198,8 @@ export class MlmService {
     const byId = new Map(users.map((u) => [u.id, u]));
 
     // Fetch total credited earnings for all users
-    const earningsMap = await this.getTotalEarningsBulk([...allUserIds]);
+    const { earned: earningsMap, pending: pendingMap } =
+      await this.getEarningsBulk([...allUserIds]);
 
     // Build nodes: upline with negative depth, focus at 0, downline positive
     const nodes: Array<{
@@ -206,6 +210,7 @@ export class MlmService {
       mlmRank: number | null;
       referrerId: string | null;
       totalEarnings: string;
+      pendingAmount: string;
     }> = [];
 
     // Add upline nodes (negative depth)
@@ -219,6 +224,7 @@ export class MlmService {
         mlmRank: u?.mlmRank ?? null,
         referrerId: u?.referrerId ?? null,
         totalEarnings: earningsMap.get(r.ancestorId) ?? '0.00',
+        pendingAmount: pendingMap.get(r.ancestorId) ?? '0.00',
       });
     }
 
@@ -232,6 +238,7 @@ export class MlmService {
       mlmRank: focusUser?.mlmRank ?? null,
       referrerId: focusUser?.referrerId ?? null,
       totalEarnings: earningsMap.get(focusUserId) ?? '0.00',
+      pendingAmount: pendingMap.get(focusUserId) ?? '0.00',
     });
 
     // Add downline nodes (positive depth)
@@ -245,6 +252,7 @@ export class MlmService {
         mlmRank: u?.mlmRank ?? null,
         referrerId: u?.referrerId ?? null,
         totalEarnings: earningsMap.get(r.descendantId) ?? '0.00',
+        pendingAmount: pendingMap.get(r.descendantId) ?? '0.00',
       });
     }
 
@@ -258,25 +266,47 @@ export class MlmService {
   }
 
   /**
-   * Bulk-fetch total CREDITED commission earnings for a list of user IDs.
-   * Returns a Map of userId → total payout amount (string with 2 decimals).
+   * Bulk-fetch commission totals per user (TWD ledger amounts).
+   * `earned` = CREDITED only (meaning unchanged); `pending` = PENDING held
+   * commissions (COMMISSION_PAYOUT_HOLD) counted separately (M4).
    */
-  private async getTotalEarningsBulk(userIds: string[]): Promise<Map<string, string>> {
-    if (userIds.length === 0) return new Map();
+  private async getEarningsBulk(userIds: string[]): Promise<{
+    earned: Map<string, string>;
+    pending: Map<string, string>;
+  }> {
+    const earned = new Map<string, string>();
+    const pending = new Map<string, string>();
+    if (userIds.length === 0) return { earned, pending };
 
     const rows = await this.commissionRepo
       .createQueryBuilder('c')
       .select('c.beneficiary_user_id', 'userId')
-      .addSelect('SUM(c.payout_amount)', 'total')
+      .addSelect(
+        `COALESCE(SUM(CASE WHEN c.status = :credited THEN c.payout_amount ELSE 0 END), 0)`,
+        'earned',
+      )
+      .addSelect(
+        `COALESCE(SUM(CASE WHEN c.status = :pending THEN c.payout_amount ELSE 0 END), 0)`,
+        'pending',
+      )
       .where('c.beneficiary_user_id IN (:...userIds)', { userIds })
-      .andWhere('c.status = :status', { status: CommissionLedgerStatus.CREDITED })
+      .andWhere('c.status IN (:...statuses)', {
+        statuses: [
+          CommissionLedgerStatus.CREDITED,
+          CommissionLedgerStatus.PENDING,
+        ],
+      })
+      .setParameters({
+        credited: CommissionLedgerStatus.CREDITED,
+        pending: CommissionLedgerStatus.PENDING,
+      })
       .groupBy('c.beneficiary_user_id')
-      .getRawMany<{ userId: string; total: string }>();
+      .getRawMany<{ userId: string; earned: string; pending: string }>();
 
-    const map = new Map<string, string>();
     for (const row of rows) {
-      map.set(row.userId, Number(row.total).toFixed(2));
+      earned.set(row.userId, Number(row.earned).toFixed(2));
+      pending.set(row.userId, Number(row.pending).toFixed(2));
     }
-    return map;
+    return { earned, pending };
   }
 }
