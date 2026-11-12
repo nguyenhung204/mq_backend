@@ -107,6 +107,42 @@ graph TD
 - `PermissionsGuard`: Checks user.roles against required permissions via `RbacService`
 - Scope-aware: SHOP scope checks `user.shopId === resource.shopId`
 
+### 2.4a Quy tắc guard (Phase 1 authz, 2026-11)
+
+`PermissionsGuard` áp dụng các quy tắc sau (xem `common/guards/permissions.guard.ts`):
+
+| Quy tắc | Chi tiết |
+|---------|----------|
+| APPROVE chỉ để duyệt | Role có scope `APPROVE` (cell `P` trong ma trận) chỉ được **ghi** (POST/PUT/PATCH/DELETE) trên handler có `@ApprovalAction()`. Ghi trực tiếp vẫn cần ALL/SELF/SHOP. Đọc (GET) luôn được. |
+| `/admin/*` mặc định là staff | Controller `admin/*` từ chối scope SELF/SHOP (BUYER/SELLER) trừ khi handler/class có `@ScopedAdminRoute()` (service tự giới hạn theo user/shop). Route mới dưới `/admin` mặc định chỉ staff. |
+| Nhiều permission | `@RequirePermissions(A, B)` yêu cầu **tất cả** đều đạt. Dùng để loại một role dùng chung cell `P` (vd. mark-collected = `PAYOUT_SELLER` + `CONFIG_FEE` => ADMIN bị loại). |
+| Runtime override | `rbac_permission_overrides` vẫn áp dụng sau ma trận mặc định; bảng dưới là **mặc định**. Super Admin có thể thay đổi bằng override, nhưng override APPROVE vẫn không mở được ghi trực tiếp. |
+
+Danh sách route có `@ApprovalAction()` được khóa bởi test `common/rbac/route-authz.spec.ts`; thêm route duyệt mới phải sửa danh sách đó có chủ đích.
+
+**Bảng quyền duyệt (mặc định):**
+
+| Hành động | Permission | ACCOUNTANT | ADMIN | SUPER_ADMIN |
+|-----------|-----------|:---:|:---:|:---:|
+| Tạo finance config | CONFIG_FEE | - | - | tạo (maker) |
+| Duyệt/từ chối finance config | CONFIG_FEE | duyệt (không phải của mình) | - | duyệt (kể cả của mình, có audit) |
+| Tạo phiếu đối soát seller | PAYOUT_SELLER | - | - | tạo (maker) |
+| Duyệt/từ chối phiếu đối soát | PAYOUT_SELLER | duyệt (không phải của mình) | duyệt (không phải của mình) | duyệt |
+| Duyệt/từ chối yêu cầu rút điểm | APPROVE_PAYOUT | duyệt (không phải của mình) | duyệt (không phải của mình) | duyệt |
+| Xử lý chi (process) rút điểm | PROCESS_PAYOUT | - | - | có |
+| Đánh dấu đã thu phí sàn | PAYOUT_SELLER + CONFIG_FEE | có | - | có |
+| Đánh dấu kỳ hoa hồng đã trả | APPROVE_MLM (ACCOUNTANT=P, ADMIN=N) | có | - | có |
+| Chạy tháng/quý, flush hoa hồng | APPROVE_MLM | - | - | có (không có route duyệt) |
+| Điều chỉnh điểm ví | ADJUST_POINTS | - | - | có |
+| Duyệt shop / sản phẩm / khuyến mãi / DSAR | APPROVE_SELLER / APPROVE_PRODUCT / APPROVE_PROMO / PROCESS_DSAR | - | duyệt | duyệt |
+| FX, backup, RBAC override, CONFIG_MLM, khóa shop, ẩn sản phẩm, gán role | CONFIG_SYS / BACKUP_RESTORE / CONFIG_MLM / SUSPEND_SHOP / APPROVE_PRODUCT (hide) / ASSIGN_ROLES | - | - | có (ô `P` không có route duyệt tự nhiên: chỉ SUPER_ADMIN) |
+
+**Maker-checker** (`common/rbac/maker-checker.ts`): người tạo finance config / phiếu đối soát / yêu cầu rút điểm không được duyệt hay từ chối chính nó, trừ SUPER_ADMIN (toàn quyền). Khi SUPER_ADMIN tự duyệt, audit log có `meta.selfApproved = true`.
+
+**Phạm vi dữ liệu (Phase 1):** `/admin/mlm/*` và `/admin/commission/*` chỉ ALL/APPROVE (staff); người dùng xem cây/hoa hồng của mình qua `/mlm/*`. Seller đọc phiếu đối soát và mark phí sàn chỉ của shop mình. `/cs/customers` với SELLER chỉ trả khách đã đặt hàng tại shop của seller. Chuyển kho (`/inventory/transfers`) phải thuộc kho của shop người gọi (ALL scope không giới hạn). WAREHOUSE/CS không chuyển đơn sang CONFIRMED/DELIVERED (cần `CONFIRM_ORDER_PAYMENT`); force-complete / force-close-* / mark-refunded của RMA cần thêm `FORCE_ORDER_PAYMENT` (ADMIN/SUPER_ADMIN).
+
+**Dữ liệu ngân hàng & storage (N6, P4):** `GET /shops/:id/payment-profile` chỉ cho chủ shop, staff, hoặc buyer có đơn chưa kết thúc (PENDING..SHIPPED) tại shop. `PATCH /shops/me/bank-info` yêu cầu `pin` (PIN ví 6 số; chưa đặt PIN thì phải đặt trước) và audit ghi tên trường đổi. `qrUrl` phải là QR do chính shop upload (`shops/{shopId}/qr/`). `ResponseInterceptor` chỉ ký URL private theo nhóm route (orders/rma, shops, finance/reports, admin/backups) và với khóa gắn user id (shop-documents, reports/finance) chỉ ký cho chính chủ ngoài `/admin`. Xóa file thương hiệu chỉ trong `shops/{shopId}/{kind}/`.
+
 ### 2.5 RBAC Permission Override
 
 - `RbacPermissionOverride` entity cho phép admin override permission per-role

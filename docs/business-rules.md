@@ -273,3 +273,23 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 | F-03 | Seller payout = order total - platform fee - shipping |
 | F-04 | Payout batch: admin tạo đợt payout cho nhiều seller |
 | F-05 | Landing cost = giá sản phẩm + shipping + tax + platform fee |
+
+---
+
+## 12. Phân quyền duyệt (Maker-Checker)
+
+| # | Rule |
+|---|------|
+| AZ-01 | Role scope `APPROVE` chỉ ghi được trên route duyệt/từ chối/đánh dấu (`@ApprovalAction`); không ghi trực tiếp |
+| AZ-02 | Finance config: tạo = SUPER_ADMIN; duyệt/từ chối = ACCOUNTANT hoặc SUPER_ADMIN, không phải người tạo (SUPER_ADMIN được tự duyệt, có audit `selfApproved`) |
+| AZ-03 | Phiếu đối soát seller: tạo = SUPER_ADMIN; duyệt/từ chối = ACCOUNTANT, ADMIN, SUPER_ADMIN, không phải người tạo (trừ SUPER_ADMIN) |
+| AZ-04 | Rút điểm: duyệt/từ chối = ACCOUNTANT, ADMIN, SUPER_ADMIN, không phải người yêu cầu (trừ SUPER_ADMIN); chi (process) = SUPER_ADMIN |
+| AZ-05 | Mark phí sàn đã thu: ACCOUNTANT, SUPER_ADMIN (SELLER/ADMIN không). Mark kỳ hoa hồng đã trả (`APPROVE_MLM`): ACCOUNTANT, SUPER_ADMIN (ADMIN không) |
+| AZ-06 | Adjust điểm, chạy hoa hồng tháng/quý, flush, FX, backup, RBAC override: chỉ SUPER_ADMIN |
+| AZ-07 | Duyệt shop/sản phẩm/khuyến mãi/DSAR: ADMIN, SUPER_ADMIN |
+| AZ-08 | Seller chỉ đọc phiếu đối soát và mark phí sàn của shop mình; chỉ tìm khách đã mua tại shop mình |
+| AZ-09 | WAREHOUSE/CS cập nhật trạng thái đơn chỉ tới PACKED/SHIPPED; CONFIRMED/DELIVERED cần quyền xác nhận thanh toán (SELLER/ADMIN/SUPER_ADMIN) |
+| AZ-10 | RMA force-complete / force-close-* / mark-refunded: ADMIN, SUPER_ADMIN |
+| AZ-11 | Chuyển kho: kho nguồn/đích phải thuộc shop người gọi (trừ ALL scope) |
+
+Chi tiết kỹ thuật và bảng role x hành động: `security.md` mục 2.4a.
