@@ -275,6 +275,74 @@ describe('OrderStatusService', () => {
       ).rejects.not.toBeInstanceOf(ForbiddenActionException);
     });
 
+    // S12/S13/S14/S19: table over the REAL OrderAccessService + matrix.
+    describe('real-access role x step x shop table', () => {
+      const shopsService = {
+        resolveShopForInventoryActor: jest.fn().mockResolvedValue({ id: 'shop-own' }),
+      };
+      const real2 = new OrderStatusService(
+        dataSource as never,
+        orderRepo as never,
+        itemRepo as never,
+        historyRepo as never,
+        stock as never,
+        ordersService as never,
+        new OrderAccessService(new RbacService(), shopsService as never),
+        orderNotify as never,
+        audit as never,
+        events as never,
+      );
+      const FROM: Record<string, OrderStatus> = {
+        [OrderStatus.CONFIRMED]: OrderStatus.PAID,
+        [OrderStatus.PACKED]: OrderStatus.CONFIRMED,
+        [OrderStatus.SHIPPED]: OrderStatus.PACKED,
+        [OrderStatus.DELIVERED]: OrderStatus.SHIPPED,
+      };
+      const R = UserRole;
+      const OWN = 'shop-own';
+      const OTHER = 'shop-other';
+      const A = true;
+      const D = false;
+      // [label, roles, shop, CONFIRMED, PACKED, SHIPPED, DELIVERED]
+      const TABLE: Array<[string, UserRole[], string, boolean, boolean, boolean, boolean]> = [
+        ['SELLER own shop', [R.SELLER], OWN, A, A, A, A],
+        ['SELLER other shop', [R.SELLER], OTHER, D, D, D, D],
+        ['SELLER+WAREHOUSE other shop', [R.SELLER, R.WAREHOUSE], OTHER, D, A, A, D],
+        ['SELLER+CS other shop', [R.SELLER, R.CS], OTHER, D, A, A, D],
+        ['SELLER+WAREHOUSE own shop', [R.SELLER, R.WAREHOUSE], OWN, A, A, A, A],
+        ['WAREHOUSE alone', [R.WAREHOUSE], OTHER, D, A, A, D],
+        ['CS alone', [R.CS], OTHER, D, A, A, D],
+        ['ADMIN any shop', [R.ADMIN], OTHER, A, A, A, A],
+        ['SUPER_ADMIN any shop', [R.SUPER_ADMIN], OTHER, A, A, A, A],
+      ];
+
+      it.each(TABLE)('%s', async (_l, roles, shop, c, p, sh, d) => {
+        const expected: Array<[OrderStatus, boolean]> = [
+          [OrderStatus.CONFIRMED, c],
+          [OrderStatus.PACKED, p],
+          [OrderStatus.SHIPPED, sh],
+          [OrderStatus.DELIVERED, d],
+        ];
+        for (const [next, ok] of expected) {
+          jest.clearAllMocks();
+          orderRepo.findById.mockResolvedValue({
+            ...baseOrder,
+            shopId: shop,
+            status: FROM[next],
+          });
+          const err = await real2
+            .updateStatus('u1', roles, 'order-1', next)
+            .then(() => null, (e: unknown) => e);
+          const reachedTx = dataSource.transaction.mock.calls.length > 0;
+          expect({ next, forbidden: err instanceof ForbiddenActionException, reachedTx }).toEqual({
+            next,
+            forbidden: !ok,
+            reachedTx: ok,
+          });
+        }
+      });
+    });
+
     it('BUYER has no UPDATE_ORDER at all', async () => {
       await expect(
         real.updateStatus('u1', [UserRole.BUYER], 'order-1', OrderStatus.PACKED),
