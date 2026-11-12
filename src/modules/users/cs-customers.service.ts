@@ -184,10 +184,10 @@ export class CsCustomersService {
     if (!this.rbac.can(actor.roles, Permission.VIEW_CUST_DATA)) {
       throw new ForbiddenActionException();
     }
-    if (
-      this.rbac.getScope(actor.roles, Permission.VIEW_CUST_DATA) !==
-      PermissionScope.SHOP
-    ) {
+    const scope = this.rbac.getScope(actor.roles, Permission.VIEW_CUST_DATA);
+    // Fail closed: only platform-wide grants are unrestricted; SHOP, SELF or
+    // anything unexpected is limited to the caller's own shop's customers.
+    if (scope === PermissionScope.ALL || scope === PermissionScope.APPROVE) {
       return null;
     }
     const shop = await this.shopsOrm.findOne({ where: { ownerId: actor.id } });

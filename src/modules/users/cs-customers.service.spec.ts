@@ -3,6 +3,12 @@ import {
   ForbiddenActionException,
   UserNotFoundException,
 } from '../../common/errors/domain.exceptions';
+import { Permission, PermissionScope } from '../../common/constants/permissions';
+import {
+  clearRuntimePermissionOverrides,
+  permissionOverrideKey,
+  setRuntimePermissionOverrides,
+} from '../../common/rbac/role-permission.matrix';
 import { RbacService } from '../../common/rbac/rbac.service';
 import { CsCustomersService } from './cs-customers.service';
 
@@ -101,5 +107,60 @@ describe('CsCustomersService (N2: seller sees only own-shop customers)', () => {
     await expect(service.search(seller, {})).rejects.toBeInstanceOf(
       ForbiddenActionException,
     );
+  });
+
+  // C07/C09: the shop id must reach every count, not just "has any order".
+  describe('shop-id propagation', () => {
+    beforeEach(() => {
+      // Buyer b1 ordered only at shop-2, never at the seller's shop-1.
+      ordersOrm.count.mockImplementation(
+        async ({ where }: { where: { buyerId: string; shopId?: string } }) =>
+          where.buyerId === 'b1' && where.shopId === 'shop-2' ? 3 : 0,
+      );
+    });
+
+    it('C07: buyer with orders only at another shop is not found for detail and orders', async () => {
+      await expect(service.getDetail(seller, 'b1')).rejects.toBeInstanceOf(
+        UserNotFoundException,
+      );
+      await expect(
+        service.getOrders(seller, 'b1', { page: 1, pageSize: 20 }),
+      ).rejects.toBeInstanceOf(UserNotFoundException);
+      expect(ordersOrm.count).toHaveBeenCalledWith({
+        where: { buyerId: 'b1', shopId: 'shop-1' },
+      });
+    });
+
+    it('C09: RMA and order counts in the detail keep the shop filter', async () => {
+      ordersOrm.count.mockImplementation(async () => 2);
+      await service.getDetail(seller, 'b1');
+      expect(rmaOrm.count).toHaveBeenCalledWith({
+        where: { buyerId: 'b1', shopId: 'shop-1' },
+      });
+      // the stats order count is the second call (first is the access check)
+      expect(ordersOrm.count).toHaveBeenLastCalledWith({
+        where: { buyerId: 'b1', shopId: 'shop-1' },
+      });
+    });
+  });
+
+  it('M-7: any non-platform scope is shop-restricted (fail closed), even SELF via override', async () => {
+    setRuntimePermissionOverrides(
+      new Map([
+        [
+          permissionOverrideKey(UserRole.BUYER, Permission.VIEW_CUST_DATA),
+          PermissionScope.SELF,
+        ],
+      ]),
+    );
+    try {
+      shopsOrm.findOne.mockResolvedValue(null);
+      await expect(
+        service.search({ id: 'b9', roles: [UserRole.BUYER] }, {}),
+      ).rejects.toBeInstanceOf(ForbiddenActionException);
+      expect(shopsOrm.findOne).toHaveBeenCalled();
+    } finally {
+      clearRuntimePermissionOverrides();
+    }
   });
 });
