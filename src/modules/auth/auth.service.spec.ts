@@ -58,6 +58,7 @@ describe('AuthService', () => {
     savePasswordResetOtp: jest.fn(),
     verifyPasswordResetOtp: jest.fn(),
     clearPasswordResetOtp: jest.fn(),
+    allowCodeRequest: jest.fn(async () => true),
   };
 
   const tokenService = {
@@ -95,6 +96,7 @@ describe('AuthService', () => {
   let service: AuthService;
 
   beforeEach(() => {
+    otpService.allowCodeRequest.mockResolvedValue(true);
     jest.clearAllMocks();
     service = new AuthService(
       usersService as unknown as UsersService,
@@ -285,6 +287,42 @@ describe('AuthService', () => {
         'user-1',
       );
       expect(result.message).toBeTruthy();
+    });
+  });
+
+  describe('per-email code request cap', () => {
+    it('forgot-password over the cap: generic answer, no new code, no mail', async () => {
+      usersService.findActiveByEmail.mockResolvedValue({ id: 'u1', email: 'a@b.c' });
+      otpService.allowCodeRequest.mockResolvedValue(false);
+      const r = await service.requestPasswordResetOtp('A@B.c');
+      expect(r.message).toBe('If the email exists, an OTP has been sent');
+      expect(otpService.savePasswordResetOtp).not.toHaveBeenCalled();
+      expect(mailService.send).not.toHaveBeenCalled();
+      expect(otpService.allowCodeRequest).toHaveBeenCalledWith('password-reset', 'a@b.c');
+    });
+
+    it('unknown email never touches the cap (no enumeration signal either way)', async () => {
+      usersService.findActiveByEmail.mockResolvedValue(null);
+      const r = await service.requestPasswordResetOtp('x@y.z');
+      expect(r.message).toBe('If the email exists, an OTP has been sent');
+      expect(otpService.allowCodeRequest).not.toHaveBeenCalled();
+    });
+
+    it('registration start over the cap answers like success and sends nothing', async () => {
+      usersService.existsByEmail.mockResolvedValue(false);
+      otpService.allowCodeRequest.mockResolvedValue(false);
+      const r = await service.startRegistration('new@x.io', 'Passw0rd!');
+      expect(r.message).toBe('OTP has been sent to your email');
+      expect(otpService.saveRegistrationOtp).not.toHaveBeenCalled();
+      expect(mailService.send).not.toHaveBeenCalled();
+    });
+
+    it('registration resend over the cap sends nothing', async () => {
+      otpService.getPendingRegistration.mockResolvedValue({ passwordHash: 'h', fullName: null, referrerCode: null });
+      otpService.allowCodeRequest.mockResolvedValue(false);
+      const r = await service.resendRegistrationOtp('new@x.io');
+      expect(r.message).toBe('OTP has been resent');
+      expect(otpService.saveRegistrationOtp).not.toHaveBeenCalled();
     });
   });
 });

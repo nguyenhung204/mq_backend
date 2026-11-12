@@ -9,10 +9,12 @@ describe('order.util', () => {
     expect(code).toMatch(/^ORD-20261112-[0-9A-F]{8}$/);
   });
 
-  it('generateOrderCode does not repeat in 5000 draws on the same day', () => {
+  // 32-bit suffix: birthday collision p ~= n^2 / 2^33. 5000 draws failed ~0.3%
+  // of runs; 200 draws is ~5e-6 and still catches a degenerate/constant suffix.
+  it('generateOrderCode does not repeat in 200 draws on the same day', () => {
     const now = new Date('2026-11-12T10:00:00Z');
-    const set = new Set(Array.from({ length: 5000 }, () => generateOrderCode(now)));
-    expect(set.size).toBe(5000);
+    const set = new Set(Array.from({ length: 200 }, () => generateOrderCode(now)));
+    expect(set.size).toBe(200);
   });
 
   it('isOrderCodeCollision only matches a unique violation on orders.code', () => {

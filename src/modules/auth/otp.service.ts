@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { randomInt } from 'crypto';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { RedisKeys } from '../../common/constants/redis-keys';
+import { ipBucket } from '../../common/net/ip-bucket';
 import { getRequestActorIp } from '../../common/request-context';
 import {
   InvalidOtpException,
@@ -36,6 +37,9 @@ export interface PendingWalletPin {
 const OTP_BURN_SCOPE = 'otp-burn';
 /** Wrong attempts (any IP) after which a pending public OTP is deleted. */
 export const OTP_BURN_AFTER = 10;
+/** Code requests allowed per email and kind per hour. */
+export const OTP_REQUEST_MAX_PER_WINDOW = 5;
+export const OTP_REQUEST_WINDOW_SECONDS = 60 * 60;
 
 @Injectable()
 export class OtpService {
@@ -243,23 +247,46 @@ export class OtpService {
     burn: () => Promise<void>,
   ): Promise<void> {
     const lower = email.toLowerCase();
-    const ip = getRequestActorIp() ?? 'unknown';
-    const subject = `${lower}|${ip}`;
+    const subject = `${lower}|${ipBucket(getRequestActorIp())}`;
     const attempt = await this.attempts.begin(scope, subject);
-    const ok = await this.passwordService.verify(otpHash, otp);
-    await this.attempts.finish(scope, subject, ok, attempt, { email: lower });
+    // Reserve the per-code burn slot BEFORE the slow hash check (atomic INCR),
+    // so a parallel burst cannot verify more than OTP_BURN_AFTER guesses.
     const burnKey = `${scope === 'registration-otp' ? 'registration' : 'password-reset'}:${lower}`;
-    if (ok) {
-      await this.attempts.clearCounter(OTP_BURN_SCOPE, burnKey);
-      return;
-    }
-    const total = await this.attempts.countFailure(
+    const slot = await this.attempts.countFailure(
       OTP_BURN_SCOPE,
       burnKey,
       this.ttlSeconds,
     );
-    if (total >= OTP_BURN_AFTER) await burn();
+    if (slot > OTP_BURN_AFTER) {
+      await burn();
+      throw new InvalidOtpException();
+    }
+    const ok = await this.passwordService.verify(otpHash, otp);
+    await this.attempts.finish(scope, subject, ok, attempt, { email: lower });
+    if (ok) {
+      await this.attempts.clearCounter(OTP_BURN_SCOPE, burnKey);
+      return;
+    }
+    if (slot >= OTP_BURN_AFTER) await burn();
     throw new InvalidOtpException();
+  }
+
+  /**
+   * Per-email cap on how many codes can be requested (registration start /
+   * resend, forgot-password). Bounds how often a code can be replaced and so
+   * the total guess/burn budget. Callers answer identically whether or not
+   * this returns false (no enumeration, no signal to an attacker).
+   */
+  async allowCodeRequest(
+    kind: 'registration' | 'password-reset',
+    email: string,
+  ): Promise<boolean> {
+    const n = await this.attempts.countFailure(
+      'otp-request',
+      `${kind}:${email.toLowerCase()}`,
+      OTP_REQUEST_WINDOW_SECONDS,
+    );
+    return n <= OTP_REQUEST_MAX_PER_WINDOW;
   }
 
   private async assertOtp(otpHash: string, otp: string): Promise<void> {

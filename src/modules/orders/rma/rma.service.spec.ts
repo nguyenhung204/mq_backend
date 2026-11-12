@@ -132,6 +132,9 @@ describe('RmaService (seller-first)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // clearAllMocks keeps implementations: undo the mockRejectedValue some
+    // tests install so test order cannot matter
+    access.assertResourceAccess.mockResolvedValue(undefined);
     rmaRepo.findActiveByOrderId.mockResolvedValue(null);
     rmaRepo.insert.mockResolvedValue({ ...baseRma });
     orderRepo.findById.mockResolvedValue({ ...deliveredOrder });

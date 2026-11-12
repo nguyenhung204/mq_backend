@@ -76,6 +76,10 @@ export class AuthService {
       }
     }
 
+    if (!(await this.otpService.allowCodeRequest('registration', normalizedEmail))) {
+      return { message: 'OTP has been sent to your email', data: null };
+    }
+
     const passwordHash = await this.passwordService.hash(password);
     const otp = this.otpService.generateCode();
     await this.otpService.saveRegistrationOtp(
@@ -195,6 +199,9 @@ export class AuthService {
     const normalizedEmail = email.toLowerCase();
     const pending =
       await this.otpService.getPendingRegistration(normalizedEmail);
+    if (!(await this.otpService.allowCodeRequest('registration', normalizedEmail))) {
+      return { message: 'OTP has been resent', data: null };
+    }
     const otp = this.otpService.generateCode();
     await this.otpService.saveRegistrationOtp(
       normalizedEmail,
@@ -311,7 +318,11 @@ export class AuthService {
     const normalizedEmail = email.toLowerCase();
     const user = await this.usersService.findActiveByEmail(normalizedEmail);
 
-    if (user) {
+    // Over the per-email hourly cap: same generic response, no new code.
+    const allowed =
+      !user ||
+      (await this.otpService.allowCodeRequest('password-reset', normalizedEmail));
+    if (user && allowed) {
       const otp = this.otpService.generateCode();
       await this.otpService.savePasswordResetOtp(normalizedEmail, otp);
       await this.mailService.send({
@@ -328,7 +339,7 @@ export class AuthService {
       action: 'auth.forgot_password.request',
       outcome: 'success',
       actorEmail: normalizedEmail,
-      meta: { otpSent: Boolean(user) },
+      meta: { otpSent: Boolean(user) && allowed, throttled: !allowed },
     });
 
     return {

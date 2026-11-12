@@ -145,4 +145,21 @@ describe('AttemptLimiterService (N4)', () => {
     await svc.begin('wallet-pin', 'u1');
     expect(redis.ttl.get('attempts:count:wallet-pin:u1')).toBe(900);
   });
+
+  it('N47: a failed INCR inside the MULTI, or an aborted EXEC, fails closed', async () => {
+    const mk = (exec: unknown) => {
+      const chain: any = { set: () => chain, incr: () => chain, ttl: () => chain, exec: async () => exec };
+      return new AttemptLimiterService(
+        { raw: { multi: () => chain }, get: async () => null, expire: jest.fn() } as never,
+        { warn: jest.fn() } as never,
+      );
+    };
+    await expect(
+      mk([[null, 'OK'], [new Error('WRONGTYPE'), null], [null, 900]]).begin('wallet-pin', 'u1'),
+    ).rejects.toThrow('attempt counter unavailable');
+    await expect(mk(null).begin('wallet-pin', 'u1')).rejects.toThrow('attempt counter unavailable');
+    await expect(
+      mk([[null, 'OK'], [null, 'NaN'], [null, 900]]).begin('wallet-pin', 'u1'),
+    ).rejects.toThrow('attempt counter unavailable');
+  });
 });

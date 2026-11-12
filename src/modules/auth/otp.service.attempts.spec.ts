@@ -1,8 +1,8 @@
-import { InvalidOtpException, TooManyRequestsException } from '../../common/errors/domain.exceptions';
+import { InvalidOtpException, RegistrationNotFoundException, TooManyRequestsException } from '../../common/errors/domain.exceptions';
 import { AttemptLimiterService } from '../../infra/redis/attempt-limiter.service';
 import { fakeRedis } from '../../common/testing/fake-redis';
 import { requestContext } from '../../common/request-context';
-import { OTP_BURN_AFTER, OtpService } from './otp.service';
+import { OTP_BURN_AFTER, OTP_REQUEST_MAX_PER_WINDOW, OtpService } from './otp.service';
 
 function build() {
   const redis: any = fakeRedis();
@@ -111,5 +111,109 @@ describe('M-6: email-change OTP counter', () => {
     for (let i = 0; i < 5; i++)
       await svc.verifyEmailChangeOtp('u1', 'n@x.io', '000000').catch(() => undefined);
     await expect(svc.verifyEmailChangeOtp('u1', 'n@x.io', '123456')).rejects.toBeInstanceOf(TooManyRequestsException);
+  });
+});
+
+describe('OTP burn counter lifecycle (N14, N15, N20, N48, N21)', () => {
+  const resetV = (svc: OtpService, code: string, ip = '1.1.1.1') =>
+    fromIp(ip, () => svc.verifyPasswordResetOtp('o@x.io', code));
+  const burnWith = async (svc: OtpService, verify: (ip: string) => Promise<unknown>) => {
+    for (let i = 0; i < OTP_BURN_AFTER; i++) await verify(`9.9.9.${i}`).catch(() => undefined);
+  };
+
+  it('a fresh password-reset code starts a fresh burn budget; one wrong guess does not burn it', async () => {
+    const { svc, redis } = build();
+    await svc.savePasswordResetOtp('o@x.io', '111111');
+    await burnWith(svc, (ip) => resetV(svc, '000000', ip));
+    expect(redis.store.get('attempts:count:otp-burn:password-reset:o@x.io')).toBe(String(OTP_BURN_AFTER));
+    await svc.savePasswordResetOtp('o@x.io', '222222');
+    expect(redis.store.has('attempts:count:otp-burn:password-reset:o@x.io')).toBe(false);
+    await expect(resetV(svc, '000000', '3.3.3.3')).rejects.toBeInstanceOf(InvalidOtpException);
+    // still alive after one wrong guess on the new code
+    await expect(resetV(svc, '222222', '4.4.4.4')).resolves.toBeUndefined();
+  });
+
+  it('a fresh registration code starts a fresh burn budget', async () => {
+    const { svc, redis } = build();
+    await svc.saveRegistrationOtp('o@x.io', 'h', '111111');
+    await burnWith(svc, (ip) => fromIp(ip, () => svc.verifyRegistrationOtp('o@x.io', '000000')));
+    await svc.saveRegistrationOtp('o@x.io', 'h', '222222');
+    expect(redis.store.has('attempts:count:otp-burn:registration:o@x.io')).toBe(false);
+    await expect(fromIp('3.3.3.3', () => svc.verifyRegistrationOtp('o@x.io', '000000'))).rejects.toBeInstanceOf(InvalidOtpException);
+    await expect(fromIp('4.4.4.4', () => svc.verifyRegistrationOtp('o@x.io', '222222'))).resolves.toMatchObject({ passwordHash: 'h' });
+  });
+
+  it('a successful verify clears the burn counter; a wrong guess does not', async () => {
+    const { svc, redis } = build();
+    const key = 'attempts:count:otp-burn:password-reset:o@x.io';
+    await svc.savePasswordResetOtp('o@x.io', '111111');
+    for (let i = 0; i < 3; i++) await resetV(svc, '000000', `5.5.5.${i}`).catch(() => undefined);
+    expect(redis.store.get(key)).toBe('3');
+    await resetV(svc, '111111', '6.6.6.6');
+    expect(redis.store.has(key)).toBe(false);
+  });
+
+  it('N21: 10 wrong registration attempts across IPs delete the pending registration', async () => {
+    const { svc } = build();
+    await svc.saveRegistrationOtp('o@x.io', 'h', '111111');
+    await burnWith(svc, (ip) => fromIp(ip, () => svc.verifyRegistrationOtp('o@x.io', '000000')));
+    await expect(svc.getPendingRegistration('o@x.io')).rejects.toBeInstanceOf(RegistrationNotFoundException);
+  });
+
+  it('N2: a parallel burst verifies at most OTP_BURN_AFTER guesses', async () => {
+    const { svc, password } = build();
+    await svc.savePasswordResetOtp('o@x.io', '111111');
+    password.verify.mockClear();
+    await Promise.allSettled(
+      Array.from({ length: 40 }, (_v, i) => resetV(svc, '000000', `7.7.${i % 8}.${Math.floor(i / 8)}`)),
+    );
+    expect(password.verify.mock.calls.length).toBeLessThanOrEqual(OTP_BURN_AFTER);
+  });
+});
+
+describe('email normalisation, audit resource id, IPv6 bucket (N23, N24, e)', () => {
+  it('N23: Vic@X.com and vic@x.com share one counter and lock', async () => {
+    const { svc } = build();
+    await svc.savePasswordResetOtp('Vic@X.com', '123456');
+    for (let i = 0; i < 3; i++)
+      await fromIp('1.1.1.1', () => svc.verifyPasswordResetOtp('Vic@X.com', '0')).catch(() => undefined);
+    for (let i = 0; i < 2; i++)
+      await fromIp('1.1.1.1', () => svc.verifyPasswordResetOtp('vic@x.com', '0')).catch(() => undefined);
+    await expect(
+      fromIp('1.1.1.1', () => svc.verifyPasswordResetOtp('VIC@x.com', '123456')),
+    ).rejects.toBeInstanceOf(TooManyRequestsException);
+  });
+
+  it('N24: registration-otp failure audit keeps the email out of resource_id', async () => {
+    const { svc, audit } = build();
+    const email = `${'x'.repeat(50)}@example.com`;
+    await svc.saveRegistrationOtp(email, 'h', '123456');
+    await fromIp('1.1.1.1', () => svc.verifyRegistrationOtp(email, '000000')).catch(() => undefined);
+    const call = audit.warn.mock.calls[0][0];
+    expect(call.action).toBe('user.registration_otp.verify_failed');
+    expect(call.resourceId).toBeUndefined();
+    expect(call.meta.email).toBe(email.toLowerCase());
+  });
+
+  it('(e) two addresses in one IPv6 /64 share the lock; another /64 does not', async () => {
+    const { svc } = build();
+    await svc.savePasswordResetOtp('o@x.io', '123456');
+    const v = (code: string, ip: string) => fromIp(ip, () => svc.verifyPasswordResetOtp('o@x.io', code));
+    for (let i = 0; i < 5; i++)
+      await v('0', `2001:db8:1:2::${i + 1}`).catch(() => undefined);
+    await expect(v('123456', '2001:db8:1:2:ffff:eeee:dddd:cccc')).rejects.toBeInstanceOf(TooManyRequestsException);
+    await expect(v('123456', '2001:db8:1:3::1')).resolves.toBeUndefined();
+  });
+});
+
+describe('per-email code request cap (f)', () => {
+  it('allows 5 requests per hour per email and kind, then refuses; kinds and emails are independent', async () => {
+    const { svc, redis } = build();
+    for (let i = 0; i < OTP_REQUEST_MAX_PER_WINDOW; i++)
+      await expect(svc.allowCodeRequest('password-reset', 'A@x.io')).resolves.toBe(true);
+    await expect(svc.allowCodeRequest('password-reset', 'a@x.io')).resolves.toBe(false);
+    await expect(svc.allowCodeRequest('registration', 'a@x.io')).resolves.toBe(true);
+    await expect(svc.allowCodeRequest('password-reset', 'b@x.io')).resolves.toBe(true);
+    expect(redis.ttl.get('attempts:count:otp-request:password-reset:a@x.io')).toBe(3600);
   });
 });
