@@ -37,8 +37,10 @@ export interface PendingWalletPin {
 const OTP_BURN_SCOPE = 'otp-burn';
 /** Wrong attempts (any IP) after which a pending public OTP is deleted. */
 export const OTP_BURN_AFTER = 10;
-/** Code requests allowed per email and kind per hour. */
+/** Code requests allowed per (email, IP bucket) and kind per hour. */
 export const OTP_REQUEST_MAX_PER_WINDOW = 5;
+/** ...and per email across all IPs. */
+export const OTP_REQUEST_MAX_PER_EMAIL_PER_WINDOW = 20;
 export const OTP_REQUEST_WINDOW_SECONDS = 60 * 60;
 
 @Injectable()
@@ -272,21 +274,67 @@ export class OtpService {
   }
 
   /**
-   * Per-email cap on how many codes can be requested (registration start /
-   * resend, forgot-password). Bounds how often a code can be replaced and so
-   * the total guess/burn budget. Callers answer identically whether or not
-   * this returns false (no enumeration, no signal to an attacker).
+   * Cap on how many codes can be requested (registration start / resend,
+   * forgot-password): 5 per hour per (email, client IP bucket) AND 20 per hour
+   * per email overall. Per-IP so one IP cannot use up the owner's budget; the
+   * overall ceiling bounds the total guess/burn budget across many IPs.
+   * Callers answer identically whether or not this allows the request (no
+   * enumeration). `firstThrottle` is true once per window per key so callers
+   * can audit the denial without flooding audit_logs.
    */
   async allowCodeRequest(
     kind: 'registration' | 'password-reset',
     email: string,
-  ): Promise<boolean> {
-    const n = await this.attempts.countFailure(
+  ): Promise<{ allowed: boolean; firstThrottle: boolean }> {
+    const lower = email.toLowerCase();
+    const bucket = ipBucket(getRequestActorIp());
+    const perIp = await this.attempts.countFailure(
       'otp-request',
-      `${kind}:${email.toLowerCase()}`,
+      `${kind}:${lower}|${bucket}`,
       OTP_REQUEST_WINDOW_SECONDS,
     );
-    return n <= OTP_REQUEST_MAX_PER_WINDOW;
+    const overall = await this.attempts.countFailure(
+      'otp-request',
+      `${kind}:${lower}`,
+      OTP_REQUEST_WINDOW_SECONDS,
+    );
+    const allowed =
+      perIp <= OTP_REQUEST_MAX_PER_WINDOW &&
+      overall <= OTP_REQUEST_MAX_PER_EMAIL_PER_WINDOW;
+    // the denial itself is audited once per window and (email, bucket)
+    const firstThrottle =
+      !allowed &&
+      (perIp === OTP_REQUEST_MAX_PER_WINDOW + 1 ||
+        overall === OTP_REQUEST_MAX_PER_EMAIL_PER_WINDOW + 1);
+    return { allowed, firstThrottle };
+  }
+
+  /**
+   * A registration re-submit that the request cap swallowed (no new code is
+   * sent): still store the NEW password/name/referrer against the code that
+   * was already emailed, so the user who verifies that code gets the data
+   * they last submitted, not a stale hash. The code and its expiry are kept.
+   */
+  async updatePendingRegistrationData(
+    email: string,
+    passwordHash: string,
+    fullName?: string | null,
+    referrerCode?: string | null,
+  ): Promise<void> {
+    const key = RedisKeys.registerOtp(email);
+    const pending = await this.redis.getJson<PendingRegistration>(key);
+    if (!pending) return;
+    const remaining = await this.redis.raw.ttl(key);
+    await this.redis.setJson(
+      key,
+      {
+        passwordHash,
+        otpHash: pending.otpHash,
+        fullName: fullName?.trim() || null,
+        referrerCode: referrerCode?.trim().toUpperCase() || null,
+      } satisfies PendingRegistration,
+      remaining > 0 ? remaining : this.ttlSeconds,
+    );
   }
 
   private async assertOtp(otpHash: string, otp: string): Promise<void> {

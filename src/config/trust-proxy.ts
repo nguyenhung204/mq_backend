@@ -37,3 +37,20 @@ export function trustProxyWarning(
     'per-email OTP lock, proxy IP in audit logs). Set TRUST_PROXY=<number of proxy hops>.'
   );
 }
+
+/**
+ * Bootstrap wiring (testable): parse TRUST_PROXY, apply it to the Express app
+ * and log the production warning. Returns the applied value.
+ */
+export function applyTrustProxy(
+  app: { set: (key: string, value: unknown) => unknown },
+  rawEnv: string | undefined,
+  nodeEnv: string | undefined,
+  logger: { warn: (msg: string) => void },
+): number | false {
+  const trustProxy = parseTrustProxy(rawEnv);
+  app.set('trust proxy', trustProxy);
+  const warning = trustProxyWarning(nodeEnv, trustProxy);
+  if (warning) logger.warn(warning);
+  return trustProxy;
+}

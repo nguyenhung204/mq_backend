@@ -350,6 +350,58 @@ describe('commission reversal (M1, R1)', () => {
         expect(live.meta.reversalRetryError).toBe('boom');
       });
 
+      it('N6: a reversal that succeeded concurrently is not marked or audited as failed', async () => {
+        const h = await parked();
+        const live = h.ledgerRows[0];
+        h.walletLedger.debitAvailable.mockImplementationOnce(async () => {
+          // a concurrent worker completed the reversal after our failure point
+          live.status = CommissionLedgerStatus.VOID;
+          live.meta = { ...live.meta };
+          delete live.meta.reversalPending;
+          throw new Error('late failure');
+        });
+        await h.svc.retryPendingReversals();
+        expect(live.meta.reversalRetryError).toBeUndefined();
+        expect(failedAudits(h)).toHaveLength(0);
+      });
+
+      it('R38: the dedupe write re-reads the row with pessimistic_write', async () => {
+        const h = await parked();
+        h.walletLedger.debitAvailable.mockRejectedValueOnce(new Error('boom'));
+        const before = h.lockedIds.length;
+        await h.svc.retryPendingReversals();
+        // one lock for the reversal attempt, one for the marker write
+        expect(h.lockedIds.length - before).toBe(2);
+      });
+
+      it('R39: if the lock transaction itself throws, the failure is audited exactly once', async () => {
+        const h = await parked();
+        h.ledgerRepo.manager.transaction.mockRejectedValue(new Error('db down'));
+        await h.svc.retryPendingReversals();
+        expect(failedAudits(h)).toHaveLength(1);
+        expect(failedAudits(h)[0]).toMatchObject({ reason: 'db down', meta: { retry: true } });
+      });
+
+      it('R41: errors differing only by a UUID dedupe', async () => {
+        const h = await parked();
+        h.walletLedger.debitAvailable.mockRejectedValue(new Error('row 3f2b8c1e-5d6a-4b7c-8e9f-0a1b2c3d4e5f locked'));
+        await h.svc.retryPendingReversals();
+        h.walletLedger.debitAvailable.mockRejectedValue(new Error('row aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee locked'));
+        await h.svc.retryPendingReversals();
+        expect(failedAudits(h)).toHaveLength(1);
+        expect(h.ledgerRows[0].meta.reversalRetryError).toBe('row <id> locked');
+      });
+
+      it('R42: stored error text is capped at 200 chars and a long identical prefix dedupes', async () => {
+        const h = await parked();
+        h.walletLedger.debitAvailable.mockRejectedValue(new Error(`${'x'.repeat(300)}A`));
+        await h.svc.retryPendingReversals();
+        expect(h.ledgerRows[0].meta.reversalRetryError.length).toBeLessThanOrEqual(200);
+        h.walletLedger.debitAvailable.mockRejectedValue(new Error(`${'x'.repeat(300)}B`));
+        await h.svc.retryPendingReversals();
+        expect(failedAudits(h)).toHaveLength(1);
+      });
+
       it('parking again for a balance shortfall replaces the stale error marker', async () => {
         const h = await parked();
         h.walletLedger.debitAvailable.mockRejectedValueOnce(new Error('boom'));

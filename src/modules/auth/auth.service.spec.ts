@@ -58,7 +58,8 @@ describe('AuthService', () => {
     savePasswordResetOtp: jest.fn(),
     verifyPasswordResetOtp: jest.fn(),
     clearPasswordResetOtp: jest.fn(),
-    allowCodeRequest: jest.fn(async () => true),
+    allowCodeRequest: jest.fn(async () => ({ allowed: true, firstThrottle: false })),
+    updatePendingRegistrationData: jest.fn(),
   };
 
   const tokenService = {
@@ -96,7 +97,8 @@ describe('AuthService', () => {
   let service: AuthService;
 
   beforeEach(() => {
-    otpService.allowCodeRequest.mockResolvedValue(true);
+    otpService.allowCodeRequest.mockResolvedValue({ allowed: true, firstThrottle: false });
+    otpService.updatePendingRegistrationData.mockReset();
     jest.clearAllMocks();
     service = new AuthService(
       usersService as unknown as UsersService,
@@ -290,38 +292,57 @@ describe('AuthService', () => {
     });
   });
 
-  describe('per-email code request cap', () => {
-    it('forgot-password over the cap: generic answer, no new code, no mail', async () => {
+  describe('code request cap (N3-01, N8, R29, R32)', () => {
+    const over = { allowed: false, firstThrottle: true };
+
+    it('forgot-password over the cap: generic answer, no code/mail, audit throttled=true once', async () => {
       usersService.findActiveByEmail.mockResolvedValue({ id: 'u1', email: 'a@b.c' });
-      otpService.allowCodeRequest.mockResolvedValue(false);
+      otpService.allowCodeRequest.mockResolvedValue(over);
       const r = await service.requestPasswordResetOtp('A@B.c');
       expect(r.message).toBe('If the email exists, an OTP has been sent');
       expect(otpService.savePasswordResetOtp).not.toHaveBeenCalled();
       expect(mailService.send).not.toHaveBeenCalled();
       expect(otpService.allowCodeRequest).toHaveBeenCalledWith('password-reset', 'a@b.c');
+      expect(audit.info).toHaveBeenCalledWith(
+        expect.objectContaining({ meta: { otpSent: false, throttled: true } }),
+      );
+      expect(audit.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'user.otp_request.throttled', meta: expect.objectContaining({ throttled: true }) }),
+      );
     });
 
-    it('unknown email never touches the cap (no enumeration signal either way)', async () => {
+    it('repeat denials in the same window are not audited again (dedupe)', async () => {
+      usersService.findActiveByEmail.mockResolvedValue({ id: 'u1', email: 'a@b.c' });
+      otpService.allowCodeRequest.mockResolvedValue({ allowed: false, firstThrottle: false });
+      audit.warn.mockClear();
+      await service.requestPasswordResetOtp('a@b.c');
+      expect(audit.warn).not.toHaveBeenCalled();
+    });
+
+    it('unknown email never touches the cap', async () => {
       usersService.findActiveByEmail.mockResolvedValue(null);
       const r = await service.requestPasswordResetOtp('x@y.z');
       expect(r.message).toBe('If the email exists, an OTP has been sent');
       expect(otpService.allowCodeRequest).not.toHaveBeenCalled();
     });
 
-    it('registration start over the cap answers like success and sends nothing', async () => {
+    it('N8: registration start over the cap stores the NEW data against the old code, sends nothing', async () => {
       usersService.existsByEmail.mockResolvedValue(false);
-      otpService.allowCodeRequest.mockResolvedValue(false);
-      const r = await service.startRegistration('new@x.io', 'Passw0rd!');
+      passwordService.hash.mockResolvedValue('new-hash');
+      otpService.allowCodeRequest.mockResolvedValue(over);
+      const r = await service.startRegistration('new@x.io', 'Passw0rd!', 'Name');
       expect(r.message).toBe('OTP has been sent to your email');
       expect(otpService.saveRegistrationOtp).not.toHaveBeenCalled();
+      expect(otpService.updatePendingRegistrationData).toHaveBeenCalledWith('new@x.io', 'new-hash', 'Name', undefined);
       expect(mailService.send).not.toHaveBeenCalled();
     });
 
-    it('registration resend over the cap sends nothing', async () => {
+    it('R29: resend uses the registration kind; over the cap sends nothing', async () => {
       otpService.getPendingRegistration.mockResolvedValue({ passwordHash: 'h', fullName: null, referrerCode: null });
-      otpService.allowCodeRequest.mockResolvedValue(false);
-      const r = await service.resendRegistrationOtp('new@x.io');
+      otpService.allowCodeRequest.mockResolvedValue(over);
+      const r = await service.resendRegistrationOtp('New@x.io');
       expect(r.message).toBe('OTP has been resent');
+      expect(otpService.allowCodeRequest).toHaveBeenCalledWith('registration', 'new@x.io');
       expect(otpService.saveRegistrationOtp).not.toHaveBeenCalled();
     });
   });

@@ -27,5 +27,7 @@ jobs:
         run: pnpm lint:ci
       - name: Build
         run: pnpm build
+      - name: Check dist has no test helpers or specs
+        run: pnpm check:dist
       - name: Unit tests
         run: pnpm jest --ci

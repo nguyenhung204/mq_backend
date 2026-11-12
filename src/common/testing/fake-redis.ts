@@ -40,6 +40,7 @@ export function fakeRedis(opts?: { failOn?: string[] }) {
       if (t) ttl.set(k, t);
     },
     raw: {
+      ttl: async (k: string) => (!store.has(k) ? -2 : (ttl.get(k) ?? -1)),
       incr: async (k: string) => {
         guard('incr');
         return incr(k);

@@ -445,7 +445,14 @@ export class CommissionLedgerService {
               where: { id: row.id },
               lock: { mode: 'pessimistic_write' },
             });
-            if (!locked) return false;
+            // a concurrent reversal may have finished (VOID) since the failure
+            if (
+              !locked ||
+              locked.status !== CommissionLedgerStatus.CREDITED ||
+              !locked.meta?.reversalPending
+            ) {
+              return false;
+            }
             if (locked.meta?.reversalRetryError === reason) return false;
             locked.meta = { ...(locked.meta ?? {}), reversalRetryError: reason };
             await repo.save(locked);
