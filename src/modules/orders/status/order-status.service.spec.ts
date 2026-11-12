@@ -237,6 +237,44 @@ describe('OrderStatusService', () => {
       },
     );
 
+    it('M-2: SELLER+WAREHOUSE cannot confirm/deliver another shop order; own shop still works', async () => {
+      const shopsService = {
+        resolveShopForInventoryActor: jest.fn().mockResolvedValue({ id: 'shop-own' }),
+      };
+      const multi = new OrderStatusService(
+        dataSource as never,
+        orderRepo as never,
+        itemRepo as never,
+        historyRepo as never,
+        stock as never,
+        ordersService as never,
+        new OrderAccessService(new RbacService(), shopsService as never),
+        orderNotify as never,
+        audit as never,
+        events as never,
+      );
+      const roles = [UserRole.SELLER, UserRole.WAREHOUSE];
+      orderRepo.findById.mockResolvedValue({
+        ...baseOrder,
+        shopId: 'shop-other',
+        status: OrderStatus.PACKED,
+      });
+      await expect(
+        multi.updateStatus('u1', roles, 'order-1', OrderStatus.DELIVERED),
+      ).rejects.toBeInstanceOf(ForbiddenActionException);
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+
+      // PACKED/SHIPPED keep warehouse's platform-wide scope.
+      orderRepo.findById.mockResolvedValue({
+        ...baseOrder,
+        shopId: 'shop-other',
+        status: OrderStatus.CONFIRMED,
+      });
+      await expect(
+        multi.updateStatus('u1', roles, 'order-1', OrderStatus.PACKED),
+      ).rejects.not.toBeInstanceOf(ForbiddenActionException);
+    });
+
     it('BUYER has no UPDATE_ORDER at all', async () => {
       await expect(
         real.updateStatus('u1', [UserRole.BUYER], 'order-1', OrderStatus.PACKED),
