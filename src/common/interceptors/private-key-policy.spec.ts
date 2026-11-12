@@ -54,4 +54,26 @@ describe('buildPrivateKeyPolicy (P4)', () => {
     expect(buildPrivateKeyPolicy(`${P}/orders`, 'u')('orders/../backups/a.zip')).toBe(false);
     expect(buildPrivateKeyPolicy(undefined, 'u')('orders/o1/a.webp')).toBe(false);
   });
+
+  it('P10: a query string does not change the route family', () => {
+    expect(
+      buildPrivateKeyPolicy(`${P}/orders?page=1&pageSize=20`, 'u1')(
+        'orders/o1/p.webp',
+      ),
+    ).toBe(true);
+    expect(
+      buildPrivateKeyPolicy(`${P}/shops/me?x=/orders/1`, 'u1')(
+        'orders/o1/p.webp',
+      ),
+    ).toBe(false);
+  });
+
+  it('P07: owner-scoped keys are never signed when the user id is unknown', () => {
+    for (const url of [`${P}/shops/me`, `${P}/finance/reports/export`]) {
+      const can = buildPrivateKeyPolicy(url, undefined);
+      expect(can('shop-documents/u1/x.pdf')).toBe(false);
+      expect(can('reports/finance/u1/x.csv')).toBe(false);
+      expect(can('shop-documents//x.pdf')).toBe(false);
+    }
+  });
 });

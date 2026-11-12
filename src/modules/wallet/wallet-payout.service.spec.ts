@@ -89,4 +89,44 @@ describe('WalletPayoutService maker-checker (A2/A6)', () => {
       }),
     );
   });
+
+  describe('reject audit carries selfApproved (A-wp2)', () => {
+    const rejectWith = async (actor: AuthUser, requester: string) => {
+      const locked = { ...pending(requester), amount: '100' };
+      payouts.findOne.mockResolvedValue(pending(requester));
+      const qb = {
+        setLock: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(locked),
+      };
+      const em = {
+        getRepository: () => ({ createQueryBuilder: () => qb, save: jest.fn() }),
+      };
+      payouts.manager.transaction.mockImplementation(
+        async (fn: (m: unknown) => unknown) => fn(em),
+      );
+      ledger.releaseFrozen.mockResolvedValue(undefined);
+      await service.reject(actor, 'p1', 'nope');
+    };
+
+    it('SUPER_ADMIN own request: selfApproved=true', async () => {
+      await rejectWith(user('sa-1', UserRole.SUPER_ADMIN), 'sa-1');
+      expect(audit.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'admin.wallet.payout.reject',
+          meta: expect.objectContaining({ selfApproved: true }),
+        }),
+      );
+    });
+
+    it('someone else request: selfApproved=false', async () => {
+      await rejectWith(user('chk-1', UserRole.ACCOUNTANT), 'buyer-1');
+      expect(audit.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'admin.wallet.payout.reject',
+          meta: expect.objectContaining({ selfApproved: false }),
+        }),
+      );
+    });
+  });
 });

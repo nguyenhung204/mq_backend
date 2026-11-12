@@ -199,4 +199,28 @@ describe('ROLE_PERMISSION_MATRIX', () => {
     );
     expect(grants.permissions).toContain(Permission.APPROVE_MLM);
   });
+
+  it('R2: multi-role resolution picks the highest scope (APPROVE < SELF < SHOP < ALL)', () => {
+    // VIEW_ORDER: BUYER=SELF, SELLER=SHOP, WAREHOUSE=ALL
+    expect(
+      resolvePermissionScope([UserRole.BUYER, UserRole.SELLER], Permission.VIEW_ORDER),
+    ).toBe(PermissionScope.SHOP);
+    expect(
+      resolvePermissionScope([UserRole.SELLER, UserRole.BUYER], Permission.VIEW_ORDER),
+    ).toBe(PermissionScope.SHOP);
+    expect(
+      resolvePermissionScope(
+        [UserRole.BUYER, UserRole.SELLER, UserRole.WAREHOUSE],
+        Permission.VIEW_ORDER,
+      ),
+    ).toBe(PermissionScope.ALL);
+    // CANCEL_ORDER: BUYER=SELF, CS=APPROVE -> SELF outranks APPROVE
+    expect(
+      resolvePermissionScope([UserRole.CS, UserRole.BUYER], Permission.CANCEL_ORDER),
+    ).toBe(PermissionScope.SELF);
+    expect(resolvePermissionScope([UserRole.CS], Permission.CANCEL_ORDER)).toBe(
+      PermissionScope.APPROVE,
+    );
+    expect(resolvePermissionScope([], Permission.VIEW_ORDER)).toBe(PermissionScope.NONE);
+  });
 });

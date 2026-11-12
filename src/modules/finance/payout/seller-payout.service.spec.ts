@@ -414,6 +414,18 @@ describe('SellerPayoutService', () => {
       );
     });
 
+    it('F06: roles with no PAYOUT_SELLER grant are forbidden on list and get (no fall-through)', async () => {
+      const buyer: AuthUser = { ...seller, roles: [UserRole.BUYER] };
+      await expect(
+        service.list(buyer, { page: 1, pageSize: 20 }),
+      ).rejects.toBeInstanceOf(ForbiddenActionException);
+      await expect(service.get(buyer, 'pay-1')).rejects.toBeInstanceOf(
+        ForbiddenActionException,
+      );
+      expect(payoutRepo.list).not.toHaveBeenCalled();
+      expect(payoutRepo.findById).not.toHaveBeenCalled();
+    });
+
     it('seller without a shop is forbidden', async () => {
       shopsRepo.findByOwnerId.mockResolvedValue(null);
       await expect(
