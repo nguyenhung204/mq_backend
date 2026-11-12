@@ -348,6 +348,49 @@ describe('commission reversal (M1, R1)', () => {
       expect(h.wallet.available).toBeCloseTo(0, 2);
     });
 
+    const flushQb = (h: ReturnType<typeof makeHarness>, snapshot: Row[]) => {
+      (h.ledgerRepo as any).createQueryBuilder = () => {
+        const qb: any = {
+          where: () => qb,
+          andWhere: () => qb,
+          orderBy: () => qb,
+          take: () => qb,
+          getMany: async () => snapshot,
+        };
+        return qb;
+      };
+    };
+
+    it('CL02: flush takes the row lock before crediting', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'true';
+      const h = makeHarness({ available: 0 });
+      const row = await credit(h);
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      flushQb(h, [{ ...row }]);
+      await h.svc.flushPendingCredits();
+      expect(h.walletLedger.credit).toHaveBeenCalledTimes(1);
+      expect(h.lockedIds).toContain(row.id);
+    });
+
+    it('CL03: flush with a stale PENDING snapshot of a row a reversal already VOIDed does not credit it', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'true';
+      const h = makeHarness({ available: 0 });
+      const row = await credit(h); // PENDING
+      const staleSnapshot = { ...row }; // flush scanned this
+      await h.svc.reverseBySourceOrderIdempotent('ord-1'); // reversal VOIDs it first
+      expect(h.ledgerRows.find((r) => r.id === row.id)!.status).toBe(
+        CommissionLedgerStatus.VOID,
+      );
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      flushQb(h, [staleSnapshot]);
+      const out = await h.svc.flushPendingCredits();
+      expect(out.flushed).toBe(0);
+      expect(h.walletLedger.credit).not.toHaveBeenCalled();
+      expect(h.ledgerRows.find((r) => r.id === row.id)!.status).toBe(
+        CommissionLedgerStatus.VOID,
+      );
+    });
+
     it('PENDING reversal takes the row lock inside a transaction', async () => {
       process.env.COMMISSION_PAYOUT_HOLD = 'true';
       const h = makeHarness({ available: 0 });

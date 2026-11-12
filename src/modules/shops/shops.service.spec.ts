@@ -587,6 +587,10 @@ describe('ShopsService', () => {
       await expect(service.getPaymentProfile('s1')).rejects.toBeInstanceOf(
         ShopNotFoundException,
       );
+      // SS02a: the storefront gate checks the flag too
+      await expect(service.getStorefront('s1')).rejects.toBeInstanceOf(
+        ShopNotFoundException,
+      );
     });
   });
 });
