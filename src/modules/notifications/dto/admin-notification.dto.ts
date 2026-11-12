@@ -46,7 +46,7 @@ function toOptionalBoolean(value: unknown): boolean | undefined {
 
 function toStringArray(value: unknown): string[] | undefined {
   if (value === undefined || value === null || value === '') return undefined;
-  const arr = Array.isArray(value) ? value : String(value).split(',');
+  const arr = Array.isArray(value) ? value : String(value as string).split(',');
   const out = arr.map(String).map((s) => s.trim()).filter(Boolean);
   return out.length ? out : undefined;
 }

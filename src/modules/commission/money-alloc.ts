@@ -3,7 +3,9 @@
  * largest-remainder so the sum of shares equals total exactly.
  */
 export function allocateEvenlyMinor(totalMinor: number, n: number): number[] {
-  if (n <= 0) return [];
+  // Guard garbage input: non-finite total, or n that is not a positive integer.
+  if (!Number.isInteger(n) || n <= 0) return [];
+  if (!Number.isFinite(totalMinor)) return [];
   if (totalMinor <= 0) return Array(n).fill(0);
   const base = Math.floor(totalMinor / n);
   const rem = totalMinor - base * n;
@@ -15,6 +17,7 @@ export function allocateEvenlyMinor(totalMinor: number, n: number): number[] {
 
 /** Split a decimal money pool across n people without exceeding the pool. */
 export function allocateEvenlyMoney(pool: number, n: number): number[] {
+  if (!Number.isFinite(pool)) return [];
   const totalMinor = Math.round(pool * 100);
   return allocateEvenlyMinor(totalMinor, n).map((m) => Number((m / 100).toFixed(2)));
 }

@@ -21,7 +21,7 @@ export function isAwaitingUnpaidProof(order: {
   paymentProofPurgedAt?: Date | string | null;
 }): boolean {
   return (
-    order.status === OrderStatus.PENDING &&
+    order.status === (OrderStatus.PENDING as string) &&
     !order.paymentProofUrl &&
     !order.paymentFirstProofAt &&
     !order.paymentProofPurgedAt

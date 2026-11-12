@@ -44,7 +44,7 @@ services:
     container_name: mq-redis
 
   minio:
-    image: firstfinger/minio:latest-amd64
+    image: firstfinger/minio:latest-amd64@sha256:264638de8c29d78c482353eeb6c88974bfccbca4375235b0c8f112cde9a62ade
     container_name: minio-server
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
