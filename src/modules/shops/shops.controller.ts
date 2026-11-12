@@ -27,6 +27,7 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { ShopApplyDto } from './dto/shop-apply.dto';
 import { UpdateBankInfoDto } from './dto/update-bank-info.dto';
+import { UpdatePaymentQrDto } from './dto/update-payment-qr.dto';
 import {
   SHOP_BANNER_FIELD,
   SHOP_BRANDING_MAX_BYTES,
@@ -117,9 +118,10 @@ export class ShopsController {
   @ApiBody({
     schema: {
       type: 'object',
-      required: [SHOP_QR_FIELD],
+      required: [SHOP_QR_FIELD, 'pin'],
       properties: {
         [SHOP_QR_FIELD]: { type: 'string', format: 'binary' },
+        pin: { type: 'string', description: 'Wallet PIN (6 digits)' },
       },
     },
   })
@@ -132,8 +134,9 @@ export class ShopsController {
   updatePaymentQr(
     @CurrentUser() user: AuthUser,
     @UploadedFile() qr: Express.Multer.File,
+    @Body() dto: UpdatePaymentQrDto,
   ) {
-    return this.shopsService.updatePaymentQr(user.id, user.roles, qr);
+    return this.shopsService.updatePaymentQr(user.id, user.roles, qr, dto.pin);
   }
 
   @Post('me/logo')

@@ -1,10 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
 import { NotificationType } from '../../common/constants/notification-type';
 import { Permission, PermissionScope } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
-import { OrderStatus } from '../../common/constants/order-status';
 import { ShopStatus } from '../../common/constants/shop-status';
 import {
   ForbiddenActionException,
@@ -21,7 +18,6 @@ import { AuditLogger } from '../../infra/logging/audit-logger';
 import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
 import { PasswordService } from '../auth/password.service';
 import { NotificationCenter } from '../notifications/notification-center.service';
-import { Order } from '../orders/entities/order.entity';
 import { UsersService } from '../users/users.service';
 import { Shop } from './entities/shop.entity';
 import {
@@ -48,15 +44,6 @@ export type ShopBankInfo = {
   qrUrl?: string | null;
 };
 
-/** Non-final orders: the buyer may still need to pay or follow the shop. */
-const PAYMENT_PROFILE_ORDER_STATUSES: OrderStatus[] = [
-  OrderStatus.PENDING,
-  OrderStatus.PAID,
-  OrderStatus.CONFIRMED,
-  OrderStatus.PACKED,
-  OrderStatus.SHIPPED,
-];
-
 @Injectable()
 export class ShopsService {
   constructor(
@@ -66,8 +53,6 @@ export class ShopsService {
     private readonly usersService: UsersService,
     private readonly notificationCenter: NotificationCenter,
     private readonly audit: AuditLogger,
-    @InjectRepository(Order)
-    private readonly orders: Repository<Order>,
     private readonly password: PasswordService,
   ) {}
 
@@ -176,24 +161,17 @@ export class ShopsService {
   }
 
   /**
-   * Bank profile only (no tax) for APPROVED shops. N6: readable by the shop
-   * owner, by platform staff (VIEW_ORDER=ALL), or by a buyer who has a
-   * non-final order at this shop (they need it to pay). Anyone else gets the
-   * same not-found as an unknown shop.
+   * Buyer checkout helper — bank profile only (no tax) for APPROVED shops.
+   * Readable by any authenticated user (checkout shows it before an order
+   * exists); N6 protection is the PIN on bank-info and QR changes.
    */
-  async getPaymentProfile(
-    shopId: string,
-    actor: { id: string; roles: UserRole[] },
-  ) {
+  async getPaymentProfile(shopId: string) {
     const shop = await this.shopsRepository.findById(shopId);
     if (
       !shop ||
       shop.status !== ShopStatus.APPROVED ||
       shop.isSuspended
     ) {
-      throw new ShopNotFoundException();
-    }
-    if (!(await this.canReadPaymentProfile(shop, actor))) {
       throw new ShopNotFoundException();
     }
     const bank = shop.bankInfo;
@@ -208,27 +186,6 @@ export class ShopsService {
         qrUrl: bank?.qrUrl ?? null,
       },
     };
-  }
-
-  private async canReadPaymentProfile(
-    shop: Shop,
-    actor: { id: string; roles: UserRole[] },
-  ): Promise<boolean> {
-    if (shop.ownerId === actor.id) return true;
-    if (
-      resolvePermissionScope(actor.roles, Permission.VIEW_ORDER) ===
-      PermissionScope.ALL
-    ) {
-      return true;
-    }
-    const open = await this.orders.count({
-      where: {
-        buyerId: actor.id,
-        shopId: shop.id,
-        status: In(PAYMENT_PROFILE_ORDER_STATUSES),
-      },
-    });
-    return open > 0;
   }
 
   toStorefrontView(shop: Shop, contactEmail: string | null = null) {
@@ -262,8 +219,11 @@ export class ShopsService {
     ownerId: string,
     ownerRoles: UserRole[],
     file: Express.Multer.File | undefined,
+    pin: string,
   ) {
     const shop = await this.assertEligibleShop(ownerId, ownerRoles);
+    // N6/M-1: replacing the payment QR redirects buyers' transfers, same as bank info.
+    await this.assertWalletPin(ownerId, pin);
     const previousUrl = shop.bankInfo?.qrUrl ?? null;
     const url = await this.shopBrandingImageService.upload(shop.id, 'qr', file);
 
@@ -283,7 +243,7 @@ export class ShopsService {
       actorId: ownerId,
       resourceType: 'shop',
       resourceId: saved.id,
-      meta: { url },
+      meta: { url, pinVerified: true, changed: ['qrUrl'] },
     });
 
     return {

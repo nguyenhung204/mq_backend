@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PasswordService } from '../auth/password.service';
-import { Order } from '../orders/entities/order.entity';
 import { UsersModule } from '../users/users.module';
 import { AdminShopsController } from './admin-shops.controller';
 import { AdminShopsService } from './admin-shops.service';
@@ -17,7 +16,7 @@ import { ShopsService } from './shops.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Shop, Order]),
+    TypeOrmModule.forFeature([Shop]),
     UsersModule,
     NotificationsModule,
   ],
