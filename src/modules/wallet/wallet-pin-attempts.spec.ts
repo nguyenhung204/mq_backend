@@ -2,26 +2,13 @@ import {
   TooManyRequestsException,
   WalletPinInvalidException,
 } from '../../common/errors/domain.exceptions';
+import { fakeRedis } from '../../common/testing/fake-redis';
 import { AttemptLimiterService } from '../../infra/redis/attempt-limiter.service';
 import { ShopsService } from '../shops/shops.service';
 import { WalletService } from './wallet.service';
 
 function limiter() {
-  const store = new Map<string, string>();
-  const redis: any = {
-    get: async (k: string) => store.get(k) ?? null,
-    set: async (k: string, v: string) => void store.set(k, v),
-    del: async (...k: string[]) => k.forEach((x) => store.delete(x)),
-    expire: async () => undefined,
-    raw: {
-      incr: async (k: string) => {
-        const n = Number(store.get(k) ?? 0) + 1;
-        store.set(k, String(n));
-        return n;
-      },
-    },
-  };
-  return new AttemptLimiterService(redis, { warn: jest.fn() } as never);
+  return new AttemptLimiterService(fakeRedis() as never, { warn: jest.fn() } as never);
 }
 
 describe('wallet PIN attempt counter is shared by transfers/withdraw and shop PIN checks (M13/N4)', () => {

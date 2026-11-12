@@ -344,14 +344,14 @@ describe('P2/P3: inventory transfer locking and receive validation', () => {
     s.warehouseInvRepo.findOrCreateForUpdate.mockImplementation(
       async (wid: string, vid: string) => {
         order.push(vid);
-        return { id: `${wid}:${vid}`, availableStock: 50 };
+        return { id: `${wid}:${vid}`, warehouseId: wid, variantId: vid, availableStock: 50 };
       },
     );
     await s.service.approve('a1', WH, 'tf-1');
     expect(order).toHaveLength(3);
     // variantRepo mock maps every SKU to 'va'; assert via ledger sku order
     expect(
-      (s.ledgerRepo.insert.mock.calls as Array<[{ sku: string }]>).map((c) => c[0].sku),
+      (s.ledgerRepo.insert.mock.calls as unknown as Array<[{ sku: string }]>).map((c) => c[0].sku),
     ).toEqual(['SKU-B', 'SKU-M', 'SKU-Z']);
   });
 

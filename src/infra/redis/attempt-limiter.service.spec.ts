@@ -1,38 +1,13 @@
 import { TooManyRequestsException } from '../../common/errors/domain.exceptions';
+import { fakeRedis } from '../../common/testing/fake-redis';
 import {
   AttemptLimiterService,
   ATTEMPT_LOCK_SECONDS,
 } from './attempt-limiter.service';
 
-/** Minimal in-memory Redis (get/set/del/expire/incr) that tracks TTLs. */
-function fakeRedis() {
-  const store = new Map<string, string>();
-  const ttl = new Map<string, number>();
-  return {
-    store,
-    ttl,
-    get: async (k: string) => store.get(k) ?? null,
-    set: async (k: string, v: string, t: number) => {
-      store.set(k, v);
-      ttl.set(k, t);
-    },
-    del: async (...ks: string[]) => ks.forEach((k) => store.delete(k)),
-    expire: async (k: string, t: number) => {
-      ttl.set(k, t);
-    },
-    raw: {
-      incr: async (k: string) => {
-        const n = Number(store.get(k) ?? 0) + 1;
-        store.set(k, String(n));
-        return n;
-      },
-    },
-  };
-}
-
 describe('AttemptLimiterService (N4)', () => {
-  const setup = () => {
-    const redis = fakeRedis();
+  const setup = (opts?: Parameters<typeof fakeRedis>[0]) => {
+    const redis = fakeRedis(opts);
     const audit = { warn: jest.fn() };
     const svc = new AttemptLimiterService(redis as never, audit as never);
     return { redis, audit, svc };
@@ -48,6 +23,7 @@ describe('AttemptLimiterService (N4)', () => {
     await expect(svc.begin('wallet-pin', 'u1')).resolves.toBe(5);
     await svc.finish('wallet-pin', 'u1', false, 5);
     expect(redis.ttl.get('attempts:lock:wallet-pin:u1')).toBe(ATTEMPT_LOCK_SECONDS);
+    expect(ATTEMPT_LOCK_SECONDS).toBe(900);
     await expect(svc.begin('wallet-pin', 'u1')).rejects.toBeInstanceOf(
       TooManyRequestsException,
     );
@@ -110,5 +86,63 @@ describe('AttemptLimiterService (N4)', () => {
     const call = audit.warn.mock.calls[0][0];
     expect(call.resourceId).toBeUndefined();
     expect(call.meta.email).toBe(longEmail);
+  });
+  it('AL01: the counter always has a TTL of at most the 15 minute window', async () => {
+    const { svc, redis } = setup();
+    const n = await svc.begin('wallet-pin', 'u1');
+    await svc.finish('wallet-pin', 'u1', false, n);
+    const ttl = redis.ttl.get('attempts:count:wallet-pin:u1')!;
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(900);
+  });
+
+  it('AL08: the lock TTL is 900 seconds (literal, not the exported constant)', async () => {
+    const { svc, redis } = setup();
+    for (let i = 0; i < 5; i++) await fail(svc, 'wallet-pin', 'u1');
+    expect(redis.ttl.get('attempts:lock:wallet-pin:u1')).toBe(900);
+  });
+
+  it('AL09: begin alone (slot taken, finish never ran) locks on the 6th slot', async () => {
+    const { svc, redis } = setup();
+    for (let i = 0; i < 5; i++) await svc.begin('wallet-pin', 'u1');
+    await expect(svc.begin('wallet-pin', 'u1')).rejects.toBeInstanceOf(
+      TooManyRequestsException,
+    );
+    expect(redis.store.get('attempts:lock:wallet-pin:u1')).toBe('1');
+    expect(redis.ttl.get('attempts:lock:wallet-pin:u1')).toBe(900);
+  });
+
+  it('AL10: while the lock exists the user is refused even if the counter expired', async () => {
+    const { svc, redis } = setup();
+    for (let i = 0; i < 5; i++) await fail(svc, 'wallet-pin', 'u1');
+    redis.store.delete('attempts:count:wallet-pin:u1'); // counter TTL elapsed
+    redis.ttl.delete('attempts:count:wallet-pin:u1');
+    await expect(svc.begin('wallet-pin', 'u1')).rejects.toBeInstanceOf(
+      TooManyRequestsException,
+    );
+  });
+
+  it('M-4: a failure between the counter ops can never leave a TTL-less counter', async () => {
+    // Old code: INCR then EXPIRE; EXPIRE failing left "attempts:count" forever.
+    const { svc, redis } = setup({ failOn: ['expire', 'set'] });
+    await svc.begin('wallet-pin', 'u1').catch(() => undefined);
+    for (const [k] of redis.store) {
+      if (k.startsWith('attempts:count:')) {
+        expect(redis.ttl.get(k)).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('M-4: a failing MULTI creates no key at all and the attempt is refused (fail closed)', async () => {
+    const { svc, redis } = setup({ failOn: ['exec'] });
+    await expect(svc.begin('wallet-pin', 'u1')).rejects.toThrow();
+    expect(redis.store.size).toBe(0);
+  });
+
+  it('M-4: a legacy TTL-less counter is repaired on the next hit', async () => {
+    const { svc, redis } = setup();
+    redis.store.set('attempts:count:wallet-pin:u1', '2'); // zombie, no ttl
+    await svc.begin('wallet-pin', 'u1');
+    expect(redis.ttl.get('attempts:count:wallet-pin:u1')).toBe(900);
   });
 });

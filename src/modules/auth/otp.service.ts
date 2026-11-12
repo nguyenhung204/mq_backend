@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { randomInt } from 'crypto';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { RedisKeys } from '../../common/constants/redis-keys';
+import { getRequestActorIp } from '../../common/request-context';
 import {
   InvalidOtpException,
   RegistrationNotFoundException,
@@ -30,6 +31,11 @@ export interface PendingEmailChange {
 export interface PendingWalletPin {
   otpHash: string;
 }
+
+/** Counter scope for total wrong attempts against one pending code. */
+const OTP_BURN_SCOPE = 'otp-burn';
+/** Wrong attempts (any IP) after which a pending public OTP is deleted. */
+export const OTP_BURN_AFTER = 10;
 
 @Injectable()
 export class OtpService {
@@ -75,6 +81,7 @@ export class OtpService {
       } satisfies PendingRegistration,
       this.ttlSeconds,
     );
+    await this.attempts.clearCounter(OTP_BURN_SCOPE, `registration:${email}`);
     this.logDevOtp(email, otp, 'register');
   }
 
@@ -95,7 +102,13 @@ export class OtpService {
     Pick<PendingRegistration, 'passwordHash' | 'fullName' | 'referrerCode'>
   > {
     const pending = await this.getPendingRegistration(email);
-    await this.assertOtp(pending.otpHash, otp);
+    await this.assertPublicOtp(
+      'registration-otp',
+      email,
+      pending.otpHash,
+      otp,
+      () => this.clearRegistrationOtp(email),
+    );
     return {
       passwordHash: pending.passwordHash,
       fullName: pending.fullName ?? null,
@@ -114,6 +127,8 @@ export class OtpService {
       { otpHash } satisfies PendingPasswordReset,
       this.ttlSeconds,
     );
+    // a fresh code starts a fresh burn budget
+    await this.attempts.clearCounter(OTP_BURN_SCOPE, `password-reset:${email}`);
     this.logDevOtp(email, otp, 'password-reset');
   }
 
@@ -124,11 +139,12 @@ export class OtpService {
     if (!pending) {
       throw new InvalidOtpException();
     }
-    await this.assertOtpLimited(
+    await this.assertPublicOtp(
       'password-reset-otp',
-      email.toLowerCase(),
+      email,
       pending.otpHash,
       otp,
+      () => this.clearPasswordResetOtp(email),
     );
   }
 
@@ -161,7 +177,7 @@ export class OtpService {
     if (!pending || pending.newEmail !== email.toLowerCase()) {
       throw new InvalidOtpException();
     }
-    await this.assertOtp(pending.otpHash, otp);
+    await this.assertOtpLimited('email-change-otp', userId, pending.otpHash, otp);
     return pending.newEmail;
   }
 
@@ -195,7 +211,7 @@ export class OtpService {
 
   /** assertOtp with a per-subject failure counter (5 failures -> 15 min lock). */
   private async assertOtpLimited(
-    scope: 'wallet-pin-otp' | 'password-reset-otp',
+    scope: 'wallet-pin-otp' | 'email-change-otp',
     subject: string,
     otpHash: string,
     otp: string,
@@ -206,6 +222,44 @@ export class OtpService {
       actorId: scope === 'wallet-pin-otp' ? subject : undefined,
     });
     if (!ok) throw new InvalidOtpException();
+  }
+
+  /**
+   * OTP checks reachable WITHOUT authentication (registration, password
+   * reset). A lock keyed by email alone would let anyone who knows the email
+   * lock the real owner out (SEC-P2-02), so:
+   *  - the 5-failures/15-min lock is per (email, client IP): an attacker only
+   *    locks themselves out;
+   *  - brute force across many IPs is bounded per code instead: after
+   *    OTP_BURN_AFTER wrong attempts in total the pending code is deleted and
+   *    must be requested again. That costs the owner one re-request, never a
+   *    lockout, and caps a guess budget at OTP_BURN_AFTER / 1,000,000 per code.
+   */
+  private async assertPublicOtp(
+    scope: 'registration-otp' | 'password-reset-otp',
+    email: string,
+    otpHash: string,
+    otp: string,
+    burn: () => Promise<void>,
+  ): Promise<void> {
+    const lower = email.toLowerCase();
+    const ip = getRequestActorIp() ?? 'unknown';
+    const subject = `${lower}|${ip}`;
+    const attempt = await this.attempts.begin(scope, subject);
+    const ok = await this.passwordService.verify(otpHash, otp);
+    await this.attempts.finish(scope, subject, ok, attempt, { email: lower });
+    const burnKey = `${scope === 'registration-otp' ? 'registration' : 'password-reset'}:${lower}`;
+    if (ok) {
+      await this.attempts.clearCounter(OTP_BURN_SCOPE, burnKey);
+      return;
+    }
+    const total = await this.attempts.countFailure(
+      OTP_BURN_SCOPE,
+      burnKey,
+      this.ttlSeconds,
+    );
+    if (total >= OTP_BURN_AFTER) await burn();
+    throw new InvalidOtpException();
   }
 
   private async assertOtp(otpHash: string, otp: string): Promise<void> {

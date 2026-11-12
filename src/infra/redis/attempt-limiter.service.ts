@@ -7,7 +7,10 @@ import { RedisService } from './redis.service';
 export type AttemptScope =
   | 'wallet-pin'
   | 'wallet-pin-otp'
-  | 'password-reset-otp';
+  | 'password-reset-otp'
+  | 'registration-otp'
+  | 'email-change-otp'
+  | 'change-password';
 
 export const ATTEMPT_MAX_FAILURES = 5;
 export const ATTEMPT_LOCK_SECONDS = 15 * 60;
@@ -17,7 +20,16 @@ const AUDIT_ACTION: Record<AttemptScope, string> = {
   'wallet-pin': 'wallet.pin.verify_failed',
   'wallet-pin-otp': 'wallet.pin_otp.verify_failed',
   'password-reset-otp': 'user.password_reset_otp.verify_failed',
+  'registration-otp': 'user.registration_otp.verify_failed',
+  'email-change-otp': 'user.email_change_otp.verify_failed',
+  'change-password': 'user.change_password.verify_failed',
 };
+
+/** Scopes whose subject embeds an email (kept out of varchar(64) resource_id). */
+const EMAIL_SUBJECT_SCOPES: ReadonlySet<AttemptScope> = new Set([
+  'password-reset-otp',
+  'registration-otp',
+]);
 
 /**
  * Per-subject brute-force guard for PIN / OTP checks (N4, M13).
@@ -44,9 +56,7 @@ export class AttemptLimiterService {
         'Too many failed attempts. Please try again in 15 minutes',
       );
     }
-    const key = RedisKeys.attemptCounter(scope, subject);
-    const n = await this.redis.raw.incr(key);
-    if (n === 1) await this.redis.expire(key, ATTEMPT_LOCK_SECONDS);
+    const n = await this.countFailure(scope, subject, ATTEMPT_LOCK_SECONDS);
     if (n > ATTEMPT_MAX_FAILURES) {
       await this.redis.set(lockKey, '1', ATTEMPT_LOCK_SECONDS);
       throw new TooManyRequestsException(
@@ -56,12 +66,47 @@ export class AttemptLimiterService {
     return n;
   }
 
+  /**
+   * Atomically INCR a failure counter that always has a TTL.
+   * One MULTI: `SET key 0 EX ttl NX` (creates it with its TTL only if absent),
+   * `INCR`, `TTL`. A crash cannot leave a counter without a TTL; a legacy
+   * TTL-less counter (-1) is repaired on the next hit.
+   */
+  async countFailure(
+    scope: string,
+    subject: string,
+    ttlSeconds: number,
+  ): Promise<number> {
+    const key = RedisKeys.attemptCounter(scope, subject);
+    const res = await this.redis.raw
+      .multi()
+      .set(key, '0', 'EX', ttlSeconds, 'NX')
+      .incr(key)
+      .ttl(key)
+      .exec();
+    const n = Number(res?.[1]?.[1]);
+    if (!res || res[1]?.[0] || !Number.isFinite(n)) {
+      throw new Error('attempt counter unavailable');
+    }
+    if (Number(res[2]?.[1]) === -1) await this.redis.expire(key, ttlSeconds);
+    return n;
+  }
+
+  /** Drop a counter (e.g. when the secret it guards is replaced). */
+  async clearCounter(scope: string, subject: string): Promise<void> {
+    await this.redis.del(RedisKeys.attemptCounter(scope, subject));
+  }
+
   async finish(
     scope: AttemptScope,
     subject: string,
     ok: boolean,
     attempt: number,
-    ctx?: { actorId?: string | null; resourceType?: string },
+    ctx?: {
+      actorId?: string | null;
+      resourceType?: string;
+      email?: string;
+    },
   ): Promise<void> {
     if (ok) {
       await this.redis.del(RedisKeys.attemptCounter(scope, subject));
@@ -81,12 +126,14 @@ export class AttemptLimiterService {
       actorId: ctx?.actorId ?? undefined,
       resourceType: ctx?.resourceType ?? 'user',
       // audit_logs.resource_id is varchar(64): an email subject goes to meta instead
-      resourceId: scope === 'password-reset-otp' ? undefined : subject,
+      resourceId: EMAIL_SUBJECT_SCOPES.has(scope) ? undefined : subject,
       reason: locked ? 'locked' : 'invalid',
       meta: {
         attempt,
         locked,
-        ...(scope === 'password-reset-otp' ? { email: subject } : {}),
+        ...(EMAIL_SUBJECT_SCOPES.has(scope)
+          ? { email: ctx?.email ?? subject }
+          : {}),
       },
     });
   }
