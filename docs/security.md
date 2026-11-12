@@ -298,6 +298,12 @@ app.enableCors({
 
 ---
 
+## 10b. Order and inventory integrity (Phase 2)
+
+- Cancel after payment is staff-only (CANCEL_ORDER with ALL/APPROVE) and writes a refund obligation + audit.
+- Violation-locked shops (`violationFlag`, `isSuspended`, status REJECTED) are 404 on storefront and payment-profile.
+- Express `trust proxy` comes from `TRUST_PROXY` (hops or false).
+
 ## 11. Maintenance Mode
 
 - `MaintenanceWritesInterceptor`: Block mọi POST/PUT/PATCH/DELETE khi maintenance
@@ -334,3 +340,4 @@ app.enableCors({
 | 10 | Set strong `POSTGRES_PASSWORD` | Required |
 | 11 | Set strong `MINIO_ROOT_PASSWORD` | Required |
 | 12 | Restrict Postgres to internal network | Required |
+| 13 | Set `TRUST_PROXY=<hops>` (e.g. `1`) when the API sits behind a reverse proxy; default `false`. Never `true` (client-spoofable). Without it the login throttler shares one bucket for all clients and audit IPs are the proxy's | Required behind proxy |

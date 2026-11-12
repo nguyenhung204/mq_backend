@@ -90,6 +90,8 @@
 | I-05 | Mọi thay đổi tồn kho đều ghi StockLedger |
 | I-06 | Transfer giữa 2 kho: source OUT → dest IN |
 | I-07 | Không cho phép available < 0 |
+| I-09 | Duyệt phiếu kho / chuyển kho khóa dòng phiếu (`pessimistic_write`) và kiểm lại trạng thái; unique `stock_ledger(slip_item_id, type)` (nếu không có dữ liệu trùng) |
+| I-10 | Nhận chuyển kho: phải nhận đủ số lượng đã gửi và SKU phải tồn tại ở shop đích, nếu không trả 422 `INVENTORY_TRANSFER_RECEIVE_MISMATCH` và không áp dụng gì. Chuyển kho IN_TRANSIT không hủy được |
 | I-08 | Inventory slip types: STOCK_IN, STOCK_OUT, ADJUSTMENT |
 
 ### Edge Cases
@@ -108,13 +110,19 @@
 |---|------|
 | O-01 | Checkout chỉ cho items thuộc 1 shop duy nhất |
 | O-02 | COD → status bắt đầu PENDING; MOCK → bắt đầu PAID |
-| O-03 | Cancel chỉ được trước SHIPPED |
+| O-03 | Cancel chỉ được trước SHIPPED. Buyer/seller chỉ hủy được đơn PENDING; đơn PAID/CONFIRMED/PACKED chỉ staff có CANCEL_ORDER (scope ALL/APPROVE: CS, Admin) hủy được, bắt buộc có lý do |
 | O-04 | Status flow phải tuân theo ORDER_STATUS_TRANSITIONS |
 | O-05 | Seller cancel → gửi email thông báo buyer |
 | O-06 | Sales-eligible (paid + delivered + RMA window + no active RMA) → referral / rank / settlement |
 | O-07 | Settlement tạo khi `salesEligibleAt` (không tạo ngay lúc DELIVERED) |
 | O-08 | Checkout là idempotent (Idempotency-Key header) |
 | O-09 | Shipping quote = preview, không reserve stock |
+| O-11 | Hủy đơn PAID/CONFIRMED/PACKED ghi 1 dòng `order_refund_obligations` (OPEN, amount = tổng đơn, unique theo order) + audit `order.refund_obligation.open` + thông báo buyer/shop; không có chuyển động ví, tồn kho vẫn trả lại |
+| O-12 | Mọi thao tác ghi trạng thái đơn (upload bill, reject/dispute bill, escalate, purge bill, cron hủy) đọc lại đơn với `pessimistic_write` và kiểm lại trạng thái trước khi lưu; việc chậm (sharp/S3) làm trước khi khóa |
+| O-13 | Cron hủy đơn chưa có bill kiểm lại "PENDING + chưa bill + chưa purge" dưới khóa |
+| O-14 | Đơn PENDING đã có bill: KHÔNG tự hủy (giữ hành vi cũ, chờ quyết định nghiệp vụ). Bill hiện hành của đơn PENDING không bị xóa ở retention 60 ngày (tránh đơn không thể xác nhận); sau 48h gắn cờ escalate cho Admin/CS như cũ. `ORDER_PENDING_EXPIRE_DAYS` (30) vẫn chưa dùng |
+| O-15 | Mã đơn `ORD-YYYYMMDD-` + 8 hex; trùng mã thì thử lại cả transaction tối đa 3 lần |
+| O-16 | Checkout chỉ nhận variant của sản phẩm `ACTIVE` (HIDDEN/REJECTED/PENDING hoặc thiếu sản phẩm -> 409 `PRODUCT_NOT_ACTIVE`) |
 | O-10 | REFUNDED → clear `salesEligibleAt`; void settlement `PENDING_RECONCILE` |
 
 ### Order Status Transitions
@@ -126,7 +134,8 @@ CONFIRMED → PACKED (seller)
 PACKED → SHIPPED (seller)
 SHIPPED → DELIVERED (seller)
 
-PENDING/PAID/CONFIRMED/PACKED → CANCELLED (buyer or seller)
+PENDING → CANCELLED (buyer, seller, staff)
+PAID/CONFIRMED/PACKED → CANCELLED (chỉ staff CANCEL_ORDER; ghi refund obligation)
 DELIVERED → RMA flow
 ```
 
