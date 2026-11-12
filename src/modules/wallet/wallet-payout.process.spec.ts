@@ -4,6 +4,7 @@ import { UserStatus } from '../../common/constants/user-status';
 import { MlmUserPayoutInvalidStatusException } from '../../common/errors/domain.exceptions';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import {
+  PAY_FAILED_PUBLIC_REASON,
   UNRECONCILED_PUBLIC_REASON,
   WalletPayoutService,
 } from './wallet-payout.service';
@@ -190,6 +191,16 @@ describe('WalletPayoutService.process (M6)', () => {
     expect(r.data.status).toBe(PayoutRequestStatus.PAY_FAILED);
     expect(h.ledger.releaseFrozen).toHaveBeenCalledTimes(1);
     expect(h.ledger.completeFrozen).not.toHaveBeenCalled();
+    // owner-visible reason is generic; the gateway text stays in audit/staff notice
+    expect(h.db.rejectionReason).toBe(PAY_FAILED_PUBLIC_REASON);
+    expect(h.db.rejectionReason).not.toMatch(/bank down/);
+    expect(h.audit.error).toHaveBeenCalledWith(expect.objectContaining({ reason: 'bank down' }));
+    expect(h.notify.toPayoutStaff).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining('bank down'),
+      expect.anything(),
+      expect.anything(),
+    );
   });
 
   it('completeFrozen fails after gateway success: PAID_UNRECONCILED + gatewayRef persisted, audited, staff notified', async () => {

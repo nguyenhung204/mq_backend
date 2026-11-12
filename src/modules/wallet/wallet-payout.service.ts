@@ -37,6 +37,10 @@ type ProcessResult =
   | { kind: 'failed'; locked: PayoutRequest; error: string }
   | { kind: 'unreconciled'; locked: PayoutRequest; error: string };
 
+/** Shown to the payout owner for PAY_FAILED rows (funds were returned). */
+export const PAY_FAILED_PUBLIC_REASON =
+  'The bank transfer could not be completed. Your points were returned to your available balance.';
+
 /** Shown to the payout owner for PAID_UNRECONCILED rows. */
 export const UNRECONCILED_PUBLIC_REASON =
   'Your withdrawal was sent and is being reconciled by our team.';
@@ -370,7 +374,9 @@ export class WalletPayoutService {
           locked.status = PayoutRequestStatus.PAY_FAILED;
           locked.processedByUserId = actor.id;
           locked.processedAt = new Date();
-          locked.rejectionReason = gatewayResult.error;
+          // Owner-visible: generic. The gateway text is in the audit row and
+          // the staff notification (result.error).
+          locked.rejectionReason = PAY_FAILED_PUBLIC_REASON;
           locked.gatewayRef = null;
           await em.getRepository(PayoutRequest).save(locked);
           await this.ledger.releaseFrozen(

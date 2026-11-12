@@ -195,7 +195,7 @@ describe('P2/P3: inventory transfer locking and receive validation', () => {
       notify as never,
       {} as never,
     );
-    return { db, service, stock, ledger, ledgerRepo, warehouseInvRepo, transferRepo };
+    return { db, service, stock, ledger, ledgerRepo, warehouseInvRepo, transferRepo, variantRepo };
   }
   const full = { items: [{ sku: 'SKU-A', receivedQuantity: 10 }] };
 
@@ -355,4 +355,40 @@ describe('P2/P3: inventory transfer locking and receive validation', () => {
     ).toEqual(['SKU-B', 'SKU-M', 'SKU-Z']);
   });
 
+
+  it('N42: receive resolves and credits destination SKUs in SKU order (items stored B, A)', async () => {
+    const s = setup(InventoryTransferStatus.IN_TRANSIT, true, [
+      { id: 'i1', sku: 'SKU-B', quantity: 2 },
+      { id: 'i2', sku: 'SKU-A', quantity: 3 },
+    ]);
+    await s.service.receive('r1', WH, 'tf-1', {
+      items: [
+        { sku: 'SKU-B', receivedQuantity: 2 },
+        { sku: 'SKU-A', receivedQuantity: 3 },
+      ],
+    });
+    const looked = s.variantRepo.findByShopAndSku.mock.calls
+      .filter((c: unknown[]) => c[0] === 'shop-2')
+      .map((c: unknown[]) => c[1]);
+    expect(looked).toEqual(['SKU-A', 'SKU-B']);
+    expect(
+      (s.ledgerRepo.insert.mock.calls as unknown as Array<[{ sku: string; type: string }]>)
+        .filter((c) => c[0].type === 'TRANSFER_IN')
+        .map((c) => c[0].sku),
+    ).toEqual(['SKU-A', 'SKU-B']);
+  });
+
+  it('N45: lines of the same SKU are applied in a stable id order', async () => {
+    const s = setup(InventoryTransferStatus.PENDING, true, [
+      { id: 'i9', sku: 'SKU-A', quantity: 1 },
+      { id: 'i1', sku: 'SKU-A', quantity: 1 },
+      { id: 'i5', sku: 'SKU-A', quantity: 1 },
+    ]);
+    await s.service.approve('a1', WH, 'tf-1');
+    expect(
+      (s.ledgerRepo.insert.mock.calls as unknown as Array<[{ slipItemId: string }]>).map(
+        (c) => c[0].slipItemId,
+      ),
+    ).toEqual(['i1', 'i5', 'i9']);
+  });
 });

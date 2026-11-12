@@ -280,6 +280,86 @@ describe('commission reversal (M1, R1)', () => {
       };
     };
 
+    const failedAudits = (h: ReturnType<typeof makeHarness>) =>
+      h.audit.error.mock.calls
+        .map((c: any[]) => c[0])
+        .filter((a: any) => a.action === 'commission.reversal.failed');
+
+    it('N28: a changed shortfall reason on retry is audited once more, the same reason is not', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      const h = makeHarness({ available: 0 });
+      await credit(h);
+      h.wallet.available = 10;
+      await h.svc.reverseBySourceOrderIdempotent('ord-1'); // parked: insufficient_available_balance
+      withSweepQb(h);
+      await h.svc.retryPendingReversals();
+      expect(failedAudits(h)).toHaveLength(1); // same reason: silent
+      // reason changes: the credit tx and ledger points become unreadable
+      h.walletTxs.length = 0;
+      h.ledgerRows[0].walletTxId = 'gone';
+      delete h.ledgerRows[0].meta.points;
+      await h.svc.retryPendingReversals();
+      const audits = failedAudits(h);
+      expect(audits).toHaveLength(2);
+      expect(audits[1]).toMatchObject({ reason: 'credited_points_unknown', meta: expect.objectContaining({ retry: true }) });
+      await h.svc.retryPendingReversals();
+      expect(failedAudits(h)).toHaveLength(2);
+    });
+
+    describe('unexpected errors on retry (N26, N29, stale meta)', () => {
+      const parked = async () => {
+        process.env.COMMISSION_PAYOUT_HOLD = 'false';
+        const h = makeHarness({ available: 0 });
+        await credit(h);
+        h.wallet.available = 10;
+        await h.svc.reverseBySourceOrderIdempotent('ord-1');
+        withSweepQb(h);
+        h.audit.error.mockClear();
+        h.wallet.available = 100; // enough, but the debit blows up
+        return h;
+      };
+
+      it('persists reversalRetryError and audits once per distinct (normalised) error', async () => {
+        const h = await parked();
+        h.walletLedger.debitAvailable.mockRejectedValue(new Error('deadlock detected pid 4711'));
+        await h.svc.retryPendingReversals();
+        expect(failedAudits(h)).toHaveLength(1);
+        expect(h.ledgerRows[0].meta.reversalRetryError).toBe('deadlock detected pid #'); // N29
+        h.walletLedger.debitAvailable.mockRejectedValue(new Error('deadlock detected pid 9999'));
+        await h.svc.retryPendingReversals();
+        expect(failedAudits(h)).toHaveLength(1); // N26: same error text once numbers are normalised
+        h.walletLedger.debitAvailable.mockRejectedValue(new Error('connection reset'));
+        await h.svc.retryPendingReversals();
+        expect(failedAudits(h)).toHaveLength(2);
+        expect(h.ledgerRows[0].meta.reversalRetryError).toBe('connection reset');
+      });
+
+      it('does not overwrite concurrent meta with the pre-lock snapshot', async () => {
+        const h = await parked();
+        const live = h.ledgerRows[0];
+        h.walletLedger.debitAvailable.mockImplementationOnce(async () => {
+          // a concurrent writer updates the row after the sweep read its snapshot
+          live.meta = { ...live.meta, reversalAttempts: 99, concurrent: true };
+          throw new Error('boom');
+        });
+        await h.svc.retryPendingReversals();
+        expect(live.meta.reversalAttempts).toBe(99);
+        expect(live.meta.concurrent).toBe(true);
+        expect(live.meta.reversalPending).toBe(true);
+        expect(live.meta.reversalRetryError).toBe('boom');
+      });
+
+      it('a later successful reversal clears the stale error marker', async () => {
+        const h = await parked();
+        h.walletLedger.debitAvailable.mockRejectedValueOnce(new Error('boom'));
+        await h.svc.retryPendingReversals();
+        expect(h.ledgerRows[0].meta.reversalRetryError).toBe('boom');
+        await h.svc.retryPendingReversals(); // debit works now
+        expect(h.ledgerRows[0].status).toBe(CommissionLedgerStatus.VOID);
+        expect(h.ledgerRows[0].meta.reversalRetryError).toBeUndefined();
+      });
+    });
+
     it('hourly retries of a still-stuck row do not add audit rows (retention-exempt action)', async () => {
       process.env.COMMISSION_PAYOUT_HOLD = 'false';
       const h = makeHarness({ available: 0 });

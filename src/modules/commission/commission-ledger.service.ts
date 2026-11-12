@@ -41,6 +41,15 @@ export interface CreateCommissionInput {
   meta?: Record<string, unknown> | null;
 }
 
+/** Error text without ids/numbers, so variable data cannot defeat the dedupe. */
+function normalizeErrorText(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
+    .replace(/\d+/g, '#')
+    .slice(0, 200);
+}
+
 interface ReversalShortfall {
   ledgerId: string;
   beneficiaryUserId: string;
@@ -422,15 +431,30 @@ export class CommissionLedgerService {
           reversed += 1;
         }
       } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err);
-        // same bounded-audit rule for unexpected errors: only when the error
-        // text differs from the one already recorded on the row
-        if (row.meta?.reversalRetryError === reason) continue;
-        await this.ledger
-          .update(row.id, {
-            meta: { ...(row.meta ?? {}), reversalRetryError: reason },
-          })
-          .catch(() => undefined);
+        const reason = normalizeErrorText(err);
+        // Same bounded-audit rule for unexpected errors: only when the
+        // (normalised) error text differs from the one recorded on the row.
+        // The check and the write happen under the row lock on the CURRENT
+        // meta, never on the pre-lock snapshot, so a concurrent reversal
+        // attempt's reversalPending/reversalAttempts are not overwritten.
+        let first = true;
+        try {
+          first = await this.ledger.manager.transaction(async (em) => {
+            const repo = em.getRepository(CommissionLedger);
+            const locked = await repo.findOne({
+              where: { id: row.id },
+              lock: { mode: 'pessimistic_write' },
+            });
+            if (!locked) return false;
+            if (locked.meta?.reversalRetryError === reason) return false;
+            locked.meta = { ...(locked.meta ?? {}), reversalRetryError: reason };
+            await repo.save(locked);
+            return true;
+          });
+        } catch {
+          // cannot dedupe: audit this once rather than lose the signal
+        }
+        if (!first) continue;
         this.audit.error({
           action: 'commission.reversal.failed',
           outcome: 'failure',
@@ -521,6 +545,7 @@ export class CommissionLedgerService {
     delete keptMeta.reversalPending;
     delete keptMeta.reversalPendingReason;
     delete keptMeta.reversalPendingAt;
+    delete keptMeta.reversalRetryError;
     locked.status = CommissionLedgerStatus.VOID;
     locked.meta = {
       ...keptMeta,
@@ -592,8 +617,10 @@ export class CommissionLedgerService {
   ): Promise<{ row: null; shortfall: ReversalShortfall }> {
     const attempts = Number(locked.meta?.reversalAttempts ?? 0) + 1;
     const changed = locked.meta?.reversalPendingReason !== reason;
+    const { reversalRetryError: _stale, ...rest } = locked.meta ?? {};
+    void _stale;
     locked.meta = {
-      ...(locked.meta ?? {}),
+      ...rest,
       reversalPending: true,
       reversalPendingReason: reason,
       reversalPendingAt: new Date().toISOString(),
