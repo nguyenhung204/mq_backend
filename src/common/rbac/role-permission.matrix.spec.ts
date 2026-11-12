@@ -86,6 +86,9 @@ describe('ROLE_PERMISSION_MATRIX', () => {
       getRolePermissionScope(UserRole.ACCOUNTANT, Permission.PROCESS_PAYOUT),
     ).toBe(PermissionScope.NONE);
     expect(getRolePermissionScope(UserRole.ACCOUNTANT, Permission.APPROVE_MLM)).toBe(
+      PermissionScope.APPROVE,
+    );
+    expect(getRolePermissionScope(UserRole.ADMIN, Permission.APPROVE_MLM)).toBe(
       PermissionScope.NONE,
     );
     expect(
@@ -172,9 +175,11 @@ describe('ROLE_PERMISSION_MATRIX', () => {
     expect(grants.permissionScopes[Permission.PAYOUT_SELLER]).toBe(
       PermissionScope.APPROVE,
     );
-    expect(grants.permissionScopes[Permission.APPROVE_MLM]).toBeUndefined();
+    expect(grants.permissionScopes[Permission.APPROVE_MLM]).toBe(
+      PermissionScope.APPROVE,
+    );
     expect(grants.permissionScopes[Permission.PROCESS_PAYOUT]).toBeUndefined();
-    expect(grants.permissions).not.toContain(Permission.APPROVE_MLM);
+    expect(grants.permissions).toContain(Permission.APPROVE_MLM);
     expect(isMutatingPermissionScope(PermissionScope.APPROVE)).toBe(false);
     expect(isMutatingPermissionScope(PermissionScope.ALL)).toBe(true);
   });
