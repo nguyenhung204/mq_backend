@@ -193,6 +193,10 @@ describe('WalletPayoutService.process (M6)', () => {
     expect(h.ledger.completeFrozen).not.toHaveBeenCalled();
     // owner-visible reason is generic; the gateway text stays in audit/staff notice
     expect(h.db.rejectionReason).toBe(PAY_FAILED_PUBLIC_REASON);
+    // R36: pin the user-facing wording (funds returned), not just the constant
+    expect(PAY_FAILED_PUBLIC_REASON).toBe(
+      'The bank transfer could not be completed. Your points were returned to your available balance.',
+    );
     expect(h.db.rejectionReason).not.toMatch(/bank down/);
     expect(h.audit.error).toHaveBeenCalledWith(expect.objectContaining({ reason: 'bank down' }));
     expect(h.notify.toPayoutStaff).toHaveBeenCalledWith(
