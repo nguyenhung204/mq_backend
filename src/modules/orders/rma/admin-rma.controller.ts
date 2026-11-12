@@ -126,7 +126,7 @@ export class AdminRmaController {
 
   @Post(':rmaId/force-receive')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions(Permission.PROCESS_RMA)
+  @RequirePermissions(Permission.PROCESS_RMA, Permission.FORCE_ORDER_PAYMENT)
   @ApiOperation({
     summary: 'Force RETURN_RECEIVED after SLA escalate (seller delayed)',
   })
@@ -146,7 +146,7 @@ export class AdminRmaController {
 
   @Post(':rmaId/force-accept-return')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions(Permission.PROCESS_RMA)
+  @RequirePermissions(Permission.PROCESS_RMA, Permission.FORCE_ORDER_PAYMENT)
   @ApiOperation({
     summary: 'Force accept return → REFUND_PENDING after SLA escalate',
   })
@@ -162,7 +162,7 @@ export class AdminRmaController {
 
   @Post(':rmaId/force-refund-sent')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions(Permission.PROCESS_RMA)
+  @RequirePermissions(Permission.PROCESS_RMA, Permission.FORCE_ORDER_PAYMENT)
   @ApiOperation({ summary: 'Force REFUND_SENT after SLA escalate' })
   forceRefundSent(
     @CurrentUser() user: AuthUser,

@@ -245,6 +245,33 @@ describe('route authorization enumeration', () => {
     ).toEqual(EXPECTED_APPROVAL_ROUTES);
   });
 
+  it('A3: exactly the force-* / mark-refunded RMA routes co-require FORCE_ORDER_PAYMENT', () => {
+    const withForce = routes
+      .filter((r) => r.path.startsWith('/admin/rma'))
+      .filter((r) => r.permissions.includes(Permission.FORCE_ORDER_PAYMENT))
+      .map((r) => r.key)
+      .sort();
+    expect(withForce).toEqual(
+      [
+        'POST /admin/rma/:rmaId/force-accept-return',
+        'POST /admin/rma/:rmaId/force-close-abandoned',
+        'POST /admin/rma/:rmaId/force-close-goods-returned',
+        'POST /admin/rma/:rmaId/force-complete',
+        'POST /admin/rma/:rmaId/force-receive',
+        'POST /admin/rma/:rmaId/force-refund-sent',
+        'POST /admin/rma/:rmaId/mark-refunded',
+      ].sort(),
+    );
+    // no force-* route is left without the co-requirement
+    const forceRoutes = routes.filter(
+      (r) => r.path.startsWith('/admin/rma') && /force-/.test(r.path),
+    );
+    expect(forceRoutes.length).toBe(6);
+    for (const r of forceRoutes) {
+      expect(r.permissions).toContain(Permission.FORCE_ORDER_PAYMENT);
+    }
+  });
+
   // ── INV2: no APPROVE-scope direct writes ────────────────────────────
   const ALL_ROLES = Object.values(UserRole);
 
@@ -327,6 +354,10 @@ describe('route authorization enumeration', () => {
     ['POST /admin/rma/:rmaId/force-close-goods-returned', F, T, T, F, F, F, F],
     ['POST /admin/rma/:rmaId/force-close-abandoned', F, T, T, F, F, F, F],
     ['POST /admin/rma/:rmaId/mark-refunded', F, T, T, F, F, F, F],
+    ['POST /admin/rma/:rmaId/force-receive', F, T, T, F, F, F, F],
+    ['POST /admin/rma/:rmaId/force-accept-return', F, T, T, F, F, F, F],
+    ['POST /admin/rma/:rmaId/force-refund-sent', F, T, T, F, F, F, F],
+    ['POST /admin/rma/:rmaId/resolve-dispute', F, T, T, T, T, T, F], // stays with CS (spec round 2)
     ['POST /admin/rma/:rmaId/approve', F, T, T, T, T, T, F], // SHOP seller desk + ALL staff; BUYER uses /rma/*
     ['GET /admin/rma', F, T, T, T, T, T, F],
     ['POST /admin/orders/checkout', F, T, T, F, F, F, F], // admin-on-behalf checkout: staff only
