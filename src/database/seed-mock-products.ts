@@ -2,8 +2,6 @@ import 'dotenv/config';
 import { DataSource, In } from 'typeorm';
 import { ProductStatus } from '../common/constants/product-status';
 import { ShopStatus } from '../common/constants/shop-status';
-import { UserRole } from '../common/constants/user-role';
-import { UserStatus } from '../common/constants/user-status';
 import { User } from '../modules/users/entities/user.entity';
 import { Shop } from '../modules/shops/entities/shop.entity';
 import { Category } from '../modules/products/entities/category.entity';

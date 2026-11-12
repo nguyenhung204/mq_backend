@@ -116,7 +116,7 @@ describe('NotificationCenter catalog resolution', () => {
     ]);
     expect(
       insertedTargets().some(
-        (t: { type: string; value?: string }) =>
+        (t: { type: NotificationTargetType; value?: UserRole }) =>
           t.type === NotificationTargetType.ROLE && t.value === UserRole.CS,
       ),
     ).toBe(false);
