@@ -322,6 +322,8 @@ stateDiagram-v2
 | `currency` | VARCHAR(5) | DEFAULT 'TWD' | Đơn vị tiền tệ |
 | `created_at` | TIMESTAMPTZ | auto | |
 
+> Bất biến số dư: `balance = available + frozen` (rút tiền ghi OUT hai lần: freeze rồi complete, nên KHÔNG dùng ΣIN − ΣOUT). Migration `1724500000000-WalletBalanceNonNegativeCheck` thêm `chk_wallets_balances_non_negative CHECK (available_balance >= 0 AND frozen_balance >= 0) NOT VALID` (không quét/đổi dữ liệu cũ; có thể `VALIDATE CONSTRAINT` sau khi kiểm tra không còn dòng âm).
+
 #### WalletTransaction
 
 | Field | Type | Constraints | Mô tả |
@@ -342,7 +344,7 @@ stateDiagram-v2
 | `id` | UUID | PK | |
 | `user_id` | UUID | FK → users | Người yêu cầu |
 | `amount` | DECIMAL(14,2) | NOT NULL | Số tiền rút |
-| `status` | VARCHAR(20) | DEFAULT 'PENDING' | PENDING/APPROVED/COMPLETED/REJECTED/PAY_FAILED |
+| `status` | VARCHAR(20) | DEFAULT 'PENDING' | PENDING/APPROVED/PROCESSING/COMPLETED/REJECTED/PAY_FAILED/PAID_UNRECONCILED (không có CHECK; PROCESSING = đã claim trước khi gọi cổng, PAID_UNRECONCILED = cổng đã chi nhưng quyết toán ví lỗi, có `gateway_ref`) |
 | `bank_info` | JSONB | NOT NULL | Thông tin ngân hàng |
 | `created_at` | TIMESTAMPTZ | auto | |
 | `processed_at` | TIMESTAMPTZ | NULLABLE | Thời điểm xử lý |
@@ -390,6 +392,8 @@ stateDiagram-v2
 | `status` | VARCHAR(20) | DEFAULT 'PENDING' | PENDING/CREDITED/VOID |
 | `month` | VARCHAR(7) | NULLABLE | YYYY-MM (cho monthly) |
 | `created_at` | TIMESTAMPTZ | auto | |
+
+> `commission_ledger.meta` (jsonb) mang `points` (PTS đã cộng ví), `fxRateTwdUsd`, `pointUsdValue`; khi đảo thiếu số dư: `reversalPending`, `reversalPendingReason`, `reversalPendingAt`, `reversalAttempts`. Lệnh đảo: dòng VOID `REVERSE:<idempotency_key>` + giao dịch ví OUT (`ref_type = commission_ledger_reverse`) bằng đúng số `points`. Đơn vào kỳ đã chốt: bản ghi `audit_logs` với `action = 'commission.late_order'` (không có bảng mới).
 
 #### MonthlyVolumeSnapshot
 
@@ -493,3 +497,4 @@ stateDiagram-v2
 - **Production**: `TYPEORM_SYNC=false`, chạy migration files trong `src/database/migrations/`
 - TypeORM `migrationsRun: true` tự chạy pending migrations khi app start
 - Script: `pnpm db:sync` — sync schema thủ công (dev only)
+- Phase 2 (builder A): `1724500000000-WalletBalanceNonNegativeCheck` (CHECK NOT VALID, idempotent, `down()` bỏ constraint). Không có bảng/cột mới nào khác; trạng thái payout mới (`PROCESSING`, `PAID_UNRECONCILED`) nằm trong cột `varchar(20)` hiện có. `deploy/initdb` cần thêm constraint tương ứng (xem build-report).

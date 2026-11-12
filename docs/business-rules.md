@@ -189,7 +189,11 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 | C-04 | Global fund: 2% doanh số platform → chia cho top ranks |
 | C-05 | Loyalty bonus: 28,000 TWD nếu đạt ≥ 2000 TWD/tháng × 12 tháng liên tiếp |
 | C-06 | Commission PENDING → CREDITED (credit vào ví) |
-| C-07 | Commission có thể VOID nếu order bị cancel/refund |
+| C-07 | Commission có thể VOID nếu order bị cancel/refund. Đảo hoa hồng CREDITED trừ ĐÚNG số điểm (PTS) đã cộng (đọc từ giao dịch ví cộng / `meta.points`, không tính lại từ TWD hay tỷ giá hiện tại); hàm đảo dùng cho cả 4 loại, hiện chỉ REFERRAL có `source_order_id` nên chỉ REFERRAL được kích hoạt theo đơn hoàn. Dòng PENDING chỉ bị VOID. Khóa dòng ledger (`pessimistic_write`) khi đảo để không ghi VOID đè CREDITED do flush |
+| C-09 | Đảo thiếu số dư (available < điểm đã cộng): fail closed, không trừ một phần, không âm; dòng giữ CREDITED với `meta.reversalPending=true` + `reversalPendingReason`, audit DB `commission.reversal.failed`, báo admin (`COMMISSION_JOB_FAILED`); thử lại ở lần đảo kế tiếp của cùng đơn. Không có sổ nợ |
+| C-10 | Đơn trở thành sales-eligible khi kỳ chứa `sales_eligible_at` đã có batch COMPLETED (tháng: TEAM/LOYALTY; quý: GLOBAL) được ghi audit `commission.late_order` và xem qua `GET /admin/commission/periods/late-orders?period=YYYY-MM|YYYYQn` (chỉ đọc; không đổi ai được trả) |
+| C-11 | Overview tháng, báo cáo hoa hồng và cây MLM tách hoa hồng PENDING (đang giữ do `COMMISSION_PAYOUT_HOLD`) ra `pendingAmount`/`pending`; các trường cũ chỉ tính CREDITED |
+| C-12 | `ensureSeeded` của rank config chỉ thêm rank còn thiếu (INSERT ... ON CONFLICT DO NOTHING); không bao giờ ghi đè tên/`globalFundTier`/% mà admin đã sửa |
 | C-08 | Monthly calculation chạy bằng cron job |
 
 ### Commission Types
@@ -210,7 +214,7 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 | # | Rule |
 |---|------|
 | W-01 | Mỗi user có 1 wallet (auto-create khi cần) |
-| W-02 | Balance = tổng IN - tổng OUT |
+| W-02 | Bất biến số dư: `balance = available + frozen` (KHÔNG phải ΣIN − ΣOUT: rút tiền ghi OUT hai lần, lúc freeze và lúc complete). `available >= 0` và `frozen >= 0` (CHECK `chk_wallets_balances_non_negative`, NOT VALID) |
 | W-03 | Rút tiền: balance → frozen (WITHDRAW_FREEZE) |
 | W-04 | Approve rút: frozen → 0 + OUT (WITHDRAW_COMPLETE) |
 | W-05 | Reject rút: frozen → balance (WITHDRAW_RELEASE) |
@@ -218,7 +222,10 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 | W-07 | Commission credit: IN với reason tương ứng |
 | W-08 | Không được rút nếu balance < amount |
 | W-09 | Wallet PIN required cho rút tiền và P2P |
-| W-10 | Manual adjust (admin) — luôn ghi audit log |
+| W-10 | Manual adjust (admin) — luôn ghi audit log; `POST /admin/wallet/adjust` bắt buộc header `Idempotency-Key` (replay không cộng/trừ hai lần) |
+| W-11 | PIN ví, OTP đặt PIN ví và OTP đặt lại mật khẩu: tối đa 5 lần sai, sau đó khóa 15 phút (bộ đếm Redis theo user, theo email với đặt lại mật khẩu; đúng thì reset bộ đếm). PIN dùng chung một bộ đếm cho chuyển điểm, rút điểm, đổi bank-info và QR của shop. Mỗi lần sai ghi audit |
+| W-12 | Chi rút điểm (`process`): khóa dòng và đổi APPROVED -> PROCESSING (commit) TRƯỚC khi gọi cổng; lần gọi thứ hai nhận 409 và không bao giờ tới cổng. Cổng nhận `amountPts` (điểm bị trừ) và `fiatAmountTwd` (số TWD phải chuyển, bắt buộc > 0; cổng thật PHẢI dùng `fiatAmountTwd` và `payoutId` làm idempotency key). Cổng lỗi -> PAY_FAILED + trả frozen. Cổng thành công nhưng quyết toán ví lỗi -> PAID_UNRECONCILED (giữ `gatewayRef`, audit `admin.wallet.payout.unreconciled`, báo staff) cần đối soát tay; PROCESSING còn lại sau sự cố cũng cần đối soát tay (frozen vẫn giữ nguyên) |
+| W-13 | `approve` và `reject` rút điểm cùng khóa dòng và kiểm tra lại PENDING trong khóa: lệnh duyệt cũ không ghi đè REJECTED |
 
 ### Validation
 
@@ -273,6 +280,8 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 | F-03 | Seller payout = order total - platform fee - shipping |
 | F-04 | Payout batch: admin tạo đợt payout cho nhiều seller |
 | F-05 | Landing cost = giá sản phẩm + shipping + tax + platform fee |
+| F-06 | `platformFeePercent` và `commissionPercent` phải là số trong [0, 100] (400 nếu ngoài khoảng). Tỷ giá FX (1 TWD = x): USD/MYR/SGD tối đa 10, VND tối đa 100000, > 0 (chặn gõ nhầm, ~100x tỷ giá thật) |
+| F-07 | Phiếu đối soát seller: tạo (khóa settlements, kiểm tra còn PENDING_RECONCILE, tạo phiếu + items, chuyển INCLUDED_IN_PAYOUT) là MỘT transaction; duyệt/từ chối khóa phiếu và kiểm tra lại PENDING. Từ chối xóa `seller_payout_items` của phiếu và đưa settlement INCLUDED_IN_PAYOUT về PENDING_RECONCILE (settlement đã VOIDED không bị hồi sinh) để có thể lập phiếu lại; danh sách settlement bị gỡ nằm trong audit `admin.finance.payout.reject` (`meta.settlementIds`). Phiếu REJECTED không còn items |
 
 ---
 

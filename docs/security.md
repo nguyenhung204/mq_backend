@@ -51,6 +51,7 @@ sequenceDiagram
 - **Rate limit**: 5 requests/60s (register), 3 requests/60s (resend)
 - **Length**: 6 digits
 - **Dev mode**: `OTP_LOG_PLAINTEXT=1` logs OTP to console (NEVER in production)
+- **Attempt counters (N4/M13)**: wallet PIN, wallet-PIN OTP and password-reset OTP verification are limited per subject in Redis (`attempts:count:<scope>:<id>`, `attempts:lock:<scope>:<id>`): 5 failures within 15 min lock that subject for 15 min (HTTP 429, even with the correct secret); success resets the counter. The slot is reserved (atomic INCR) before the hash check, so parallel guesses cannot exceed the limit. Scope keys: `wallet-pin` (user id; shared by transfer, withdraw, shop bank-info and shop QR changes), `wallet-pin-otp` (user id), `password-reset-otp` (lower-cased email). Every failure is audited in DB (`wallet.pin.verify_failed`, `wallet.pin_otp.verify_failed`, `user.password_reset_otp.verify_failed`; `reason=locked` on the locking attempt). Not covered (residual): registration and email-change OTP.
 
 ---
 
@@ -177,7 +178,7 @@ Danh sách route có `@ApprovalAction()` được khóa bởi test `common/rbac/
 
 ## 4. Idempotency
 
-- Áp dụng cho: checkout, financial transactions
+- Áp dụng cho: checkout, financial transactions (gồm `POST /admin/wallet/adjust` và `POST /admin/wallet/payouts/:id/process`; header bắt buộc, UI admin tự sinh key)
 - Header: `Idempotency-Key: <uuid-v4>`
 - Storage: Redis (TTL 24h)
 - Logic:
@@ -243,6 +244,7 @@ app.enableCors({
 - Tất cả thay đổi role/permission
 - Login/logout events
 - Financial operations (commission, payout, adjust)
+- Money-integrity events: `commission.reversal.failed`, `commission.late_order`, `admin.wallet.payout.unreconciled`, PIN/OTP failures (see 1.4)
 - Order status changes
 - Admin actions (approve/reject/suspend)
 - DSAR requests
