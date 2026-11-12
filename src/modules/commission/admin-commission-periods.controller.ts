@@ -20,6 +20,7 @@ import { IsOptional, IsString, MaxLength } from 'class-validator';
 import { Permission } from '../../common/constants/permissions';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
+import { ApprovalAction } from '../../common/decorators/approval-action.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
@@ -57,6 +58,7 @@ export class AdminCommissionPeriodsController {
   @Post(':yearMonth/mark-paid')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.APPROVE_MLM)
+  @ApprovalAction()
   @ApiOperation({
     summary: 'Mark commission period as paid (reconciliation bookkeeping)',
   })
