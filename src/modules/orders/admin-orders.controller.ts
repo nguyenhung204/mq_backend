@@ -15,6 +15,7 @@ import { Permission } from '../../common/constants/permissions';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Idempotent } from '../../common/decorators/idempotent.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
+import { ScopedAdminRoute } from '../../common/decorators/approval-action.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { normalizePagination } from '../../common/pagination';
@@ -35,6 +36,7 @@ import { OrdersService } from './orders.service';
 @ApiTags('OrderAdmin')
 @ApiCookieAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
+@ScopedAdminRoute()
 @Controller('admin/orders')
 export class AdminOrdersController {
   constructor(
