@@ -48,6 +48,29 @@ describe('FinanceConfigService', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
+  it.each([
+    ['platformFeePercent', { platformFeePercent: '100.01', commissionPercent: '10' }],
+    ['platformFeePercent', { platformFeePercent: '-1', commissionPercent: '10' }],
+    ['platformFeePercent', { platformFeePercent: '1e3', commissionPercent: '10' }],
+    ['commissionPercent', { platformFeePercent: '5', commissionPercent: '250' }],
+    ['commissionPercent', { platformFeePercent: '5', commissionPercent: 'abc' }],
+  ])('M13: rejects out-of-range %s without inserting', async (field, dto) => {
+    await expect(service.create(superAdmin, dto)).rejects.toThrow(
+      new RegExp(`${field} must be a number between 0 and 100`),
+    );
+    expect(repo.insert).not.toHaveBeenCalled();
+  });
+
+  it('M13: accepts the 0 and 100 boundaries', async () => {
+    repo.findActive.mockResolvedValue(null);
+    repo.insert.mockImplementation(async (d) => ({
+      id: 'c', ...d, createdAt: new Date(), updatedAt: new Date(),
+    }));
+    await expect(
+      service.create(superAdmin, { platformFeePercent: '0', commissionPercent: '100' }),
+    ).resolves.toBeDefined();
+  });
+
   it('creates PENDING_APPROVAL config with encrypted keys', async () => {
     repo.findActive.mockResolvedValue(null);
     repo.insert.mockImplementation(async (data) => ({
