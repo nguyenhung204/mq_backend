@@ -237,7 +237,7 @@ describe('code request cap: per (email, IP bucket) and per email (N3-01, R21, R2
 
   it('many IPs are bounded by the per-email ceiling of 20 per hour', async () => {
     const { svc } = build();
-    const results = [];
+    const results: boolean[] = [];
     for (let i = 0; i < 24; i++) results.push((await ask(svc, `9.9.${i}.1`)).allowed);
     expect(results.filter(Boolean)).toHaveLength(OTP_REQUEST_MAX_PER_EMAIL_PER_WINDOW);
   });
