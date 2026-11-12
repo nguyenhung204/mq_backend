@@ -24,6 +24,7 @@ import { ApprovalAction } from '../../common/decorators/approval-action.decorato
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { CommissionLateOrdersService } from './commission-late-orders.service';
 import { CommissionPeriodMarksService } from './commission-period-marks.service';
 
 class MarkPeriodPaidDto {
@@ -41,18 +42,39 @@ class ListCommissionPeriodsQueryDto {
   yearMonth?: string;
 }
 
+class ListLateOrdersQueryDto {
+  @ApiPropertyOptional({ description: 'YYYY-MM or YYYYQn' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(7)
+  period?: string;
+}
+
 @ApiTags('AdminCommissionPeriods')
 @ApiCookieAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('admin/commission/periods')
 export class AdminCommissionPeriodsController {
-  constructor(private readonly marks: CommissionPeriodMarksService) {}
+  constructor(
+    private readonly marks: CommissionPeriodMarksService,
+    private readonly lateOrders: CommissionLateOrdersService,
+  ) {}
 
   @Get()
   @RequirePermissions(Permission.VIEW_MLM_COMSN)
   @ApiOperation({ summary: 'List commission period marks' })
   list(@Query() query: ListCommissionPeriodsQueryDto) {
     return this.marks.list({ yearMonth: query.yearMonth });
+  }
+
+  @Get('late-orders')
+  @RequirePermissions(Permission.VIEW_MLM_COMSN)
+  @ApiOperation({
+    summary:
+      'Orders that became sales-eligible after their commission period was closed (read only)',
+  })
+  listLateOrders(@Query() query: ListLateOrdersQueryDto) {
+    return this.lateOrders.list({ period: query.period });
   }
 
   @Post(':yearMonth/mark-paid')

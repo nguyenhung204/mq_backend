@@ -1,6 +1,7 @@
 import { Module, OnModuleInit } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RbacModule } from '../../common/rbac/rbac.module';
+import { AuditLog } from '../../infra/logging/audit-log.entity';
 import { LoggingModule } from '../../infra/logging/logging.module';
 import { FinanceModule } from '../finance/finance.module';
 import { AdminMlmController } from '../mlm/admin-mlm.controller';
@@ -25,6 +26,7 @@ import {
   SettlementBatch,
 } from './entities/settlement-batch.entity';
 import { AdminCommissionPeriodsController } from './admin-commission-periods.controller';
+import { CommissionLateOrdersService } from './commission-late-orders.service';
 import { CommissionPeriodMarksService } from './commission-period-marks.service';
 import { MlmCommissionsController } from './mlm-commissions.controller';
 import { MonthlyCommissionJob } from './monthly-commission.job';
@@ -46,6 +48,7 @@ import { ReferralCommissionReversalListener } from './referral-commission-revers
       MlmClosure,
       Order,
       User,
+      AuditLog,
     ]),
     UsersModule,
     WalletModule,
@@ -64,6 +67,7 @@ import { ReferralCommissionReversalListener } from './referral-commission-revers
     CommissionLedgerService,
     CommissionReportService,
     CommissionPeriodMarksService,
+    CommissionLateOrdersService,
     ReferralCommissionListener,
     ReferralCommissionReversalListener,
     MonthlyCommissionJob,
