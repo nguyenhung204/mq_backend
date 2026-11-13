@@ -1,4 +1,4 @@
-import { isMoneyAction, isMutatingAction } from './audit-actions';
+import { MONEY_ACTION_PREFIXES, isMoneyAction, isMutatingAction } from './audit-actions';
 
 describe('isMutatingAction', () => {
   it('includes system-changing actions', () => {
@@ -40,5 +40,14 @@ describe('isMutatingAction', () => {
     expect(isMoneyAction('order.refund_obligation.open')).toBe(true);
     expect(isMoneyAction('admin.user.lock')).toBe(false);
     expect(isMoneyAction('auth.logout')).toBe(false);
+  });
+
+  it('every money prefix is persisted (a retained action must reach the DB)', () => {
+    for (const prefix of MONEY_ACTION_PREFIXES) {
+      expect({ prefix, persisted: isMutatingAction(`${prefix}anything.new`) }).toEqual({
+        prefix,
+        persisted: true,
+      });
+    }
   });
 });

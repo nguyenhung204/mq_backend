@@ -65,6 +65,10 @@ const MUTATING_PREFIXES = [
   'shop.',
   'mlm.',
   'finance.',
+  // S1: money families persisted by prefix, so new actions are not log-only.
+  'admin.commission.',
+  'fx.',
+  'settlement.',
 ] as const;
 
 const MUTATING_DENY = new Set([
