@@ -6,7 +6,34 @@ const MUTATING_EXACT = new Set([
   'auth.logout',
   'auth.forgot_password.reset',
   'shop.apply',
+  // S1: money actions whose names are not covered by a mutating prefix.
+  'admin.commission.period.mark_paid',
+  'fx.rates.update',
+  'settlement.void_on_refund',
+  'settlement.refund_after_payout',
 ]);
+
+/**
+ * Money actions (S1): kept for AUDIT_MONEY_RETENTION_DAYS (default 365) rather
+ * than the generic 90 days. Matched by prefix, so new actions in these
+ * families are retained without a code change.
+ */
+export const MONEY_ACTION_PREFIXES = [
+  'admin.wallet.',
+  'admin.commission.',
+  'admin.finance.',
+  'admin.order.',
+  'wallet.',
+  'commission.',
+  'finance.',
+  'fx.',
+  'settlement.',
+  'order.refund_obligation.',
+] as const;
+
+export function isMoneyAction(action: string): boolean {
+  return MONEY_ACTION_PREFIXES.some((prefix) => action.startsWith(prefix));
+}
 
 const MUTATING_PREFIXES = [
   'admin.user.',

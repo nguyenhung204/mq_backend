@@ -31,12 +31,19 @@ export interface AuditLogInput {
  */
 @Injectable()
 export class AuditLogger {
+  private persistFailures = 0;
+
   constructor(
     @InjectPinoLogger(AuditLogger.name)
     private readonly logger: PinoLogger,
     private readonly auditLogRepository: AuditLogRepository,
     private readonly dataSource: DataSource,
   ) {}
+
+  /** Number of audit_logs inserts that failed since process start (S1). */
+  getPersistFailureCount(): number {
+    return this.persistFailures;
+  }
 
   info(input: AuditLogInput): void {
     this.write('info', input);
@@ -119,9 +126,17 @@ export class AuditLogger {
           }),
         )
         .catch((err) => {
+          // Never break the request, but never lose the row silently either.
+          this.persistFailures += 1;
           this.logger.error(
-            { err, action: input.action },
-            '[AuditLogger] Failed to persist audit_logs row',
+            {
+              err,
+              action: input.action,
+              resourceType: input.resourceType ?? null,
+              resourceId: input.resourceId ?? null,
+              persistFailures: this.persistFailures,
+            },
+            `[AuditLogger] Failed to persist audit_logs row for ${input.action}`,
           );
         });
     }

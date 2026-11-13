@@ -1,4 +1,4 @@
-import { isMutatingAction } from './audit-actions';
+import { isMoneyAction, isMutatingAction } from './audit-actions';
 
 describe('isMutatingAction', () => {
   it('includes system-changing actions', () => {
@@ -21,5 +21,24 @@ describe('isMutatingAction', () => {
     expect(isMutatingAction('auth.forgot_password.request')).toBe(false);
     expect(isMutatingAction('admin.shop.notify_mail')).toBe(false);
     expect(isMutatingAction('admin.product.notify_mail')).toBe(false);
+  });
+
+  it('persists the money actions that were only logged before (S1)', () => {
+    for (const a of [
+      'admin.commission.period.mark_paid',
+      'fx.rates.update',
+      'settlement.void_on_refund',
+      'settlement.refund_after_payout',
+    ]) {
+      expect(isMutatingAction(a)).toBe(true);
+      expect(isMoneyAction(a)).toBe(true);
+    }
+  });
+
+  it('classifies money vs non-money actions for retention', () => {
+    expect(isMoneyAction('admin.wallet.payout.approve')).toBe(true);
+    expect(isMoneyAction('order.refund_obligation.open')).toBe(true);
+    expect(isMoneyAction('admin.user.lock')).toBe(false);
+    expect(isMoneyAction('auth.logout')).toBe(false);
   });
 });
