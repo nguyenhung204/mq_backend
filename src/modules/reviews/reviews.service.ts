@@ -172,6 +172,12 @@ export class ReviewsService {
   async remove(actor: AuthUser, productId: string, reviewId: string) {
     this.assertScope(actor.roles, Permission.CREATE_REVIEW, PermissionScope.SELF);
     const review = await this.requireOwnedReview(actor.id, productId, reviewId);
+    if (review.status === ReviewStatus.HIDDEN) {
+      // P6: delete + re-create would reset a moderator's HIDDEN to VISIBLE.
+      throw new ReviewNotAllowedException(
+        'This review was hidden by a moderator and cannot be deleted',
+      );
+    }
     review.status = ReviewStatus.DELETED;
     await this.reviewsRepository.save(review);
     await this.reviewsRepository.recomputeProductAggregates(productId);
