@@ -104,19 +104,21 @@ export class BankInfoCipher {
    */
   static selfTest(): void {
     const sentinel = { selfTest: 'bank-info-cipher', n: 1 };
-    let ok = false;
+    let reason = 'round-trip mismatch';
     try {
       const sealed = BankInfoCipher.seal(sentinel);
       const back = BankInfoCipher.open(sealed, 'self-test') as typeof sentinel;
-      ok = BankInfoCipher.isEnvelope(sealed) && back.selfTest === sentinel.selfTest && back.n === 1;
-    } catch {
-      ok = false;
+      if (BankInfoCipher.isEnvelope(sealed) && back.selfTest === sentinel.selfTest && back.n === 1) {
+        return;
+      }
+    } catch (err) {
+      // class name and error code only: never a message (could echo data)
+      const code = (err as { code?: unknown } | null)?.code;
+      reason = `${err instanceof Error ? err.name : 'non-error thrown'}${typeof code === 'string' ? `/${code}` : ''}`;
     }
-    if (!ok) {
-      throw new Error(
-        'FINANCE_ENCRYPTION_KEY self-test failed: bank_info encryption cannot round-trip a sentinel. Check the key (64 hex characters) and the crypto runtime',
-      );
-    }
+    throw new Error(
+      `FINANCE_ENCRYPTION_KEY self-test failed (${reason}): bank_info encryption cannot round-trip a sentinel. Check the key (64 hex characters) and the crypto runtime`,
+    );
   }
 }
 

@@ -144,9 +144,24 @@ describe('key id, clear errors and startup self-test (S4 round 2)', () => {
         throw new Error('boom');
       },
     });
-    expect(() => BankInfoCipher.selfTest()).toThrow(/FINANCE_ENCRYPTION_KEY self-test failed/);
+    expect(() => BankInfoCipher.selfTest()).toThrow(/FINANCE_ENCRYPTION_KEY self-test failed \(BankInfoDecryptError\)/);
+    BankInfoCipher.configure({
+      encrypt: () => {
+        throw Object.assign(new Error('secret-ish detail 9704123412341234'), { code: 'ERR_OSSL_EVP_UNSUPPORTED' });
+      },
+      decrypt: (p: string) => p,
+    });
+    let msg = '';
+    try {
+      BankInfoCipher.selfTest();
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toContain('(Error/ERR_OSSL_EVP_UNSUPPORTED)');
+    expect(msg).not.toContain('secret-ish');
+    expect(msg).not.toContain('9704');
     BankInfoCipher.configure({ encrypt: (p: string) => p, decrypt: () => '{"selfTest":"other"}' });
-    expect(() => BankInfoCipher.selfTest()).toThrow(/self-test failed/);
+    expect(() => BankInfoCipher.selfTest()).toThrow(/self-test failed \(round-trip mismatch\)/);
   });
 });
 
