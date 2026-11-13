@@ -3,8 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { Job } from 'bullmq';
 import * as archiver from 'archiver';
 import { createHash } from 'crypto';
-import { createWriteStream } from 'fs';
-import { mkdir, readFile, rm, stat } from 'fs/promises';
+import { createReadStream, createWriteStream } from 'fs';
+import { mkdir, rm, stat } from 'fs/promises';
 import { basename, join } from 'path';
 import { promisify } from 'util';
 import { execFile } from 'child_process';
@@ -12,6 +12,7 @@ import { RedisKeys } from '../../common/constants/redis-keys';
 import { RedisService } from '../../infra/redis/redis.service';
 import { StorageService } from '../../infra/storage/storage.service';
 import { DB_BACKUP_QUEUE, BackupsService } from './backups.service';
+import { buildPgEnv } from './pg-env';
 
 const execFileAsync = promisify(execFile);
 
@@ -22,6 +23,13 @@ const execFileAsync = promisify(execFile);
  */
 export const MAINTENANCE_FLAG_TTL_SECONDS = 120;
 export const MAINTENANCE_HEARTBEAT_MS = 30_000;
+/** X-06: refuse dumps/archives above this size (env BACKUP_MAX_BYTES, default 20 GiB). */
+export const DEFAULT_BACKUP_MAX_BYTES = 20 * 1024 ** 3;
+
+function backupMaxBytes(): number {
+  const n = Number(process.env.BACKUP_MAX_BYTES);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_BACKUP_MAX_BYTES;
+}
 
 @Processor(DB_BACKUP_QUEUE, { concurrency: 1 })
 export class BackupsProcessor extends WorkerHost {
@@ -49,28 +57,37 @@ export class BackupsProcessor extends WorkerHost {
       const postgresVersion = await this.getPostgresVersion();
       await this.backups.markRunning(backupId, postgresVersion);
 
-      await mkdir(tempDir, { recursive: true });
+      await mkdir(tempDir, { recursive: true, mode: 0o700 });
       const dumpPath = join(tempDir, 'database.dump');
-      await execFileAsync('pg_dump', [
-        `--dbname=${this.config.getOrThrow<string>('databaseUrl')}`,
-        '--format=custom',
-        `--file=${dumpPath}`,
-      ]);
+      // Credentials travel in the child's environment only, never in argv.
+      await execFileAsync(
+        'pg_dump',
+        ['--format=custom', `--file=${dumpPath}`],
+        { env: buildPgEnv(this.config.getOrThrow<string>('databaseUrl')) },
+      );
+      this.assertWithinCap((await stat(dumpPath)).size, 'dump');
       await this.backups.updateProgress(backupId, 40);
 
       const archivePath = join(tempDir, 'backup.zip');
       await this.createArchive(dumpPath, archivePath);
       await this.backups.updateProgress(backupId, 70);
 
-      const archive = await readFile(archivePath);
+      // Everything below streams from the temp file: the archive is never
+      // held in memory.
       const archiveStat = await stat(archivePath);
-      const checksum = createHash('sha256').update(archive).digest('hex');
+      this.assertWithinCap(archiveStat.size, 'archive');
+      const checksum = await this.hashFile(archivePath);
       const now = new Date();
       const storageKey = `backups/${now.getUTCFullYear()}/${String(
         now.getUTCMonth() + 1,
       ).padStart(2, '0')}/${backupId}.zip`;
       await this.backups.updateProgress(backupId, 90);
-      await this.storage.uploadObject(storageKey, archive, 'application/zip');
+      await this.storage.uploadObjectStream(
+        storageKey,
+        createReadStream(archivePath),
+        'application/zip',
+        archiveStat.size,
+      );
 
       await this.backups.markSuccess(backupId, {
         storageKey,
@@ -103,6 +120,24 @@ export class BackupsProcessor extends WorkerHost {
       'EX',
       MAINTENANCE_FLAG_TTL_SECONDS,
     );
+  }
+
+  private assertWithinCap(size: number, what: string): void {
+    if (size > backupMaxBytes()) {
+      throw new Error(
+        `Backup ${what} is ${size} bytes, above the ${backupMaxBytes()} byte cap (BACKUP_MAX_BYTES)`,
+      );
+    }
+  }
+
+  private hashFile(path: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const hash = createHash('sha256');
+      createReadStream(path)
+        .on('error', reject)
+        .on('data', (chunk) => hash.update(chunk))
+        .on('end', () => resolve(hash.digest('hex')));
+    });
   }
 
   private async getPostgresVersion(): Promise<string | null> {

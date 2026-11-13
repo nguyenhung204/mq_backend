@@ -213,6 +213,28 @@ export class StorageService implements OnModuleInit {
     return key.length > 0 ? key : null;
   }
 
+  /**
+   * Streams a known-size body (a file) to the bucket without buffering it in
+   * memory. Private: no public cache headers.
+   */
+  async uploadObjectStream(
+    key: string,
+    body: Readable,
+    contentType: string,
+    contentLength: number,
+  ): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+        ContentLength: contentLength,
+        CacheControl: 'private, no-store',
+      }),
+    );
+  }
+
   async uploadObject(
     key: string,
     body: Buffer,
