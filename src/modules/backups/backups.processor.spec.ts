@@ -282,7 +282,11 @@ describe('backup hardening (round 4)', () => {
     fsp.rm.mockReset().mockResolvedValue(undefined);
     fsp.mkdtemp.mockClear();
     fsp.stat.mockReset().mockResolvedValue({ size: 100 });
-    fs.createReadStream.mockReset().mockImplementation(() => Readable.from([Buffer.from('zipbytes')]));
+    fs.createReadStream
+      .mockReset()
+      .mockImplementation((p: string) =>
+        Readable.from([Buffer.from(String(p).endsWith('backup.zip') ? 'zipbytes' : 'dumpbytes')]),
+      );
     delete process.env.BACKUP_MAX_BYTES;
     processor = new BackupsProcessor(backups as never, redis as never, storage as never, { getOrThrow: () => URL_PW } as never);
     jest.spyOn(processor as never, 'createArchive').mockResolvedValue(undefined as never);

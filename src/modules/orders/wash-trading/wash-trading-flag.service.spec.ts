@@ -29,13 +29,14 @@ function setup(opts: {
   const existing = new Set<string>();
   const selects: string[][] = [];
   const takes: number[] = [];
+  const orderBys: string[] = [];
 
   const qb = (rows: (ids: string[]) => unknown[]) => {
     let ids: string[] = [];
     let skipN = 0;
     let takeN = Infinity;
     const q: any = {
-      orderBy: () => q,
+      orderBy: (col: string, dir: string) => (orderBys.push(`${col} ${dir}`), q),
       skip: (n: number) => ((skipN = n), q),
       where: (_s: string, p: { ids?: string[]; userId?: string }) => {
         ids = p.ids ?? [p.userId as string];
@@ -101,7 +102,7 @@ function setup(opts: {
   };
   const audit = { warn: jest.fn(), error: jest.fn() };
   const svc = new WashTradingFlagService(dataSource, audit as never);
-  return { svc, audit, inserted, selects, takes };
+  return { svc, audit, inserted, selects, takes, orderBys };
 }
 
 const payload = { orderId: 'o1', buyerId: 'buyer', shopId: 'shop-1', subtotal: '3000.00' };
@@ -264,6 +265,15 @@ describe('WashTradingFlagService (N3, flags only)', () => {
     });
     await svc.check(payload);
     expect(inserted.map((i) => i.values.rule)).toEqual(['SHARED_BANK_ACCOUNT']);
+  });
+
+  it('N3-order: every paged account query is ordered by id (deterministic walk)', async () => {
+    const { svc, orderBys } = setup({
+      rmas: [{ buyerId: 'buyer', bankInfo: { accountNumber: '7777888899' } }],
+      payouts: [{ userId: 'seller', bankInfo: { accountNumber: 'ACCT-000001' } }],
+    });
+    await svc.check(payload);
+    expect(orderBys.sort()).toEqual(['p.id ASC', 'p.id ASC', 'r.id ASC', 's.id ASC', 's.id ASC'].sort());
   });
 
   it('F-R2-3: hitting the hard cap is audited, never silent', async () => {
