@@ -284,6 +284,16 @@ export class CategorySlugTakenException extends DomainException {
   }
 }
 
+export class CategoryParentCycleException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.CATEGORY_PARENT_CYCLE,
+      'A category cannot be its own ancestor: choose a parent that is not the category or one of its descendants',
+      HttpStatus.UNPROCESSABLE_ENTITY,
+    );
+  }
+}
+
 export class ProductSkuTakenException extends DomainException {
   constructor() {
     super(

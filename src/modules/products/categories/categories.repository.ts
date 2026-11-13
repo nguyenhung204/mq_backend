@@ -1,7 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
+import { CategoryParentCycleException } from '../../../common/errors/domain.exceptions';
 import { Category } from '../entities/category.entity';
+
+/** Far deeper than any real catalogue; bounds the recursive CTE. */
+export const CATEGORY_MAX_DEPTH = 32;
 
 @Injectable()
 export class CategoriesRepository {
@@ -53,21 +57,49 @@ export class CategoriesRepository {
   /**
    * Find a category and all its descendants (children, grandchildren...).
    * Returns array of category IDs including the given ID itself.
+   * P5: the depth cap makes the walk terminate even if bad data already
+   * contains a parent cycle (UNION ALL alone would recurse forever).
    */
-  async findDescendantIds(categoryId: string): Promise<string[]> {
-    // Recursive CTE to find all descendants
-    const rows: Array<{ id: string }> = await this.orm.manager.query(
+  async findDescendantIds(
+    categoryId: string,
+    manager: EntityManager = this.orm.manager,
+  ): Promise<string[]> {
+    const rows: Array<{ id: string }> = await manager.query(
       `
       WITH RECURSIVE descendants AS (
-        SELECT id FROM categories WHERE id = $1
+        SELECT id, 0 AS depth FROM categories WHERE id = $1
         UNION ALL
-        SELECT c.id FROM categories c
+        SELECT c.id, d.depth + 1 FROM categories c
         INNER JOIN descendants d ON c.parent_id = d.id
+        WHERE d.depth < ${CATEGORY_MAX_DEPTH}
       )
-      SELECT id FROM descendants
+      SELECT DISTINCT id FROM descendants
       `,
       [categoryId],
     );
     return rows.map((r) => r.id);
+  }
+
+  /**
+   * P5: re-parent under a tree-wide advisory lock so two concurrent moves
+   * (A under B and B under A) cannot both pass the cycle check.
+   */
+  async saveWithParent(
+    category: Category,
+    parentId: string | null,
+  ): Promise<Category> {
+    return this.orm.manager.transaction(async (manager) => {
+      await manager.query(
+        `SELECT pg_advisory_xact_lock(hashtext('categories_tree'))`,
+      );
+      if (parentId) {
+        const descendants = await this.findDescendantIds(category.id, manager);
+        if (descendants.includes(parentId)) {
+          throw new CategoryParentCycleException();
+        }
+      }
+      category.parentId = parentId;
+      return manager.save(Category, category);
+    });
   }
 }
