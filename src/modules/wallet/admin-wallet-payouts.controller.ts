@@ -24,6 +24,7 @@ import { AuthUser } from '../auth/strategies/jwt.strategy';
 import {
   ListWalletPayoutsQueryDto,
   RejectWalletPayoutDto,
+  ResolveWalletPayoutDto,
 } from './dto/wallet.dto';
 import { WalletPayoutService } from './wallet-payout.service';
 
@@ -99,5 +100,24 @@ export class AdminWalletPayoutsController {
     @Param('payoutId', ParseUUIDPipe) payoutId: string,
   ) {
     return this.payouts.process(actor, payoutId);
+  }
+
+  /**
+   * Direct SUPER_ADMIN action (PROCESS_PAYOUT): not an approve/reject/mark step,
+   * so deliberately no @ApprovalAction. Idempotent by status, no header needed.
+   */
+  @Post(':payoutId/resolve')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_PAYOUT)
+  @ApiOperation({
+    summary:
+      'Resolve a PROCESSING or PAID_UNRECONCILED payout after checking the bank (COMPLETED or FAILED)',
+  })
+  resolve(
+    @CurrentUser() actor: AuthUser,
+    @Param('payoutId', ParseUUIDPipe) payoutId: string,
+    @Body() dto: ResolveWalletPayoutDto,
+  ) {
+    return this.payouts.resolve(actor, payoutId, dto);
   }
 }
