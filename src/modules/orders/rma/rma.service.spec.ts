@@ -266,6 +266,70 @@ describe('RmaService (seller-first)', () => {
     expect(access.assertResourceAccess).toHaveBeenCalled();
   });
 
+  it('S3: approve records the order total as refundAmount without touching a wallet', async () => {
+    rmaRepo.findById.mockResolvedValue({ ...baseRma });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ ...baseRma })
+            .mockResolvedValueOnce({
+              ...deliveredOrder,
+              total: '1234.50',
+              currency: 'TWD',
+            }),
+        };
+        return fn(manager);
+      },
+    );
+    const result = await service.approve('seller-1', [UserRole.SELLER], 'rma-1');
+    expect(result.data.refundAmount).toBe('1234.50');
+    expect(result.data.refundCurrency).toBe('TWD');
+  });
+
+  it('S3: markRefundSent fills refundAmount for legacy rows that have none', async () => {
+    const pending = {
+      ...baseRma,
+      status: RmaStatus.REFUND_PENDING,
+      refundProofUrl: 'https://cdn.example.com/refund.webp',
+      refundAmount: null,
+    };
+    rmaRepo.findById.mockResolvedValue({ ...pending });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => {
+        const manager = {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ ...pending })
+            .mockResolvedValueOnce({ ...deliveredOrder, total: '99.00', currency: 'TWD' }),
+        };
+        return fn(manager);
+      },
+    );
+    const result = await service.markRefundSent('seller-1', [UserRole.SELLER], 'rma-1');
+    expect(result.data.refundAmount).toBe('99.00');
+    expect(result.data.refundCurrency).toBe('TWD');
+  });
+
+  it('S3: markRefundSent keeps an amount recorded at approve time', async () => {
+    const pending = {
+      ...baseRma,
+      status: RmaStatus.REFUND_PENDING,
+      refundProofUrl: 'https://cdn.example.com/refund.webp',
+      refundAmount: '10.00',
+      refundCurrency: 'TWD',
+    };
+    rmaRepo.findById.mockResolvedValue({ ...pending });
+    const findOne = jest.fn().mockResolvedValueOnce({ ...pending });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) => fn({ findOne }),
+    );
+    const result = await service.markRefundSent('seller-1', [UserRole.SELLER], 'rma-1');
+    expect(result.data.refundAmount).toBe('10.00');
+    expect(findOne).toHaveBeenCalledTimes(1);
+  });
+
   it('seller rejects REQUESTED with reason', async () => {
     rmaRepo.findById.mockResolvedValue({ ...baseRma });
     dataSource.transaction.mockImplementation(

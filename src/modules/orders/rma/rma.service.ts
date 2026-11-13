@@ -376,6 +376,9 @@ export class RmaService {
       );
 
       this.applyStatus(rma, RmaStatus.APPROVED);
+      // S3: record what is owed (whole order total); no wallet movement.
+      rma.refundAmount = order.total;
+      rma.refundCurrency = order.currency;
       rma.reviewerId = actorId;
       rma.reviewNote = note ?? null;
       rma.decidedAt = new Date();
@@ -1269,6 +1272,16 @@ export class RmaService {
         throw new RmaNotPendingException(
           'Upload refund transfer proof before marking refund sent',
         );
+      }
+      if (locked.refundAmount == null) {
+        // Legacy rows approved before S3: fill the record now.
+        const order = await manager.findOne(Order, {
+          where: { id: locked.orderId },
+        });
+        if (order?.total != null) {
+          locked.refundAmount = order.total;
+          locked.refundCurrency = order.currency;
+        }
       }
       this.applyStatus(locked, RmaStatus.REFUND_SENT);
       if (note?.trim()) locked.reviewNote = note.trim();
