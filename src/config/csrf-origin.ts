@@ -29,6 +29,19 @@ export function parseCsrfOriginCheck(
   return nodeEnv === 'production';
 }
 
+export type CsrfMode = 'enforce' | 'log' | 'off';
+
+/**
+ * CSRF_ORIGIN_CHECK: true/1 = enforce, false/0 = off, "log" = log-only
+ * (would-be rejections are logged with the path, nothing is blocked; use it
+ * for one release before enforcing). Unset: enforce in production, else off.
+ */
+export function parseCsrfMode(raw: string | undefined, nodeEnv: string | undefined): CsrfMode {
+  const v = raw?.trim().toLowerCase();
+  if (v === 'log') return 'log';
+  return parseCsrfOriginCheck(raw, nodeEnv) ? 'enforce' : 'off';
+}
+
 function originOf(value: string): string | null {
   try {
     const u = new URL(value);
@@ -73,6 +86,7 @@ export function isRequestOriginAllowed(
 export function createCsrfOriginMiddleware(
   allowedOrigins: readonly string[],
   onReject?: (req: Request) => void,
+  logOnly = false,
 ) {
   return (req: Request, res: Response, next: NextFunction): void => {
     if (isRequestOriginAllowed(req, allowedOrigins)) {
@@ -80,6 +94,10 @@ export function createCsrfOriginMiddleware(
       return;
     }
     onReject?.(req);
+    if (logOnly) {
+      next();
+      return;
+    }
     res.status(403).json({
       statusCode: 403,
       message: 'Cross-site request rejected',
@@ -99,18 +117,23 @@ export function applyCsrfOriginCheck(
   allowedOrigins: readonly string[],
   logger: { warn: (obj: object, msg: string) => void },
 ): boolean {
-  if (!parseCsrfOriginCheck(rawEnv, nodeEnv)) return false;
+  const mode = parseCsrfMode(rawEnv, nodeEnv);
+  if (mode === 'off') return false;
   app.use(
     createCsrfOriginMiddleware(allowedOrigins, (req) =>
       logger.warn(
         {
+          mode,
           method: req.method,
           // path only: a query string can carry tokens
           path: (req.originalUrl ?? req.url ?? '').split('?')[0],
           origin: req.headers.origin,
         },
-        'CSRF origin check rejected a cookie-authenticated request',
+        mode === 'log'
+          ? 'CSRF origin check (log-only) would reject a cookie-authenticated request'
+          : 'CSRF origin check rejected a cookie-authenticated request',
       ),
+      mode === 'log',
     ),
   );
   return true;

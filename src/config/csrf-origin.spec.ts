@@ -1,5 +1,6 @@
 import {
   applyCsrfOriginCheck,
+  parseCsrfMode,
   createCsrfOriginMiddleware,
   isRequestOriginAllowed,
   parseCsrfOriginCheck,
@@ -83,6 +84,35 @@ describe('CSRF origin check (N11)', () => {
   });
 
   describe('applyCsrfOriginCheck wiring', () => {
+    it('log-only mode: logs the would-be rejection (path only) and lets the request through', () => {
+      expect(parseCsrfMode('log', 'production')).toBe('log');
+      expect(parseCsrfMode(' LOG ', 'development')).toBe('log');
+      expect(parseCsrfMode('true', 'development')).toBe('enforce');
+      expect(parseCsrfMode('false', 'production')).toBe('off');
+      expect(parseCsrfMode(undefined, 'production')).toBe('enforce');
+      const use = jest.fn();
+      const logger = { warn: jest.fn() };
+      expect(applyCsrfOriginCheck({ use }, 'log', 'production', ALLOWED, logger)).toBe(true);
+      const mw = use.mock.calls[0][0] as (...a: unknown[]) => void;
+      const res = { status: jest.fn() };
+      const next = jest.fn();
+      mw(
+        { method: 'POST', headers: { origin: 'https://evil.com' }, cookies: { access_token: 'j' }, originalUrl: '/api/v1/x?token=SECRET' },
+        res,
+        next,
+      );
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(res.status).not.toHaveBeenCalled();
+      const logged = JSON.stringify(logger.warn.mock.calls);
+      expect(logged).toContain('log-only');
+      expect(logged).toContain('/api/v1/x');
+      expect(logged).not.toContain('SECRET');
+      // an allowed origin is not logged at all
+      logger.warn.mockClear();
+      mw({ method: 'POST', headers: { origin: 'https://shop.example.com' }, cookies: { access_token: 'j' } }, res, next);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     it('registers the middleware when on, and not when off', () => {
       const use = jest.fn();
       const logger = { warn: jest.fn() };
