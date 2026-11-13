@@ -8,7 +8,7 @@ export function maskEmail(email: string | null | undefined): string {
   const dot = domain.lastIndexOf('.');
   const host = dot > 0 ? domain.slice(0, dot) : domain;
   const tld = dot > 0 ? domain.slice(dot) : '';
-  return `${local[0]}***@${host ? host[0] : ''}***${tld}`;
+  return `${Array.from(local)[0]}***@${host ? Array.from(host)[0] : ''}***${tld}`;
 }
 
 /** "Nguyen Van A" -> "N*** V*** A***" (N9). */

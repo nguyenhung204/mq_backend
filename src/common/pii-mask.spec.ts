@@ -12,4 +12,9 @@ describe('pii-mask', () => {
     expect(maskName('  ')).toBeNull();
     expect(maskName(null)).toBeNull();
   });
+  it('F10: never splits a surrogate pair', () => {
+    expect(maskEmail('😀bob@ex.com')).toBe('😀***@e***.com');
+    expect(maskEmail('bob@😀x.com')).toBe('b***@😀***.com');
+    expect(maskName('😀 Bob')).toBe('😀*** B***');
+  });
 });

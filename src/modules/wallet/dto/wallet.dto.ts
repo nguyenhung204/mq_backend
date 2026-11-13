@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import {
   IsEmail,
   IsIn,
+  IsObject,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -125,6 +126,7 @@ export class WithdrawDto {
   amount: number;
 
   @ApiProperty({ type: BankInfoDto })
+  @IsObject()
   @ValidateNested()
   @Type(() => BankInfoDto)
   bankInfo: BankInfoDto;

@@ -152,4 +152,15 @@ describe('maskAccountNumber', () => {
     expect(maskAccountNumber(null)).toBe('****');
     expect(maskAccountNumber('9704123412341234')).not.toContain('9704');
   });
+
+  it('B07: the 4 / 5 character boundary', () => {
+    expect(maskAccountNumber('1234')).toBe('****');
+    expect(maskAccountNumber('12345')).toBe('****2345');
+    expect(maskAccountNumber('123')).toBe('****');
+  });
+
+  it('F10: counts code points, never splits a surrogate pair', () => {
+    expect(maskAccountNumber('😀😀😀😀😀')).toBe('****😀😀😀😀');
+    expect(maskAccountNumber('😀😀😀😀')).toBe('****');
+  });
 });

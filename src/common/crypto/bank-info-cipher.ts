@@ -130,9 +130,9 @@ export function createBankInfoTransformer(label: string): ValueTransformer {
 
 export const bankInfoTransformer: ValueTransformer = createBankInfoTransformer('bank_info');
 
-/** "****1234": last 4 characters only, for notification bodies and logs. */
+/** "****1234": last 4 characters (code points) only, for notification bodies and logs. */
 export function maskAccountNumber(value: string | null | undefined): string {
-  const s = (value ?? '').replace(/\s+/g, '');
-  if (!s) return '****';
-  return s.length <= 4 ? '****' : `****${s.slice(-4)}`;
+  const chars = Array.from((value ?? '').replace(/\s+/g, ''));
+  if (chars.length === 0) return '****';
+  return chars.length <= 4 ? '****' : `****${chars.slice(-4).join('')}`;
 }
