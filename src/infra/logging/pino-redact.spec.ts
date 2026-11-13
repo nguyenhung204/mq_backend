@@ -1,5 +1,5 @@
 import pino from 'pino';
-import { LOG_REDACT_OPTIONS } from './pino-logger.config';
+import { LOG_REDACT_OPTIONS, buildPinoParams } from './pino-logger.config';
 
 function logged(obj: object): string {
   const lines: string[] = [];
@@ -37,5 +37,13 @@ describe('pino redaction of bank data (S4, F16)', () => {
 
   it('documents the limit: three wildcard levels are NOT covered', () => {
     expect(logged({ a: { b: { c: { accountNumber: NUM } } } })).toContain(NUM);
+  });
+
+  it('B96: the HTTP logger the app actually uses carries the redaction', () => {
+    const params = buildPinoParams({ get: (k: string) => (k === 'nodeEnv' ? 'production' : undefined) } as never);
+    const redact = (params.pinoHttp as { redact?: { paths: string[]; censor: string } }).redact;
+    expect(redact).toBe(LOG_REDACT_OPTIONS);
+    expect(redact!.paths).toEqual(expect.arrayContaining(['accountNumber', 'bankInfo', '*.bankInfo', 'req.headers.authorization']));
+    expect(redact!.censor).toBe('[Redacted]');
   });
 });
