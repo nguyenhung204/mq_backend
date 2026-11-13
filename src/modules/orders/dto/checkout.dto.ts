@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsEnum,
@@ -9,6 +10,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
   Min,
   MinLength,
@@ -16,15 +18,20 @@ import {
 } from 'class-validator';
 import { PaymentMethod } from '../../../common/constants/payment-method';
 
+/** N10: upper bounds on a single checkout/quote request. */
+export const CHECKOUT_MAX_LINES = 50;
+export const CHECKOUT_MAX_QUANTITY = 9999;
+
 export class CheckoutItemDto {
   @ApiProperty({ format: 'uuid' })
   @IsUUID()
   variantId: string;
 
-  @ApiProperty({ minimum: 1, example: 1 })
+  @ApiProperty({ minimum: 1, maximum: CHECKOUT_MAX_QUANTITY, example: 1 })
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(CHECKOUT_MAX_QUANTITY)
   quantity: number;
 }
 
@@ -83,9 +90,10 @@ export class ShippingAddressDto {
 }
 
 export class CheckoutDto {
-  @ApiProperty({ type: [CheckoutItemDto], minItems: 1 })
+  @ApiProperty({ type: [CheckoutItemDto], minItems: 1, maxItems: CHECKOUT_MAX_LINES })
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayMaxSize(CHECKOUT_MAX_LINES)
   @ValidateNested({ each: true })
   @Type(() => CheckoutItemDto)
   items: CheckoutItemDto[];
