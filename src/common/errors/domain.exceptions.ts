@@ -964,6 +964,16 @@ export class PayoutGatewayRefRequiredException extends DomainException {
   }
 }
 
+export class PayoutPaidCannotFailException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PAYOUT_PAID_CANNOT_FAIL,
+      'This payout already carries a gateway reference or is PAID_UNRECONCILED, so the bank has paid it: resolve it as COMPLETED. FAILED would return the points to a user who was already paid',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
 export class MlmRankInvalidException extends DomainException {
   constructor() {
     super(

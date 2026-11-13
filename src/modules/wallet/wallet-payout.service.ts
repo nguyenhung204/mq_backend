@@ -11,6 +11,7 @@ import {
   MlmUserPayoutInvalidStatusException,
   MlmUserPayoutNotFoundException,
   PayoutGatewayRefRequiredException,
+  PayoutPaidCannotFailException,
 } from '../../common/errors/domain.exceptions';
 import {
   getSkipTake,
@@ -491,6 +492,18 @@ export class WalletPayoutService {
         );
       }
 
+      // F2: a gateway reference (or PAID_UNRECONCILED) is evidence that the
+      // bank paid. FAILED would release the points as well: a double payment.
+      // Hard refusal; if the payment really did not happen, an engineer fixes
+      // the row by hand (runbook), it is not a one-click operator choice.
+      if (
+        input.outcome === 'FAILED' &&
+        (locked.status === PayoutRequestStatus.PAID_UNRECONCILED ||
+          Boolean(locked.gatewayRef))
+      ) {
+        throw new PayoutPaidCannotFailException();
+      }
+
       const previousStatus = locked.status;
       const previousGatewayRef = locked.gatewayRef;
       locked.processedByUserId = actor.id;
@@ -568,38 +581,52 @@ export class WalletPayoutService {
       },
     });
 
-    if (input.outcome === 'COMPLETED') {
-      await Promise.all([
-        this.notify.toUser(
-          locked.userId,
-          'Withdrawal completed',
-          `Your withdrawal of ${locked.amount} points (≈ ${locked.fiatAmount ?? '—'} TWD) was paid out (ref ${locked.gatewayRef}).`,
-          NotificationType.WALLET_WITHDRAW_COMPLETED,
-          { payoutId: locked.id, userId: locked.userId },
-        ),
-        this.notify.toPayoutStaff(
-          'Withdrawal resolved: completed',
-          `Payout ${locked.id} resolved as COMPLETED by ${actor.email} (was ${outcome.previousStatus}).`,
-          NotificationType.WALLET_WITHDRAW_STAFF_PROCESSED,
-          { payoutId: locked.id, userId: locked.userId },
-        ),
-      ]);
-    } else {
-      await Promise.all([
-        this.notify.toUser(
-          locked.userId,
-          'Withdrawal payment failed',
-          `Bank transfer failed for ${locked.amount} points. Funds were returned to available balance.`,
-          NotificationType.WALLET_WITHDRAW_PAY_FAILED,
-          { payoutId: locked.id, userId: locked.userId },
-        ),
-        this.notify.toPayoutStaff(
-          'Withdrawal resolved: failed',
-          `Payout ${locked.id} resolved as FAILED by ${actor.email} (was ${outcome.previousStatus}); funds returned to the user.`,
-          NotificationType.WALLET_WITHDRAW_STAFF_PAY_FAILED,
-          { payoutId: locked.id, userId: locked.userId },
-        ),
-      ]);
+    // The resolve is committed: a notification failure must not turn it into
+    // a 500 (a retry would only replay). Record it and move on.
+    try {
+      if (input.outcome === 'COMPLETED') {
+        await Promise.all([
+          this.notify.toUser(
+            locked.userId,
+            'Withdrawal completed',
+            `Your withdrawal of ${locked.amount} points (≈ ${locked.fiatAmount ?? '—'} TWD) was paid out (ref ${locked.gatewayRef}).`,
+            NotificationType.WALLET_WITHDRAW_COMPLETED,
+            { payoutId: locked.id, userId: locked.userId },
+          ),
+          this.notify.toPayoutStaff(
+            'Withdrawal resolved: completed',
+            `Payout ${locked.id} resolved as COMPLETED by ${actor.email} (was ${outcome.previousStatus}).`,
+            NotificationType.WALLET_WITHDRAW_STAFF_PROCESSED,
+            { payoutId: locked.id, userId: locked.userId },
+          ),
+        ]);
+      } else {
+        await Promise.all([
+          this.notify.toUser(
+            locked.userId,
+            'Withdrawal payment failed',
+            `Bank transfer failed for ${locked.amount} points. Funds were returned to available balance.`,
+            NotificationType.WALLET_WITHDRAW_PAY_FAILED,
+            { payoutId: locked.id, userId: locked.userId },
+          ),
+          this.notify.toPayoutStaff(
+            'Withdrawal resolved: failed',
+            `Payout ${locked.id} resolved as FAILED by ${actor.email} (was ${outcome.previousStatus}); funds returned to the user.`,
+            NotificationType.WALLET_WITHDRAW_STAFF_PAY_FAILED,
+            { payoutId: locked.id, userId: locked.userId },
+          ),
+        ]);
+      }
+    } catch (err) {
+      this.audit.error({
+        action: 'admin.wallet.payout.resolve_notify',
+        outcome: 'failure',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        resourceType: 'payout_request',
+        resourceId: locked.id,
+        reason: err instanceof Error ? err.message : String(err),
+      });
     }
 
     return { message: 'Payout resolved', data: this.toDto(locked) };

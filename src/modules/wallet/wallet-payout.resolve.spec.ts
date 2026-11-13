@@ -3,7 +3,7 @@ import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import { MlmUserPayoutInvalidStatusException } from '../../common/errors/domain.exceptions';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { ForbiddenActionException } from '../../common/errors/domain.exceptions';
+import { ForbiddenActionException, PayoutPaidCannotFailException } from '../../common/errors/domain.exceptions';
 import {
   PAY_FAILED_PUBLIC_REASON,
   WalletPayoutService,
@@ -283,5 +283,46 @@ describe('WalletPayoutService.resolve (payout-resolve)', () => {
       h.svc.resolve(superAdmin, 'p1', { outcome: 'COMPLETED', gatewayRef: 'X', note: 'try again' }),
     ).rejects.toBeInstanceOf(MlmUserPayoutInvalidStatusException);
     expect(h.ledger.completeFrozen).not.toHaveBeenCalled();
+  });
+
+  it('F2: FAILED on PAID_UNRECONCILED is refused (the bank paid): no ledger move, row untouched', async () => {
+    const h = harness({ status: PayoutRequestStatus.PAID_UNRECONCILED, gatewayRef: 'REF-9' });
+    await expect(
+      h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'looks wrong' }),
+    ).rejects.toMatchObject({ code: 'PAYOUT_PAID_CANNOT_FAIL' });
+    expect(h.ledger.releaseFrozen).not.toHaveBeenCalled();
+    expect(h.db.status).toBe(PayoutRequestStatus.PAID_UNRECONCILED);
+  });
+
+  it('F2: FAILED on a PROCESSING row that already has a gateway reference is refused too', async () => {
+    const h = harness({ status: PayoutRequestStatus.PROCESSING, gatewayRef: 'REF-1' });
+    await expect(
+      h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'looks wrong' }),
+    ).rejects.toBeInstanceOf(PayoutPaidCannotFailException);
+    expect(h.ledger.releaseFrozen).not.toHaveBeenCalled();
+  });
+
+  it('F2: COMPLETED on PAID_UNRECONCILED still works', async () => {
+    const h = harness({ status: PayoutRequestStatus.PAID_UNRECONCILED, gatewayRef: 'REF-9' });
+    const res = await h.svc.resolve(superAdmin, 'p1', { outcome: 'COMPLETED', note: 'seen on statement' });
+    expect(res.data.status).toBe(PayoutRequestStatus.COMPLETED);
+  });
+
+  it('B71: a whitespace-only note is rejected by the service', async () => {
+    const h = harness({ status: PayoutRequestStatus.PROCESSING });
+    await expect(
+      h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: '    ' }),
+    ).rejects.toThrow(/note must be at least 3/);
+    expect(h.ledger.releaseFrozen).not.toHaveBeenCalled();
+  });
+
+  it('a notification failure after commit does not fail the resolve; it is audited', async () => {
+    const h = harness({ status: PayoutRequestStatus.PROCESSING });
+    h.notify.toUser.mockRejectedValueOnce(new Error('smtp down'));
+    const res = await h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'no debit seen' });
+    expect(res.data.status).toBe(PayoutRequestStatus.PAY_FAILED);
+    expect(h.audit.error).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'admin.wallet.payout.resolve_notify', reason: 'smtp down' }),
+    );
   });
 });
