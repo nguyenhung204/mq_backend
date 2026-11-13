@@ -692,9 +692,39 @@ export class WalletPayoutService {
     return { kind: 'unreconciled' as const, locked, error: reason };
   }
 
+  /**
+   * Notifications that never fail the request: by the time they run the
+   * ledger move has committed, so a throw would turn a done payout into a 500.
+   * A failure is audited (persisted) instead.
+   */
+  private guardedNotify(actor: AuthUser, payoutId: string) {
+    const guard = async (fn: () => Promise<unknown>): Promise<void> => {
+      try {
+        await fn();
+      } catch (err) {
+        this.audit.error({
+          action: 'admin.wallet.payout.process_notify',
+          outcome: 'failure',
+          actorId: actor.id,
+          actorEmail: actor.email,
+          resourceType: 'payout_request',
+          resourceId: payoutId,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    };
+    return {
+      toUser: (...a: Parameters<WalletNotifyService['toUser']>) =>
+        guard(() => this.notify.toUser(...a)),
+      toPayoutStaff: (...a: Parameters<WalletNotifyService['toPayoutStaff']>) =>
+        guard(() => this.notify.toPayoutStaff(...a)),
+    };
+  }
+
   private async finishProcess(actor: AuthUser, result: ProcessResult) {
+    const notify = this.guardedNotify(actor, result.locked.id);
     if (result.kind === 'paid_after_resolve') {
-      await this.notify.toPayoutStaff(
+      await notify.toPayoutStaff(
         'Withdrawal PAID after manual resolve',
         `Payout ${result.locked.id} was resolved manually (now ${result.locked.status}) while the gateway call was in flight, and the gateway then PAID it (ref ${result.gatewayRef}). The wallet was NOT changed again: check the bank and reconcile by hand.`,
         NotificationType.WALLET_WITHDRAW_STAFF_PAY_FAILED,
@@ -707,7 +737,7 @@ export class WalletPayoutService {
       };
     }
     if (result.kind === 'unreconciled') {
-      await this.notify.toPayoutStaff(
+      await notify.toPayoutStaff(
         'Withdrawal PAID but UNRECONCILED',
         `Payout ${result.locked.id}: gateway ref ${result.locked.gatewayRef} was paid out but the wallet settlement failed (${result.error}). Reconcile manually.`,
         NotificationType.WALLET_WITHDRAW_STAFF_PAY_FAILED,
@@ -735,14 +765,14 @@ export class WalletPayoutService {
         },
       });
       await Promise.all([
-        this.notify.toUser(
+        notify.toUser(
           result.locked.userId,
           'Withdrawal payment failed',
           `Bank transfer failed for ${result.locked.amount} points. Funds were returned to available balance.`,
           NotificationType.WALLET_WITHDRAW_PAY_FAILED,
           { payoutId: result.locked.id, userId: result.locked.userId },
         ),
-        this.notify.toPayoutStaff(
+        notify.toPayoutStaff(
           'Withdrawal PAY_FAILED',
           `Payout ${result.locked.id} failed: ${result.error}`,
           NotificationType.WALLET_WITHDRAW_STAFF_PAY_FAILED,
@@ -769,14 +799,14 @@ export class WalletPayoutService {
       },
     });
     await Promise.all([
-      this.notify.toUser(
+      notify.toUser(
         result.locked.userId,
         'Withdrawal completed',
         `Your withdrawal of ${result.locked.amount} points (≈ ${result.locked.fiatAmount ?? '—'} TWD) was paid out (ref ${result.locked.gatewayRef}).`,
         NotificationType.WALLET_WITHDRAW_COMPLETED,
         { payoutId: result.locked.id, userId: result.locked.userId },
       ),
-      this.notify.toPayoutStaff(
+      notify.toPayoutStaff(
         'Withdrawal processed',
         `Payout ${result.locked.id} completed (ref ${result.locked.gatewayRef}).`,
         NotificationType.WALLET_WITHDRAW_STAFF_PROCESSED,

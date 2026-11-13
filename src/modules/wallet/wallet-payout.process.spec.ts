@@ -345,3 +345,21 @@ describe('WalletPayoutService.approve lock (M7)', () => {
     expect(h.db.status).toBe(PayoutRequestStatus.COMPLETED);
   });
 });
+
+describe('WalletPayoutService.process notifications after commit (F-R2-4)', () => {
+  it.each([
+    ['success', { success: true as const, gatewayRef: 'REF-1' }, PayoutRequestStatus.COMPLETED],
+    ['gateway failure', { success: false as const, error: 'declined' }, PayoutRequestStatus.PAY_FAILED],
+  ])('a notification failure on %s does not turn the committed payout into an error', async (_n, gw, status) => {
+    const h = harness({ status: PayoutRequestStatus.APPROVED });
+    h.gateway.transfer.mockResolvedValue(gw as never);
+    h.notify.toUser.mockRejectedValue(new Error('smtp down'));
+    h.notify.toPayoutStaff.mockRejectedValue(new Error('smtp down'));
+    const res = await h.svc.process(admin, 'p1');
+    expect(res.data.status).toBe(status);
+    expect(h.db.status).toBe(status);
+    expect(h.audit.error).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'admin.wallet.payout.process_notify', reason: 'smtp down' }),
+    );
+  });
+});
