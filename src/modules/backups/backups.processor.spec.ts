@@ -83,4 +83,31 @@ describe('BackupsProcessor maintenance flag (S2)', () => {
     await expect(run).rejects.toThrow('stop');
     expect(redis.del).toHaveBeenCalled();
   });
+
+  it('an in-flight heartbeat lands before the delete (flag cannot be re-armed after the run)', async () => {
+    const run = processor.process({ data: { backupId: 'b3' } } as never);
+    await jest.advanceTimersByTimeAsync(0);
+    const order: string[] = [];
+    let finishBeat!: () => void;
+    redis.raw.set.mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          finishBeat = () => {
+            order.push('set');
+            res('OK');
+          };
+        }),
+    );
+    redis.del.mockImplementation(async () => {
+      order.push('del');
+      return 1;
+    });
+    await jest.advanceTimersByTimeAsync(MAINTENANCE_HEARTBEAT_MS); // heartbeat now pending
+    dumpCb!(new Error('boom'));
+    await jest.advanceTimersByTimeAsync(0);
+    expect(order).toEqual([]); // delete is waiting for the pending set
+    finishBeat();
+    await expect(run).rejects.toThrow('boom');
+    expect(order).toEqual(['set', 'del']);
+  });
 });

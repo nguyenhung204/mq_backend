@@ -38,11 +38,12 @@ export class BackupsProcessor extends WorkerHost {
     const { backupId } = job.data;
     const tempDir = join('/tmp/mq-backup', backupId);
     let heartbeat: NodeJS.Timeout | undefined;
+    let lastBeat: Promise<unknown> = Promise.resolve();
 
     try {
       await this.setMaintenanceFlag(backupId);
       heartbeat = setInterval(() => {
-        this.setMaintenanceFlag(backupId).catch(() => undefined);
+        lastBeat = this.setMaintenanceFlag(backupId).catch(() => undefined);
       }, MAINTENANCE_HEARTBEAT_MS);
       heartbeat.unref?.();
       const postgresVersion = await this.getPostgresVersion();
@@ -85,6 +86,9 @@ export class BackupsProcessor extends WorkerHost {
         clearInterval(heartbeat);
       }
       try {
+        // a refresh already in flight must land before the delete, or it
+        // would re-arm the flag for a full TTL after the backup ended
+        await lastBeat;
         await this.redis.del(RedisKeys.maintenanceWrites);
       } finally {
         await rm(tempDir, { recursive: true, force: true });
