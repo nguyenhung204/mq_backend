@@ -6,7 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { bankInfoTransformer } from '../../../common/crypto/bank-info-cipher';
+import { createBankInfoTransformer } from '../../../common/crypto/bank-info-cipher';
 import { RmaStatus } from '../../../common/constants/rma-status';
 
 export type RmaBankInfo = {
@@ -48,7 +48,7 @@ export class RmaRequest {
   @Column({
     name: 'bank_info',
     type: 'simple-json',
-    transformer: bankInfoTransformer,
+    transformer: createBankInfoTransformer('rma_requests.bank_info'),
   })
   bankInfo: RmaBankInfo;
 

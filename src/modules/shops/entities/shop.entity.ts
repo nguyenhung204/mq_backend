@@ -6,7 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { bankInfoTransformer } from '../../../common/crypto/bank-info-cipher';
+import { createBankInfoTransformer } from '../../../common/crypto/bank-info-cipher';
 import { ShopStatus } from '../../../common/constants/shop-status';
 
 @Entity({ name: 'shops' })
@@ -59,7 +59,7 @@ export class Shop {
     name: 'bank_info',
     type: 'jsonb',
     nullable: true,
-    transformer: bankInfoTransformer,
+    transformer: createBankInfoTransformer('shops.bank_info'),
   })
   bankInfo: {
     bankName: string;

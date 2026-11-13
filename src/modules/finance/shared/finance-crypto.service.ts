@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { BankInfoCipher } from '../../../common/crypto/bank-info-cipher';
+import { BankInfoCipher, keyIdOf } from '../../../common/crypto/bank-info-cipher';
 import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
 
 /**
@@ -10,6 +10,8 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
 @Injectable()
 export class FinanceCryptoService {
   private readonly key: Buffer;
+  /** Short non-secret key id written into new bank_info envelopes. */
+  readonly keyId: string;
 
   constructor(config: ConfigService) {
     const hex = config.getOrThrow<string>('financeEncryptionKey');
@@ -19,8 +21,10 @@ export class FinanceCryptoService {
         'financeEncryptionKey must be 32 bytes (64 hex characters)',
       );
     }
+    this.keyId = keyIdOf(this.key);
     // S4: bank_info columns encrypt/decrypt through this service's key.
     BankInfoCipher.configure(this);
+    BankInfoCipher.selfTest(); // fail fast on a broken key
   }
 
   encrypt(plain: string): string {

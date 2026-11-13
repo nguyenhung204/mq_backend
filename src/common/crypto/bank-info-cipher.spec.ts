@@ -3,6 +3,9 @@ import { ConfigService } from '@nestjs/config';
 import { FinanceCryptoService } from '../../modules/finance/shared/finance-crypto.service';
 import {
   BankInfoCipher,
+  BankInfoDecryptError,
+  createBankInfoTransformer,
+  keyIdOf,
   bankInfoTransformer,
   maskAccountNumber,
 } from './bank-info-cipher';
@@ -78,6 +81,66 @@ describe('BankInfoCipher (S4)', () => {
     expect(bankInfoTransformer.to(info)).toEqual(info);
     process.env.NODE_ENV = 'production';
     expect(() => bankInfoTransformer.to(info)).toThrow(/not configured/);
+  });
+});
+
+describe('key id, clear errors and startup self-test (S4 round 2)', () => {
+  const KEY2 = '22'.repeat(32);
+  afterEach(() => BankInfoCipher.configure(null));
+
+  it('new envelopes carry the key id (a hash prefix, never the key)', () => {
+    const svc = new FinanceCryptoService({ getOrThrow: () => KEY } as unknown as ConfigService);
+    const env = bankInfoTransformer.to(info) as { kid?: string };
+    expect(env.kid).toBe(keyIdOf(Buffer.from(KEY, 'hex')));
+    expect(env.kid).toBe(svc.keyId);
+    expect(env.kid).toMatch(/^[0-9a-f]{8}$/);
+    expect(JSON.stringify(env)).not.toContain(KEY);
+  });
+
+  it('reads envelopes written before the kid existed', () => {
+    new FinanceCryptoService({ getOrThrow: () => KEY } as unknown as ConfigService);
+    const env = { ...(bankInfoTransformer.to(info) as object) } as { kid?: string };
+    delete env.kid;
+    expect(bankInfoTransformer.from(env)).toEqual(info);
+  });
+
+  it('wrong key: the error names the column and both key ids, and leaks no data', () => {
+    new FinanceCryptoService({ getOrThrow: () => KEY } as unknown as ConfigService);
+    const stored = bankInfoTransformer.to(info);
+    new FinanceCryptoService({ getOrThrow: () => KEY2 } as unknown as ConfigService);
+    const t = createBankInfoTransformer('shops.bank_info');
+    let err: Error | undefined;
+    try {
+      t.from(stored);
+    } catch (e) {
+      err = e as Error;
+    }
+    expect(err).toBeInstanceOf(BankInfoDecryptError);
+    expect(err!.message).toContain('shops.bank_info');
+    expect(err!.message).toContain(keyIdOf(Buffer.from(KEY, 'hex')));
+    expect(err!.message).toContain(keyIdOf(Buffer.from(KEY2, 'hex')));
+    expect(err!.message).not.toContain('9704123412341234');
+    expect(err!.message).not.toContain((stored as { data: string }).data);
+  });
+
+  it('corrupted value without a kid: generic cause, still names the column', () => {
+    new FinanceCryptoService({ getOrThrow: () => KEY } as unknown as ConfigService);
+    expect(() =>
+      createBankInfoTransformer('payout_requests.bank_info').from({ __enc: 'v1', data: 'a.b.c' }),
+    ).toThrow(/payout_requests\.bank_info: wrong key or corrupted value/);
+  });
+
+  it('self-test passes with a good key and fails fast with a clear message otherwise', () => {
+    expect(() => new FinanceCryptoService({ getOrThrow: () => KEY } as unknown as ConfigService)).not.toThrow();
+    BankInfoCipher.configure({
+      encrypt: (p: string) => p,
+      decrypt: () => {
+        throw new Error('boom');
+      },
+    });
+    expect(() => BankInfoCipher.selfTest()).toThrow(/FINANCE_ENCRYPTION_KEY self-test failed/);
+    BankInfoCipher.configure({ encrypt: (p: string) => p, decrypt: () => '{"selfTest":"other"}' });
+    expect(() => BankInfoCipher.selfTest()).toThrow(/self-test failed/);
   });
 });
 
