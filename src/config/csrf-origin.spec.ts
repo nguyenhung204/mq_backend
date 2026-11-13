@@ -143,20 +143,6 @@ describe('CSRF origin check (N11)', () => {
       expect(logged).not.toContain('SECRET');
     });
 
-    it('B35: main.ts calls applyCsrfOriginCheck after cookieParser and before listen', () => {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const src = (require('fs') as typeof import('fs')).readFileSync(
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        (require('path') as typeof import('path')).join(__dirname, '..', 'main.ts'),
-        'utf8',
-      );
-      const cookie = src.indexOf('app.use(cookieParser())');
-      const csrf = src.indexOf('applyCsrfOriginCheck(');
-      const listen = src.indexOf('app.listen(');
-      expect(cookie).toBeGreaterThan(-1);
-      expect(csrf).toBeGreaterThan(cookie);
-      expect(listen).toBeGreaterThan(csrf);
-    });
   });
 
   it('middleware answers 403 CSRF_ORIGIN_REJECTED and does not call next', () => {

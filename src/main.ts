@@ -1,12 +1,10 @@
-import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import cookieParser from 'cookie-parser';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
-import { applyCsrfOriginCheck } from './config/csrf-origin';
+import { configureHttp } from './http-setup';
 import { applyTrustProxy } from './config/trust-proxy';
 
 async function bootstrap() {
@@ -27,28 +25,12 @@ async function bootstrap() {
     logger,
   );
 
-  app.use(cookieParser());
-  app.setGlobalPrefix('api/v1');
-  const corsOrigins = config.get<string[]>('corsOrigins') ?? [];
-  app.enableCors({
-    origin: corsOrigins,
-    credentials: true,
-  });
-  // N11: Origin/Referer check for cookie-authenticated mutating requests.
-  applyCsrfOriginCheck(
-    app,
-    process.env.CSRF_ORIGIN_CHECK,
-    config.get<string>('nodeEnv'),
-    corsOrigins,
+  configureHttp(app, {
+    corsOrigins: config.get<string[]>('corsOrigins') ?? [],
+    nodeEnv: config.get<string>('nodeEnv'),
+    csrfEnv: process.env.CSRF_ORIGIN_CHECK,
     logger,
-  );
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  );
+  });
 
   const swaggerEnabled = config.get<boolean>('enableSwagger') === true;
   if (swaggerEnabled) {
