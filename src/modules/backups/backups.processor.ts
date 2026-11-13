@@ -1,10 +1,12 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Job } from 'bullmq';
 import * as archiver from 'archiver';
 import { createHash } from 'crypto';
 import { createReadStream, createWriteStream } from 'fs';
-import { mkdir, rm, stat } from 'fs/promises';
+import { mkdtemp, rm, stat } from 'fs/promises';
+import { tmpdir } from 'os';
 import { basename, join } from 'path';
 import { promisify } from 'util';
 import { execFile } from 'child_process';
@@ -26,13 +28,68 @@ export const MAINTENANCE_HEARTBEAT_MS = 30_000;
 /** X-06: refuse dumps/archives above this size (env BACKUP_MAX_BYTES, default 20 GiB). */
 export const DEFAULT_BACKUP_MAX_BYTES = 20 * 1024 ** 3;
 
-function backupMaxBytes(): number {
-  const n = Number(process.env.BACKUP_MAX_BYTES);
-  return Number.isFinite(n) && n > 0 ? n : DEFAULT_BACKUP_MAX_BYTES;
+/** BACKUP_MAX_BYTES: a positive integer; anything else falls back with a warning. */
+export function parseBackupMaxBytes(raw: string | undefined): {
+  bytes: number;
+  warning?: string;
+} {
+  if (raw === undefined || raw.trim() === '') return { bytes: DEFAULT_BACKUP_MAX_BYTES };
+  const n = /^\d{1,15}$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
+  if (Number.isSafeInteger(n) && n > 0) return { bytes: n };
+  return {
+    bytes: DEFAULT_BACKUP_MAX_BYTES,
+    warning: `BACKUP_MAX_BYTES=${JSON.stringify(raw)} is invalid (positive integer required); using ${DEFAULT_BACKUP_MAX_BYTES}`,
+  };
+}
+
+/** How often the dump file is measured while pg_dump runs. */
+export const DUMP_SIZE_POLL_MS = 2_000;
+
+/** Raised when a dump/archive exceeds the cap; the message is safe to show. */
+export class BackupTooLargeError extends Error {
+  constructor(what: string, size: number, cap: number) {
+    super(`Backup ${what} is ${size} bytes, above the ${cap} byte cap (BACKUP_MAX_BYTES)`);
+    this.name = 'BackupTooLargeError';
+  }
+}
+
+/**
+ * What an admin sees in backups.error. The real cause (pg_dump stderr with
+ * host/user, S3 errors) stays in `cause` and only reaches the server log.
+ */
+export class BackupFailure extends Error {
+  constructor(publicMessage: string, cause: unknown) {
+    super(publicMessage);
+    this.name = 'BackupFailure';
+    (this as { cause?: unknown }).cause = cause;
+  }
+}
+
+const PUBLIC_FAILURE: Record<string, string> = {
+  start: 'Backup failed before the dump started (details are in the server log)',
+  dump: 'pg_dump failed (details are in the server log)',
+  archive: 'Creating the backup archive failed (details are in the server log)',
+  upload: 'Uploading the backup to storage failed (details are in the server log)',
+};
+
+/** The private temp dir must be ours and closed to group/other. */
+export function assertPrivateDir(st: { mode?: number; uid?: number }): void {
+  if (typeof st.mode === 'number' && (st.mode & 0o077) !== 0) {
+    throw new Error('Backup temp dir is accessible to other users');
+  }
+  if (
+    typeof st.uid === 'number' &&
+    typeof process.getuid === 'function' &&
+    st.uid !== process.getuid()
+  ) {
+    throw new Error('Backup temp dir is not owned by the worker user');
+  }
 }
 
 @Processor(DB_BACKUP_QUEUE, { concurrency: 1 })
 export class BackupsProcessor extends WorkerHost {
+  private readonly logger = new Logger(BackupsProcessor.name);
+
   constructor(
     private readonly backups: BackupsService,
     private readonly redis: RedisService,
@@ -44,9 +101,12 @@ export class BackupsProcessor extends WorkerHost {
 
   async process(job: Job<{ backupId: string }>): Promise<void> {
     const { backupId } = job.data;
-    const tempDir = join('/tmp/mq-backup', backupId);
+    let tempDir: string | undefined;
+    let stage = 'start';
     let heartbeat: NodeJS.Timeout | undefined;
     let lastBeat: Promise<unknown> = Promise.resolve();
+    const { bytes: maxBytes, warning } = parseBackupMaxBytes(process.env.BACKUP_MAX_BYTES);
+    if (warning) this.logger.warn(warning);
 
     try {
       await this.setMaintenanceFlag(backupId);
@@ -57,17 +117,21 @@ export class BackupsProcessor extends WorkerHost {
       const postgresVersion = await this.getPostgresVersion();
       await this.backups.markRunning(backupId, postgresVersion);
 
-      await mkdir(tempDir, { recursive: true, mode: 0o700 });
+      // mkdtemp: unique, created 0700 under the OS temp dir (no shared fixed parent)
+      tempDir = await mkdtemp(join(tmpdir(), `mq-backup-${backupId}-`));
+      assertPrivateDir(await stat(tempDir));
       const dumpPath = join(tempDir, 'database.dump');
+      stage = 'dump';
       // Credentials travel in the child's environment only, never in argv.
-      await execFileAsync(
-        'pg_dump',
-        ['--format=custom', `--file=${dumpPath}`],
-        { env: buildPgEnv(this.config.getOrThrow<string>('databaseUrl')) },
+      await this.runPgDump(
+        dumpPath,
+        buildPgEnv(this.config.getOrThrow<string>('databaseUrl')),
+        maxBytes,
       );
-      this.assertWithinCap((await stat(dumpPath)).size, 'dump');
+      this.assertWithinCap((await stat(dumpPath)).size, 'dump', maxBytes);
       await this.backups.updateProgress(backupId, 40);
 
+      stage = 'archive';
       const archivePath = join(tempDir, 'backup.zip');
       await this.createArchive(dumpPath, archivePath);
       await this.backups.updateProgress(backupId, 70);
@@ -75,19 +139,25 @@ export class BackupsProcessor extends WorkerHost {
       // Everything below streams from the temp file: the archive is never
       // held in memory.
       const archiveStat = await stat(archivePath);
-      this.assertWithinCap(archiveStat.size, 'archive');
+      this.assertWithinCap(archiveStat.size, 'archive', maxBytes);
       const checksum = await this.hashFile(archivePath);
       const now = new Date();
       const storageKey = `backups/${now.getUTCFullYear()}/${String(
         now.getUTCMonth() + 1,
       ).padStart(2, '0')}/${backupId}.zip`;
       await this.backups.updateProgress(backupId, 90);
-      await this.storage.uploadObjectStream(
-        storageKey,
-        createReadStream(archivePath),
-        'application/zip',
-        archiveStat.size,
-      );
+      stage = 'upload';
+      const body = createReadStream(archivePath);
+      try {
+        await this.storage.uploadObjectStream(
+          storageKey,
+          body,
+          'application/zip',
+          archiveStat.size,
+        );
+      } finally {
+        body.destroy(); // never leave the fd to the GC when the upload rejects
+      }
 
       await this.backups.markSuccess(backupId, {
         storageKey,
@@ -96,7 +166,11 @@ export class BackupsProcessor extends WorkerHost {
         checksum,
       });
     } catch (err) {
-      await this.backups.markFailed(backupId, err);
+      const safe =
+        err instanceof BackupTooLargeError
+          ? err
+          : new BackupFailure(PUBLIC_FAILURE[stage] ?? PUBLIC_FAILURE.start, err);
+      await this.backups.markFailed(backupId, safe);
       throw err;
     } finally {
       if (heartbeat) {
@@ -108,9 +182,47 @@ export class BackupsProcessor extends WorkerHost {
         await lastBeat;
         await this.redis.del(RedisKeys.maintenanceWrites);
       } finally {
-        await rm(tempDir, { recursive: true, force: true });
+        if (tempDir) await rm(tempDir, { recursive: true, force: true });
       }
     }
+  }
+
+  /**
+   * pg_dump writes the file itself; the file is measured every
+   * DUMP_SIZE_POLL_MS and the child is killed as soon as it passes the cap,
+   * so a runaway dump cannot fill the disk. Overshoot is at most one poll
+   * interval of write throughput.
+   */
+  private runPgDump(dumpPath: string, env: NodeJS.ProcessEnv, cap: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      let tooLarge = 0;
+      let done = false;
+      let poll: NodeJS.Timeout | undefined;
+      const child = execFile(
+        'pg_dump',
+        ['--format=custom', `--file=${dumpPath}`],
+        { env },
+        (err) => {
+          done = true;
+          if (poll) clearInterval(poll);
+          if (tooLarge) reject(new BackupTooLargeError('dump', tooLarge, cap));
+          else if (err) reject(err);
+          else resolve();
+        },
+      );
+      if (done) return;
+      poll = setInterval(() => {
+        stat(dumpPath)
+          .then((st) => {
+            if (st.size > cap && !tooLarge) {
+              tooLarge = st.size;
+              child?.kill?.('SIGKILL');
+            }
+          })
+          .catch(() => undefined);
+      }, DUMP_SIZE_POLL_MS);
+      poll.unref?.();
+    });
   }
 
   private async setMaintenanceFlag(backupId: string): Promise<void> {
@@ -122,12 +234,8 @@ export class BackupsProcessor extends WorkerHost {
     );
   }
 
-  private assertWithinCap(size: number, what: string): void {
-    if (size > backupMaxBytes()) {
-      throw new Error(
-        `Backup ${what} is ${size} bytes, above the ${backupMaxBytes()} byte cap (BACKUP_MAX_BYTES)`,
-      );
-    }
+  private assertWithinCap(size: number, what: string, cap: number): void {
+    if (size > cap) throw new BackupTooLargeError(what, size, cap);
   }
 
   private hashFile(path: string): Promise<string> {

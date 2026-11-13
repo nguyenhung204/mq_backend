@@ -15,6 +15,7 @@ jest.mock('@nestjs/bullmq', () => ({
 let dumpCb: ((err: Error | null, out?: unknown) => void) | undefined;
 const spawned: Array<{ cmd: string; args: string[]; opts?: { env?: Record<string, string> } }> = [];
 let autoDump = false;
+let lastChild = { kill: jest.fn() };
 jest.mock('child_process', () => ({
   execFile: (cmd: string, args: string[], ...rest: unknown[]) => {
     const cb = rest[rest.length - 1] as (e: Error | null, o?: unknown) => void;
@@ -27,10 +28,11 @@ jest.mock('child_process', () => ({
     } else {
       dumpCb = cb;
     }
+    return lastChild;
   },
 }));
 jest.mock('fs/promises', () => ({
-  mkdir: jest.fn().mockResolvedValue(undefined),
+  mkdtemp: jest.fn(async (prefix: string) => `${prefix}abc123`),
   rm: jest.fn().mockResolvedValue(undefined),
   stat: jest.fn().mockResolvedValue({ size: 100 }),
 }));
@@ -60,6 +62,7 @@ describe('BackupsProcessor maintenance flag (S2)', () => {
     dumpCb = undefined;
     spawned.length = 0;
     autoDump = false;
+    lastChild = { kill: jest.fn() };
     processor = new BackupsProcessor(backups as never, redis as never, storage as never, config as never);
   });
   afterEach(() => jest.useRealTimers());
@@ -138,7 +141,7 @@ describe('BackupsProcessor dump and upload (X-06)', () => {
   const URL_WITH_PW = 'postgres://dbuser:s3cr%40t-pw@db.internal:6543/mqdb?sslmode=require';
   const config = { getOrThrow: () => URL_WITH_PW };
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const fsp = require('fs/promises') as { rm: jest.Mock; stat: jest.Mock };
+  const fsp = require('fs/promises') as { rm: jest.Mock; stat: jest.Mock; mkdtemp: jest.Mock };
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const fs = require('fs') as { createReadStream: jest.Mock };
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -147,6 +150,7 @@ describe('BackupsProcessor dump and upload (X-06)', () => {
 
   beforeEach(() => {
     autoDump = true;
+    lastChild = { kill: jest.fn() };
     dumpCb = undefined;
     spawned.length = 0;
     redis.raw.set.mockReset().mockResolvedValue('OK');
@@ -227,7 +231,7 @@ describe('BackupsProcessor dump and upload (X-06)', () => {
     expect(storage.uploadObjectStream).not.toHaveBeenCalled();
     expect(fsp.rm).toHaveBeenCalled();
 
-    fsp.stat.mockReset().mockResolvedValueOnce({ size: 10 }).mockResolvedValue({ size: 5000 });
+    fsp.stat.mockReset().mockResolvedValueOnce({ size: 1 }).mockResolvedValueOnce({ size: 10 }).mockResolvedValue({ size: 5000 });
     fsp.rm.mockClear();
     await expect(processor.process({ data: { backupId: 'b6' } } as never)).rejects.toThrow(/archive is 5000/);
     expect(storage.uploadObjectStream).not.toHaveBeenCalled();
@@ -245,6 +249,165 @@ describe('BackupsProcessor dump and upload (X-06)', () => {
 });
 
 import { buildPgEnv } from './pg-env';
+import {
+  assertPrivateDir,
+  BackupTooLargeError,
+  DEFAULT_BACKUP_MAX_BYTES,
+  DUMP_SIZE_POLL_MS,
+  parseBackupMaxBytes,
+} from './backups.processor';
+
+describe('backup hardening (round 4)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const fsp = require('fs/promises') as { rm: jest.Mock; stat: jest.Mock; mkdtemp: jest.Mock };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const fs = require('fs') as { createReadStream: jest.Mock };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Readable } = require('stream') as typeof import('stream');
+  const redis = { raw: { set: jest.fn() }, del: jest.fn() };
+  const backups = { markRunning: jest.fn(), markFailed: jest.fn(), markSuccess: jest.fn(), updateProgress: jest.fn() };
+  const storage = { uploadObjectStream: jest.fn() };
+  const URL_PW = 'postgres://dbuser:s3cr%40t@db.internal:5432/mqdb';
+  let processor: BackupsProcessor;
+
+  beforeEach(() => {
+    autoDump = true;
+    dumpCb = undefined;
+    lastChild = { kill: jest.fn() };
+    spawned.length = 0;
+    redis.raw.set.mockReset().mockResolvedValue('OK');
+    redis.del.mockReset().mockResolvedValue(1);
+    for (const f of Object.values(backups)) f.mockReset().mockResolvedValue(undefined);
+    storage.uploadObjectStream.mockReset().mockResolvedValue(undefined);
+    fsp.rm.mockReset().mockResolvedValue(undefined);
+    fsp.mkdtemp.mockClear();
+    fsp.stat.mockReset().mockResolvedValue({ size: 100 });
+    fs.createReadStream.mockReset().mockImplementation(() => Readable.from([Buffer.from('zipbytes')]));
+    delete process.env.BACKUP_MAX_BYTES;
+    processor = new BackupsProcessor(backups as never, redis as never, storage as never, { getOrThrow: () => URL_PW } as never);
+    jest.spyOn(processor as never, 'createArchive').mockResolvedValue(undefined as never);
+  });
+  afterEach(() => {
+    delete process.env.BACKUP_MAX_BYTES;
+    jest.useRealTimers();
+  });
+
+  it('N03/N04: the temp dir comes from mkdtemp under the OS temp dir (no shared fixed parent)', async () => {
+    await processor.process({ data: { backupId: 'b9' } } as never);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const prefix = fsp.mkdtemp.mock.calls[0][0] as string;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    expect(prefix.startsWith((require('os') as typeof import('os')).tmpdir())).toBe(true);
+    expect(prefix).toContain('mq-backup-b9-');
+    expect(prefix).not.toContain('/tmp/mq-backup/');
+  });
+
+  it('assertPrivateDir rejects group/other access and a foreign owner', () => {
+    expect(() => assertPrivateDir({ mode: 0o40700, uid: process.getuid?.() })).not.toThrow();
+    expect(() => assertPrivateDir({ mode: 0o40755 })).toThrow(/accessible to other users/);
+    expect(() => assertPrivateDir({ mode: 0o40770 })).toThrow(/accessible/);
+    expect(() => assertPrivateDir({ mode: 0o40700, uid: (process.getuid?.() ?? 0) + 1 })).toThrow(/not owned/);
+  });
+
+  it('refuses a temp dir that is not private and uploads nothing', async () => {
+    fsp.stat.mockReset().mockResolvedValue({ size: 1, mode: 0o40777, uid: process.getuid?.() });
+    await expect(processor.process({ data: { backupId: 'b10' } } as never)).rejects.toThrow(/other users/);
+    expect(storage.uploadObjectStream).not.toHaveBeenCalled();
+    expect(fsp.rm).toHaveBeenCalled();
+  });
+
+  it('N09/N11: cap boundary and BACKUP_MAX_BYTES parsing', async () => {
+    expect(parseBackupMaxBytes(undefined)).toEqual({ bytes: DEFAULT_BACKUP_MAX_BYTES });
+    expect(parseBackupMaxBytes('2048')).toEqual({ bytes: 2048 });
+    for (const bad of ['-1', '0', 'abc', '1e3', '1.5', '99999999999999999999']) {
+      const r = parseBackupMaxBytes(bad);
+      expect(r.bytes).toBe(DEFAULT_BACKUP_MAX_BYTES);
+      expect(r.warning).toContain('BACKUP_MAX_BYTES');
+    }
+    process.env.BACKUP_MAX_BYTES = '1000';
+    fsp.stat.mockReset().mockResolvedValue({ size: 1000 }); // == cap: allowed
+    await processor.process({ data: { backupId: 'b11' } } as never);
+    expect(storage.uploadObjectStream).toHaveBeenCalled();
+    fsp.stat.mockReset().mockResolvedValue({ size: 1001 }); // > cap: refused
+    await expect(processor.process({ data: { backupId: 'b12' } } as never)).rejects.toBeInstanceOf(BackupTooLargeError);
+  });
+
+  it('N2-3: a dump that grows past the cap while pg_dump runs is killed', async () => {
+    jest.useFakeTimers();
+    process.env.BACKUP_MAX_BYTES = '1000';
+    autoDump = false;
+    fsp.stat.mockReset().mockImplementation(async (p: string) =>
+      p.endsWith('database.dump') ? { size: 5000 } : { size: 1 },
+    );
+    const run = processor.process({ data: { backupId: 'b13' } } as never);
+    const settled = run.catch((e: unknown) => e);
+    await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(DUMP_SIZE_POLL_MS);
+    expect(lastChild.kill).toHaveBeenCalledWith('SIGKILL');
+    dumpCb!(new Error('killed'));
+    const err = await settled;
+    expect(err).toBeInstanceOf(BackupTooLargeError);
+    expect(storage.uploadObjectStream).not.toHaveBeenCalled();
+    expect(fsp.rm).toHaveBeenCalled();
+  });
+
+  it('N-2: the read stream is destroyed when the upload rejects', async () => {
+    let body: import('stream').Readable | undefined;
+    fs.createReadStream.mockImplementation(() => (body = Readable.from([Buffer.from('x')])));
+    storage.uploadObjectStream.mockImplementation(async (_k: string, b: import('stream').Readable) => {
+      body = b;
+      throw new Error('s3 down');
+    });
+    await expect(processor.process({ data: { backupId: 'b14' } } as never)).rejects.toThrow('s3 down');
+    expect(body!.destroyed).toBe(true);
+  });
+
+  it('N15: a read error while hashing fails the backup', async () => {
+    fs.createReadStream.mockImplementationOnce(() => {
+      const r = new Readable({ read() { this.destroy(new Error('EIO')); } });
+      return r;
+    });
+    await expect(processor.process({ data: { backupId: 'b15' } } as never)).rejects.toThrow('EIO');
+    expect(storage.uploadObjectStream).not.toHaveBeenCalled();
+  });
+
+  it('N14: the checksum is the sha256 of the streamed archive', async () => {
+    await processor.process({ data: { backupId: 'b16' } } as never);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const expected = (require('crypto') as typeof import('crypto')).createHash('sha256').update('zipbytes').digest('hex');
+    expect(backups.markSuccess).toHaveBeenCalledWith('b16', expect.objectContaining({ checksum: expected }));
+  });
+
+  it('N2-4: backup.error is a generic message per stage; the real cause only rides along as cause', async () => {
+    autoDump = false;
+    const run = processor.process({ data: { backupId: 'b17' } } as never);
+    while (!dumpCb) await new Promise((r) => setImmediate(r));
+    const real = new Error('pg_dump: error: connection to server at "db.internal" (10.0.0.5), port 5432 failed for user "dbuser"');
+    dumpCb(real);
+    await expect(run).rejects.toBe(real);
+    const arg = backups.markFailed.mock.calls[0][1] as Error & { cause?: unknown };
+    expect(arg.message).toBe('pg_dump failed (details are in the server log)');
+    expect(arg.message).not.toContain('db.internal');
+    expect(arg.message).not.toContain('dbuser');
+    expect(arg.cause).toBe(real);
+
+    backups.markFailed.mockClear();
+    storage.uploadObjectStream.mockRejectedValue(new Error('AccessDenied key AKIA...'));
+    autoDump = true;
+    await expect(processor.process({ data: { backupId: 'b18' } } as never)).rejects.toThrow('AccessDenied');
+    expect((backups.markFailed.mock.calls[0][1] as Error).message).toMatch(/^Uploading the backup to storage failed/);
+  });
+
+  it('N24/N25: the stream upload sends ContentLength and a private cache header', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { StorageService } = require('../../infra/storage/storage.service') as typeof import('../../infra/storage/storage.service');
+    const sent: Array<{ input: Record<string, unknown> }> = [];
+    const svc = Object.create(StorageService.prototype) as { uploadObjectStream: (...a: unknown[]) => Promise<void> };
+    Object.assign(svc, { bucket: 'b', client: { send: async (c: { input: Record<string, unknown> }) => void sent.push(c) } });
+    await svc.uploadObjectStream('k', Readable.from([]), 'application/zip', 77);
+    expect(sent[0].input).toMatchObject({ ContentLength: 77, CacheControl: 'private, no-store', Key: 'k' });
+  });
+});
 
 describe('buildPgEnv', () => {
   it('decodes credentials and omits what the URL lacks', () => {
@@ -258,5 +421,46 @@ describe('buildPgEnv', () => {
     const env = buildPgEnv('postgres://u:p@h:5/d');
     delete process.env.JWT_ACCESS_SECRET;
     expect(Object.keys(env).every((k) => k === 'PATH' || k.startsWith('PG'))).toBe(true);
+  });
+
+  it('N20: user and password are percent-decoded; special characters survive', () => {
+    const env = buildPgEnv('postgres://b%40k:p%40ss%2Fw%3Ard%25%23@h/d');
+    expect(env.PGUSER).toBe('b@k');
+    expect(env.PGPASSWORD).toBe('p@ss/w:rd%#');
+  });
+
+  it('F-R2-2: IPv6 hosts lose their brackets', () => {
+    expect(buildPgEnv('postgres://u:p@[::1]:5433/d').PGHOST).toBe('::1');
+  });
+
+  it('F-R2-2: ?host= socket URLs and a missing database name', () => {
+    const env = buildPgEnv('postgres://u:p@/mq?host=/var/run/postgresql&port=5433');
+    expect(env).toMatchObject({ PGHOST: '/var/run/postgresql', PGPORT: '5433', PGDATABASE: 'mq' });
+    expect(buildPgEnv('postgres://u:p@h').PGDATABASE).toBeUndefined();
+  });
+
+  it('F-R2-2: ssl=true and ssl* params are mapped, unsupported params are rejected by name', () => {
+    expect(buildPgEnv('postgres://u:p@h/d?ssl=true').PGSSLMODE).toBe('require');
+    expect(buildPgEnv('postgres://u:p@h/d?ssl=true&sslmode=verify-full').PGSSLMODE).toBe('verify-full');
+    const env = buildPgEnv('postgres://u:p@h/d?sslmode=verify-full&sslrootcert=/etc/ca.pem&connect_timeout=5');
+    expect(env).toMatchObject({ PGSSLMODE: 'verify-full', PGSSLROOTCERT: '/etc/ca.pem', PGCONNECT_TIMEOUT: '5' });
+    expect(() => buildPgEnv('postgres://u:p@h/d?options=-csearch_path%3Dx')).toThrow(/"options" is not supported/);
+    expect(() => buildPgEnv('postgres://u:p@h/d?ssl=maybe')).toThrow(/ssl/);
+  });
+
+  it('F-R2-2/N18: a malformed URL throws a generic error that never carries the input', () => {
+    for (const bad of ['postgres://bk:S3cretPw@[::1:5432/db', 'not a url S3cretPw', 'mysql://bk:S3cretPw@h/d', 'postgres://bk:S3cr%ZZtPw@h/d']) {
+      let err: Error | undefined;
+      try {
+        buildPgEnv(bad);
+      } catch (e) {
+        err = e as Error;
+      }
+      expect(err).toBeDefined();
+      const dump = JSON.stringify(err, Object.getOwnPropertyNames(err)) + err!.message + String(err!.stack);
+      expect(dump).not.toContain('S3cret');
+      expect(dump).not.toContain('bk:');
+      expect((err as Error & { input?: unknown }).input).toBeUndefined();
+    }
   });
 });
