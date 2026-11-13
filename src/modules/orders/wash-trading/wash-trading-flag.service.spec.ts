@@ -74,15 +74,20 @@ function setup(opts: {
     getRepository: (e: unknown) => repos.get(e),
     createQueryBuilder: () => {
       let values: Record<string, unknown> = {};
+      let ignore = false;
       const q: any = {
         insert: () => q,
         into: () => q,
         values: (v: Record<string, unknown>) => ((values = v), q),
-        orIgnore: () => q,
+        orIgnore: () => ((ignore = true), q),
         returning: () => q,
         execute: async () => {
           const key = `${String(values.orderId)}|${String(values.rule)}`;
-          if (existing.has(key)) return { raw: [] };
+          if (existing.has(key)) {
+            // like Postgres: ON CONFLICT DO NOTHING only when orIgnore() was used
+            if (!ignore) throw new Error('duplicate key value violates unique constraint');
+            return { raw: [] };
+          }
           existing.add(key);
           inserted.push({ values });
           return { raw: [{ id: `f${inserted.length}`, ...values }] };
@@ -206,6 +211,24 @@ describe('WashTradingFlagService (N3, flags only)', () => {
     // only the buyer's three account queries ran: no upline, no party queries
     expect(none.selects).toHaveLength(3);
     expect(none.selects.flat()).not.toContain('c.ancestorId');
+  });
+
+  it('B80: a buyer who is in the seller upline is not compared against their own account', async () => {
+    const { svc, inserted } = setup({
+      closure: [link('buyer', 'seller', 1)],
+      payouts: [{ userId: 'buyer', bankInfo: { accountNumber: '4444555566' } }],
+    });
+    await svc.check(payload);
+    expect(inserted.map((i) => i.values.rule)).toEqual(['REFERRAL_CHAIN_LINK']);
+  });
+
+  it('B84: a self-purchase never produces flags, even with matching accounts', async () => {
+    const { svc, inserted } = setup({
+      shops: [{ id: 'shop-1', ownerId: 'buyer', bankInfo: { accountNumber: '4444555566' } }],
+      payouts: [{ userId: 'buyer', bankInfo: { accountNumber: '4444555566' } }],
+    });
+    expect(await svc.check(payload)).toEqual([]);
+    expect(inserted).toEqual([]);
   });
 
   it('short or empty account numbers never match', async () => {

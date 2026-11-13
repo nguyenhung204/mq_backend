@@ -75,6 +75,12 @@ describe('BankInfoCipher (S4)', () => {
     expect(() => bankInfoTransformer.from({ __enc: 'v1', data })).toThrow();
   });
 
+  it('B09: opening an envelope with no cipher configured throws, never returns the envelope', () => {
+    const env = bankInfoTransformer.to(info);
+    BankInfoCipher.configure(null);
+    expect(() => bankInfoTransformer.from(env)).toThrow(/not configured/);
+  });
+
   it('unconfigured: plaintext outside production, hard failure in production', () => {
     BankInfoCipher.configure(null);
     process.env.NODE_ENV = 'test';

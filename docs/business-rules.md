@@ -318,7 +318,7 @@ Chi tiết kỹ thuật và bảng role x hành động: `security.md` mục 2.4
 | # | Rule |
 |---|------|
 | P3-01 | RMA refund amount (S3): the whole order `total` and `currency` are recorded on the RMA at approve (`refundAmount`, `refundCurrency` in RMA views). Information only; the platform moves no money. |
-| P3-02 | Payout resolve: SUPER_ADMIN may close a `PROCESSING` or `PAID_UNRECONCILED` payout as `COMPLETED` (consumes frozen funds; needs a gateway reference if none) or `FAILED` (releases frozen funds, status `PAY_FAILED`). Repeating the same outcome is a no-op; the opposite outcome on a resolved row is 409. A note (3-500 chars) is mandatory and audited. |
+| P3-02 | Payout resolve: SUPER_ADMIN may close a `PROCESSING` or `PAID_UNRECONCILED` payout as `COMPLETED` (consumes frozen funds; needs a gateway reference if none) or `FAILED` (releases frozen funds, status `PAY_FAILED`; refused with 409 when the row is PAID_UNRECONCILED or has a gateway reference). Repeating the same outcome is a no-op; the opposite outcome on a resolved row is 409. A note (3-500 chars) is mandatory and audited. |
 | P3-03 | Refund obligations (M9) are listed read-only for ACCOUNTANT, ADMIN, SUPER_ADMIN (`GET /admin/orders/refund-obligations`). Marking one refunded is not implemented (client decision pending). |
 | P3-04 | Wash-trading signals are flags for review only: no blocking, no change to commission or payouts. |
 | P3-05 | A review hidden by a moderator cannot be deleted by its author. |
