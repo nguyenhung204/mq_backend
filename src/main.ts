@@ -6,6 +6,10 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
+import {
+  createCsrfOriginMiddleware,
+  parseCsrfOriginCheck,
+} from './config/csrf-origin';
 import { applyTrustProxy } from './config/trust-proxy';
 
 async function bootstrap() {
@@ -33,6 +37,19 @@ async function bootstrap() {
     origin: corsOrigins,
     credentials: true,
   });
+  // N11: Origin/Referer check for cookie-authenticated mutating requests.
+  if (
+    parseCsrfOriginCheck(process.env.CSRF_ORIGIN_CHECK, config.get<string>('nodeEnv'))
+  ) {
+    app.use(
+      createCsrfOriginMiddleware(corsOrigins, (req) =>
+        logger.warn(
+          { method: req.method, path: req.originalUrl, origin: req.headers.origin },
+          'CSRF origin check rejected a cookie-authenticated request',
+        ),
+      ),
+    );
+  }
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
