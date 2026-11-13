@@ -136,6 +136,13 @@ describe('key id, clear errors and startup self-test (S4 round 2)', () => {
     ).toThrow(/payout_requests\.bank_info: wrong key or corrupted value/);
   });
 
+  it('N47: constructing FinanceCryptoService runs the self-test exactly once', () => {
+    const spy = jest.spyOn(BankInfoCipher, 'selfTest');
+    new FinanceCryptoService({ getOrThrow: () => KEY } as unknown as ConfigService);
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
   it('self-test passes with a good key and fails fast with a clear message otherwise', () => {
     expect(() => new FinanceCryptoService({ getOrThrow: () => KEY } as unknown as ConfigService)).not.toThrow();
     BankInfoCipher.configure({

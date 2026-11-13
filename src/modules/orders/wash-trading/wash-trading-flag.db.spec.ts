@@ -61,4 +61,30 @@ const URL = process.env.TEST_DB_URL;
     const raw = await ds.query('SELECT bank_info FROM payout_requests LIMIT 1');
     expect(JSON.stringify(raw)).not.toContain('1234');
   });
+
+  it('N31: only uplines within 20 levels are compared', async () => {
+    const [buyer, seller, near, far, shopId] = [U(101), U(102), U(103), U(104), U(110)];
+    await ds.query('DELETE FROM wash_trading_flags');
+    await ds.query('DELETE FROM mlm_closure');
+    await ds.query('DELETE FROM payout_requests');
+    await ds.query('DELETE FROM shops');
+    await ds.getRepository('Shop').insert({
+      id: shopId, ownerId: seller, name: 'S2', taxId: 'T', countryCode: 'TW',
+      documentUrl: 'https://x/d.webp', status: 'APPROVED',
+    } as never);
+    await ds.query(`INSERT INTO mlm_closure (ancestor_id, descendant_id, depth) VALUES ($1,$2,25)`, [far, seller]);
+    const repo = ds.getRepository('PayoutRequest');
+    for (const userId of [buyer, far]) {
+      await repo.insert({
+        userId, amount: '1.00', currency: 'PTS', status: 'PENDING', createdByPinVerified: true,
+        bankInfo: { bankName: 'B', accountNumber: '5555 6666 77', accountName: 'N' },
+      } as never);
+    }
+    const svc = new WashTradingFlagService(ds, { warn: jest.fn(), error: jest.fn() } as never);
+    expect(await svc.check({ orderId: U(120), buyerId: buyer, shopId, subtotal: '1.00' })).toEqual([]);
+    await ds.query(`UPDATE mlm_closure SET depth = 3`);
+    const flags = await svc.check({ orderId: U(121), buyerId: buyer, shopId, subtotal: '1.00' });
+    expect(flags.map((f) => f.rule)).toEqual(['SHARED_BANK_ACCOUNT']);
+    void near;
+  });
 });

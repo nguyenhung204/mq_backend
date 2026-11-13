@@ -302,6 +302,14 @@ describe('WalletPayoutService.resolve (payout-resolve)', () => {
     expect(h.ledger.releaseFrozen).not.toHaveBeenCalled();
   });
 
+  it('N53: FAILED on PAID_UNRECONCILED is refused even if the row somehow has no gatewayRef', async () => {
+    const h = harness({ status: PayoutRequestStatus.PAID_UNRECONCILED, gatewayRef: null });
+    await expect(
+      h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'no ref on row' }),
+    ).rejects.toMatchObject({ code: 'PAYOUT_PAID_CANNOT_FAIL' });
+    expect(h.ledger.releaseFrozen).not.toHaveBeenCalled();
+  });
+
   it('F2: COMPLETED on PAID_UNRECONCILED still works', async () => {
     const h = harness({ status: PayoutRequestStatus.PAID_UNRECONCILED, gatewayRef: 'REF-9' });
     const res = await h.svc.resolve(superAdmin, 'p1', { outcome: 'COMPLETED', note: 'seen on statement' });

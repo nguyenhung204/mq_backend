@@ -252,6 +252,20 @@ describe('WashTradingFlagService (N3, flags only)', () => {
     expect(takes.filter((n) => n === 500).length).toBeGreaterThanOrEqual(3);
   });
 
+  it('N27: shops are paged too: the seller\'s 700th shop account still matches', async () => {
+    const shops = Array.from({ length: 800 }, (_, i) => ({
+      id: i === 0 ? 'shop-1' : `shop-x${i}`,
+      ownerId: 'seller',
+      bankInfo: { accountNumber: i === 700 ? '7777888899' : `ACCT-${String(i).padStart(6, '0')}` },
+    }));
+    const { svc, inserted } = setup({
+      shops,
+      payouts: [{ userId: 'buyer', bankInfo: { accountNumber: '7777888899' } }],
+    });
+    await svc.check(payload);
+    expect(inserted.map((i) => i.values.rule)).toEqual(['SHARED_BANK_ACCOUNT']);
+  });
+
   it('F-R2-3: hitting the hard cap is audited, never silent', async () => {
     const huge = Array.from({ length: 5100 }, (_, i) => ({
       userId: 'seller',

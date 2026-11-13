@@ -51,6 +51,10 @@ describe('AuditCleanupJob retention', () => {
     ['36501', 365, true],
     ['99999999999999999999', 365, true],
     ['NaN', 365, true],
+    ['90abc', 365, true],
+    ['+100', 365, true],
+    ['0x10', 365, true],
+    ['100\n', 100, false],
   ])('AUDIT_MONEY_RETENTION_DAYS=%j -> %d days (warning=%s)', (raw, days, warn) => {
     const r = AuditCleanupJob.parseMoneyRetention(raw);
     expect(r.days).toBe(days);
