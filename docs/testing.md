@@ -225,3 +225,17 @@ Dự án có sẵn curl scripts cho manual testing:
 ### Swagger UI
 
 `http://localhost:3000/docs` — Interactive API testing with cookie auth support.
+
+---
+
+## DB-gated tests (real Postgres)
+
+A few specs run SQL against a real database (audit retention purge, category cycle guard, wash-trading queries). They `describe.skip` unless `TEST_DB_URL` is set; CI sets it from a Postgres service container. Locally:
+
+```bash
+docker run -d --rm --name mq-test-pg -e POSTGRES_PASSWORD=p -e POSTGRES_DB=t -p 55432:5432 postgres:16-alpine
+TEST_DB_URL=postgres://postgres:p@localhost:55432/t pnpm jest --testPathIgnorePatterns=acceptance.conf
+docker rm -f mq-test-pg
+```
+
+Use a throwaway database only: these specs create, synchronize and drop tables (`audit_logs`, `categories`, the whole entity schema for the wash-trading spec).
