@@ -29,7 +29,6 @@ function setup(opts: {
   const existing = new Set<string>();
   const selects: string[][] = [];
   const takes: number[] = [];
-  const queryLog: string[] = [];
 
   const qb = (rows: (ids: string[]) => unknown[]) => {
     let ids: string[] = [];
