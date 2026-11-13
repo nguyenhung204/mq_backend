@@ -224,7 +224,11 @@ describe('WashTradingFlagService (N3, flags only)', () => {
   it('B84: a self-purchase never produces flags, even with matching accounts', async () => {
     const { svc, inserted } = setup({
       shops: [{ id: 'shop-1', ownerId: 'buyer', bankInfo: { accountNumber: '4444555566' } }],
-      payouts: [{ userId: 'buyer', bankInfo: { accountNumber: '4444555566' } }],
+      closure: [link('boss', 'buyer', 1)],
+      payouts: [
+        { userId: 'buyer', bankInfo: { accountNumber: '4444555566' } },
+        { userId: 'boss', bankInfo: { accountNumber: '4444555566' } },
+      ],
     });
     expect(await svc.check(payload)).toEqual([]);
     expect(inserted).toEqual([]);
