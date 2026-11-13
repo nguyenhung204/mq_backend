@@ -19,6 +19,8 @@ import {
 } from '../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../common/pagination';
 import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
+import { maskAccountNumber } from '../../common/crypto/bank-info-cipher';
+import { maskName } from '../../common/pii-mask';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MailService } from '../../infra/mail/mail.service';
 import { MailTemplate } from '../../infra/mail/mail.types';
@@ -77,6 +79,53 @@ export class AdminShopsService {
     throw new ForbiddenActionException();
   }
 
+  /**
+   * Full taxId / bank info / KYC document only for shop review (Admin) and
+   * payout (Accountant) roles. Inventory-only readers (shop picker) get a
+   * masked view.
+   */
+  canViewShopSensitiveData(actor: AuthUser): boolean {
+    if (
+      resolvePermissionScope(actor.roles, Permission.APPROVE_SELLER) !==
+      PermissionScope.NONE
+    ) {
+      return true;
+    }
+    const payoutScope = resolvePermissionScope(
+      actor.roles,
+      Permission.PAYOUT_SELLER,
+    );
+    return (
+      payoutScope === PermissionScope.ALL ||
+      payoutScope === PermissionScope.APPROVE
+    );
+  }
+
+  private viewFor(
+    actor: AuthUser,
+    shop: Shop,
+    owner?: { fullName: string | null; email: string } | null,
+  ) {
+    const view = this.shopsService.toShopView(shop, owner);
+    if (this.canViewShopSensitiveData(actor)) {
+      return view;
+    }
+    const tax = view.taxId ?? '';
+    return {
+      ...view,
+      taxId: tax.length > 3 ? `***${tax.slice(-3)}` : '***',
+      documentUrl: null,
+      bankInfo: view.bankInfo
+        ? {
+            bankName: view.bankInfo.bankName,
+            accountNumber: maskAccountNumber(view.bankInfo.accountNumber),
+            accountName: maskName(view.bankInfo.accountName) ?? '',
+            qrUrl: null,
+          }
+        : null,
+    };
+  }
+
   async list(actor: AuthUser, filter: ListShopsFilter) {
     this.assertCanReadAdminShops(actor);
     const result = await this.shopsRepository.list(filter);
@@ -89,7 +138,7 @@ export class AdminShopsService {
     return {
       message: 'Shops retrieved successfully',
       data: toPaginatedData(
-        result.items.map((shop) => this.shopsService.toShopView(shop, ownerById.get(shop.ownerId))),
+        result.items.map((shop) => this.viewFor(actor, shop, ownerById.get(shop.ownerId))),
         result.total,
         { page: result.page, pageSize: result.pageSize },
       ),
@@ -102,7 +151,7 @@ export class AdminShopsService {
     const owner = await this.usersService.findById(shop.ownerId);
     return {
       message: 'Shop retrieved successfully',
-      data: this.shopsService.toShopView(shop, owner),
+      data: this.viewFor(actor, shop, owner),
     };
   }
 
