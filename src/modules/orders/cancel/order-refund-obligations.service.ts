@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { OrderNotFoundException } from '../../../common/errors/domain.exceptions';
+import { Permission, PermissionScope } from '../../../common/constants/permissions';
+import {
+  ForbiddenActionException,
+  OrderNotFoundException,
+} from '../../../common/errors/domain.exceptions';
+import { resolvePermissionScope } from '../../../common/rbac/role-permission.matrix';
+import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { PaginationInput, toPaginatedData } from '../../../common/pagination';
 import { UsersService } from '../../users/users.service';
 import {
@@ -23,9 +29,23 @@ export class OrderRefundObligationsService {
     private readonly usersService: UsersService,
   ) {}
 
+  /**
+   * Service-level gate (F8): ALL or APPROVE scope on APPROVE_PAYOUT only, so a
+   * runtime RBAC override that gives another role SHOP/SELF scope on that
+   * permission cannot expose every shop's buyers here.
+   */
+  assertCanView(actor: Pick<AuthUser, 'roles'>): void {
+    const scope = resolvePermissionScope(actor.roles, Permission.APPROVE_PAYOUT);
+    if (scope !== PermissionScope.ALL && scope !== PermissionScope.APPROVE) {
+      throw new ForbiddenActionException();
+    }
+  }
+
   async list(
+    actor: Pick<AuthUser, 'roles'>,
     filter: PaginationInput & { status?: RefundObligationStatus },
   ) {
+    this.assertCanView(actor);
     const [rows, total] = await this.obligations.findAndCount({
       where: filter.status ? { status: filter.status } : {},
       order: { createdAt: 'DESC', id: 'DESC' },
@@ -42,7 +62,8 @@ export class OrderRefundObligationsService {
     };
   }
 
-  async getById(id: string) {
+  async getById(actor: Pick<AuthUser, 'roles'>, id: string) {
+    this.assertCanView(actor);
     const row = await this.obligations.findOne({ where: { id } });
     if (!row) throw new OrderNotFoundException();
     const [view] = await this.enrich([row]);

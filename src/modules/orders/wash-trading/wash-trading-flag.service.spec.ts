@@ -1,3 +1,11 @@
+import { Permission, PermissionScope } from '../../../common/constants/permissions';
+import { UserRole } from '../../../common/constants/user-role';
+import { ForbiddenActionException } from '../../../common/errors/domain.exceptions';
+import {
+  clearRuntimePermissionOverrides,
+  permissionOverrideKey,
+  setRuntimePermissionOverrides,
+} from '../../../common/rbac/role-permission.matrix';
 import { MlmClosure } from '../../mlm/entities/mlm-closure.entity';
 import { RmaRequest } from '../entities/rma-request.entity';
 import { Shop } from '../../shops/entities/shop.entity';
@@ -19,6 +27,9 @@ function setup(opts: {
   const rmas = opts.rmas ?? [];
   const inserted: Array<{ values: Record<string, unknown> }> = [];
   const existing = new Set<string>();
+  const selects: string[][] = [];
+  const takes: number[] = [];
+  const queryLog: string[] = [];
 
   const qb = (rows: (ids: string[]) => unknown[]) => {
     let ids: string[] = [];
@@ -28,6 +39,8 @@ function setup(opts: {
         return q;
       },
       andWhere: () => q,
+      select: (cols: string[]) => (selects.push(cols), q),
+      take: (n: number) => (takes.push(n), q),
       getMany: async () => rows(ids),
     };
     return q;
@@ -49,7 +62,7 @@ function setup(opts: {
             (c) => c.ancestorId === where.ancestorId && c.descendantId === where.descendantId,
           ) ?? null,
         createQueryBuilder: () =>
-          qb((ids) => closure.filter((c) => c.descendantId === ids[0] && c.depth > 0)),
+          qb((ids) => closure.filter((c) => ids.includes(c.descendantId) && c.depth > 0)),
       },
     ],
     [PayoutRequest, { createQueryBuilder: () => qb((ids) => payouts.filter((p) => ids.includes(p.userId))) }],
@@ -80,7 +93,7 @@ function setup(opts: {
   };
   const audit = { warn: jest.fn(), error: jest.fn() };
   const svc = new WashTradingFlagService(dataSource, audit as never);
-  return { svc, audit, inserted };
+  return { svc, audit, inserted, selects, takes };
 }
 
 const payload = { orderId: 'o1', buyerId: 'buyer', shopId: 'shop-1', subtotal: '3000.00' };
@@ -178,6 +191,23 @@ describe('WashTradingFlagService (N3, flags only)', () => {
     });
   });
 
+  it('F9/m2: queries select only needed columns, are capped, and a buyer with no account ends early', async () => {
+    const withAcct = setup({
+      closure: [link('boss', 'seller')],
+      payouts: [{ userId: 'buyer', bankInfo: { accountNumber: '5555666677' } }],
+    });
+    await withAcct.svc.check(payload);
+    const flat = withAcct.selects.flat();
+    expect(flat).toEqual(expect.arrayContaining(['p.userId', 'p.bankInfo', 's.ownerId', 's.bankInfo', 'r.buyerId', 'r.bankInfo', 'c.ancestorId', 'c.descendantId']));
+    expect(withAcct.takes.every((n) => n === 500)).toBe(true);
+
+    const none = setup({ closure: [link('boss', 'seller')] });
+    await none.svc.check(payload);
+    // only the buyer's three account queries ran: no upline, no party queries
+    expect(none.selects).toHaveLength(3);
+    expect(none.selects.flat()).not.toContain('c.ancestorId');
+  });
+
   it('short or empty account numbers never match', async () => {
     const { svc, inserted } = setup({
       shops: [{ id: 'shop-1', ownerId: 'seller', bankInfo: { accountNumber: '123' } }],
@@ -215,5 +245,33 @@ describe('WashTradingFlagService (N3, flags only)', () => {
     expect(accountFingerprint('97-04 1234')).toBe(accountFingerprint('970412 34'));
     expect(accountFingerprint('12345')).toBeNull();
     expect(accountFingerprint(null)).toBeNull();
+  });
+
+  describe('F8 service-level scope on the list', () => {
+    afterEach(() => clearRuntimePermissionOverrides());
+    const page = { page: 1, pageSize: 10 };
+
+    it.each([
+      [UserRole.ACCOUNTANT, true],
+      [UserRole.ADMIN, true],
+      [UserRole.SUPER_ADMIN, true],
+      [UserRole.SELLER, false],
+      [UserRole.CS, false],
+      [UserRole.WAREHOUSE, false],
+      [UserRole.BUYER, false],
+    ])('%s -> allowed=%s', async (role, ok) => {
+      const { svc } = setup({});
+      const call = svc.list({ roles: [role] }, page);
+      if (ok) await expect(call).resolves.toBeDefined();
+      else await expect(call).rejects.toBeInstanceOf(ForbiddenActionException);
+    });
+
+    it('a runtime override giving SELLER SHOP scope on VIEW_AUDIT_LOG still cannot read', async () => {
+      setRuntimePermissionOverrides(
+        new Map([[permissionOverrideKey(UserRole.SELLER, Permission.VIEW_AUDIT_LOG), PermissionScope.SHOP]]),
+      );
+      const { svc } = setup({});
+      await expect(svc.list({ roles: [UserRole.SELLER] }, page)).rejects.toBeInstanceOf(ForbiddenActionException);
+    });
   });
 });

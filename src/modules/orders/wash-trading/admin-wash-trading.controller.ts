@@ -3,6 +3,8 @@ import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional } from 'class-validator';
 import { Permission } from '../../../common/constants/permissions';
+import { CurrentUser } from '../../../common/decorators/current-user.decorator';
+import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { RequirePermissions } from '../../../common/decorators/require-permissions.decorator';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
@@ -30,8 +32,11 @@ export class AdminWashTradingController {
   @ApiOperation({
     summary: 'List wash-trading flags (review signal only; blocks nothing)',
   })
-  list(@Query() query: ListWashTradingFlagsQueryDto) {
+  list(
+    @CurrentUser() user: AuthUser,
+    @Query() query: ListWashTradingFlagsQueryDto,
+  ) {
     const pagination = normalizePagination(query.page, query.pageSize);
-    return this.flags.list({ ...pagination, rule: query.rule });
+    return this.flags.list(user, { ...pagination, rule: query.rule });
   }
 }

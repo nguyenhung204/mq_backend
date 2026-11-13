@@ -1,4 +1,11 @@
-import { OrderNotFoundException } from '../../../common/errors/domain.exceptions';
+import { UserRole } from '../../../common/constants/user-role';
+import { Permission, PermissionScope } from '../../../common/constants/permissions';
+import {
+  clearRuntimePermissionOverrides,
+  permissionOverrideKey,
+  setRuntimePermissionOverrides,
+} from '../../../common/rbac/role-permission.matrix';
+import { ForbiddenActionException, OrderNotFoundException } from '../../../common/errors/domain.exceptions';
 import { RefundObligationStatus } from '../entities/order-refund-obligation.entity';
 import { OrderRefundObligationsService } from './order-refund-obligations.service';
 
@@ -16,6 +23,7 @@ describe('OrderRefundObligationsService (read only)', () => {
   const repo = { findAndCount: jest.fn(), findOne: jest.fn() };
   const orderRepo = { findByIds: jest.fn() };
   const users = { findByIds: jest.fn() };
+  const finance = { roles: [UserRole.ACCOUNTANT] };
   const svc = new OrderRefundObligationsService(repo as never, orderRepo as never, users as never);
 
   beforeEach(() => {
@@ -28,7 +36,7 @@ describe('OrderRefundObligationsService (read only)', () => {
   });
 
   it('lists newest first with paging and order/buyer context', async () => {
-    const res = await svc.list({ page: 2, pageSize: 10 });
+    const res = await svc.list(finance, { page: 2, pageSize: 10 });
     expect(repo.findAndCount).toHaveBeenCalledWith(
       expect.objectContaining({ skip: 10, take: 10, where: {}, order: { createdAt: 'DESC', id: 'DESC' } }),
     );
@@ -48,22 +56,51 @@ describe('OrderRefundObligationsService (read only)', () => {
   });
 
   it('filters by status', async () => {
-    await svc.list({ page: 1, pageSize: 20, status: RefundObligationStatus.OPEN });
+    await svc.list(finance, { page: 1, pageSize: 20, status: RefundObligationStatus.OPEN });
     expect(repo.findAndCount).toHaveBeenCalledWith(
       expect.objectContaining({ where: { status: 'OPEN' } }),
     );
   });
 
   it('detail returns one enriched row, 404 when missing', async () => {
-    const res = await svc.getById('ob-1');
+    const res = await svc.getById(finance, 'ob-1');
     expect(res.data.orderCode).toBe('ORD-1');
     repo.findOne.mockResolvedValue(null);
-    await expect(svc.getById('nope')).rejects.toBeInstanceOf(OrderNotFoundException);
+    await expect(svc.getById(finance, 'nope')).rejects.toBeInstanceOf(OrderNotFoundException);
   });
 
   it('has no mutating methods', () => {
     expect(Object.getOwnPropertyNames(OrderRefundObligationsService.prototype).sort()).toEqual(
-      ['constructor', 'enrich', 'getById', 'list'],
+      ['assertCanView', 'constructor', 'enrich', 'getById', 'list'],
     );
+  });
+
+  describe('F8 service-level scope', () => {
+    afterEach(() => clearRuntimePermissionOverrides());
+
+    it.each([
+      ['ACCOUNTANT', UserRole.ACCOUNTANT, true],
+      ['ADMIN', UserRole.ADMIN, true],
+      ['SUPER_ADMIN', UserRole.SUPER_ADMIN, true],
+      ['SELLER', UserRole.SELLER, false],
+      ['CS', UserRole.CS, false],
+      ['WAREHOUSE', UserRole.WAREHOUSE, false],
+      ['BUYER', UserRole.BUYER, false],
+    ])('%s -> allowed=%s', async (_n, role, ok) => {
+      const call = svc.list({ roles: [role] }, { page: 1, pageSize: 10 });
+      if (ok) await expect(call).resolves.toBeDefined();
+      else await expect(call).rejects.toBeInstanceOf(ForbiddenActionException);
+    });
+
+    it('a runtime override giving SELLER SHOP scope on APPROVE_PAYOUT still cannot read', async () => {
+      setRuntimePermissionOverrides(
+        new Map([[permissionOverrideKey(UserRole.SELLER, Permission.APPROVE_PAYOUT), PermissionScope.SHOP]]),
+      );
+      await expect(svc.list({ roles: [UserRole.SELLER] }, { page: 1, pageSize: 10 })).rejects.toBeInstanceOf(
+        ForbiddenActionException,
+      );
+      await expect(svc.getById({ roles: [UserRole.SELLER] }, 'ob-1')).rejects.toBeInstanceOf(ForbiddenActionException);
+      expect(repo.findAndCount).not.toHaveBeenCalled();
+    });
   });
 });

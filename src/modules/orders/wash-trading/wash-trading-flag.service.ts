@@ -6,7 +6,11 @@ import {
   ORDER_SALES_ELIGIBLE_EVENT,
   OrderSalesEligiblePayload,
 } from '../../../common/constants/order-events';
+import { Permission, PermissionScope } from '../../../common/constants/permissions';
+import { ForbiddenActionException } from '../../../common/errors/domain.exceptions';
 import { PaginationInput, toPaginatedData } from '../../../common/pagination';
+import { resolvePermissionScope } from '../../../common/rbac/role-permission.matrix';
+import { UserRole } from '../../../common/constants/user-role';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { MlmClosure } from '../../mlm/entities/mlm-closure.entity';
 import { RmaRequest } from '../entities/rma-request.entity';
@@ -20,6 +24,8 @@ import {
 const UPLINE_MAX_DEPTH = 20;
 const MAX_MATCHES = 10;
 const MIN_ACCOUNT_LENGTH = 6;
+/** Newest-unordered safety cap per entity query; real users have a handful. */
+const ACCOUNT_ROWS_CAP = 500;
 
 type Party = 'SELLER' | 'SELLER_UPLINE' | 'BUYER_UPLINE';
 
@@ -71,19 +77,19 @@ export class WashTradingFlagService {
       if (f) raised.push(f);
     }
 
-    // (b) buyer's payout account equals the seller's or an upline's
-    const [sellerUpline, buyerUpline] = await Promise.all([
-      this.uplineIds(m, sellerId),
-      this.uplineIds(m, payload.buyerId),
-    ]);
+    // (b) buyer's payout account equals the seller's or an upline's.
+    // Cheapest check first: a buyer with no bank account on file ends it.
+    const buyerKeys = await this.accountKeys(m, [payload.buyerId], true);
+    if (buyerKeys.size === 0) return raised;
+
+    const uplines = await this.uplineIds(m, [sellerId, payload.buyerId]);
     const parties = new Map<string, Party>();
-    for (const id of buyerUpline) parties.set(id, 'BUYER_UPLINE');
-    for (const id of sellerUpline) parties.set(id, 'SELLER_UPLINE');
+    for (const id of uplines.get(payload.buyerId) ?? []) parties.set(id, 'BUYER_UPLINE');
+    for (const id of uplines.get(sellerId) ?? []) parties.set(id, 'SELLER_UPLINE');
     parties.set(sellerId, 'SELLER');
     parties.delete(payload.buyerId);
 
-    const buyerKeys = await this.accountKeys(m, [payload.buyerId], true);
-    if (buyerKeys.size > 0 && parties.size > 0) {
+    if (parties.size > 0) {
       const partyKeys = await this.accountKeys(m, [...parties.keys()]);
       const matches: Array<{ userId: string; party: Party; source: string }> = [];
       for (const [fingerprint, owners] of partyKeys) {
@@ -102,7 +108,19 @@ export class WashTradingFlagService {
     return raised;
   }
 
-  async list(filter: PaginationInput & { rule?: WashTradingRule }) {
+  /** Service-level gate (F8): ALL or APPROVE scope on VIEW_AUDIT_LOG only. */
+  assertCanView(actor: { roles: UserRole[] }): void {
+    const scope = resolvePermissionScope(actor.roles, Permission.VIEW_AUDIT_LOG);
+    if (scope !== PermissionScope.ALL && scope !== PermissionScope.APPROVE) {
+      throw new ForbiddenActionException();
+    }
+  }
+
+  async list(
+    actor: { roles: UserRole[] },
+    filter: PaginationInput & { rule?: WashTradingRule },
+  ) {
+    this.assertCanView(actor);
     const [items, total] = await this.dataSource.getRepository(WashTradingFlag).findAndCount({
       where: filter.rule ? { rule: filter.rule } : {},
       order: { createdAt: 'DESC', id: 'DESC' },
@@ -130,15 +148,26 @@ export class WashTradingFlagService {
     };
   }
 
-  private async uplineIds(m: EntityManager, userId: string): Promise<string[]> {
+  /** One query for several users: descendantId -> its ancestor ids. */
+  private async uplineIds(
+    m: EntityManager,
+    userIds: string[],
+  ): Promise<Map<string, string[]>> {
     const rows = await m
       .getRepository(MlmClosure)
       .createQueryBuilder('c')
-      .where('c.descendant_id = :userId', { userId })
+      .select(['c.ancestorId', 'c.descendantId'])
+      .where('c.descendant_id IN (:...ids)', { ids: userIds })
       .andWhere('c.depth > 0')
       .andWhere('c.depth <= :maxDepth', { maxDepth: UPLINE_MAX_DEPTH })
       .getMany();
-    return rows.map((r) => r.ancestorId);
+    const out = new Map<string, string[]>();
+    for (const r of rows) {
+      const list = out.get(r.descendantId) ?? [];
+      list.push(r.ancestorId);
+      out.set(r.descendantId, list);
+    }
+    return out;
   }
 
   /** fingerprint -> who holds it (payout requests and owned shops). */
@@ -157,13 +186,17 @@ export class WashTradingFlagService {
     const payouts = await m
       .getRepository(PayoutRequest)
       .createQueryBuilder('p')
+      .select(['p.userId', 'p.bankInfo'])
       .where('p.user_id IN (:...ids)', { ids: userIds })
+      .take(ACCOUNT_ROWS_CAP)
       .getMany();
     for (const p of payouts) add(accountFingerprint(p.bankInfo?.accountNumber), p.userId, 'PAYOUT');
     const shops = await m
       .getRepository(Shop)
       .createQueryBuilder('s')
+      .select(['s.ownerId', 's.bankInfo'])
       .where('s.owner_id IN (:...ids)', { ids: userIds })
+      .take(ACCOUNT_ROWS_CAP)
       .getMany();
     for (const s of shops) add(accountFingerprint(s.bankInfo?.accountNumber), s.ownerId, 'SHOP');
     if (includeRma) {
@@ -171,7 +204,9 @@ export class WashTradingFlagService {
       const rmas = await m
         .getRepository(RmaRequest)
         .createQueryBuilder('r')
+        .select(['r.buyerId', 'r.bankInfo'])
         .where('r.buyer_id IN (:...ids)', { ids: userIds })
+        .take(ACCOUNT_ROWS_CAP)
         .getMany();
       for (const r of rmas) add(accountFingerprint(r.bankInfo?.accountNumber), r.buyerId, 'RMA');
     }

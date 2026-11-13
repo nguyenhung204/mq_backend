@@ -74,16 +74,25 @@ export class AdminOrdersController {
   @Get('refund-obligations')
   @RequirePermissions(Permission.APPROVE_PAYOUT)
   @ApiOperation({ summary: 'List refund obligations (cancelled paid orders), read only' })
-  listRefundObligations(@Query() query: ListRefundObligationsQueryDto) {
+  listRefundObligations(
+    @CurrentUser() user: AuthUser,
+    @Query() query: ListRefundObligationsQueryDto,
+  ) {
     const pagination = normalizePagination(query.page, query.pageSize);
-    return this.refundObligations.list({ ...pagination, status: query.status });
+    return this.refundObligations.list(user, {
+      ...pagination,
+      status: query.status,
+    });
   }
 
   @Get('refund-obligations/:id')
   @RequirePermissions(Permission.APPROVE_PAYOUT)
   @ApiOperation({ summary: 'Refund obligation detail, read only' })
-  getRefundObligation(@Param('id', ParseUUIDPipe) id: string) {
-    return this.refundObligations.getById(id);
+  getRefundObligation(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.refundObligations.getById(user, id);
   }
 
   @Get('fulfillment-complaints')
