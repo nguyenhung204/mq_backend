@@ -1,3 +1,4 @@
+import { WashTradingFlags1724630000000 } from './migrations/1724630000000-WashTradingFlags';
 import { RmaRefundAmount1724620000000 } from './migrations/1724620000000-RmaRefundAmount';
 
 const run = async (
@@ -24,5 +25,22 @@ describe('RmaRefundAmount migration (S3)', () => {
     expect(sql).toMatch(/DROP COLUMN IF EXISTS "refund_currency"/);
     expect(sql).toMatch(/DROP COLUMN IF EXISTS "refund_amount"/);
     expect(sql).not.toMatch(/DROP TABLE/);
+  });
+});
+
+describe('WashTradingFlags migration (N3)', () => {
+  const m = new WashTradingFlags1724630000000();
+
+  it('up creates only a new table with a unique (order_id, rule) index, idempotently', async () => {
+    const sql = await run(m, 'up');
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS "wash_trading_flags"/);
+    expect(sql).toMatch(
+      /CREATE UNIQUE INDEX IF NOT EXISTS "uq_wash_trading_flags_order_rule" ON "wash_trading_flags" \("order_id", "rule"\)/,
+    );
+    expect(sql).not.toMatch(/\bALTER TABLE\b|\bDELETE\b|\bUPDATE\b|\bDROP\b/i);
+  });
+
+  it('down drops only the new table', async () => {
+    expect(await run(m, 'down')).toMatch(/^DROP TABLE IF EXISTS "wash_trading_flags"$/);
   });
 });
