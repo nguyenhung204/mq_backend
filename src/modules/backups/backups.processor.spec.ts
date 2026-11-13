@@ -43,6 +43,30 @@ jest.mock('fs', () => ({
   createWriteStream: jest.fn(),
 }));
 
+/**
+ * Shared module mocks (fs, fs/promises, child_process) live at file level, so
+ * every test starts from the same known state whatever order --randomize
+ * picks. Without this a previous test's stat mock (e.g. a non-private temp
+ * dir) leaked into the next describe and made process() reject after its test
+ * had finished, crashing the jest worker.
+ */
+beforeEach(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const fsp = require('fs/promises') as { rm: jest.Mock; stat: jest.Mock; mkdtemp: jest.Mock };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const fs = require('fs') as { createReadStream: jest.Mock; createWriteStream: jest.Mock };
+  fsp.stat.mockReset().mockResolvedValue({ size: 100 });
+  fsp.rm.mockReset().mockResolvedValue(undefined);
+  fsp.mkdtemp.mockReset().mockImplementation(async (prefix: string) => `${prefix}abc123`);
+  fs.createReadStream.mockReset();
+  fs.createWriteStream.mockReset();
+  dumpCb = undefined;
+  autoDump = false;
+  spawned.length = 0;
+  lastChild = { kill: jest.fn() };
+  delete process.env.BACKUP_MAX_BYTES;
+});
+
 describe('BackupsProcessor maintenance flag (S2)', () => {
   const redis = { raw: { set: jest.fn() }, del: jest.fn() };
   const backups = {
