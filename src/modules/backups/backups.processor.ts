@@ -196,32 +196,29 @@ export class BackupsProcessor extends WorkerHost {
   private runPgDump(dumpPath: string, env: NodeJS.ProcessEnv, cap: number): Promise<void> {
     return new Promise((resolve, reject) => {
       let tooLarge = 0;
-      let done = false;
-      let poll: NodeJS.Timeout | undefined;
-      const child = execFile(
-        'pg_dump',
-        ['--format=custom', `--file=${dumpPath}`],
-        { env },
-        (err) => {
-          done = true;
-          if (poll) clearInterval(poll);
-          if (tooLarge) reject(new BackupTooLargeError('dump', tooLarge, cap));
-          else if (err) reject(err);
-          else resolve();
-        },
-      );
-      if (done) return;
-      poll = setInterval(() => {
+      const ref: { child?: ReturnType<typeof execFile> } = {};
+      const poll = setInterval(() => {
         stat(dumpPath)
           .then((st) => {
             if (st.size > cap && !tooLarge) {
               tooLarge = st.size;
-              child?.kill?.('SIGKILL');
+              ref.child?.kill?.('SIGKILL');
             }
           })
           .catch(() => undefined);
       }, DUMP_SIZE_POLL_MS);
       poll.unref?.();
+      ref.child = execFile(
+        'pg_dump',
+        ['--format=custom', `--file=${dumpPath}`],
+        { env },
+        (err) => {
+          clearInterval(poll);
+          if (tooLarge) reject(new BackupTooLargeError('dump', tooLarge, cap));
+          else if (err) reject(err as Error);
+          else resolve();
+        },
+      );
     });
   }
 
