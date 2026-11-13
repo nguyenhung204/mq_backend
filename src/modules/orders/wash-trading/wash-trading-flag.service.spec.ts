@@ -1,4 +1,5 @@
 import { MlmClosure } from '../../mlm/entities/mlm-closure.entity';
+import { RmaRequest } from '../entities/rma-request.entity';
 import { Shop } from '../../shops/entities/shop.entity';
 import { PayoutRequest } from '../../wallet/entities/payout-request.entity';
 import { WashTradingFlag } from './wash-trading-flag.entity';
@@ -10,10 +11,12 @@ function setup(opts: {
   closure?: Closure[];
   shops?: Array<{ id: string; ownerId: string; bankInfo?: { accountNumber: string } | null }>;
   payouts?: Array<{ userId: string; bankInfo: { accountNumber: string } }>;
+  rmas?: Array<{ buyerId: string; bankInfo: { accountNumber: string } }>;
 }) {
   const closure = opts.closure ?? [];
   const shops = opts.shops ?? [{ id: 'shop-1', ownerId: 'seller' }];
   const payouts = opts.payouts ?? [];
+  const rmas = opts.rmas ?? [];
   const inserted: Array<{ values: Record<string, unknown> }> = [];
   const existing = new Set<string>();
 
@@ -50,6 +53,7 @@ function setup(opts: {
       },
     ],
     [PayoutRequest, { createQueryBuilder: () => qb((ids) => payouts.filter((p) => ids.includes(p.userId))) }],
+    [RmaRequest, { createQueryBuilder: () => qb((ids) => rmas.filter((r) => ids.includes(r.buyerId))) }],
     [WashTradingFlag, { findAndCount: jest.fn().mockResolvedValue([[], 0]) }],
   ]);
   const dataSource: any = {
@@ -160,6 +164,17 @@ describe('WashTradingFlagService (N3, flags only)', () => {
     await svc.check(payload);
     expect(inserted[0].values.details).toEqual({
       matches: [{ userId: 'up', party: 'BUYER_UPLINE', source: 'PAYOUT' }],
+    });
+  });
+
+  it('(b) a buyer who only left bank details on an RMA is still compared', async () => {
+    const { svc, inserted } = setup({
+      shops: [{ id: 'shop-1', ownerId: 'seller', bankInfo: { accountNumber: '8888999900' } }],
+      rmas: [{ buyerId: 'buyer', bankInfo: { accountNumber: '8888 9999 00' } }],
+    });
+    await svc.check(payload);
+    expect(inserted[0].values.details).toEqual({
+      matches: [{ userId: 'seller', party: 'SELLER', source: 'SHOP' }],
     });
   });
 

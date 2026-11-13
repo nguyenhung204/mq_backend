@@ -1668,6 +1668,11 @@ export class RmaService {
 
       await this.salesEligibility.clearOnRefund(order.id, manager);
 
+      if (rma.refundAmount == null && order.total != null) {
+        // Legacy rows approved before S3 and closed without refund-sent.
+        rma.refundAmount = order.total;
+        rma.refundCurrency = order.currency;
+      }
       this.applyStatus(rma, RmaStatus.COMPLETED);
       rma.reviewNote = note;
       rma.decidedAt = new Date();

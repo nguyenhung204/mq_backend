@@ -338,6 +338,28 @@ describe('RmaService (seller-first)', () => {
     expect(result.data.refundCurrency).toBe('TWD');
   });
 
+  it('S3: completing a legacy RMA with no recorded amount fills it from the order', async () => {
+    const sent = { ...baseRma, status: RmaStatus.REFUND_SENT, refundAmount: null };
+    rmaRepo.findById.mockResolvedValue({ ...sent });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) =>
+        fn({
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ ...sent })
+            .mockResolvedValueOnce({
+              ...deliveredOrder,
+              status: OrderStatus.REFUND_APPROVED,
+              total: '250.00',
+              currency: 'TWD',
+            }),
+        }),
+    );
+    const result = await service.confirmCompleted('buyer-1', [UserRole.BUYER], 'rma-1');
+    expect(result.data.refundAmount).toBe('250.00');
+    expect(result.data.refundCurrency).toBe('TWD');
+  });
+
   it('S3: markRefundSent keeps an amount recorded at approve time', async () => {
     const pending = {
       ...baseRma,

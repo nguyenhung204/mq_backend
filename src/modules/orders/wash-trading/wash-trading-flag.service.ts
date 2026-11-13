@@ -9,6 +9,7 @@ import {
 import { PaginationInput, toPaginatedData } from '../../../common/pagination';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { MlmClosure } from '../../mlm/entities/mlm-closure.entity';
+import { RmaRequest } from '../entities/rma-request.entity';
 import { Shop } from '../../shops/entities/shop.entity';
 import { PayoutRequest } from '../../wallet/entities/payout-request.entity';
 import {
@@ -81,7 +82,7 @@ export class WashTradingFlagService {
     parties.set(sellerId, 'SELLER');
     parties.delete(payload.buyerId);
 
-    const buyerKeys = await this.accountKeys(m, [payload.buyerId]);
+    const buyerKeys = await this.accountKeys(m, [payload.buyerId], true);
     if (buyerKeys.size > 0 && parties.size > 0) {
       const partyKeys = await this.accountKeys(m, [...parties.keys()]);
       const matches: Array<{ userId: string; party: Party; source: string }> = [];
@@ -144,6 +145,7 @@ export class WashTradingFlagService {
   private async accountKeys(
     m: EntityManager,
     userIds: string[],
+    includeRma = false,
   ): Promise<Map<string, Array<{ userId: string; source: string }>>> {
     const out = new Map<string, Array<{ userId: string; source: string }>>();
     const add = (fp: string | null, userId: string, source: string) => {
@@ -164,6 +166,15 @@ export class WashTradingFlagService {
       .where('s.owner_id IN (:...ids)', { ids: userIds })
       .getMany();
     for (const s of shops) add(accountFingerprint(s.bankInfo?.accountNumber), s.ownerId, 'SHOP');
+    if (includeRma) {
+      // A plain buyer's bank account lives on their RMA refund details.
+      const rmas = await m
+        .getRepository(RmaRequest)
+        .createQueryBuilder('r')
+        .where('r.buyer_id IN (:...ids)', { ids: userIds })
+        .getMany();
+      for (const r of rmas) add(accountFingerprint(r.bankInfo?.accountNumber), r.buyerId, 'RMA');
+    }
     return out;
   }
 
