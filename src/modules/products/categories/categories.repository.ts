@@ -4,8 +4,8 @@ import { EntityManager, Repository } from 'typeorm';
 import { CategoryParentCycleException } from '../../../common/errors/domain.exceptions';
 import { Category } from '../entities/category.entity';
 
-/** Far deeper than any real catalogue; bounds the recursive CTE. */
-export const CATEGORY_MAX_DEPTH = 32;
+/** Far deeper than any real catalogue; only bounds recursive walks on corrupt data. */
+export const CATEGORY_MAX_DEPTH = 1000;
 
 @Injectable()
 export class CategoriesRepository {
@@ -81,8 +81,37 @@ export class CategoriesRepository {
   }
 
   /**
+   * P5: ids from `categoryId` up to the root (inclusive), cycle-safe: the walk
+   * is capped at CATEGORY_MAX_DEPTH hops, so it terminates even when the data
+   * already contains a loop.
+   */
+  async findAncestorIds(
+    categoryId: string,
+    manager: EntityManager = this.orm.manager,
+  ): Promise<string[]> {
+    const rows: Array<{ id: string }> = await manager.query(
+      `
+      WITH RECURSIVE anc AS (
+        SELECT id, parent_id, 1 AS hops FROM categories WHERE id = $1
+        UNION ALL
+        SELECT c.id, c.parent_id, a.hops + 1 FROM categories c
+        INNER JOIN anc a ON c.id = a.parent_id
+        WHERE a.hops < ${CATEGORY_MAX_DEPTH}
+      )
+      SELECT id FROM anc
+      `,
+      [categoryId],
+    );
+    return rows.map((r) => r.id);
+  }
+
+  /**
    * P5: re-parent under a tree-wide advisory lock so two concurrent moves
-   * (A under B and B under A) cannot both pass the cycle check.
+   * (A under B and B under A) cannot both pass the check. The check walks UP
+   * from the proposed parent to the root: if it meets the moved node the move
+   * would close a loop. Depth does not matter (no cap to hide behind); a walk
+   * that never reaches a root within CATEGORY_MAX_DEPTH hops is treated as a
+   * loop too.
    */
   async saveWithParent(
     category: Category,
@@ -93,8 +122,11 @@ export class CategoriesRepository {
         `SELECT pg_advisory_xact_lock(hashtext('categories_tree'))`,
       );
       if (parentId) {
-        const descendants = await this.findDescendantIds(category.id, manager);
-        if (descendants.includes(parentId)) {
+        const ancestors = await this.findAncestorIds(parentId, manager);
+        if (
+          ancestors.includes(category.id) ||
+          ancestors.length >= CATEGORY_MAX_DEPTH
+        ) {
           throw new CategoryParentCycleException();
         }
       }
