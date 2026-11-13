@@ -217,6 +217,7 @@ export class StorageService implements OnModuleInit {
     key: string,
     body: Buffer,
     contentType: string,
+    opts?: { contentDisposition?: string },
   ): Promise<string> {
     await this.client.send(
       new PutObjectCommand({
@@ -225,6 +226,9 @@ export class StorageService implements OnModuleInit {
         Body: body,
         ContentType: contentType,
         CacheControl: 'public, max-age=31536000, immutable',
+        ...(opts?.contentDisposition
+          ? { ContentDisposition: opts.contentDisposition }
+          : {}),
       }),
     );
     return this.getPublicUrl(key);
