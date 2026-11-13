@@ -8,7 +8,9 @@ import { ErrorCode } from '../common/errors/error-codes';
  * Auth cookies are SameSite=Lax and shared across sibling subdomains, so a
  * request from a sibling site can still carry them. For POST/PUT/PATCH/DELETE
  * that carry an auth cookie, the Origin (or, failing that, Referer) must be
- * one of CORS_ORIGINS (or the API's own origin, e.g. Swagger UI). Requests
+ * one of CORS_ORIGINS exactly (there is no same-host shortcut: to use Swagger
+ * UI with cookies in production, add the API origin to CORS_ORIGINS or use a
+ * bearer token). Requests
  * without an auth cookie (bearer-token API clients, login, public forms) are
  * not subject to the check: a browser cannot attach a bearer header
  * cross-site.
@@ -54,18 +56,18 @@ export function isRequestOriginAllowed(
     const v = req.headers[name];
     return Array.isArray(v) ? v[0] : v;
   };
-  const origin = header('origin');
+  // An empty Origin header is treated exactly like a missing one: browsers
+  // never send it, so the only fallback is the Referer (by design).
+  const origin = header('origin')?.trim();
   const candidate =
-    origin !== undefined && origin !== ''
+    origin
       ? originOf(origin)
       : (() => {
           const referer = header('referer');
           return referer ? originOf(referer) : null;
         })();
   if (!candidate) return false; // missing, "null" or malformed
-  if (allowed.has(candidate)) return true;
-  const host = header('host')?.toLowerCase();
-  return Boolean(host && new URL(candidate).host === host);
+  return allowed.has(candidate);
 }
 
 export function createCsrfOriginMiddleware(
@@ -84,4 +86,32 @@ export function createCsrfOriginMiddleware(
       data: { code: ErrorCode.CSRF_ORIGIN_REJECTED },
     });
   };
+}
+
+/**
+ * Registers the check on the Nest/Express app. A separate function so the
+ * wiring is testable and main.ts cannot silently lose it.
+ */
+export function applyCsrfOriginCheck(
+  app: { use: (mw: (req: Request, res: Response, next: NextFunction) => void) => unknown },
+  rawEnv: string | undefined,
+  nodeEnv: string | undefined,
+  allowedOrigins: readonly string[],
+  logger: { warn: (obj: object, msg: string) => void },
+): boolean {
+  if (!parseCsrfOriginCheck(rawEnv, nodeEnv)) return false;
+  app.use(
+    createCsrfOriginMiddleware(allowedOrigins, (req) =>
+      logger.warn(
+        {
+          method: req.method,
+          // path only: a query string can carry tokens
+          path: (req.originalUrl ?? req.url ?? '').split('?')[0],
+          origin: req.headers.origin,
+        },
+        'CSRF origin check rejected a cookie-authenticated request',
+      ),
+    ),
+  );
+  return true;
 }

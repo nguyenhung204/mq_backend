@@ -1,4 +1,5 @@
 import {
+  applyCsrfOriginCheck,
   createCsrfOriginMiddleware,
   isRequestOriginAllowed,
   parseCsrfOriginCheck,
@@ -55,13 +56,77 @@ describe('CSRF origin check (N11)', () => {
     expect(isRequestOriginAllowed(req('POST', { origin: 'garbage' }), ALLOWED)).toBe(false);
   });
 
-  it('same-origin requests (Swagger UI on the API host) pass', () => {
+  it('B31: there is no same-host shortcut: an unlisted origin is rejected even if Host matches it', () => {
     expect(
       isRequestOriginAllowed(
         req('POST', { origin: 'https://api.example.com', host: 'api.example.com' }),
         ALLOWED,
       ),
+    ).toBe(false);
+    expect(
+      isRequestOriginAllowed(
+        req('POST', { origin: 'https://api.example.com', host: 'api.example.com' }),
+        [...ALLOWED, 'https://api.example.com'],
+      ),
     ).toBe(true);
+  });
+
+  it('F9: an empty or blank Origin is treated as missing (Referer is the only fallback)', () => {
+    expect(isRequestOriginAllowed(req('POST', { origin: '' }), ALLOWED)).toBe(false);
+    expect(isRequestOriginAllowed(req('POST', { origin: '   ' }), ALLOWED)).toBe(false);
+    expect(
+      isRequestOriginAllowed(req('POST', { origin: '', referer: 'https://shop.example.com/x' }), ALLOWED),
+    ).toBe(true);
+    expect(
+      isRequestOriginAllowed(req('POST', { origin: '', referer: 'https://evil.com/x' }), ALLOWED),
+    ).toBe(false);
+  });
+
+  describe('applyCsrfOriginCheck wiring', () => {
+    it('registers the middleware when on, and not when off', () => {
+      const use = jest.fn();
+      const logger = { warn: jest.fn() };
+      expect(applyCsrfOriginCheck({ use }, undefined, 'production', ALLOWED, logger)).toBe(true);
+      expect(use).toHaveBeenCalledTimes(1);
+      expect(applyCsrfOriginCheck({ use }, 'false', 'production', ALLOWED, logger)).toBe(false);
+      expect(applyCsrfOriginCheck({ use }, undefined, 'development', ALLOWED, logger)).toBe(false);
+      expect(use).toHaveBeenCalledTimes(1);
+    });
+
+    it('the registered middleware blocks and logs the path without the query string', () => {
+      const use = jest.fn();
+      const logger = { warn: jest.fn() };
+      applyCsrfOriginCheck({ use }, 'true', 'development', ALLOWED, logger);
+      const mw = use.mock.calls[0][0] as (...a: unknown[]) => void;
+      const json = jest.fn();
+      const res = { status: jest.fn().mockReturnValue({ json }) };
+      const next = jest.fn();
+      mw(
+        { method: "POST", headers: { origin: "https://evil.com" }, cookies: { access_token: "j" }, originalUrl: '/api/v1/x?token=SECRET&a=1' },
+        res,
+        next,
+      );
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(403);
+      const logged = JSON.stringify(logger.warn.mock.calls);
+      expect(logged).toContain('/api/v1/x');
+      expect(logged).not.toContain('SECRET');
+    });
+
+    it('B35: main.ts calls applyCsrfOriginCheck after cookieParser and before listen', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const src = (require('fs') as typeof import('fs')).readFileSync(
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        (require('path') as typeof import('path')).join(__dirname, '..', 'main.ts'),
+        'utf8',
+      );
+      const cookie = src.indexOf('app.use(cookieParser())');
+      const csrf = src.indexOf('applyCsrfOriginCheck(');
+      const listen = src.indexOf('app.listen(');
+      expect(cookie).toBeGreaterThan(-1);
+      expect(csrf).toBeGreaterThan(cookie);
+      expect(listen).toBeGreaterThan(csrf);
+    });
   });
 
   it('middleware answers 403 CSRF_ORIGIN_REJECTED and does not call next', () => {
