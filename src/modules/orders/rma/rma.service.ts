@@ -1,3 +1,4 @@
+import { maskAccountNumber } from '../../../common/crypto/bank-info-cipher';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DataSource } from 'typeorm';
@@ -1867,7 +1868,7 @@ export class RmaService {
       context: {
         skipUserId,
         title: 'RMA approved — external refund',
-        body: `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${rma.bankInfo.accountNumber}`,
+        body: `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${maskAccountNumber(rma.bankInfo.accountNumber)}`,
       },
     });
   }

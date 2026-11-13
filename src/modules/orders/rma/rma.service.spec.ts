@@ -104,6 +104,8 @@ describe('RmaService (seller-first)', () => {
       accountNumber: '123',
       accountName: 'A',
     },
+    refundAmount: null as string | null,
+    refundCurrency: null as string | null,
     reviewerId: null as string | null,
     reviewNote: null as string | null,
     decidedAt: null as Date | null,
@@ -264,6 +266,30 @@ describe('RmaService (seller-first)', () => {
       expect.anything(),
     );
     expect(access.assertResourceAccess).toHaveBeenCalled();
+  });
+
+  it('S4: the accountant notification masks the buyer account number', async () => {
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      bankInfo: { bankName: 'VCB', accountNumber: '9704123412341234', accountName: 'A' },
+    });
+    dataSource.transaction.mockImplementation(
+      async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) =>
+        fn({
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({
+              ...baseRma,
+              bankInfo: { bankName: 'VCB', accountNumber: '9704123412341234', accountName: 'A' },
+            })
+            .mockResolvedValueOnce({ ...deliveredOrder }),
+        }),
+    );
+    await service.approve('seller-1', [UserRole.SELLER], 'rma-1');
+    const bodies = orderNotify.dispatch.mock.calls.map((c) => c[0].context.body as string);
+    const bank = bodies.find((b) => b.includes('refund via bank'))!;
+    expect(bank).toContain('****1234');
+    expect(bank).not.toContain('9704123412341234');
   });
 
   it('S3: approve records the order total as refundAmount without touching a wallet', async () => {

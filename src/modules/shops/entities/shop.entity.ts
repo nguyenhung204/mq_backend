@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { bankInfoTransformer } from '../../../common/crypto/bank-info-cipher';
 import { ShopStatus } from '../../../common/constants/shop-status';
 
 @Entity({ name: 'shops' })
@@ -54,7 +55,12 @@ export class Shop {
   @Column({ name: 'is_suspended', type: 'boolean', default: false })
   isSuspended: boolean;
 
-  @Column({ name: 'bank_info', type: 'jsonb', nullable: true })
+  @Column({
+    name: 'bank_info',
+    type: 'jsonb',
+    nullable: true,
+    transformer: bankInfoTransformer,
+  })
   bankInfo: {
     bankName: string;
     accountNumber: string;

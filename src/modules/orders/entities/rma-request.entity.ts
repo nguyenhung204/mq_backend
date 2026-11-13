@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { bankInfoTransformer } from '../../../common/crypto/bank-info-cipher';
 import { RmaStatus } from '../../../common/constants/rma-status';
 
 export type RmaBankInfo = {
@@ -44,7 +45,11 @@ export class RmaRequest {
   @Column({ name: 'evidence_purged_count', type: 'int', default: 0 })
   evidencePurgedCount: number;
 
-  @Column({ name: 'bank_info', type: 'simple-json' })
+  @Column({
+    name: 'bank_info',
+    type: 'simple-json',
+    transformer: bankInfoTransformer,
+  })
   bankInfo: RmaBankInfo;
 
   /**
