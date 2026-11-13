@@ -32,15 +32,19 @@ function setup(opts: {
 
   const qb = (rows: (ids: string[]) => unknown[]) => {
     let ids: string[] = [];
+    let skipN = 0;
+    let takeN = Infinity;
     const q: any = {
+      orderBy: () => q,
+      skip: (n: number) => ((skipN = n), q),
       where: (_s: string, p: { ids?: string[]; userId?: string }) => {
         ids = p.ids ?? [p.userId as string];
         return q;
       },
       andWhere: () => q,
       select: (cols: string[]) => (selects.push(cols), q),
-      take: (n: number) => (takes.push(n), q),
-      getMany: async () => rows(ids),
+      take: (n: number) => (takes.push(n), (takeN = n), q),
+      getMany: async () => rows(ids).slice(skipN, skipN + takeN),
     };
     return q;
   };
@@ -232,6 +236,37 @@ describe('WashTradingFlagService (N3, flags only)', () => {
     });
     expect(await svc.check(payload)).toEqual([]);
     expect(inserted).toEqual([]);
+  });
+
+  it('F-R2-3/N-1: a matching account past the first 500 rows is still found (paged, ordered walk)', async () => {
+    const many = Array.from({ length: 1200 }, (_, i) => ({
+      userId: 'seller',
+      bankInfo: { accountNumber: `ACCT-${String(i).padStart(6, '0')}` },
+    }));
+    many[1100] = { userId: 'seller', bankInfo: { accountNumber: '7777888899' } };
+    const { svc, inserted, takes } = setup({
+      payouts: [{ userId: 'buyer', bankInfo: { accountNumber: '7777888899' } }, ...many],
+    });
+    await svc.check(payload);
+    expect(inserted.map((i) => i.values.rule)).toEqual(['SHARED_BANK_ACCOUNT']);
+    expect(takes.filter((n) => n === 500).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('F-R2-3: hitting the hard cap is audited, never silent', async () => {
+    const huge = Array.from({ length: 5100 }, (_, i) => ({
+      userId: 'seller',
+      bankInfo: { accountNumber: `ACCT-${String(i).padStart(6, '0')}` },
+    }));
+    const { svc, audit } = setup({
+      payouts: [{ userId: 'buyer', bankInfo: { accountNumber: '7777888899' } }, ...huge],
+    });
+    await svc.check(payload);
+    expect(audit.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'commission.wash_trading.cap_reached',
+        meta: expect.objectContaining({ source: 'payout_requests', maxPages: 10 }),
+      }),
+    );
   });
 
   it('short or empty account numbers never match', async () => {

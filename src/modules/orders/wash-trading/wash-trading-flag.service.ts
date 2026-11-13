@@ -24,8 +24,9 @@ import {
 const UPLINE_MAX_DEPTH = 20;
 const MAX_MATCHES = 10;
 const MIN_ACCOUNT_LENGTH = 6;
-/** Newest-unordered safety cap per entity query; real users have a handful. */
+/** Page size and hard cap per entity query (cap = pages x size rows). */
 const ACCOUNT_ROWS_CAP = 500;
+const ACCOUNT_MAX_PAGES = 10;
 
 type Party = 'SELLER' | 'SELLER_UPLINE' | 'BUYER_UPLINE';
 
@@ -183,34 +184,74 @@ export class WashTradingFlagService {
       list.push({ userId, source });
       out.set(fp, list);
     };
-    const payouts = await m
-      .getRepository(PayoutRequest)
-      .createQueryBuilder('p')
-      .select(['p.userId', 'p.bankInfo'])
-      .where('p.user_id IN (:...ids)', { ids: userIds })
-      .take(ACCOUNT_ROWS_CAP)
-      .getMany();
+    const payouts = await this.pages(
+      (skip, take) =>
+        m
+          .getRepository(PayoutRequest)
+          .createQueryBuilder('p')
+          .select(['p.id', 'p.userId', 'p.bankInfo'])
+          .where('p.user_id IN (:...ids)', { ids: userIds })
+          .orderBy('p.id', 'ASC')
+          .skip(skip)
+          .take(take)
+          .getMany(),
+      'payout_requests',
+    );
     for (const p of payouts) add(accountFingerprint(p.bankInfo?.accountNumber), p.userId, 'PAYOUT');
-    const shops = await m
-      .getRepository(Shop)
-      .createQueryBuilder('s')
-      .select(['s.ownerId', 's.bankInfo'])
-      .where('s.owner_id IN (:...ids)', { ids: userIds })
-      .take(ACCOUNT_ROWS_CAP)
-      .getMany();
+    const shops = await this.pages(
+      (skip, take) =>
+        m
+          .getRepository(Shop)
+          .createQueryBuilder('s')
+          .select(['s.id', 's.ownerId', 's.bankInfo'])
+          .where('s.owner_id IN (:...ids)', { ids: userIds })
+          .orderBy('s.id', 'ASC')
+          .skip(skip)
+          .take(take)
+          .getMany(),
+      'shops',
+    );
     for (const s of shops) add(accountFingerprint(s.bankInfo?.accountNumber), s.ownerId, 'SHOP');
     if (includeRma) {
       // A plain buyer's bank account lives on their RMA refund details.
-      const rmas = await m
-        .getRepository(RmaRequest)
-        .createQueryBuilder('r')
-        .select(['r.buyerId', 'r.bankInfo'])
-        .where('r.buyer_id IN (:...ids)', { ids: userIds })
-        .take(ACCOUNT_ROWS_CAP)
-        .getMany();
+      const rmas = await this.pages(
+        (skip, take) =>
+          m
+            .getRepository(RmaRequest)
+            .createQueryBuilder('r')
+            .select(['r.id', 'r.buyerId', 'r.bankInfo'])
+            .where('r.buyer_id IN (:...ids)', { ids: userIds })
+            .orderBy('r.id', 'ASC')
+            .skip(skip)
+            .take(take)
+            .getMany(),
+        'rma_requests',
+      );
       for (const r of rmas) add(accountFingerprint(r.bankInfo?.accountNumber), r.buyerId, 'RMA');
     }
     return out;
+  }
+
+  /**
+   * Reads every page (ORDER BY id, so the walk is deterministic) up to
+   * ACCOUNT_MAX_PAGES. A matching account can therefore only be missed when
+   * the hard cap is hit, and that is audited (never silent).
+   */
+  private async pages<T>(
+    fetch: (skip: number, take: number) => Promise<T[]>,
+    what: string,
+  ): Promise<T[]> {
+    const all: T[] = [];
+    for (let page = 0; page < ACCOUNT_MAX_PAGES; page += 1) {
+      const rows = await fetch(page * ACCOUNT_ROWS_CAP, ACCOUNT_ROWS_CAP);
+      all.push(...rows);
+      if (rows.length < ACCOUNT_ROWS_CAP) return all;
+    }
+    this.audit.warn({
+      action: 'commission.wash_trading.cap_reached',
+      meta: { source: what, rows: all.length, maxPages: ACCOUNT_MAX_PAGES },
+    });
+    return all;
   }
 
   /** Insert once per (order, rule); audit only when a new flag was recorded. */
