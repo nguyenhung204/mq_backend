@@ -2,6 +2,8 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsEmail,
+  IsIn,
+  IsObject,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -124,6 +126,7 @@ export class WithdrawDto {
   amount: number;
 
   @ApiProperty({ type: BankInfoDto })
+  @IsObject()
   @ValidateNested()
   @Type(() => BankInfoDto)
   bankInfo: BankInfoDto;
@@ -139,6 +142,30 @@ export class RejectWalletPayoutDto {
   @IsString()
   @Length(1, 500)
   reason: string;
+}
+
+export const PAYOUT_RESOLVE_OUTCOMES = ['COMPLETED', 'FAILED'] as const;
+export type PayoutResolveOutcome = (typeof PAYOUT_RESOLVE_OUTCOMES)[number];
+
+export class ResolveWalletPayoutDto {
+  @ApiProperty({ enum: PAYOUT_RESOLVE_OUTCOMES })
+  @IsIn(PAYOUT_RESOLVE_OUTCOMES)
+  outcome: PayoutResolveOutcome;
+
+  @ApiPropertyOptional({
+    maxLength: 128,
+    description:
+      'Bank/gateway reference. Required for COMPLETED when the payout has none yet (PROCESSING); optional for PAID_UNRECONCILED (already has one).',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(1, 128)
+  gatewayRef?: string;
+
+  @ApiProperty({ minLength: 3, maxLength: 500, description: 'What was verified with the bank (audit trail)' })
+  @IsString()
+  @Length(3, 500)
+  note: string;
 }
 
 export class ListMyWithdrawalsQueryDto {
@@ -158,7 +185,7 @@ export class ListMyWithdrawalsQueryDto {
   pageSize?: number;
 
   @ApiPropertyOptional({
-    description: 'PENDING | APPROVED | COMPLETED | REJECTED | PAY_FAILED',
+    description: 'PENDING | APPROVED | PROCESSING | COMPLETED | REJECTED | PAY_FAILED | PAID_UNRECONCILED',
   })
   @IsOptional()
   @IsString()

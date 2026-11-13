@@ -18,7 +18,12 @@ import { Order } from './entities/order.entity';
 import { OrderProofFile } from './entities/order-proof-file.entity';
 import { RmaRequest } from './entities/rma-request.entity';
 import { SellerSettlement } from './entities/seller-settlement.entity';
+import { AdminWashTradingController } from './wash-trading/admin-wash-trading.controller';
+import { WashTradingFlag } from './wash-trading/wash-trading-flag.entity';
+import { WashTradingFlagService } from './wash-trading/wash-trading-flag.service';
 import { OrderCancelService } from './cancel/order-cancel.service';
+import { OrderRefundObligationsService } from './cancel/order-refund-obligations.service';
+import { OrderRefundObligation } from './entities/order-refund-obligation.entity';
 import { OrderExpiryJob } from './cancel/order-expiry.job';
 import { OrderProofFileRepository } from './proof-retention/order-proof-file.repository';
 import { OrderProofRetentionJob } from './proof-retention/order-proof-retention.job';
@@ -58,6 +63,8 @@ import { FxModule } from '../fx/fx.module';
       OrderStatusHistory,
       RmaRequest,
       SellerSettlement,
+      OrderRefundObligation,
+      WashTradingFlag,
     ]),
     InventoryModule,
     ProductsModule,
@@ -75,6 +82,7 @@ import { FxModule } from '../fx/fx.module';
     AdminRmaController,
     SettlementsController,
     AdminSettlementsController,
+    AdminWashTradingController,
   ],
   providers: [
     OrderRepository,
@@ -94,6 +102,8 @@ import { FxModule } from '../fx/fx.module';
     OrdersService,
     OrderStatusService,
     OrderCancelService,
+    OrderRefundObligationsService,
+    WashTradingFlagService,
     RmaEvidenceImageService,
     RmaService,
     RmaSlaJob,

@@ -10,6 +10,8 @@ import { SHOP_DOCUMENT_MAX_BYTES } from './shop.constants';
 
 const IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const PDF_MIME_TYPE = 'application/pdf';
+/** N8: every real PDF starts with this; the declared mimetype is client-controlled. */
+const PDF_MAGIC = Buffer.from('%PDF-', 'ascii');
 
 @Injectable()
 export class ShopDocumentService {
@@ -31,8 +33,14 @@ export class ShopDocumentService {
     }
 
     if (file.mimetype === PDF_MIME_TYPE) {
+      if (!file.buffer.subarray(0, PDF_MAGIC.length).equals(PDF_MAGIC)) {
+        throw new InvalidShopDocumentException();
+      }
       const key = `shop-documents/${ownerId}/${randomUUID()}.pdf`;
-      return this.storageService.uploadObject(key, file.buffer, PDF_MIME_TYPE);
+      return this.storageService.uploadObject(key, file.buffer, PDF_MIME_TYPE, {
+        // never rendered inline from our origin
+        contentDisposition: 'attachment; filename="document.pdf"',
+      });
     }
 
     if (!IMAGE_MIME_TYPES.has(file.mimetype)) {

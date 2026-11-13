@@ -4,7 +4,8 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ScheduleModule } from '@nestjs/schedule';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { ClientIpThrottlerGuard } from './common/guards/client-ip-throttler.guard';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { LoggerModule } from 'nestjs-pino';
 import { DataSource } from 'typeorm';
@@ -47,6 +48,8 @@ import { InventoryTransferItem } from './modules/inventory/entities/inventory-tr
 import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
 import { Order } from './modules/orders/entities/order.entity';
 import { OrderProofFile } from './modules/orders/entities/order-proof-file.entity';
+import { OrderRefundObligation } from './modules/orders/entities/order-refund-obligation.entity';
+import { WashTradingFlag } from './modules/orders/wash-trading/wash-trading-flag.entity';
 import { OrderItem } from './modules/orders/entities/order-item.entity';
 import { OrderStatusHistory } from './modules/orders/entities/order-status-history.entity';
 import { RmaRequest } from './modules/orders/entities/rma-request.entity';
@@ -135,6 +138,8 @@ import { FxModule } from './modules/fx/fx.module';
           StockLedger,
           Order,
           OrderProofFile,
+          OrderRefundObligation,
+          WashTradingFlag,
           OrderItem,
           OrderStatusHistory,
           RmaRequest,
@@ -251,7 +256,7 @@ import { FxModule } from './modules/fx/fx.module';
     },
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: ClientIpThrottlerGuard,
     },
   ],
 })

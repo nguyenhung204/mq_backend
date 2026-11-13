@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Permission } from '../../common/constants/permissions';
+import { Permission, PermissionScope } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import {
@@ -17,8 +17,11 @@ import {
 import { RbacService } from '../../common/rbac/rbac.service';
 import { Order } from '../orders/entities/order.entity';
 import { RmaRequest } from '../orders/entities/rma-request.entity';
+import { Shop } from '../shops/entities/shop.entity';
 import { User } from './entities/user.entity';
 import { UsersService } from './users.service';
+
+type ActorRef = { id: string; roles: UserRole[] };
 
 @Injectable()
 export class CsCustomersService {
@@ -31,19 +34,29 @@ export class CsCustomersService {
     private readonly ordersOrm: Repository<Order>,
     @InjectRepository(RmaRequest)
     private readonly rmaOrm: Repository<RmaRequest>,
+    @InjectRepository(Shop)
+    private readonly shopsOrm: Repository<Shop>,
   ) {}
 
   async search(
-    actorRoles: UserRole[],
+    actor: ActorRef,
     input: { q?: string; status?: string; page?: number; pageSize?: number },
   ) {
-    this.assertAccess(actorRoles);
+    const shopId = await this.resolveShopRestriction(actor);
     const pagination = normalizePagination(input.page, input.pageSize);
 
     const qb = this.usersOrm
       .createQueryBuilder('u')
       .where('u.status != :deleted', { deleted: UserStatus.DELETED })
       .andWhere("u.roles LIKE '%BUYER%'");
+
+    if (shopId) {
+      // N2: SHOP scope only sees buyers who ordered from the caller's own shop.
+      qb.andWhere(
+        'EXISTS (SELECT 1 FROM orders o WHERE o.buyer_id = u.id AND o.shop_id = :shopId)',
+        { shopId },
+      );
+    }
 
     if (input.q) {
       const like = `%${input.q.trim().toLowerCase()}%`;
@@ -71,8 +84,9 @@ export class CsCustomersService {
     };
   }
 
-  async getDetail(actorRoles: UserRole[], userId: string) {
-    this.assertAccess(actorRoles);
+  async getDetail(actor: ActorRef, userId: string) {
+    const shopId = await this.resolveShopRestriction(actor);
+    if (shopId) await this.assertCustomerOfShop(shopId, userId);
     const user = await this.usersOrm.findOne({
       where: { id: userId },
     });
@@ -80,11 +94,12 @@ export class CsCustomersService {
       throw new UserNotFoundException();
     }
 
+    const shopFilter = shopId ? { shopId } : {};
     const [orderCount, rmaCount, recentOrders] = await Promise.all([
-      this.ordersOrm.count({ where: { buyerId: userId } }),
-      this.rmaOrm.count({ where: { buyerId: userId } }),
+      this.ordersOrm.count({ where: { buyerId: userId, ...shopFilter } }),
+      this.rmaOrm.count({ where: { buyerId: userId, ...shopFilter } }),
       this.ordersOrm.find({
-        where: { buyerId: userId },
+        where: { buyerId: userId, ...shopFilter },
         order: { createdAt: 'DESC' },
         take: 5,
       }),
@@ -111,11 +126,12 @@ export class CsCustomersService {
   }
 
   async getOrders(
-    actorRoles: UserRole[],
+    actor: ActorRef,
     userId: string,
     pagination: PaginationInput,
   ) {
-    this.assertAccess(actorRoles);
+    const shopId = await this.resolveShopRestriction(actor);
+    if (shopId) await this.assertCustomerOfShop(shopId, userId);
     const user = await this.usersOrm.findOne({ where: { id: userId } });
     if (!user || user.status === UserStatus.DELETED) {
       throw new UserNotFoundException();
@@ -123,7 +139,7 @@ export class CsCustomersService {
 
     const { skip, take } = getSkipTake(pagination);
     const [items, total] = await this.ordersOrm.findAndCount({
-      where: { buyerId: userId },
+      where: { buyerId: userId, ...(shopId ? { shopId } : {}) },
       order: { createdAt: 'DESC' },
       skip,
       take,
@@ -163,9 +179,28 @@ export class CsCustomersService {
     };
   }
 
-  private assertAccess(actorRoles: UserRole[]): void {
-    if (!this.rbac.can(actorRoles, Permission.VIEW_CUST_DATA)) {
+  /** null = unrestricted (CS/Accountant/Admin); otherwise the seller's own shop id. */
+  private async resolveShopRestriction(actor: ActorRef): Promise<string | null> {
+    if (!this.rbac.can(actor.roles, Permission.VIEW_CUST_DATA)) {
       throw new ForbiddenActionException();
     }
+    const scope = this.rbac.getScope(actor.roles, Permission.VIEW_CUST_DATA);
+    // Fail closed: only platform-wide grants are unrestricted; SHOP, SELF or
+    // anything unexpected is limited to the caller's own shop's customers.
+    if (scope === PermissionScope.ALL || scope === PermissionScope.APPROVE) {
+      return null;
+    }
+    const shop = await this.shopsOrm.findOne({ where: { ownerId: actor.id } });
+    if (!shop) throw new ForbiddenActionException();
+    return shop.id;
+  }
+
+  /** Other shops' customers look like "not found". */
+  private async assertCustomerOfShop(
+    shopId: string,
+    buyerId: string,
+  ): Promise<void> {
+    const n = await this.ordersOrm.count({ where: { buyerId, shopId } });
+    if (n === 0) throw new UserNotFoundException();
   }
 }

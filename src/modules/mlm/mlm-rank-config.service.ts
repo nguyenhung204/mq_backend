@@ -123,35 +123,34 @@ export class MlmRankConfigService {
     private readonly promotion: MlmRankPromotionService,
   ) {}
 
+  /**
+   * Seeds ONLY ranks that do not exist yet (M5). Existing rows are never
+   * touched, so admin edits to names / globalFundTier / percents survive every
+   * read and restart.
+   */
   async ensureSeeded(): Promise<void> {
-    const count = await this.ranks.count();
-    if (count === 0) {
-      await this.ranks.save(
-        DEFAULT_RANK_CONFIGS.map((r) =>
-          this.ranks.create({
-            rank: r.rank,
-            name: r.name,
-            nameI18n: r.nameI18n,
-            teamPercent: r.teamPercent,
-            referralPercent: r.referralPercent,
-            globalFundTier: r.globalFundTier,
-            isActive: true,
-          }),
-        ),
-      );
-      return;
-    }
-    // Keep display names + global fund tiers in sync with product ladder (idempotent).
-    for (const cfg of DEFAULT_RANK_CONFIGS) {
-      await this.ranks.update(
-        { rank: cfg.rank },
-        {
-          name: cfg.name,
-          nameI18n: cfg.nameI18n,
-          globalFundTier: cfg.globalFundTier,
-        },
-      );
-    }
+    const existing = new Set(
+      (await this.ranks.find({ select: ['rank'] })).map((r) => r.rank),
+    );
+    const missing = DEFAULT_RANK_CONFIGS.filter((r) => !existing.has(r.rank));
+    if (!missing.length) return;
+    // INSERT .. ON CONFLICT DO NOTHING: even a racing edit/seed cannot be overwritten.
+    await this.ranks
+      .createQueryBuilder()
+      .insert()
+      .values(
+        missing.map((r) => ({
+          rank: r.rank,
+          name: r.name,
+          nameI18n: r.nameI18n,
+          teamPercent: r.teamPercent,
+          referralPercent: r.referralPercent,
+          globalFundTier: r.globalFundTier,
+          isActive: true,
+        })),
+      )
+      .orIgnore()
+      .execute();
   }
 
   async list(): Promise<MlmRankConfig[]> {

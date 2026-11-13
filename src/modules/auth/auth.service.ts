@@ -48,6 +48,19 @@ export class AuthService {
     private readonly walletNotify: WalletNotifyService,
   ) {}
 
+  /** Throttled OTP requests are audited once per window (deduped by the caller). */
+  private auditThrottled(action: string, email: string, first: boolean): void {
+    if (!first) return;
+    this.audit.warn({
+      action: 'user.otp_request.throttled',
+      outcome: 'denied',
+      actorEmail: email,
+      resourceType: 'user',
+      reason: 'otp_request_cap',
+      meta: { flow: action, throttled: true },
+    });
+  }
+
   async startRegistration(
     email: string,
     password: string,
@@ -77,6 +90,19 @@ export class AuthService {
     }
 
     const passwordHash = await this.passwordService.hash(password);
+    const cap = await this.otpService.allowCodeRequest('registration', normalizedEmail);
+    if (!cap.allowed) {
+      // Over the cap: no new code, but keep the latest submitted data against
+      // the code already sent so verify never completes with a stale hash.
+      await this.otpService.updatePendingRegistrationData(
+        normalizedEmail,
+        passwordHash,
+        fullName,
+        referrerCode,
+      );
+      this.auditThrottled('auth.register.start', normalizedEmail, cap.firstThrottle);
+      return { message: 'OTP has been sent to your email', data: null };
+    }
     const otp = this.otpService.generateCode();
     await this.otpService.saveRegistrationOtp(
       normalizedEmail,
@@ -195,6 +221,11 @@ export class AuthService {
     const normalizedEmail = email.toLowerCase();
     const pending =
       await this.otpService.getPendingRegistration(normalizedEmail);
+    const cap = await this.otpService.allowCodeRequest('registration', normalizedEmail);
+    if (!cap.allowed) {
+      this.auditThrottled('auth.register.resend_otp', normalizedEmail, cap.firstThrottle);
+      return { message: 'OTP has been resent', data: null };
+    }
     const otp = this.otpService.generateCode();
     await this.otpService.saveRegistrationOtp(
       normalizedEmail,
@@ -311,7 +342,15 @@ export class AuthService {
     const normalizedEmail = email.toLowerCase();
     const user = await this.usersService.findActiveByEmail(normalizedEmail);
 
-    if (user) {
+    // Over the per-email hourly cap: same generic response, no new code.
+    const cap = user
+      ? await this.otpService.allowCodeRequest('password-reset', normalizedEmail)
+      : { allowed: true, firstThrottle: false };
+    const allowed = cap.allowed;
+    if (!allowed) {
+      this.auditThrottled('auth.forgot_password.request', normalizedEmail, cap.firstThrottle);
+    }
+    if (user && allowed) {
       const otp = this.otpService.generateCode();
       await this.otpService.savePasswordResetOtp(normalizedEmail, otp);
       await this.mailService.send({
@@ -328,7 +367,7 @@ export class AuthService {
       action: 'auth.forgot_password.request',
       outcome: 'success',
       actorEmail: normalizedEmail,
-      meta: { otpSent: Boolean(user) },
+      meta: { otpSent: Boolean(user) && allowed, throttled: !allowed },
     });
 
     return {

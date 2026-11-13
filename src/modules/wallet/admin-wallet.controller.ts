@@ -11,6 +11,7 @@ import { Type } from 'class-transformer';
 import { IsNumber, IsOptional, IsString, IsUUID, Length, Max, Min } from 'class-validator';
 import { Permission } from '../../common/constants/permissions';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Idempotent } from '../../common/decorators/idempotent.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
@@ -47,6 +48,7 @@ export class AdminWalletController {
 
   @Post('adjust')
   @HttpCode(HttpStatus.OK)
+  @Idempotent()
   @RequirePermissions(Permission.ADJUST_POINTS)
   @ApiOperation({
     summary: 'Manual wallet credit/debit (ADJUST_POINTS), audited + notified',

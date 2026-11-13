@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { randomUUID } from 'crypto';
+import { EntityManager, Repository } from 'typeorm';
 import {
   CommissionLedgerStatus,
   CommissionType,
@@ -8,9 +10,13 @@ import {
 } from '../../common/constants/commission.constants';
 import { NotificationType } from '../../common/constants/notification-type';
 import { WalletTxReason } from '../../common/constants/wallet.constants';
-import { CommissionAlreadyCreditedException } from '../../common/errors/domain.exceptions';
+import {
+  CommissionAlreadyCreditedException,
+  WalletInsufficientBalanceException,
+} from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { FxService } from '../fx/fx.service';
+import { WalletTransaction } from '../wallet/entities/wallet-transaction.entity';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { FinanceConfigService } from '../finance/config/finance-config.service';
@@ -33,6 +39,25 @@ export interface CreateCommissionInput {
   branchRootUserId?: string | null;
   periodYearMonth?: string | null;
   meta?: Record<string, unknown> | null;
+}
+
+/** Error text without ids/numbers, so variable data cannot defeat the dedupe. */
+function normalizeErrorText(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
+    .replace(/\d+/g, '#')
+    .slice(0, 200);
+}
+
+interface ReversalShortfall {
+  ledgerId: string;
+  beneficiaryUserId: string;
+  points: number | null;
+  reason: string;
+  attempts: number;
+  /** First time parked, or parked for a different reason than before. */
+  changed: boolean;
 }
 
 @Injectable()
@@ -321,7 +346,18 @@ export class CommissionLedgerService {
 
   /**
    * Idempotent reversal for a credited/pending commission tied to an order (REF-002).
-   * PENDING → VOID (no wallet). CREDITED → VOID + reverse row + wallet debit.
+   * PENDING -> VOID (no wallet). CREDITED -> VOID + reverse row + wallet debit of
+   * EXACTLY the points that were credited (M1; works for every commission type).
+   *
+   * Each row is re-read under a pessimistic_write lock inside a transaction
+   * (R1), so a reversal can neither VOID a row that a concurrent flush just
+   * CREDITED nor leave a credit behind a voided row.
+   *
+   * Shortfall policy: if the beneficiary's available balance is below the
+   * credited points the reversal FAILS CLOSED (no partial debit, no negative
+   * balance): the row stays CREDITED with meta.reversalPending=true, a
+   * `commission.reversal.failed` audit row is written and admins are notified.
+   * The next reversal trigger for the same order retries it.
    */
   async reverseBySourceOrderIdempotent(
     sourceOrderId: string,
@@ -340,104 +376,304 @@ export class CommissionLedgerService {
     let last: CommissionLedger | null = null;
     for (const original of active) {
       const reverseKey = `REVERSE:${original.idempotencyKey}`;
-      const existing = await this.ledger.findOne({
-        where: { idempotencyKey: reverseKey },
-      });
-      if (existing) {
-        last = existing;
+      const outcome = await this.ledger.manager.transaction((em) =>
+        this.reverseLocked(em, original.id, reverseKey),
+      );
+      if (outcome.shortfall) {
+        await this.reportReversalFailure(outcome.shortfall, sourceOrderId);
         continue;
       }
-
-      if (original.status === CommissionLedgerStatus.PENDING) {
-        original.status = CommissionLedgerStatus.VOID;
-        original.meta = {
-          ...(original.meta ?? {}),
-          voidReason: 'order_refunded',
-          reversedAt: new Date().toISOString(),
-        };
-        last = await this.ledger.save(original);
-        continue;
-      }
-
-      // CREDITED: void original, create reverse row, debit wallet once
-      last = await this.ledger.manager.transaction(async (em) => {
-        const repo = em.getRepository(CommissionLedger);
-        const locked = await repo.findOne({
-          where: { id: original.id },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!locked || locked.status !== CommissionLedgerStatus.CREDITED) {
-          const again = await repo.findOne({
-            where: { idempotencyKey: reverseKey },
-          });
-          return again;
-        }
-
-        const existingRev = await repo.findOne({
-          where: { idempotencyKey: reverseKey },
-        });
-        if (existingRev) return existingRev;
-
-        locked.status = CommissionLedgerStatus.VOID;
-        locked.meta = {
-          ...(locked.meta ?? {}),
-          voidReason: 'order_refunded',
-          reversedAt: new Date().toISOString(),
-        };
-        await repo.save(locked);
-
-        const reverseRow = await repo.save(
-          repo.create({
-            type: locked.type,
-            beneficiaryUserId: locked.beneficiaryUserId,
-            beneficiaryRank: locked.beneficiaryRank,
-            sourceOrderId: locked.sourceOrderId,
-            sourceBuyerId: locked.sourceBuyerId,
-            branchRootUserId: locked.branchRootUserId,
-            periodYearMonth: locked.periodYearMonth,
-            baseAmount: locked.baseAmount,
-            ratePercent: locked.ratePercent,
-            payoutAmount: locked.payoutAmount,
-            status: CommissionLedgerStatus.VOID,
-            walletTxId: null,
-            idempotencyKey: reverseKey,
-            meta: {
-              originalLedgerId: locked.id,
-              reversal: true,
-              voidReason: 'order_refunded',
-            },
-            creditedAt: null,
-          }),
-        );
-
-        const amount = Number(locked.payoutAmount);
-        if (amount > 0 && locked.walletTxId) {
-          const tx = await this.walletLedger.debitAvailable(
-            {
-              userId: locked.beneficiaryUserId,
-              amount: locked.payoutAmount,
-              reason: this.walletReasonFor(locked.type),
-              refType: 'commission_ledger_reverse',
-              refId: reverseRow.id,
-              meta: {
-                originalLedgerId: locked.id,
-                sourceOrderId: locked.sourceOrderId,
-                reversal: true,
-              },
-            },
-            em,
-          );
-          reverseRow.walletTxId = tx.id;
-          reverseRow.meta = {
-            ...(reverseRow.meta ?? {}),
-            walletDebited: true,
-          };
-          return repo.save(reverseRow);
-        }
-        return reverseRow;
-      });
+      if (outcome.row) last = outcome.row;
     }
     return last;
+  }
+
+  /**
+   * M1 retry: ORDER_REFUNDED fires once per order, so reversals parked with
+   * meta.reversalPending (balance shortfall) are retried here. Hourly; also
+   * callable by hand. Admins were already notified on the first failure, so
+   * retries only audit.
+   */
+  @Cron('17 * * * *')
+  async retryPendingReversals(limit = 200): Promise<{ retried: number; reversed: number }> {
+    const rows = await this.ledger
+      .createQueryBuilder('c')
+      .where('c.status = :status', { status: CommissionLedgerStatus.CREDITED })
+      .andWhere("c.meta->>'reversalPending' = 'true'")
+      .orderBy('c.created_at', 'ASC')
+      .take(Math.min(Math.max(limit, 1), 1000))
+      .getMany();
+    let reversed = 0;
+    for (const row of rows) {
+      try {
+        const outcome = await this.ledger.manager.transaction((em) =>
+          this.reverseLocked(em, row.id, `REVERSE:${row.idempotencyKey}`),
+        );
+        if (outcome.shortfall) {
+          // Audit rows are exempt from retention, so an hourly retry of a row
+          // that stays stuck must not add one per hour: only on a state change.
+          if (!outcome.shortfall.changed) continue;
+          this.audit.error({
+            action: 'commission.reversal.failed',
+            outcome: 'failure',
+            resourceType: 'commission_ledger',
+            resourceId: row.id,
+            reason: outcome.shortfall.reason,
+            meta: {
+              sourceOrderId: row.sourceOrderId,
+              beneficiaryUserId: row.beneficiaryUserId,
+              points: outcome.shortfall.points,
+              attempts: outcome.shortfall.attempts,
+              retry: true,
+            },
+          });
+        } else if (outcome.row) {
+          reversed += 1;
+        }
+      } catch (err) {
+        const reason = normalizeErrorText(err);
+        // Same bounded-audit rule for unexpected errors: only when the
+        // (normalised) error text differs from the one recorded on the row.
+        // The check and the write happen under the row lock on the CURRENT
+        // meta, never on the pre-lock snapshot, so a concurrent reversal
+        // attempt's reversalPending/reversalAttempts are not overwritten.
+        let first = true;
+        try {
+          first = await this.ledger.manager.transaction(async (em) => {
+            const repo = em.getRepository(CommissionLedger);
+            const locked = await repo.findOne({
+              where: { id: row.id },
+              lock: { mode: 'pessimistic_write' },
+            });
+            // a concurrent reversal may have finished (VOID) since the failure
+            if (
+              !locked ||
+              locked.status !== CommissionLedgerStatus.CREDITED ||
+              !locked.meta?.reversalPending
+            ) {
+              return false;
+            }
+            if (locked.meta?.reversalRetryError === reason) return false;
+            locked.meta = { ...(locked.meta ?? {}), reversalRetryError: reason };
+            await repo.save(locked);
+            return true;
+          });
+        } catch {
+          // cannot dedupe: audit this once rather than lose the signal
+        }
+        if (!first) continue;
+        this.audit.error({
+          action: 'commission.reversal.failed',
+          outcome: 'failure',
+          resourceType: 'commission_ledger',
+          resourceId: row.id,
+          reason,
+          meta: { retry: true },
+        });
+      }
+    }
+    return { retried: rows.length, reversed };
+  }
+
+  private async reverseLocked(
+    em: EntityManager,
+    originalId: string,
+    reverseKey: string,
+  ): Promise<{
+    row: CommissionLedger | null;
+    shortfall?: ReversalShortfall;
+  }> {
+    const repo = em.getRepository(CommissionLedger);
+    const locked = await repo.findOne({
+      where: { id: originalId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    const existingRev = await repo.findOne({
+      where: { idempotencyKey: reverseKey },
+    });
+    if (existingRev) return { row: existingRev };
+    if (
+      !locked ||
+      (locked.status !== CommissionLedgerStatus.CREDITED &&
+        locked.status !== CommissionLedgerStatus.PENDING)
+    ) {
+      return { row: null };
+    }
+
+    if (locked.status === CommissionLedgerStatus.PENDING) {
+      locked.status = CommissionLedgerStatus.VOID;
+      locked.meta = {
+        ...(locked.meta ?? {}),
+        voidReason: 'order_refunded',
+        reversedAt: new Date().toISOString(),
+      };
+      return { row: await repo.save(locked) };
+    }
+
+    // CREDITED: debit exactly what was credited, then void + reverse row.
+    const points = await this.creditedPoints(em, locked);
+    const reverseId = randomUUID();
+    let debitTxId: string | null = null;
+    if (points == null) {
+      return this.markReversalPending(repo, locked, 'credited_points_unknown', null);
+    }
+    if (points > 0 && locked.walletTxId) {
+      try {
+        const tx = await this.walletLedger.debitAvailable(
+          {
+            userId: locked.beneficiaryUserId,
+            amount: points.toFixed(2),
+            reason: this.walletReasonFor(locked.type),
+            refType: 'commission_ledger_reverse',
+            refId: reverseId,
+            meta: {
+              originalLedgerId: locked.id,
+              sourceOrderId: locked.sourceOrderId,
+              reversal: true,
+              currency: 'PTS',
+              points,
+            },
+          },
+          em,
+        );
+        debitTxId = tx.id;
+      } catch (err) {
+        if (!(err instanceof WalletInsufficientBalanceException)) throw err;
+        return this.markReversalPending(
+          repo,
+          locked,
+          'insufficient_available_balance',
+          points,
+        );
+      }
+    }
+
+    const keptMeta: Record<string, unknown> = { ...(locked.meta ?? {}) };
+    delete keptMeta.reversalPending;
+    delete keptMeta.reversalPendingReason;
+    delete keptMeta.reversalPendingAt;
+    delete keptMeta.reversalRetryError;
+    locked.status = CommissionLedgerStatus.VOID;
+    locked.meta = {
+      ...keptMeta,
+      voidReason: 'order_refunded',
+      reversedAt: new Date().toISOString(),
+    };
+    await repo.save(locked);
+
+    const reverseRow = await repo.save(
+      repo.create({
+        id: reverseId,
+        type: locked.type,
+        beneficiaryUserId: locked.beneficiaryUserId,
+        beneficiaryRank: locked.beneficiaryRank,
+        sourceOrderId: locked.sourceOrderId,
+        sourceBuyerId: locked.sourceBuyerId,
+        branchRootUserId: locked.branchRootUserId,
+        periodYearMonth: locked.periodYearMonth,
+        baseAmount: locked.baseAmount,
+        ratePercent: locked.ratePercent,
+        payoutAmount: locked.payoutAmount,
+        status: CommissionLedgerStatus.VOID,
+        walletTxId: debitTxId,
+        idempotencyKey: reverseKey,
+        meta: {
+          originalLedgerId: locked.id,
+          reversal: true,
+          voidReason: 'order_refunded',
+          points,
+          ...(debitTxId ? { walletDebited: true } : {}),
+        },
+        creditedAt: null,
+      }),
+    );
+    return { row: reverseRow };
+  }
+
+  /**
+   * Exact points the original credit put into the wallet: the credit wallet
+   * transaction amount (PTS) when present, else the ledger meta.points written
+   * at credit/flush time. Never recomputed from TWD or the current rate.
+   * null = cannot be determined (fail closed).
+   */
+  private async creditedPoints(
+    em: EntityManager,
+    row: CommissionLedger,
+  ): Promise<number | null> {
+    if (row.walletTxId) {
+      const tx = await em
+        .getRepository(WalletTransaction)
+        .findOne({ where: { id: row.walletTxId } });
+      if (tx && tx.meta?.currency === 'PTS') {
+        const amt = Number(tx.amount);
+        if (Number.isFinite(amt) && amt >= 0) return amt;
+      }
+    }
+    const fromMeta = row.meta?.points;
+    if (typeof fromMeta === 'number' && Number.isFinite(fromMeta) && fromMeta >= 0) {
+      return fromMeta;
+    }
+    return null;
+  }
+
+  private async markReversalPending(
+    repo: Repository<CommissionLedger>,
+    locked: CommissionLedger,
+    reason: string,
+    points: number | null,
+  ): Promise<{ row: null; shortfall: ReversalShortfall }> {
+    const attempts = Number(locked.meta?.reversalAttempts ?? 0) + 1;
+    const changed = locked.meta?.reversalPendingReason !== reason;
+    const { reversalRetryError: _stale, ...rest } = locked.meta ?? {};
+    void _stale;
+    locked.meta = {
+      ...rest,
+      reversalPending: true,
+      reversalPendingReason: reason,
+      reversalPendingAt: new Date().toISOString(),
+      reversalAttempts: attempts,
+    };
+    await repo.save(locked);
+    return {
+      row: null,
+      shortfall: {
+        ledgerId: locked.id,
+        beneficiaryUserId: locked.beneficiaryUserId,
+        points,
+        reason,
+        attempts,
+        changed,
+      },
+    };
+  }
+
+  private async reportReversalFailure(
+    f: ReversalShortfall,
+    sourceOrderId: string,
+  ): Promise<void> {
+    this.audit.error({
+      action: 'commission.reversal.failed',
+      outcome: 'failure',
+      resourceType: 'commission_ledger',
+      resourceId: f.ledgerId,
+      reason: f.reason,
+      meta: {
+        sourceOrderId,
+        beneficiaryUserId: f.beneficiaryUserId,
+        points: f.points,
+        attempts: f.attempts,
+      },
+    });
+    try {
+      await this.notify.toPayoutStaff(
+        'Commission reversal pending',
+        `Ledger ${f.ledgerId} (order ${sourceOrderId}): ${f.reason}; ${f.points ?? '?'} points could not be reversed and will be retried.`,
+        NotificationType.COMMISSION_JOB_FAILED,
+        { orderId: sourceOrderId },
+      );
+    } catch {
+      // notification is best-effort; the audit row above is the record
+    }
   }
 
   private walletReasonFor(type: CommissionType): WalletTxReason {

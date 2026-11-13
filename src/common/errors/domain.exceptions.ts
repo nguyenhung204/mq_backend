@@ -284,6 +284,16 @@ export class CategorySlugTakenException extends DomainException {
   }
 }
 
+export class CategoryParentCycleException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.CATEGORY_PARENT_CYCLE,
+      'A category cannot be its own ancestor: choose a parent that is not the category or one of its descendants (a parent nested 1000 levels or deeper is also refused)',
+      HttpStatus.UNPROCESSABLE_ENTITY,
+    );
+  }
+}
+
 export class ProductSkuTakenException extends DomainException {
   constructor() {
     super(
@@ -432,6 +442,25 @@ export class InventorySlipDuplicateSkuException extends DomainException {
   }
 }
 
+export type TransferReceiveMismatchLine = {
+  sku: string;
+  shipped: number;
+  received: number;
+  reason: 'SHORT' | 'DESTINATION_SKU_MISSING';
+};
+
+/** P3: receiving less than shipped, or into a warehouse shop without the SKU. */
+export class InventoryTransferReceiveMismatchException extends DomainException {
+  constructor(lines: TransferReceiveMismatchLine[]) {
+    super(
+      ErrorCode.INVENTORY_TRANSFER_RECEIVE_MISMATCH,
+      'Received quantity must match the shipped quantity and every SKU must exist in the destination shop; nothing was received',
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      { lines },
+    );
+  }
+}
+
 export class InsufficientStockException extends DomainException {
   constructor(message = 'Insufficient available stock') {
     super(
@@ -469,10 +498,10 @@ export class OrderNotFoundException extends DomainException {
 }
 
 export class OrderNotCancellableException extends DomainException {
-  constructor() {
+  constructor(message = 'Order cannot be cancelled in its current status') {
     super(
       ErrorCode.ORDER_NOT_CANCELLABLE,
-      'Order cannot be cancelled in its current status',
+      message,
       HttpStatus.BAD_REQUEST,
     );
   }
@@ -920,6 +949,26 @@ export class MlmUserPayoutInvalidStatusException extends DomainException {
     super(
       ErrorCode.MLM_USER_PAYOUT_INVALID_STATUS,
       message,
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+export class PayoutGatewayRefRequiredException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PAYOUT_GATEWAY_REF_REQUIRED,
+      'gatewayRef is required to complete a payout that has no gateway reference',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class PayoutPaidCannotFailException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PAYOUT_PAID_CANNOT_FAIL,
+      'This payout already carries a gateway reference or is PAID_UNRECONCILED, so the bank has paid it: resolve it as COMPLETED. FAILED would return the points to a user who was already paid',
       HttpStatus.CONFLICT,
     );
   }

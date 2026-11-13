@@ -22,6 +22,10 @@ export enum PayoutRequestStatus {
   COMPLETED = 'COMPLETED',
   REJECTED = 'REJECTED',
   PAY_FAILED = 'PAY_FAILED',
+  /** Claimed by process(); gateway call in flight or outcome unknown. Frozen funds stay frozen. */
+  PROCESSING = 'PROCESSING',
+  /** Gateway reported success but the wallet settlement failed; needs manual reconcile (gatewayRef kept). */
+  PAID_UNRECONCILED = 'PAID_UNRECONCILED',
 }
 
 /** @deprecated Prefer WALLET_CURRENCY_PTS — wallet holds points, not fiat TWD. */

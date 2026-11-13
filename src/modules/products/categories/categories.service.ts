@@ -1,6 +1,7 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import {
   CategoryNotFoundException,
+  CategoryParentCycleException,
   CategorySlugTakenException,
 } from '../../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
@@ -108,6 +109,9 @@ export class CategoriesService implements OnModuleInit {
     const category = await this.assertCategoryExists(categoryId);
 
     if (input.parentId) {
+      if (input.parentId === categoryId) {
+        throw new CategoryParentCycleException();
+      }
       await this.assertCategoryExists(input.parentId);
     }
 
@@ -120,11 +124,15 @@ export class CategoriesService implements OnModuleInit {
     if (input.nameTw !== undefined) {
       category.nameTw = input.nameTw;
     }
-    if (input.parentId !== undefined) {
-      category.parentId = input.parentId;
-    }
 
-    const saved = await this.categoriesRepository.save(category);
+    // P5: a re-parent is cycle-checked inside the repository (locked tx).
+    const saved =
+      input.parentId !== undefined
+        ? await this.categoriesRepository.saveWithParent(
+            category,
+            input.parentId,
+          )
+        : await this.categoriesRepository.save(category);
 
     this.audit.info({
       action: 'admin.category.update',

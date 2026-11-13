@@ -14,6 +14,7 @@ import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Permission } from '../../common/constants/permissions';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
+import { ApprovalAction } from '../../common/decorators/approval-action.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
@@ -47,6 +48,7 @@ export class AdminDsarController {
 
   @Post(':id/approve')
   @HttpCode(HttpStatus.OK)
+  @ApprovalAction()
   @ApiOperation({ summary: 'Approve a submitted data deletion request' })
   approve(
     @CurrentUser() actor: AuthUser,
@@ -68,6 +70,7 @@ export class AdminDsarController {
 
   @Post(':id/reject')
   @HttpCode(HttpStatus.OK)
+  @ApprovalAction()
   @ApiOperation({ summary: 'Reject an open data deletion request' })
   reject(
     @CurrentUser() actor: AuthUser,

@@ -1,3 +1,4 @@
+import { maskEmail, maskName } from '../../common/pii-mask';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -28,6 +29,7 @@ import { UsersService } from '../users/users.service';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { WalletTransaction } from './entities/wallet-transaction.entity';
+import { AttemptLimiterService } from '../../infra/redis/attempt-limiter.service';
 import { WalletLedgerService } from './wallet-ledger.service';
 import { WalletNotifyService } from './wallet-notify.service';
 import { Wallet } from './entities/wallet.entity';
@@ -46,6 +48,7 @@ export class WalletService {
     @InjectRepository(WalletTransaction)
     private readonly txs: Repository<WalletTransaction>,
     private readonly financeConfig: FinanceConfigService,
+    private readonly attempts: AttemptLimiterService,
   ) {}
 
   async getMyWallet(userId: string) {
@@ -140,7 +143,11 @@ export class WalletService {
     if (!dbUser.walletPinHash) {
       throw new WalletPinRequiredException();
     }
+    const attempt = await this.attempts.begin('wallet-pin', userId);
     const ok = await this.password.verify(dbUser.walletPinHash, pin);
+    await this.attempts.finish('wallet-pin', userId, ok, attempt, {
+      actorId: userId,
+    });
     if (!ok) throw new WalletPinInvalidException();
   }
 
@@ -152,11 +159,14 @@ export class WalletService {
     if (recipient.id === actorId) {
       throw new WalletTransferSelfException();
     }
+    // N9: the caller already knows the email they typed or the downline row
+    // they picked; do not echo identity for arbitrary ACTIVE emails.
+    const inNetwork = await this.closure.isDescendantOf(actorId, recipient.id);
     return {
-      userId: recipient.id,
-      email: recipient.email,
-      fullName: recipient.fullName,
-      inNetwork: await this.closure.isDescendantOf(actorId, recipient.id),
+      userId: inNetwork ? recipient.id : null,
+      maskedEmail: maskEmail(recipient.email),
+      maskedName: maskName(recipient.fullName),
+      inNetwork,
     };
   }
 

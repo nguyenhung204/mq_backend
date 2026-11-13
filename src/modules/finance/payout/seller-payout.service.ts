@@ -4,7 +4,6 @@ import { In, Repository } from 'typeorm';
 import { NotificationType } from '../../../common/constants/notification-type';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
 import { PayoutStatus } from '../../../common/constants/payout-status';
-import { SettlementStatus } from '../../../common/constants/settlement-status';
 import {
   ForbiddenActionException,
   PayoutNoSettlementsException,
@@ -14,6 +13,7 @@ import {
   ShopNotFoundException,
 } from '../../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../../common/pagination';
+import { assertMakerChecker } from '../../../common/rbac/maker-checker';
 import { resolvePermissionScope } from '../../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { MailService } from '../../../infra/mail/mail.service';
@@ -105,11 +105,6 @@ export class SellerPayoutService {
       })),
     });
 
-    await this.settlementRepo.updateStatusByIds(
-      settlements.map((s) => s.id),
-      SettlementStatus.INCLUDED_IN_PAYOUT,
-    );
-
     this.audit.info({
       action: 'admin.finance.payout.create',
       outcome: 'success',
@@ -125,8 +120,11 @@ export class SellerPayoutService {
     };
   }
 
-  async list(filter: ListPayoutsFilter) {
-    const result = await this.payoutRepo.list(filter);
+  async list(actor: AuthUser, filter: ListPayoutsFilter) {
+    const ownShopId = await this.resolveOwnShopId(actor);
+    const result = await this.payoutRepo.list(
+      ownShopId ? { ...filter, shopId: ownShopId } : filter,
+    );
     const views = await Promise.all(
       result.items.map((p) => this.toView(p)),
     );
@@ -139,8 +137,13 @@ export class SellerPayoutService {
     };
   }
 
-  async get(payoutId: string) {
+  async get(actor: AuthUser, payoutId: string) {
+    const ownShopId = await this.resolveOwnShopId(actor);
     const payout = await this.findOrFail(payoutId);
+    // A1: another shop's slip looks like "not found" to a SHOP-scoped caller.
+    if (ownShopId && payout.shopId !== ownShopId) {
+      throw new PayoutNotFoundException();
+    }
     return {
       message: 'Shop reconciliation retrieved successfully',
       data: await this.toView(payout),
@@ -150,6 +153,7 @@ export class SellerPayoutService {
   async approve(actor: AuthUser, payoutId: string) {
     this.assertCanApprove(actor);
     const payout = await this.findOrFail(payoutId);
+    const { selfApproved } = assertMakerChecker(actor, payout.createdByUserId);
     if (payout.status !== PayoutStatus.PENDING) {
       throw new PayoutNotPendingException();
     }
@@ -158,18 +162,8 @@ export class SellerPayoutService {
     if (!shop) throw new ShopNotFoundException();
 
     // Off-platform: reconciliation only — do NOT credit seller wallet.
-    payout.status = PayoutStatus.COMPLETED;
-    payout.approvedByUserId = actor.id;
-    payout.completedAt = new Date();
-    payout.gatewayRef = null;
-    payout.rejectionReason = null;
-    const saved = await this.payoutRepo.save(payout);
-
-    const items = await this.payoutRepo.listItems(saved.id);
-    await this.settlementRepo.updateStatusByIds(
-      items.map((i) => i.settlementId),
-      SettlementStatus.PAID_OUT,
-    );
+    // Locked + status re-checked + settlements PAID_OUT in one transaction.
+    const saved = await this.payoutRepo.approvePending(payoutId, actor.id);
 
     this.audit.info({
       action: 'admin.finance.payout.approve',
@@ -182,6 +176,7 @@ export class SellerPayoutService {
         netAmount: saved.netAmount,
         offPlatform: true,
         noWalletCredit: true,
+        selfApproved,
       },
     });
 
@@ -201,19 +196,15 @@ export class SellerPayoutService {
   async reject(actor: AuthUser, payoutId: string, reason: string) {
     this.assertCanApprove(actor);
     const payout = await this.findOrFail(payoutId);
+    const { selfApproved } = assertMakerChecker(actor, payout.createdByUserId);
     if (payout.status !== PayoutStatus.PENDING) {
       throw new PayoutNotPendingException();
     }
 
-    payout.status = PayoutStatus.REJECTED;
-    payout.rejectionReason = reason.trim();
-    payout.approvedByUserId = actor.id;
-    const saved = await this.payoutRepo.save(payout);
-
-    const items = await this.payoutRepo.listItems(saved.id);
-    await this.settlementRepo.updateStatusByIds(
-      items.map((i) => i.settlementId),
-      SettlementStatus.PENDING_RECONCILE,
+    const { payout: saved, settlementIds } = await this.payoutRepo.rejectPending(
+      payoutId,
+      actor.id,
+      reason.trim(),
     );
 
     this.audit.info({
@@ -222,6 +213,7 @@ export class SellerPayoutService {
       actorId: actor.id,
       resourceType: 'seller_payout',
       resourceId: saved.id,
+      meta: { selfApproved, settlementIds },
     });
 
     // Notify seller
@@ -293,11 +285,26 @@ export class SellerPayoutService {
     }
   }
 
+  /** Checker: ALL, or APPROVE scope (route carries @ApprovalAction). */
   private assertCanApprove(actor: AuthUser): void {
     const scope = resolvePermissionScope(actor.roles, Permission.PAYOUT_SELLER);
-    if (scope !== PermissionScope.ALL) {
+    if (scope !== PermissionScope.ALL && scope !== PermissionScope.APPROVE) {
       throw new ForbiddenActionException();
     }
+  }
+
+  /** null = platform-wide reader (ALL/APPROVE); SHOP scope → the caller's own shop id. */
+  private async resolveOwnShopId(actor: AuthUser): Promise<string | null> {
+    const scope = resolvePermissionScope(actor.roles, Permission.PAYOUT_SELLER);
+    if (scope === PermissionScope.ALL || scope === PermissionScope.APPROVE) {
+      return null;
+    }
+    if (scope !== PermissionScope.SHOP) {
+      throw new ForbiddenActionException();
+    }
+    const shop = await this.shopsRepo.findByOwnerId(actor.id);
+    if (!shop) throw new ForbiddenActionException();
+    return shop.id;
   }
 
   private async notifyShopOwner(

@@ -51,7 +51,8 @@ export class AuditLogRepository {
       outcome: data.outcome,
       actorId: data.actorId ?? null,
       actorEmail: data.actorEmail ?? null,
-      actorIp: data.actorIp ?? null,
+      // varchar(64): never lose the row because of a long value
+      actorIp: data.actorIp ? data.actorIp.slice(0, 64) : null,
       resourceType: data.resourceType ?? null,
       resourceId: data.resourceId ?? null,
       beforeJson: data.beforeJson ?? null,

@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { createBankInfoTransformer } from '../../../common/crypto/bank-info-cipher';
 import {
   PayoutRequestStatus,
   WALLET_CURRENCY_PTS,
@@ -41,7 +42,7 @@ export class PayoutRequest {
   })
   fiatAmount: string | null;
 
-  @Column({ name: 'bank_info', type: 'jsonb' })
+  @Column({ name: 'bank_info', type: 'jsonb', transformer: createBankInfoTransformer('payout_requests.bank_info') })
   bankInfo: PayoutBankInfo;
 
   @Index()

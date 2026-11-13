@@ -33,7 +33,7 @@ export class CsCustomersController {
     @CurrentUser() actor: AuthUser,
     @Query() query: CsSearchCustomersQueryDto,
   ) {
-    return this.csCustomersService.search(actor.roles, query);
+    return this.csCustomersService.search(actor, query);
   }
 
   @Get(':userId')
@@ -45,7 +45,7 @@ export class CsCustomersController {
     @CurrentUser() actor: AuthUser,
     @Param('userId', ParseUUIDPipe) userId: string,
   ) {
-    return this.csCustomersService.getDetail(actor.roles, userId);
+    return this.csCustomersService.getDetail(actor, userId);
   }
 
   @Get(':userId/orders')
@@ -57,7 +57,7 @@ export class CsCustomersController {
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
-    return this.csCustomersService.getOrders(actor.roles, userId, {
+    return this.csCustomersService.getOrders(actor, userId, {
       page: page ? Number(page) : 1,
       pageSize: pageSize ? Number(pageSize) : 20,
     });

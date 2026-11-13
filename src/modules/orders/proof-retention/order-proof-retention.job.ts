@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { DataSource } from 'typeorm';
 import { NotificationType } from '../../../common/constants/notification-type';
+import { OrderStatus } from '../../../common/constants/order-status';
 import { SETTLEMENT_IANA_TZ } from '../../commission/settlement-time';
 import {
   OrderProofFile,
@@ -27,6 +29,7 @@ export class OrderProofRetentionJob {
     private readonly paymentImages: PaymentProofImageService,
     private readonly rmaImages: RmaEvidenceImageService,
     private readonly orderNotify: OrderNotifyService,
+    private readonly dataSource: DataSource,
     @InjectPinoLogger(OrderProofRetentionJob.name)
     private readonly logger: PinoLogger,
   ) {}
@@ -115,6 +118,19 @@ export class OrderProofRetentionJob {
     const succeeded: OrderProofFile[] = [];
 
     for (const file of files) {
+      // H4: the live bill of a still-PENDING order is what the seller/admin
+      // must see to confirm it. Purging it strands the order (cannot be
+      // confirmed, never auto-cancelled), so keep it until the order moves on.
+      if (
+        order?.status === OrderStatus.PENDING &&
+        file.kind === OrderProofKind.PAYMENT
+      ) {
+        this.logger.info(
+          { fileId: file.id, orderId },
+          '[OrderProofRetentionJob] Keeping payment proof of PENDING order',
+        );
+        continue;
+      }
       const deleted = await this.deleteStorage(file);
       if (!deleted) {
         this.logger.warn(
@@ -123,7 +139,6 @@ export class OrderProofRetentionJob {
         );
         continue;
       }
-      if (order) this.applyOrderPurge(order, file, now);
       const rma = file.rmaId ? rmaById.get(file.rmaId) : undefined;
       if (rma) this.applyRmaPurge(rma, file, now);
       succeeded.push(file);
@@ -131,7 +146,20 @@ export class OrderProofRetentionJob {
 
     if (succeeded.length === 0) return [];
 
-    if (order) await this.orderRepo.save(order);
+    // M10: S3 calls above are slow; re-read the order under lock only now and
+    // apply the purge to the fresh row so a concurrent status change or
+    // re-upload is not overwritten by the entity read before the S3 calls.
+    if (order) {
+      await this.dataSource.transaction(async (manager) => {
+        const locked = await manager.findOne(Order, {
+          where: { id: orderId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!locked) return;
+        for (const file of succeeded) this.applyOrderPurge(locked, file, now);
+        await manager.save(Order, locked);
+      });
+    }
     for (const rma of rmas) {
       await this.rmaRepo.save(rma);
     }

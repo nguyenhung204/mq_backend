@@ -48,6 +48,29 @@ describe('FinanceConfigService', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
+  it.each([
+    ['platformFeePercent', { platformFeePercent: '100.01', commissionPercent: '10' }],
+    ['platformFeePercent', { platformFeePercent: '-1', commissionPercent: '10' }],
+    ['platformFeePercent', { platformFeePercent: '1e3', commissionPercent: '10' }],
+    ['commissionPercent', { platformFeePercent: '5', commissionPercent: '250' }],
+    ['commissionPercent', { platformFeePercent: '5', commissionPercent: 'abc' }],
+  ])('M13: rejects out-of-range %s without inserting', async (field, dto) => {
+    await expect(service.create(superAdmin, dto)).rejects.toThrow(
+      new RegExp(`${field} must be a number between 0 and 100`),
+    );
+    expect(repo.insert).not.toHaveBeenCalled();
+  });
+
+  it('M13: accepts the 0 and 100 boundaries', async () => {
+    repo.findActive.mockResolvedValue(null);
+    repo.insert.mockImplementation(async (d) => ({
+      id: 'c', ...d, createdAt: new Date(), updatedAt: new Date(),
+    }));
+    await expect(
+      service.create(superAdmin, { platformFeePercent: '0', commissionPercent: '100' }),
+    ).resolves.toBeDefined();
+  });
+
   it('creates PENDING_APPROVAL config with encrypted keys', async () => {
     repo.findActive.mockResolvedValue(null);
     repo.insert.mockImplementation(async (data) => ({
@@ -183,5 +206,72 @@ describe('FinanceConfigService', () => {
     await expect(service.approve(accountant, 'cfg-1')).rejects.toBeInstanceOf(
       FinanceConfigNotPendingException,
     );
+  });
+
+  describe('maker-checker (A6)', () => {
+    const pendingBy = (creatorId: string) => ({
+      id: 'cfg-1',
+      status: FinanceConfigStatus.PENDING_APPROVAL,
+      platformFeePercent: '5',
+      commissionPercent: '10',
+      createdByUserId: creatorId,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const adminUser: AuthUser = {
+      id: 'adm-1',
+      email: 'adm@example.com',
+      roles: [UserRole.ACCOUNTANT],
+      status: UserStatus.ACTIVE,
+    };
+
+    beforeEach(() => repo.save.mockImplementation(async (c) => c));
+
+    it('rejects approve and reject of own config for a non-SUPER_ADMIN approver', async () => {
+      repo.findById.mockResolvedValue(pendingBy(adminUser.id));
+      await expect(service.approve(adminUser, 'cfg-1')).rejects.toBeInstanceOf(
+        ForbiddenActionException,
+      );
+      await expect(
+        service.reject(adminUser, 'cfg-1', 'no'),
+      ).rejects.toBeInstanceOf(ForbiddenActionException);
+      expect(repo.deactivateAllActive).not.toHaveBeenCalled();
+      expect(repo.save).not.toHaveBeenCalled();
+    });
+
+    it('allows a different approver and audits selfApproved=false', async () => {
+      repo.findById.mockResolvedValue(pendingBy(superAdmin.id));
+      await service.approve(accountant, 'cfg-1');
+      expect(audit.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'admin.finance.config.approve',
+          meta: { selfApproved: false },
+        }),
+      );
+    });
+
+    it('allows SUPER_ADMIN to approve its own config and audits selfApproved=true', async () => {
+      repo.findById.mockResolvedValue(pendingBy(superAdmin.id));
+      const result = await service.approve(superAdmin, 'cfg-1');
+      expect(result.data.status).toBe(FinanceConfigStatus.ACTIVE);
+      expect(audit.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'admin.finance.config.approve',
+          actorId: superAdmin.id,
+          meta: { selfApproved: true },
+        }),
+      );
+    });
+
+    it('allows SUPER_ADMIN to reject its own config and audits selfApproved=true', async () => {
+      repo.findById.mockResolvedValue(pendingBy(superAdmin.id));
+      await service.reject(superAdmin, 'cfg-1', 'typo');
+      expect(audit.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'admin.finance.config.reject',
+          meta: { selfApproved: true },
+        }),
+      );
+    });
   });
 });

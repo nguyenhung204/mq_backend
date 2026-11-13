@@ -66,6 +66,9 @@ export class MlmCommissionsController {
           ...i,
           beneficiaryName: me.fullName,
           beneficiaryEmail: me.email,
+          // M2: points credited to the wallet (payoutAmount is TWD). null when
+          // the row carries no points meta (e.g. legacy rows).
+          points: typeof i.meta?.points === 'number' ? i.meta.points : null,
         })),
       },
     };

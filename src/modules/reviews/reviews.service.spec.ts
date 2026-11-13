@@ -130,6 +130,54 @@ describe('ReviewsService', () => {
     ).rejects.toMatchObject({ code: 'REVIEW_ALREADY_EXISTS' });
   });
 
+  describe('P6: moderation cannot be bypassed by delete + re-create', () => {
+    const hidden = {
+      id: 'rev-1',
+      productId: 'prod-1',
+      shopId: 'shop-1',
+      buyerId: 'buyer-1',
+      orderId: 'ord-1',
+      status: ReviewStatus.HIDDEN,
+      images: [],
+    };
+
+    it('a buyer cannot delete a review an admin hid', async () => {
+      reviewsRepository.findById.mockResolvedValue({ ...hidden });
+      await expect(
+        service.remove(actor, 'prod-1', 'rev-1'),
+      ).rejects.toMatchObject({ code: 'REVIEW_NOT_ALLOWED' });
+      expect(reviewsRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('a buyer still cannot post a second review while the first is HIDDEN', async () => {
+      reviewsRepository.findByBuyerAndProduct.mockResolvedValue({ ...hidden });
+      await expect(
+        service.create(actor, 'prod-1', { rating: 5 }),
+      ).rejects.toMatchObject({ code: 'REVIEW_ALREADY_EXISTS' });
+      expect(reviewsRepository.save).not.toHaveBeenCalled();
+      expect(reviewsRepository.insert).not.toHaveBeenCalled();
+    });
+
+    it('editing a hidden review keeps it HIDDEN', async () => {
+      reviewsRepository.findById.mockResolvedValue({ ...hidden, rating: 1 });
+      await service.update(actor, 'prod-1', 'rev-1', { rating: 5 });
+      expect(reviewsRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ status: ReviewStatus.HIDDEN }),
+      );
+    });
+
+    it('a buyer can still delete a VISIBLE review and re-review later', async () => {
+      reviewsRepository.findById.mockResolvedValue({
+        ...hidden,
+        status: ReviewStatus.VISIBLE,
+      });
+      await service.remove(actor, 'prod-1', 'rev-1');
+      expect(reviewsRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ status: ReviewStatus.DELETED }),
+      );
+    });
+  });
+
   it('creates review, recomputes aggregates, notifies shop owner', async () => {
     const result = await service.create(actor, 'prod-1', {
       rating: 5,

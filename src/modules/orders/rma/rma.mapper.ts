@@ -21,6 +21,8 @@ export function toRmaView(rma: RmaRequest, meta?: RmaViewMeta) {
     evidenceUrls: rma.evidenceUrls ?? [],
     evidencePurgedCount: rma.evidencePurgedCount ?? 0,
     bankInfo: rma.bankInfo,
+    refundAmount: rma.refundAmount ?? null,
+    refundCurrency: rma.refundCurrency ?? null,
     reviewerId: rma.reviewerId,
     reviewNote: rma.reviewNote,
     decidedAt: rma.decidedAt,

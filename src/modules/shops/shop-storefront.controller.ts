@@ -28,7 +28,7 @@ export class ShopStorefrontController {
   @ApiCookieAuth()
   @ApiOperation({
     summary:
-      'Bank transfer profile for checkout (no tax) — authenticated buyers; APPROVED shops only',
+      'Bank transfer profile for checkout (no tax) — authenticated users; APPROVED shops only',
   })
   getPaymentProfile(@Param('shopId', ParseUUIDPipe) shopId: string) {
     return this.shopsService.getPaymentProfile(shopId);

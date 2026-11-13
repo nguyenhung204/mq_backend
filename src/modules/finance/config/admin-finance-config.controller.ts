@@ -14,6 +14,7 @@ import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Permission } from '../../../common/constants/permissions';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../../common/decorators/require-permissions.decorator';
+import { ApprovalAction } from '../../../common/decorators/approval-action.decorator';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { normalizePagination } from '../../../common/pagination';
@@ -63,6 +64,7 @@ export class AdminFinanceConfigController {
   @Post(':configId/approve')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.CONFIG_FEE)
+  @ApprovalAction()
   @ApiOperation({ summary: 'Accountant/Admin approve → ACTIVE' })
   approve(
     @CurrentUser() actor: AuthUser,
@@ -74,6 +76,7 @@ export class AdminFinanceConfigController {
   @Post(':configId/reject')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.CONFIG_FEE)
+  @ApprovalAction()
   @ApiOperation({ summary: 'Reject pending finance config' })
   reject(
     @CurrentUser() actor: AuthUser,

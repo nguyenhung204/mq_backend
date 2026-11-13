@@ -59,6 +59,12 @@ export class OrderAccessService {
     }
   }
 
+  /** True for staff roles with ALL or APPROVE scope on `permission`. */
+  hasReviewScope(actorRoles: UserRole[], permission: Permission): boolean {
+    const scope = this.rbac.getScope(actorRoles, permission);
+    return scope === PermissionScope.ALL || scope === PermissionScope.APPROVE;
+  }
+
   /** Platform-wide list/actions (admin inbox). */
   requireAllScope(actorRoles: UserRole[], permission: Permission): void {
     this.requirePermission(actorRoles, permission);

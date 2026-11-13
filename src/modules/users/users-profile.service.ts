@@ -8,6 +8,7 @@ import {
   InvalidAvatarException,
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
+import { AttemptLimiterService } from '../../infra/redis/attempt-limiter.service';
 import { MailService } from '../../infra/mail/mail.service';
 import { StorageService } from '../../infra/storage/storage.service';
 import { OtpService } from '../auth/otp.service';
@@ -29,6 +30,7 @@ export class UsersProfileService {
     private readonly avatarImageService: AvatarImageService,
     private readonly events: EventEmitter2,
     private readonly audit: AuditLogger,
+    private readonly attempts: AttemptLimiterService,
   ) {}
 
   async getProfile(userId: string) {
@@ -179,10 +181,15 @@ export class UsersProfileService {
     newPassword: string,
   ) {
     const user = await this.usersService.findByIdOrFail(userId);
+    // M-6: a stolen session must not be able to brute-force the current password.
+    const attempt = await this.attempts.begin('change-password', userId);
     const ok = await this.passwordService.verify(
       user.passwordHash,
       currentPassword,
     );
+    await this.attempts.finish('change-password', userId, ok, attempt, {
+      actorId: userId,
+    });
     if (!ok) {
       throw new IncorrectPasswordException();
     }

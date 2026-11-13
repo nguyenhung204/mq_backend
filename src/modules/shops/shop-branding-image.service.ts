@@ -53,7 +53,27 @@ export class ShopBrandingImageService {
     return this.storageService.uploadObject(key, webpBuffer, 'image/webp');
   }
 
-  async deleteByUrl(url: string | null | undefined): Promise<void> {
+  /** True when `url` points at an object under this shop's own `kind` prefix. */
+  isOwnedUrl(shopId: string, kind: ShopBrandingKind, url: string): boolean {
+    const key = this.storageService.extractKeyFromPublicUrl(url);
+    return (
+      key !== null &&
+      !key.includes('..') &&
+      key.startsWith(`shops/${shopId}/${kind}/`)
+    );
+  }
+
+  /**
+   * P4: deletes only objects under the shop's own `shops/{shopId}/{kind}/`
+   * prefix. A foreign or private URL stored in a seller-controlled field is
+   * ignored, never deleted.
+   */
+  async deleteByUrl(
+    url: string | null | undefined,
+    shopId: string,
+    kind: ShopBrandingKind,
+  ): Promise<void> {
+    if (!url || !this.isOwnedUrl(shopId, kind, url)) return;
     await this.storageService.deleteByPublicUrl(url);
   }
 

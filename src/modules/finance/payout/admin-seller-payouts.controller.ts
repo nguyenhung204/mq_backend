@@ -14,6 +14,7 @@ import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Permission } from '../../../common/constants/permissions';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../../common/decorators/require-permissions.decorator';
+import { ApprovalAction, ScopedAdminRoute } from '../../../common/decorators/approval-action.decorator';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { normalizePagination } from '../../../common/pagination';
@@ -44,10 +45,14 @@ export class AdminSellerPayoutsController {
 
   @Get()
   @RequirePermissions(Permission.PAYOUT_SELLER)
+  @ScopedAdminRoute()
   @ApiOperation({ summary: 'List shop reconciliations' })
-  list(@Query() query: ListSellerPayoutsQueryDto) {
+  list(
+    @CurrentUser() actor: AuthUser,
+    @Query() query: ListSellerPayoutsQueryDto,
+  ) {
     const pagination = normalizePagination(query.page, query.pageSize);
-    return this.payouts.list({
+    return this.payouts.list(actor, {
       ...pagination,
       shopId: query.shopId,
       status: query.status,
@@ -56,14 +61,19 @@ export class AdminSellerPayoutsController {
 
   @Get(':payoutId')
   @RequirePermissions(Permission.PAYOUT_SELLER)
+  @ScopedAdminRoute()
   @ApiOperation({ summary: 'Get shop reconciliation detail' })
-  get(@Param('payoutId', ParseUUIDPipe) payoutId: string) {
-    return this.payouts.get(payoutId);
+  get(
+    @CurrentUser() actor: AuthUser,
+    @Param('payoutId', ParseUUIDPipe) payoutId: string,
+  ) {
+    return this.payouts.get(actor, payoutId);
   }
 
   @Post(':payoutId/approve')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.PAYOUT_SELLER)
+  @ApprovalAction()
   @ApiOperation({ summary: 'Approve shop reconciliation → COMPLETED (accounting only, no wallet credit)' })
   approve(
     @CurrentUser() actor: AuthUser,
@@ -75,6 +85,7 @@ export class AdminSellerPayoutsController {
   @Post(':payoutId/reject')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.PAYOUT_SELLER)
+  @ApprovalAction()
   @ApiOperation({ summary: 'Reject shop reconciliation and release settlements' })
   reject(
     @CurrentUser() actor: AuthUser,

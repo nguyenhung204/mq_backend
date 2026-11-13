@@ -1,3 +1,4 @@
+import { maskAccountNumber } from '../../../common/crypto/bank-info-cipher';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DataSource } from 'typeorm';
@@ -376,6 +377,9 @@ export class RmaService {
       );
 
       this.applyStatus(rma, RmaStatus.APPROVED);
+      // S3: record what is owed (whole order total); no wallet movement.
+      rma.refundAmount = order.total;
+      rma.refundCurrency = order.currency;
       rma.reviewerId = actorId;
       rma.reviewNote = note ?? null;
       rma.decidedAt = new Date();
@@ -1270,6 +1274,16 @@ export class RmaService {
           'Upload refund transfer proof before marking refund sent',
         );
       }
+      if (locked.refundAmount == null) {
+        // Legacy rows approved before S3: fill the record now.
+        const order = await manager.findOne(Order, {
+          where: { id: locked.orderId },
+        });
+        if (order?.total != null) {
+          locked.refundAmount = order.total;
+          locked.refundCurrency = order.currency;
+        }
+      }
       this.applyStatus(locked, RmaStatus.REFUND_SENT);
       if (note?.trim()) locked.reviewNote = note.trim();
       return this.rmaRepo.save(locked, manager);
@@ -1654,6 +1668,11 @@ export class RmaService {
 
       await this.salesEligibility.clearOnRefund(order.id, manager);
 
+      if (rma.refundAmount == null && order.total != null) {
+        // Legacy rows approved before S3 and closed without refund-sent.
+        rma.refundAmount = order.total;
+        rma.refundCurrency = order.currency;
+      }
       this.applyStatus(rma, RmaStatus.COMPLETED);
       rma.reviewNote = note;
       rma.decidedAt = new Date();
@@ -1854,7 +1873,7 @@ export class RmaService {
       context: {
         skipUserId,
         title: 'RMA approved — external refund',
-        body: `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${rma.bankInfo.accountNumber}`,
+        body: `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${maskAccountNumber(rma.bankInfo.accountNumber)}`,
       },
     });
   }

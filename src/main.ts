@@ -1,32 +1,36 @@
-import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import cookieParser from 'cookie-parser';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
+import { configureHttp } from './http-setup';
+import { applyTrustProxy } from './config/trust-proxy';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bufferLogs: true,
+  });
   const logger = app.get(Logger);
   app.useLogger(logger);
 
   const config = app.get(ConfigService);
 
-  app.use(cookieParser());
-  app.setGlobalPrefix('api/v1');
-  const corsOrigins = config.get<string[]>('corsOrigins') ?? [];
-  app.enableCors({
-    origin: corsOrigins,
-    credentials: true,
-  });
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
+  // N5: default false; set TRUST_PROXY=<hops> behind a reverse proxy so
+  // req.ip (throttler, audit) is the client, not the proxy.
+  applyTrustProxy(
+    app,
+    process.env.TRUST_PROXY,
+    config.get<string>('nodeEnv'),
+    logger,
   );
+
+  configureHttp(app, {
+    corsOrigins: config.get<string[]>('corsOrigins') ?? [],
+    nodeEnv: config.get<string>('nodeEnv'),
+    csrfEnv: process.env.CSRF_ORIGIN_CHECK,
+    logger,
+  });
 
   const swaggerEnabled = config.get<boolean>('enableSwagger') === true;
   if (swaggerEnabled) {

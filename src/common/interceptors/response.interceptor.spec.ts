@@ -12,6 +12,7 @@ describe('ResponseInterceptor', () => {
     ({
       switchToHttp: () => ({
         getResponse: () => ({ statusCode }),
+        getRequest: () => ({ originalUrl: '/api/v1/orders' }),
       }),
       getHandler: () => ({}),
       getClass: () => ({}),
@@ -76,5 +77,29 @@ describe('ResponseInterceptor', () => {
       data: [{ id: '1' }],
       meta: { page: 2, pageSize: 10, total: 11, totalPages: 2 },
     });
+  });
+
+  it('passes a per-request private-key policy to the signer (P4)', async () => {
+    const signPrivateUrlsIn = jest.fn(
+      async <T>(value: T, _canSign?: (key: string) => boolean) => value,
+    );
+    const interceptor = new ResponseInterceptor(
+      reflector as unknown as Reflector,
+      { signPrivateUrlsIn } as never,
+    );
+    const ctx = {
+      switchToHttp: () => ({
+        getResponse: () => ({ statusCode: 200 }),
+        getRequest: () => ({ originalUrl: '/api/v1/shops/me', user: { id: 'u1' } }),
+      }),
+      getHandler: () => ({}),
+      getClass: () => ({}),
+    } as unknown as ExecutionContext;
+    await lastValueFrom(
+      interceptor.intercept(ctx, { handle: () => of({ id: '1' }) }),
+    );
+    const canSign = signPrivateUrlsIn.mock.calls[0][1] as (k: string) => boolean;
+    expect(canSign('orders/o1/payment-proof/a.webp')).toBe(false);
+    expect(canSign('shop-documents/u1/a.pdf')).toBe(true);
   });
 });

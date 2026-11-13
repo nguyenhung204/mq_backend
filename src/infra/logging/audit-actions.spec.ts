@@ -1,4 +1,4 @@
-import { isMutatingAction } from './audit-actions';
+import { MONEY_ACTION_PREFIXES, isMoneyAction, isMutatingAction } from './audit-actions';
 
 describe('isMutatingAction', () => {
   it('includes system-changing actions', () => {
@@ -21,5 +21,94 @@ describe('isMutatingAction', () => {
     expect(isMutatingAction('auth.forgot_password.request')).toBe(false);
     expect(isMutatingAction('admin.shop.notify_mail')).toBe(false);
     expect(isMutatingAction('admin.product.notify_mail')).toBe(false);
+  });
+
+  it('persists the money actions that were only logged before (S1)', () => {
+    for (const a of [
+      'admin.commission.period.mark_paid',
+      'fx.rates.update',
+      'settlement.void_on_refund',
+      'settlement.refund_after_payout',
+    ]) {
+      expect(isMutatingAction(a)).toBe(true);
+      expect(isMoneyAction(a)).toBe(true);
+    }
+  });
+
+  it('classifies money vs non-money actions for retention', () => {
+    expect(isMoneyAction('admin.wallet.payout.approve')).toBe(true);
+    expect(isMoneyAction('order.refund_obligation.open')).toBe(true);
+    expect(isMoneyAction('admin.user.lock')).toBe(false);
+    expect(isMoneyAction('auth.logout')).toBe(false);
+  });
+
+  it('every money prefix is persisted (a retained action must reach the DB)', () => {
+    for (const prefix of MONEY_ACTION_PREFIXES) {
+      expect({ prefix, persisted: isMutatingAction(`${prefix}anything.new`) }).toEqual({
+        prefix,
+        persisted: true,
+      });
+    }
+  });
+
+  it('M1: commission runs, refund and payment decisions, ranks and payout destinations are money actions', () => {
+    for (const a of [
+      'admin.mlm.commissions.run_monthly',
+      'admin.mlm.commissions.run_quarterly',
+      'admin.mlm.commissions.flush_pending',
+      'admin.mlm.referral_rate.set',
+      'admin.mlm.rank.set',
+      'admin.mlm.rank_config.update',
+      'admin.mlm.ranks.reconcile',
+      'mlm.rank.auto_promote',
+      'rma.approve',
+      'rma.refund_proof.upload',
+      'rma.force_complete',
+      'order.payment.confirm',
+      'order.payment.force_paid',
+      'order.sales_eligible',
+      'shop.bank_info.update',
+      'shop.payment_qr.update',
+      'wallet.transfer',
+      'wallet.withdraw.create',
+    ]) {
+      expect({ a, money: isMoneyAction(a), persisted: isMutatingAction(a) }).toEqual({
+        a,
+        money: true,
+        persisted: true,
+      });
+    }
+  });
+
+  it('pins the exact prefix list so dropping one is caught', () => {
+    expect([...MONEY_ACTION_PREFIXES].sort()).toEqual(
+      [
+        'admin.wallet.',
+        'admin.commission.',
+        'admin.finance.',
+        'admin.order.',
+        'wallet.',
+        'commission.',
+        'finance.',
+        'fx.',
+        'settlement.',
+        'order.refund_obligation.',
+        'admin.mlm.commissions.',
+        'admin.mlm.referral_rate.',
+        'admin.mlm.rank',
+        'mlm.rank.',
+        'rma.',
+        'order.payment.',
+        'order.sales_eligible',
+        'shop.bank_info.',
+        'shop.payment_qr.',
+      ].sort(),
+    );
+  });
+
+  it('non-money mutating actions stay generic', () => {
+    for (const a of ['admin.user.lock', 'order.status.update', 'shop.apply', 'product.create', 'auth.logout']) {
+      expect(isMoneyAction(a)).toBe(false);
+    }
   });
 });

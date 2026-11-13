@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsInt,
   IsOptional,
@@ -37,6 +38,9 @@ export class CreateTransferDto {
   @ApiProperty({ type: [CreateTransferItemDto], minItems: 1 })
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayUnique((i: CreateTransferItemDto) => i.sku, {
+    message: 'Duplicate SKU in transfer items',
+  })
   @ValidateNested({ each: true })
   @Type(() => CreateTransferItemDto)
   items: CreateTransferItemDto[];

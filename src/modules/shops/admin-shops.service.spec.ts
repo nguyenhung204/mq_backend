@@ -23,7 +23,12 @@ describe('AdminShopsService', () => {
     list: jest.fn(),
   };
   const shopsService = {
-    toShopView: jest.fn((shop: Shop) => shop),
+    toShopView: jest.fn((shop: Shop) => ({
+      ...shop,
+      taxId: (shop as { taxId?: string }).taxId ?? null,
+      documentUrl: (shop as { documentUrl?: string }).documentUrl ?? null,
+      bankInfo: (shop as { bankInfo?: unknown }).bankInfo ?? null,
+    })),
   };
   const usersService = {
     findByIdOrFail: jest.fn(),
@@ -88,6 +93,58 @@ describe('AdminShopsService', () => {
           roles: [UserRole.SELLER],
         } as never),
       ).toThrow(ForbiddenActionException);
+    });
+  });
+
+  describe('sensitive shop data masking', () => {
+    const shop = {
+      id: 's1',
+      ownerId: 'u1',
+      taxId: '1234567890',
+      documentUrl: 'https://cdn/shop-documents/u1/x.pdf',
+      bankInfo: {
+        bankName: 'VCB',
+        accountNumber: '9704123412341234',
+        accountName: 'Nguyen Van A',
+        qrUrl: 'https://cdn/qr.webp',
+      },
+    };
+    const warehouse = { id: 'w', roles: [UserRole.WAREHOUSE] } as never;
+    const accountant = { id: 'a', roles: [UserRole.ACCOUNTANT] } as never;
+    const admin = { id: 'ad', roles: [UserRole.ADMIN] } as never;
+
+    beforeEach(() => {
+      shopsRepository.list.mockResolvedValue({ items: [shop], total: 1, page: 1, pageSize: 20 });
+      shopsRepository.findById.mockResolvedValue(shop);
+      usersService.findById.mockResolvedValue({ id: 'u1', fullName: 'O', email: 'o@x.com' });
+    });
+
+    it('WAREHOUSE gets masked taxId, bank info and no KYC document (list)', async () => {
+      const res = await service.list(warehouse, { page: 1, pageSize: 20 } as never);
+      const json = JSON.stringify(res);
+      expect(json).not.toContain('1234567890');
+      expect(json).not.toContain('9704123412341234');
+      expect(json).not.toContain('Nguyen');
+      expect(json).not.toContain('shop-documents');
+      expect(json).not.toContain('qr.webp');
+      expect(json).toContain('***890');
+      expect(json).toContain('****1234');
+    });
+
+    it('WAREHOUSE gets the masked view on detail too', async () => {
+      const res = await service.getById(warehouse, 's1');
+      expect(JSON.stringify(res)).not.toContain('9704123412341234');
+      expect(res.data.taxId).toBe('***890');
+    });
+
+    it.each([
+      ['ACCOUNTANT', accountant],
+      ['ADMIN', admin],
+    ])('%s still gets the full view', async (_n, actor) => {
+      const res = await service.getById(actor, 's1');
+      expect(res.data.taxId).toBe('1234567890');
+      expect(res.data.bankInfo?.accountNumber).toBe('9704123412341234');
+      expect(res.data.documentUrl).toContain('shop-documents');
     });
   });
 

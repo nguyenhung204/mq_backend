@@ -90,6 +90,8 @@
 | I-05 | Mọi thay đổi tồn kho đều ghi StockLedger |
 | I-06 | Transfer giữa 2 kho: source OUT → dest IN |
 | I-07 | Không cho phép available < 0 |
+| I-09 | Duyệt phiếu kho / chuyển kho khóa dòng phiếu (`pessimistic_write`) và kiểm lại trạng thái; unique `stock_ledger(slip_item_id, type)` (nếu không có dữ liệu trùng) |
+| I-10 | Nhận chuyển kho: phải nhận đủ số lượng đã gửi (so sánh tổng theo SKU; DTO tạo/nhận chuyển kho từ chối SKU trùng) và SKU phải tồn tại ở shop đích, nếu không trả 422 `INVENTORY_TRANSFER_RECEIVE_MISMATCH` và không áp dụng gì. Chuyển kho IN_TRANSIT không hủy được |
 | I-08 | Inventory slip types: STOCK_IN, STOCK_OUT, ADJUSTMENT |
 
 ### Edge Cases
@@ -108,13 +110,19 @@
 |---|------|
 | O-01 | Checkout chỉ cho items thuộc 1 shop duy nhất |
 | O-02 | COD → status bắt đầu PENDING; MOCK → bắt đầu PAID |
-| O-03 | Cancel chỉ được trước SHIPPED |
+| O-03 | Cancel chỉ được trước SHIPPED. Buyer/seller chỉ hủy được đơn PENDING; đơn PAID/CONFIRMED/PACKED chỉ staff có CANCEL_ORDER (scope ALL/APPROVE: CS, Admin) hủy được, bắt buộc có lý do |
 | O-04 | Status flow phải tuân theo ORDER_STATUS_TRANSITIONS |
 | O-05 | Seller cancel → gửi email thông báo buyer |
 | O-06 | Sales-eligible (paid + delivered + RMA window + no active RMA) → referral / rank / settlement |
 | O-07 | Settlement tạo khi `salesEligibleAt` (không tạo ngay lúc DELIVERED) |
 | O-08 | Checkout là idempotent (Idempotency-Key header) |
 | O-09 | Shipping quote = preview, không reserve stock |
+| O-11 | Hủy đơn PAID/CONFIRMED/PACKED ghi 1 dòng `order_refund_obligations` (OPEN, amount = tổng đơn, unique theo order) + audit `order.refund_obligation.open` + thông báo buyer/shop; không có chuyển động ví, tồn kho vẫn trả lại |
+| O-12 | Mọi thao tác ghi trạng thái đơn (upload bill, reject/dispute bill, escalate, purge bill, cron hủy) đọc lại đơn với `pessimistic_write` và kiểm lại trạng thái trước khi lưu; việc chậm (sharp/S3) làm trước khi khóa |
+| O-13 | Cron hủy đơn chưa có bill kiểm lại "PENDING + chưa bill + chưa purge" dưới khóa |
+| O-14 | Đơn PENDING đã có bill: KHÔNG tự hủy (giữ hành vi cũ, chờ quyết định nghiệp vụ). Bill hiện hành của đơn PENDING không bị xóa ở retention 60 ngày (tránh đơn không thể xác nhận); sau 48h gắn cờ escalate cho Admin/CS như cũ. `ORDER_PENDING_EXPIRE_DAYS` (30) vẫn chưa dùng |
+| O-15 | Mã đơn `ORD-YYYYMMDD-` + 8 hex; trùng mã thì thử lại cả transaction tối đa 3 lần |
+| O-16 | Checkout chỉ nhận variant của sản phẩm `ACTIVE` (HIDDEN/REJECTED/PENDING hoặc thiếu sản phẩm -> 409 `PRODUCT_NOT_ACTIVE`) |
 | O-10 | REFUNDED → clear `salesEligibleAt`; void settlement `PENDING_RECONCILE` |
 
 ### Order Status Transitions
@@ -126,7 +134,8 @@ CONFIRMED → PACKED (seller)
 PACKED → SHIPPED (seller)
 SHIPPED → DELIVERED (seller)
 
-PENDING/PAID/CONFIRMED/PACKED → CANCELLED (buyer or seller)
+PENDING → CANCELLED (buyer, seller, staff)
+PAID/CONFIRMED/PACKED → CANCELLED (chỉ staff CANCEL_ORDER; ghi refund obligation)
 DELIVERED → RMA flow
 ```
 
@@ -189,7 +198,11 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 | C-04 | Global fund: 2% doanh số platform → chia cho top ranks |
 | C-05 | Loyalty bonus: 28,000 TWD nếu đạt ≥ 2000 TWD/tháng × 12 tháng liên tiếp |
 | C-06 | Commission PENDING → CREDITED (credit vào ví) |
-| C-07 | Commission có thể VOID nếu order bị cancel/refund |
+| C-07 | Commission có thể VOID nếu order bị cancel/refund. Đảo hoa hồng CREDITED trừ ĐÚNG số điểm (PTS) đã cộng (đọc từ giao dịch ví cộng / `meta.points`, không tính lại từ TWD hay tỷ giá hiện tại); hàm đảo dùng cho cả 4 loại, hiện chỉ REFERRAL có `source_order_id` nên chỉ REFERRAL được kích hoạt theo đơn hoàn. Dòng PENDING chỉ bị VOID. Khóa dòng ledger (`pessimistic_write`) khi đảo để không ghi VOID đè CREDITED do flush |
+| C-09 | Đảo thiếu số dư (available < điểm đã cộng): fail closed, không trừ một phần, không âm; dòng giữ CREDITED với `meta.reversalPending=true` + `reversalPendingReason`, audit DB `commission.reversal.failed`, báo admin (`COMMISSION_JOB_FAILED`); thử lại bằng cron hàng giờ (`retryPendingReversals`, phút 17; chỉ audit, không báo lại) và ở lần đảo kế tiếp của cùng đơn. Không có sổ nợ |
+| C-10 | Đơn trở thành sales-eligible khi kỳ chứa `sales_eligible_at` đã có batch COMPLETED (tháng: TEAM/LOYALTY; quý: GLOBAL) được ghi audit `commission.late_order` và xem qua `GET /admin/commission/periods/late-orders?period=YYYY-MM|YYYYQn` (chỉ đọc; không đổi ai được trả). Bản ghi `commission.late_order`, `commission.reversal.failed`, `admin.wallet.payout.unreconciled` được loại khỏi job dọn audit 90 ngày |
+| C-11 | Overview tháng, báo cáo hoa hồng và cây MLM tách hoa hồng PENDING (đang giữ do `COMMISSION_PAYOUT_HOLD`) ra `pendingAmount`/`pending`; các trường cũ chỉ tính CREDITED |
+| C-12 | `ensureSeeded` của rank config chỉ thêm rank còn thiếu (INSERT ... ON CONFLICT DO NOTHING); không bao giờ ghi đè tên/`globalFundTier`/% mà admin đã sửa |
 | C-08 | Monthly calculation chạy bằng cron job |
 
 ### Commission Types
@@ -210,7 +223,7 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 | # | Rule |
 |---|------|
 | W-01 | Mỗi user có 1 wallet (auto-create khi cần) |
-| W-02 | Balance = tổng IN - tổng OUT |
+| W-02 | Bất biến số dư: `balance = available + frozen` (KHÔNG phải ΣIN − ΣOUT: rút tiền ghi OUT hai lần, lúc freeze và lúc complete). `available >= 0` và `frozen >= 0` (CHECK `chk_wallets_balances_non_negative`, NOT VALID) |
 | W-03 | Rút tiền: balance → frozen (WITHDRAW_FREEZE) |
 | W-04 | Approve rút: frozen → 0 + OUT (WITHDRAW_COMPLETE) |
 | W-05 | Reject rút: frozen → balance (WITHDRAW_RELEASE) |
@@ -218,7 +231,10 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 | W-07 | Commission credit: IN với reason tương ứng |
 | W-08 | Không được rút nếu balance < amount |
 | W-09 | Wallet PIN required cho rút tiền và P2P |
-| W-10 | Manual adjust (admin) — luôn ghi audit log |
+| W-10 | Manual adjust (admin) — luôn ghi audit log; `POST /admin/wallet/adjust` bắt buộc header `Idempotency-Key` (replay không cộng/trừ hai lần) |
+| W-11 | PIN ví, OTP đặt PIN ví và OTP đặt lại mật khẩu: tối đa 5 lần sai, sau đó khóa 15 phút (bộ đếm Redis theo user, theo email với đặt lại mật khẩu; đúng thì reset bộ đếm). PIN dùng chung một bộ đếm cho chuyển điểm, rút điểm, đổi bank-info và QR của shop. Mỗi lần sai ghi audit |
+| W-12 | Chi rút điểm (`process`): khóa dòng và đổi APPROVED -> PROCESSING (commit) TRƯỚC khi gọi cổng; lần gọi thứ hai nhận 409 và không bao giờ tới cổng. Cổng nhận `amountPts` (điểm bị trừ) và `fiatAmountTwd` (số TWD phải chuyển, bắt buộc > 0; cổng thật PHẢI dùng `fiatAmountTwd` và `payoutId` làm idempotency key). Cổng lỗi -> PAY_FAILED + trả frozen. Cổng thành công nhưng quyết toán ví lỗi -> PAID_UNRECONCILED (giữ `gatewayRef`, audit `admin.wallet.payout.unreconciled`, báo staff) cần đối soát tay; cổng ném lỗi (không rõ kết quả) cũng để PROCESSING + audit + báo staff, không tự gửi lại; PROCESSING còn lại sau sự cố cũng cần đối soát tay (frozen vẫn giữ nguyên) |
+| W-13 | `approve` và `reject` rút điểm cùng khóa dòng và kiểm tra lại PENDING trong khóa: lệnh duyệt cũ không ghi đè REJECTED |
 
 ### Validation
 
@@ -273,3 +289,38 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 | F-03 | Seller payout = order total - platform fee - shipping |
 | F-04 | Payout batch: admin tạo đợt payout cho nhiều seller |
 | F-05 | Landing cost = giá sản phẩm + shipping + tax + platform fee |
+| F-06 | `platformFeePercent` và `commissionPercent` phải là số trong [0, 100] (400 nếu ngoài khoảng). Tỷ giá FX (1 TWD = x): USD/MYR/SGD tối đa 10, VND tối đa 100000, > 0 (chặn gõ nhầm, ~100x tỷ giá thật) |
+| F-07 | Phiếu đối soát seller: tạo (khóa settlements, kiểm tra còn PENDING_RECONCILE, tạo phiếu + items, chuyển INCLUDED_IN_PAYOUT) là MỘT transaction; duyệt/từ chối khóa phiếu và kiểm tra lại PENDING. Từ chối xóa `seller_payout_items` của phiếu và đưa settlement INCLUDED_IN_PAYOUT về PENDING_RECONCILE (settlement đã VOIDED không bị hồi sinh) để có thể lập phiếu lại; danh sách settlement bị gỡ nằm trong audit `admin.finance.payout.reject` (`meta.settlementIds`). Phiếu REJECTED không còn items |
+
+---
+
+## 12. Phân quyền duyệt (Maker-Checker)
+
+| # | Rule |
+|---|------|
+| AZ-01 | Role scope `APPROVE` chỉ ghi được trên route duyệt/từ chối/đánh dấu (`@ApprovalAction`); không ghi trực tiếp |
+| AZ-02 | Finance config: tạo = SUPER_ADMIN; duyệt/từ chối = ACCOUNTANT hoặc SUPER_ADMIN, không phải người tạo (SUPER_ADMIN được tự duyệt, có audit `selfApproved`) |
+| AZ-03 | Phiếu đối soát seller: tạo = SUPER_ADMIN; duyệt/từ chối = ACCOUNTANT, ADMIN, SUPER_ADMIN, không phải người tạo (trừ SUPER_ADMIN) |
+| AZ-04 | Rút điểm: duyệt/từ chối = ACCOUNTANT, ADMIN, SUPER_ADMIN, không phải người yêu cầu (trừ SUPER_ADMIN); chi (process) = SUPER_ADMIN |
+| AZ-05 | Mark phí sàn đã thu: ACCOUNTANT, SUPER_ADMIN (SELLER/ADMIN không). Mark kỳ hoa hồng đã trả (`APPROVE_MLM`): ACCOUNTANT, SUPER_ADMIN (ADMIN không) |
+| AZ-06 | Adjust điểm, chạy hoa hồng tháng/quý, flush, FX, backup, RBAC override: chỉ SUPER_ADMIN |
+| AZ-07 | Duyệt shop/sản phẩm/khuyến mãi/DSAR: ADMIN, SUPER_ADMIN |
+| AZ-08 | Seller chỉ đọc phiếu đối soát và mark phí sàn của shop mình; chỉ tìm khách đã mua tại shop mình |
+| AZ-09 | WAREHOUSE/CS cập nhật trạng thái đơn chỉ tới PACKED/SHIPPED; CONFIRMED/DELIVERED cần quyền xác nhận thanh toán (SELLER/ADMIN/SUPER_ADMIN) |
+| AZ-10 | RMA force-complete / force-close-* / force-receive / force-accept-return / force-refund-sent / mark-refunded: ADMIN, SUPER_ADMIN (resolve-dispute vẫn CS) |
+| AZ-11 | Chuyển kho: kho nguồn/đích phải thuộc shop người gọi (trừ ALL scope) |
+| AZ-12 | Đổi tài khoản ngân hàng hoặc QR thanh toán của shop cần PIN ví (6 số) và được audit |
+
+Chi tiết kỹ thuật và bảng role x hành động: `security.md` mục 2.4a.
+
+## 13. Phase 3 rules
+
+| # | Rule |
+|---|------|
+| P3-01 | RMA refund amount (S3): the whole order `total` and `currency` are recorded on the RMA at approve (`refundAmount`, `refundCurrency` in RMA views). Information only; the platform moves no money. |
+| P3-02 | Payout resolve: SUPER_ADMIN may close a `PROCESSING` or `PAID_UNRECONCILED` payout as `COMPLETED` (consumes frozen funds; needs a gateway reference if none) or `FAILED` (releases frozen funds, status `PAY_FAILED`; refused with 409 when the row is PAID_UNRECONCILED or has a gateway reference). Repeating the same outcome is a no-op; the opposite outcome on a resolved row is 409. A note (3-500 chars) is mandatory and audited. |
+| P3-03 | Refund obligations (M9) are listed read-only for ACCOUNTANT, ADMIN, SUPER_ADMIN (`GET /admin/orders/refund-obligations`). Marking one refunded is not implemented (client decision pending). |
+| P3-04 | Wash-trading signals are flags for review only: no blocking, no change to commission or payouts. |
+| P3-05 | A review hidden by a moderator cannot be deleted by its author. |
+| P3-06 | A category cannot be moved under itself or one of its descendants. |
+| P3-07 | Checkout accepts at most 50 lines and quantity 1..9999 per line. |

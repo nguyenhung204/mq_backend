@@ -146,32 +146,53 @@ export class StorageService implements OnModuleInit {
     );
   }
 
-  async signIfPrivateUrl(url: string): Promise<string> {
+  /**
+   * @param canSign optional per-key policy (P4); a private key it rejects is
+   *   returned unsigned, i.e. unreadable. Omitted = sign every private key.
+   */
+  async signIfPrivateUrl(
+    url: string,
+    canSign?: (key: string) => boolean,
+  ): Promise<string> {
     const key = this.extractKeyFromPublicUrl(url);
     if (!key || !this.isPrivateObjectKey(key)) {
+      return url;
+    }
+    if (canSign && !canSign(key)) {
       return url;
     }
     return this.getSignedGetUrl(key);
   }
 
-  async signPrivateUrlsIn<T>(value: T): Promise<T> {
-    return (await this.walkAndSign(value)) as T;
+  async signPrivateUrlsIn<T>(
+    value: T,
+    canSign?: (key: string) => boolean,
+  ): Promise<T> {
+    return (await this.walkAndSign(value, canSign)) as T;
   }
 
-  private async walkAndSign(value: unknown): Promise<unknown> {
+  private async walkAndSign(
+    value: unknown,
+    canSign?: (key: string) => boolean,
+  ): Promise<unknown> {
     if (typeof value === 'string') {
-      return this.signIfPrivateUrl(value);
+      return this.signIfPrivateUrl(value, canSign);
     }
     if (value instanceof Date || value instanceof Buffer) {
       return value;
     }
     if (Array.isArray(value)) {
-      return Promise.all(value.map((item) => this.walkAndSign(item)));
+      return Promise.all(
+        value.map((item) => this.walkAndSign(item, canSign)),
+      );
     }
     if (value && typeof value === 'object') {
       const entries = await Promise.all(
         Object.entries(value as Record<string, unknown>).map(
-          async ([key, nested]) => [key, await this.walkAndSign(nested)],
+          async ([key, nested]) => [
+            key,
+            await this.walkAndSign(nested, canSign),
+          ],
         ),
       );
       return Object.fromEntries(entries);
@@ -192,10 +213,33 @@ export class StorageService implements OnModuleInit {
     return key.length > 0 ? key : null;
   }
 
+  /**
+   * Streams a known-size body (a file) to the bucket without buffering it in
+   * memory. Private: no public cache headers.
+   */
+  async uploadObjectStream(
+    key: string,
+    body: Readable,
+    contentType: string,
+    contentLength: number,
+  ): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+        ContentLength: contentLength,
+        CacheControl: 'private, no-store',
+      }),
+    );
+  }
+
   async uploadObject(
     key: string,
     body: Buffer,
     contentType: string,
+    opts?: { contentDisposition?: string },
   ): Promise<string> {
     await this.client.send(
       new PutObjectCommand({
@@ -204,6 +248,9 @@ export class StorageService implements OnModuleInit {
         Body: body,
         ContentType: contentType,
         CacheControl: 'public, max-age=31536000, immutable',
+        ...(opts?.contentDisposition
+          ? { ContentDisposition: opts.contentDisposition }
+          : {}),
       }),
     );
     return this.getPublicUrl(key);

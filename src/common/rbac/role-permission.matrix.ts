@@ -108,7 +108,7 @@ export const ROLE_PERMISSION_MATRIX: Record<Permission, RoleScopeMap> = {
   [Permission.VIEW_MLM_TREE]: row(N, S, S, N, N, A, A, A),
   [Permission.VIEW_MLM_COMSN]: row(N, S, S, N, N, A, A, A),
   [Permission.CONFIG_MLM]: row(N, N, N, N, N, P, N, A),
-  [Permission.APPROVE_MLM]: row(N, N, N, N, N, N, P, A),
+  [Permission.APPROVE_MLM]: row(N, N, N, N, N, P, N, A),
   [Permission.VIEW_LEADERBD]: row(A, A, A, N, N, A, A, A),
   [Permission.VIEW_WALLET]: row(N, S, S, N, N, A, A, A),
   [Permission.TRANSFER_P2P]: row(N, S, S, N, N, N, N, A),

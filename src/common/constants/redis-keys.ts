@@ -3,6 +3,12 @@ export const RedisKeys = {
   passwordResetOtp: (email: string) => `otp:password-reset:${email.toLowerCase()}`,
   emailChangeOtp: (userId: string) => `otp:email-change:${userId}`,
   walletPinOtp: (userId: string) => `otp:wallet-pin:${userId}`,
+  /** Failed-attempt counter for PIN/OTP verification (per user or email). */
+  attemptCounter: (scope: string, subject: string) =>
+    `attempts:count:${scope}:${subject.toLowerCase()}`,
+  /** Present while the subject is locked out of `scope`. */
+  attemptLock: (scope: string, subject: string) =>
+    `attempts:lock:${scope}:${subject.toLowerCase()}`,
   refreshToken: (jti: string) => `refresh:${jti}`,
   userRefreshSet: (userId: string) => `refresh:user:${userId}`,
   /**

@@ -248,6 +248,9 @@ Headers: { "Idempotency-Key": "uuid-v4" }
 | PATCH | `/admin/wallet/payouts/:id/approve` | Duyệt rút tiền | APPROVE_PAYOUT |
 | PATCH | `/admin/wallet/payouts/:id/reject` | Từ chối | APPROVE_PAYOUT |
 | POST | `/admin/wallet/payouts/:id/process` | Xử lý chuyển khoản | PROCESS_PAYOUT |
+| POST | `/admin/wallet/payouts/:id/resolve` | Đóng payout PROCESSING/PAID_UNRECONCILED (`{outcome: COMPLETED\|FAILED, gatewayRef?, note}`), SUPER_ADMIN | PROCESS_PAYOUT |
+| GET | `/admin/orders/refund-obligations`, `/admin/orders/refund-obligations/:id` | Nghĩa vụ hoàn tiền (chỉ đọc) | APPROVE_PAYOUT |
+| GET | `/admin/wash-trading-flags` | Cờ nghi wash-trading (chỉ để xem xét) | VIEW_AUDIT_LOG |
 | POST | `/admin/wallet/adjust` | Điều chỉnh số dư thủ công | ADJUST_POINTS |
 
 ---

@@ -322,6 +322,8 @@ stateDiagram-v2
 | `currency` | VARCHAR(5) | DEFAULT 'TWD' | Đơn vị tiền tệ |
 | `created_at` | TIMESTAMPTZ | auto | |
 
+> Bất biến số dư: `balance = available + frozen` (rút tiền ghi OUT hai lần: freeze rồi complete, nên KHÔNG dùng ΣIN − ΣOUT). Migration `1724500000000-WalletBalanceNonNegativeCheck` thêm `chk_wallets_balances_non_negative CHECK (available_balance >= 0 AND frozen_balance >= 0) NOT VALID` (không quét/đổi dữ liệu cũ; có thể `VALIDATE CONSTRAINT` sau khi kiểm tra không còn dòng âm).
+
 #### WalletTransaction
 
 | Field | Type | Constraints | Mô tả |
@@ -342,7 +344,7 @@ stateDiagram-v2
 | `id` | UUID | PK | |
 | `user_id` | UUID | FK → users | Người yêu cầu |
 | `amount` | DECIMAL(14,2) | NOT NULL | Số tiền rút |
-| `status` | VARCHAR(20) | DEFAULT 'PENDING' | PENDING/APPROVED/COMPLETED/REJECTED/PAY_FAILED |
+| `status` | VARCHAR(20) | DEFAULT 'PENDING' | PENDING/APPROVED/PROCESSING/COMPLETED/REJECTED/PAY_FAILED/PAID_UNRECONCILED (không có CHECK; PROCESSING = đã claim trước khi gọi cổng, PAID_UNRECONCILED = cổng đã chi nhưng quyết toán ví lỗi, có `gateway_ref`) |
 | `bank_info` | JSONB | NOT NULL | Thông tin ngân hàng |
 | `created_at` | TIMESTAMPTZ | auto | |
 | `processed_at` | TIMESTAMPTZ | NULLABLE | Thời điểm xử lý |
@@ -390,6 +392,8 @@ stateDiagram-v2
 | `status` | VARCHAR(20) | DEFAULT 'PENDING' | PENDING/CREDITED/VOID |
 | `month` | VARCHAR(7) | NULLABLE | YYYY-MM (cho monthly) |
 | `created_at` | TIMESTAMPTZ | auto | |
+
+> `commission_ledger.meta` (jsonb) mang `points` (PTS đã cộng ví), `fxRateTwdUsd`, `pointUsdValue`; khi đảo thiếu số dư: `reversalPending`, `reversalPendingReason`, `reversalPendingAt`, `reversalAttempts`. Lệnh đảo: dòng VOID `REVERSE:<idempotency_key>` + giao dịch ví OUT (`ref_type = commission_ledger_reverse`) bằng đúng số `points`. Đơn vào kỳ đã chốt: bản ghi `audit_logs` với `action = 'commission.late_order'` (không có bảng mới).
 
 #### MonthlyVolumeSnapshot
 
@@ -493,3 +497,6 @@ stateDiagram-v2
 - **Production**: `TYPEORM_SYNC=false`, chạy migration files trong `src/database/migrations/`
 - TypeORM `migrationsRun: true` tự chạy pending migrations khi app start
 - Script: `pnpm db:sync` — sync schema thủ công (dev only)
+- Phase 2 (builder A): `1724500000000-WalletBalanceNonNegativeCheck` (CHECK NOT VALID, idempotent, `down()` bỏ constraint). Không có bảng/cột mới nào khác; trạng thái payout mới (`PROCESSING`, `PAID_UNRECONCILED`) nằm trong cột `varchar(20)` hiện có. `deploy/initdb` cần thêm constraint tương ứng (xem build-report).
+- Phase 2 (builder B): `1724600000000-OrderRefundObligations` (bảng `order_refund_obligations`: id, order_id UNIQUE, amount numeric(14,2), currency, reason, created_by, status OPEN, created_at; index `(status, created_at)`; `down()` drop bảng) và `1724610000000-StockLedgerSlipItemUnique` (unique `uq_stock_ledger_slip_item_type` trên `(slip_item_id, type)` — không chỉ `slip_item_id` vì chuyển kho có cả TRANSFER_OUT và TRANSFER_IN cùng item; migration kiểm trùng trước, nếu có trùng thì bỏ qua và `RAISE NOTICE`, không đổi dữ liệu). `deploy/initdb` cần thêm bảng và index tương ứng.
+- Phase 3 (builder C): `1724620000000-RmaRefundAmount` (`rma_requests.refund_amount numeric(14,2) NULL`, `refund_currency varchar(8) NULL`; set from `orders.total`/`orders.currency` at approve, filled at refund-sent for legacy rows; record only, no wallet movement; `down()` drops both columns) and `1724630000000-WashTradingFlags` (table `wash_trading_flags`: id, order_id, buyer_id, shop_id, seller_id, rule varchar(40), details jsonb, created_at; UNIQUE `(order_id, rule)`; index on `created_at`; `down()` drops the table). `bank_info` columns keep their type (jsonb / simple-json); the value is now an encryption envelope or legacy plaintext (see security.md 10c), no migration. `deploy/initdb` needs the two columns and the new table.

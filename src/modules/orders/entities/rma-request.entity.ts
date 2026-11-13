@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { createBankInfoTransformer } from '../../../common/crypto/bank-info-cipher';
 import { RmaStatus } from '../../../common/constants/rma-status';
 
 export type RmaBankInfo = {
@@ -44,8 +45,29 @@ export class RmaRequest {
   @Column({ name: 'evidence_purged_count', type: 'int', default: 0 })
   evidencePurgedCount: number;
 
-  @Column({ name: 'bank_info', type: 'simple-json' })
+  @Column({
+    name: 'bank_info',
+    type: 'simple-json',
+    transformer: createBankInfoTransformer('rma_requests.bank_info'),
+  })
   bankInfo: RmaBankInfo;
+
+  /**
+   * S3: amount the seller owes the buyer for this RMA. Record only, no wallet
+   * movement. Set from orders.total / orders.currency when the RMA is approved
+   * (NULL on rows approved before this column existed until refund-sent).
+   */
+  @Column({
+    name: 'refund_amount',
+    type: 'numeric',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+  })
+  refundAmount: string | null;
+
+  @Column({ name: 'refund_currency', type: 'varchar', length: 8, nullable: true })
+  refundCurrency: string | null;
 
   @Column({ name: 'reviewer_id', type: 'uuid', nullable: true })
   reviewerId: string | null;

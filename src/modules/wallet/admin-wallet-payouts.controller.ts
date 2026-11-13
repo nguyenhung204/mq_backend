@@ -16,6 +16,7 @@ import { PayoutRequestStatus } from '../../common/constants/wallet.constants';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Idempotent } from '../../common/decorators/idempotent.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
+import { ApprovalAction } from '../../common/decorators/approval-action.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { normalizePagination } from '../../common/pagination';
@@ -23,6 +24,7 @@ import { AuthUser } from '../auth/strategies/jwt.strategy';
 import {
   ListWalletPayoutsQueryDto,
   RejectWalletPayoutDto,
+  ResolveWalletPayoutDto,
 } from './dto/wallet.dto';
 import { WalletPayoutService } from './wallet-payout.service';
 
@@ -58,6 +60,7 @@ export class AdminWalletPayoutsController {
   @Post(':payoutId/approve')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.APPROVE_PAYOUT)
+  @ApprovalAction()
   @ApiOperation({ summary: 'Approve wallet payout request' })
   approve(
     @CurrentUser() actor: AuthUser,
@@ -69,6 +72,7 @@ export class AdminWalletPayoutsController {
   @Post(':payoutId/reject')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.APPROVE_PAYOUT)
+  @ApprovalAction()
   @ApiOperation({ summary: 'Reject wallet payout and release frozen balance' })
   reject(
     @CurrentUser() actor: AuthUser,
@@ -96,5 +100,24 @@ export class AdminWalletPayoutsController {
     @Param('payoutId', ParseUUIDPipe) payoutId: string,
   ) {
     return this.payouts.process(actor, payoutId);
+  }
+
+  /**
+   * Direct SUPER_ADMIN action (PROCESS_PAYOUT): not an approve/reject/mark step,
+   * so deliberately no @ApprovalAction. Idempotent by status, no header needed.
+   */
+  @Post(':payoutId/resolve')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_PAYOUT)
+  @ApiOperation({
+    summary:
+      'Resolve a PROCESSING or PAID_UNRECONCILED payout after checking the bank (COMPLETED or FAILED)',
+  })
+  resolve(
+    @CurrentUser() actor: AuthUser,
+    @Param('payoutId', ParseUUIDPipe) payoutId: string,
+    @Body() dto: ResolveWalletPayoutDto,
+  ) {
+    return this.payouts.resolve(actor, payoutId, dto);
   }
 }

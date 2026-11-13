@@ -18,6 +18,33 @@ export const CANCELLABLE_ORDER_STATUSES: readonly OrderStatus[] = [
   OrderStatus.PACKED,
 ] as const;
 
+/**
+ * Buyer and seller may cancel only before the buyer's payment is accepted.
+ * Once PAID the buyer's money is with the seller (off-platform), so only staff
+ * (CANCEL_ORDER with ALL/APPROVE scope) may cancel, and a refund obligation is
+ * recorded.
+ */
+export const SELF_SERVICE_CANCELLABLE_ORDER_STATUSES: readonly OrderStatus[] = [
+  OrderStatus.PENDING,
+] as const;
+
+/** Cancelling from these statuses leaves the seller owing a refund. */
+export const REFUND_OBLIGATION_ORDER_STATUSES: readonly OrderStatus[] = [
+  OrderStatus.PAID,
+  OrderStatus.CONFIRMED,
+  OrderStatus.PACKED,
+] as const;
+
+export function canCancelOrderStatus(
+  status: OrderStatus | string,
+  isStaff: boolean,
+): boolean {
+  const allowed = isStaff
+    ? CANCELLABLE_ORDER_STATUSES
+    : SELF_SERVICE_CANCELLABLE_ORDER_STATUSES;
+  return allowed.includes(status as OrderStatus);
+}
+
 /** Seller/staff may PATCH forward to these. */
 export const SHIPPING_PROGRESS_STATUSES: readonly OrderStatus[] = [
   OrderStatus.CONFIRMED,

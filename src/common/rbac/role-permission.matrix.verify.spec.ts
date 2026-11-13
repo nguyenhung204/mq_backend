@@ -204,11 +204,12 @@ describe('RBAC Matrix — ACCOUNTANT', () => {
     [Permission.CONFIG_FEE, P],
     [Permission.CONFIG_PAYMENT, P],
     [Permission.CONFIG_MLM, P],
+    // Phase 1 (A2): mark-paid is Accountant's approval action
+    [Permission.APPROVE_MLM, P],
     [Permission.VIEW_PROFILE, S],
     [Permission.EDIT_PROFILE, S],
     // Cannot mutate funds, payouts, RMA, or run settlement jobs
     [Permission.PROCESS_PAYOUT, N],
-    [Permission.APPROVE_MLM, N],
     [Permission.PROCESS_RMA, N],
     [Permission.ADJUST_POINTS, N],
     [Permission.CREATE_PRODUCT, N],
@@ -266,13 +267,14 @@ describe('RBAC Matrix — ADMIN', () => {
     [Permission.BACKUP_RESTORE, P],
     [Permission.PAYOUT_SELLER, P],
     [Permission.APPROVE_PAYOUT, P],
-    [Permission.APPROVE_MLM, P],
     [Permission.DELETE_ORDER, P],
     [Permission.PROCESS_DSAR, P],
     [Permission.ADJUST_POINTS, P],
     [Permission.MANAGE_BANNED, P],
     // Cannot
     [Permission.CONFIG_FEE, N],
+    // Phase 1 (A2): commission period mark-paid moved from Admin to Accountant
+    [Permission.APPROVE_MLM, N],
     [Permission.CONFIG_PAYMENT, N],
     [Permission.CONFIG_MLM, N],
     [Permission.CONFIG_SECURE, N],

@@ -1,4 +1,5 @@
 import { OrderStatus } from '../../../common/constants/order-status';
+import { ProductStatus } from '../../../common/constants/product-status';
 import { PermissionScope } from '../../../common/constants/permissions';
 import { PaymentMethod } from '../../../common/constants/payment-method';
 import { UserRole } from '../../../common/constants/user-role';
@@ -7,6 +8,7 @@ import {
   ForbiddenActionException,
   OrderMultiShopException,
   OrderOwnShopForbiddenException,
+  ProductNotActiveException,
   ShopBankInfoRequiredException,
   UserNotFoundException,
   VariantNotFoundException,
@@ -111,6 +113,7 @@ describe('CheckoutService', () => {
     productsRepo.findById.mockResolvedValue({
       id: 'prod-1',
       title: 'Mouse',
+      status: ProductStatus.ACTIVE,
       images: ['https://cdn.example.com/product-mouse.webp'],
     });
     orderRepo.insert.mockResolvedValue({
@@ -484,5 +487,123 @@ describe('CheckoutService', () => {
       }),
       expect.anything(),
     );
+  });
+  describe('P1: product status', () => {
+    const checkoutInput = {
+      items: [{ variantId: 'v1', quantity: 1 }],
+      shippingAddress: address,
+      paymentMethod: PaymentMethod.MOCK,
+    };
+    beforeEach(() => {
+      variantRepo.findByIds.mockResolvedValue([
+        {
+          id: 'v1',
+          shopId: 'shop-1',
+          productId: 'prod-1',
+          sku: 'MOUSE-001',
+          sellingPrice: '29.99',
+          images: [],
+        },
+      ]);
+    });
+
+    it.each([
+      ProductStatus.HIDDEN,
+      ProductStatus.REJECTED,
+      ProductStatus.PENDING,
+    ])('rejects a %s product before reserving stock', async (status) => {
+      productsRepo.findById.mockResolvedValue({
+        id: 'prod-1',
+        title: 'Mouse',
+        status,
+        images: [],
+      });
+      await expect(
+        service.checkout('buyer-1', [UserRole.BUYER], checkoutInput),
+      ).rejects.toBeInstanceOf(ProductNotActiveException);
+      expect(stock.reserve).not.toHaveBeenCalled();
+      expect(orderRepo.insert).not.toHaveBeenCalled();
+    });
+
+    it('rejects a variant whose product row is missing', async () => {
+      productsRepo.findById.mockResolvedValue(null);
+      await expect(
+        service.checkout('buyer-1', [UserRole.BUYER], checkoutInput),
+      ).rejects.toBeInstanceOf(ProductNotActiveException);
+    });
+
+    it('still accepts an ACTIVE product', async () => {
+      await service.checkout('buyer-1', [UserRole.BUYER], checkoutInput);
+      expect(orderRepo.insert).toHaveBeenCalled();
+    });
+  });
+
+  describe('M12: order code collision retry', () => {
+    const checkoutInput = {
+      items: [{ variantId: 'v1', quantity: 1 }],
+      shippingAddress: address,
+      paymentMethod: PaymentMethod.MOCK,
+    };
+    const collision = () =>
+      Object.assign(new Error('duplicate key'), {
+        driverError: {
+          code: '23505',
+          table: 'orders',
+          constraint: 'uq_orders_code',
+          detail: 'Key (code)=(ORD-X) already exists.',
+        },
+      });
+    beforeEach(() => {
+      variantRepo.findByIds.mockResolvedValue([
+        {
+          id: 'v1',
+          shopId: 'shop-1',
+          productId: 'prod-1',
+          sku: 'MOUSE-001',
+          sellingPrice: '29.99',
+          images: [],
+        },
+      ]);
+    });
+
+    it('retries the whole transaction with a new code on a code collision', async () => {
+      const created = {
+        id: 'order-1',
+        code: 'ORD-1',
+        buyerId: 'buyer-1',
+        shopId: 'shop-1',
+        status: OrderStatus.PAID,
+        total: '34.99',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      orderRepo.insert
+        .mockRejectedValueOnce(collision())
+        .mockResolvedValueOnce(created);
+      await service.checkout('buyer-1', [UserRole.BUYER], checkoutInput);
+      expect(orderRepo.insert).toHaveBeenCalledTimes(2);
+      expect(stock.reserve).toHaveBeenCalledTimes(2);
+      const codes = orderRepo.insert.mock.calls.map((c) => c[0].code);
+      expect(codes[0]).toMatch(/^ORD-\d{8}-[0-9A-F]{8}$/);
+      // CO01: the retry must draw a fresh code, not reuse the colliding one
+      expect(codes[1]).toMatch(/^ORD-\d{8}-[0-9A-F]{8}$/);
+      expect(codes[1]).not.toBe(codes[0]);
+    });
+
+    it('gives up after 3 attempts and rethrows', async () => {
+      orderRepo.insert.mockRejectedValue(collision());
+      await expect(
+        service.checkout('buyer-1', [UserRole.BUYER], checkoutInput),
+      ).rejects.toThrow('duplicate key');
+      expect(orderRepo.insert).toHaveBeenCalledTimes(3);
+    });
+
+    it('does not retry other errors', async () => {
+      orderRepo.insert.mockRejectedValue(new Error('boom'));
+      await expect(
+        service.checkout('buyer-1', [UserRole.BUYER], checkoutInput),
+      ).rejects.toThrow('boom');
+      expect(orderRepo.insert).toHaveBeenCalledTimes(1);
+    });
   });
 });

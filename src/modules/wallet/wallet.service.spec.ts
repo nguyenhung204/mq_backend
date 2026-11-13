@@ -54,6 +54,7 @@ describe('WalletService — P2P Transfer', () => {
     closure as never,
     txs as never,
     { getPointUsdValue: jest.fn().mockResolvedValue(0.99999) } as never,
+    { begin: jest.fn().mockResolvedValue(1), finish: jest.fn() } as never,
   );
 
   const sender: AuthUser = {
@@ -262,8 +263,33 @@ describe('WalletService — P2P Transfer', () => {
     });
 
     expect(result.userId).toBe('user-B');
-    expect(result.email).toBe('b@example.com');
+    expect(result.maskedEmail).toBe('b***@e***.com');
     expect(result.inNetwork).toBe(true);
+  });
+
+  it('N9: preview never returns the full email or name, nor a userId outside the network', async () => {
+    users.findActiveByEmail.mockResolvedValue({
+      ...recipient,
+      email: 'alice.smith@example.com',
+      fullName: 'Alice Smith',
+    });
+    closure.isDescendantOf.mockResolvedValue(false);
+
+    const result = await service.previewTransfer('user-A', {
+      email: 'alice.smith@example.com',
+    });
+
+    const json = JSON.stringify(result);
+    expect(json).not.toContain('alice.smith');
+    expect(json).not.toContain('Alice');
+    expect(json).not.toContain('Smith');
+    expect(json).not.toContain('user-B');
+    expect(result).toEqual({
+      userId: null,
+      maskedEmail: 'a***@e***.com',
+      maskedName: 'A*** S***',
+      inNetwork: false,
+    });
   });
 
   it('previewTransfer rejects self', async () => {

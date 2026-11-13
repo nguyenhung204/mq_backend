@@ -14,6 +14,7 @@ import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Permission } from '../../../common/constants/permissions';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../../common/decorators/require-permissions.decorator';
+import { ScopedAdminRoute } from '../../../common/decorators/approval-action.decorator';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { normalizePagination } from '../../../common/pagination';
@@ -31,6 +32,7 @@ import { RmaService } from './rma.service';
 @ApiTags('RmaAdmin')
 @ApiCookieAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
+@ScopedAdminRoute()
 @Controller('admin/rma')
 export class AdminRmaController {
   constructor(private readonly rmaService: RmaService) {}
@@ -124,7 +126,7 @@ export class AdminRmaController {
 
   @Post(':rmaId/force-receive')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions(Permission.PROCESS_RMA)
+  @RequirePermissions(Permission.PROCESS_RMA, Permission.FORCE_ORDER_PAYMENT)
   @ApiOperation({
     summary: 'Force RETURN_RECEIVED after SLA escalate (seller delayed)',
   })
@@ -144,7 +146,7 @@ export class AdminRmaController {
 
   @Post(':rmaId/force-accept-return')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions(Permission.PROCESS_RMA)
+  @RequirePermissions(Permission.PROCESS_RMA, Permission.FORCE_ORDER_PAYMENT)
   @ApiOperation({
     summary: 'Force accept return → REFUND_PENDING after SLA escalate',
   })
@@ -160,7 +162,7 @@ export class AdminRmaController {
 
   @Post(':rmaId/force-refund-sent')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions(Permission.PROCESS_RMA)
+  @RequirePermissions(Permission.PROCESS_RMA, Permission.FORCE_ORDER_PAYMENT)
   @ApiOperation({ summary: 'Force REFUND_SENT after SLA escalate' })
   forceRefundSent(
     @CurrentUser() user: AuthUser,
@@ -174,7 +176,8 @@ export class AdminRmaController {
 
   @Post(':rmaId/force-close-goods-returned')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions(Permission.PROCESS_RMA)
+  // A3: platform escalation only (ADMIN/SUPER_ADMIN) - WAREHOUSE/CS lack FORCE_ORDER_PAYMENT.
+  @RequirePermissions(Permission.PROCESS_RMA, Permission.FORCE_ORDER_PAYMENT)
   @ApiOperation({
     summary:
       'Force CLOSE goods-return path + order DELIVERED (escalate; audit note required)',
@@ -194,7 +197,8 @@ export class AdminRmaController {
 
   @Post(':rmaId/force-complete')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions(Permission.PROCESS_RMA)
+  // A3: platform escalation only (ADMIN/SUPER_ADMIN) - WAREHOUSE/CS lack FORCE_ORDER_PAYMENT.
+  @RequirePermissions(Permission.PROCESS_RMA, Permission.FORCE_ORDER_PAYMENT)
   @ApiOperation({
     summary: 'Force COMPLETED + order REFUNDED (escalate / stuck money path)',
   })
@@ -208,7 +212,8 @@ export class AdminRmaController {
 
   @Post(':rmaId/force-close-abandoned')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions(Permission.PROCESS_RMA)
+  // A3: platform escalation only (ADMIN/SUPER_ADMIN) - WAREHOUSE/CS lack FORCE_ORDER_PAYMENT.
+  @RequirePermissions(Permission.PROCESS_RMA, Permission.FORCE_ORDER_PAYMENT)
   @ApiOperation({
     summary: 'Close APPROVED RMA when buyer never shipped (after escalate)',
   })
@@ -228,7 +233,8 @@ export class AdminRmaController {
   /** @deprecated Prefer force-complete — kept for Acc UI compatibility */
   @Post(':rmaId/mark-refunded')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions(Permission.PROCESS_RMA)
+  // A3: platform escalation only (ADMIN/SUPER_ADMIN) - WAREHOUSE/CS lack FORCE_ORDER_PAYMENT.
+  @RequirePermissions(Permission.PROCESS_RMA, Permission.FORCE_ORDER_PAYMENT)
   @ApiOperation({
     summary: 'Legacy alias → force-complete',
   })

@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { ShopNotFoundException } from '../../../common/errors/domain.exceptions';
+import { Permission, PermissionScope } from '../../../common/constants/permissions';
+import {
+  ForbiddenActionException,
+  ShopNotFoundException,
+} from '../../../common/errors/domain.exceptions';
+import { resolvePermissionScope } from '../../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { ShopsRepository } from '../../shops/shops.repository';
@@ -16,7 +21,22 @@ export class PlatformFeePeriodMarksService {
     private readonly audit: AuditLogger,
   ) {}
 
-  async list(filter: { shopId?: string; yearMonth?: string }) {
+  async list(
+    actor: AuthUser,
+    filter: { shopId?: string; yearMonth?: string },
+  ) {
+    // A1: a SHOP-scoped caller (SELLER) only ever reads its own shop's marks.
+    const scope = resolvePermissionScope(actor.roles, Permission.PAYOUT_SELLER);
+    if (scope === PermissionScope.SHOP) {
+      const own = await this.shopsRepo.findByOwnerId(actor.id);
+      if (!own) throw new ForbiddenActionException();
+      if (filter.shopId && filter.shopId !== own.id) {
+        throw new ShopNotFoundException();
+      }
+      filter = { ...filter, shopId: own.id };
+    } else if (scope !== PermissionScope.ALL && scope !== PermissionScope.APPROVE) {
+      throw new ForbiddenActionException();
+    }
     const qb = this.marks.createQueryBuilder('m');
     if (filter.shopId) {
       qb.andWhere('m.shopId = :shopId', { shopId: filter.shopId });

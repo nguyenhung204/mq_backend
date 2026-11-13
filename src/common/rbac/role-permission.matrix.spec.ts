@@ -86,6 +86,9 @@ describe('ROLE_PERMISSION_MATRIX', () => {
       getRolePermissionScope(UserRole.ACCOUNTANT, Permission.PROCESS_PAYOUT),
     ).toBe(PermissionScope.NONE);
     expect(getRolePermissionScope(UserRole.ACCOUNTANT, Permission.APPROVE_MLM)).toBe(
+      PermissionScope.APPROVE,
+    );
+    expect(getRolePermissionScope(UserRole.ADMIN, Permission.APPROVE_MLM)).toBe(
       PermissionScope.NONE,
     );
     expect(
@@ -172,9 +175,11 @@ describe('ROLE_PERMISSION_MATRIX', () => {
     expect(grants.permissionScopes[Permission.PAYOUT_SELLER]).toBe(
       PermissionScope.APPROVE,
     );
-    expect(grants.permissionScopes[Permission.APPROVE_MLM]).toBeUndefined();
+    expect(grants.permissionScopes[Permission.APPROVE_MLM]).toBe(
+      PermissionScope.APPROVE,
+    );
     expect(grants.permissionScopes[Permission.PROCESS_PAYOUT]).toBeUndefined();
-    expect(grants.permissions).not.toContain(Permission.APPROVE_MLM);
+    expect(grants.permissions).toContain(Permission.APPROVE_MLM);
     expect(isMutatingPermissionScope(PermissionScope.APPROVE)).toBe(false);
     expect(isMutatingPermissionScope(PermissionScope.ALL)).toBe(true);
   });
@@ -193,5 +198,29 @@ describe('ROLE_PERMISSION_MATRIX', () => {
       PermissionScope.ALL,
     );
     expect(grants.permissions).toContain(Permission.APPROVE_MLM);
+  });
+
+  it('R2: multi-role resolution picks the highest scope (APPROVE < SELF < SHOP < ALL)', () => {
+    // VIEW_ORDER: BUYER=SELF, SELLER=SHOP, WAREHOUSE=ALL
+    expect(
+      resolvePermissionScope([UserRole.BUYER, UserRole.SELLER], Permission.VIEW_ORDER),
+    ).toBe(PermissionScope.SHOP);
+    expect(
+      resolvePermissionScope([UserRole.SELLER, UserRole.BUYER], Permission.VIEW_ORDER),
+    ).toBe(PermissionScope.SHOP);
+    expect(
+      resolvePermissionScope(
+        [UserRole.BUYER, UserRole.SELLER, UserRole.WAREHOUSE],
+        Permission.VIEW_ORDER,
+      ),
+    ).toBe(PermissionScope.ALL);
+    // CANCEL_ORDER: BUYER=SELF, CS=APPROVE -> SELF outranks APPROVE
+    expect(
+      resolvePermissionScope([UserRole.CS, UserRole.BUYER], Permission.CANCEL_ORDER),
+    ).toBe(PermissionScope.SELF);
+    expect(resolvePermissionScope([UserRole.CS], Permission.CANCEL_ORDER)).toBe(
+      PermissionScope.APPROVE,
+    );
+    expect(resolvePermissionScope([], Permission.VIEW_ORDER)).toBe(PermissionScope.NONE);
   });
 });

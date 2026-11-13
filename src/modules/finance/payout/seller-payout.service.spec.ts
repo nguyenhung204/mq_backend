@@ -1,8 +1,7 @@
 import { PayoutStatus } from '../../../common/constants/payout-status';
-import { SettlementStatus } from '../../../common/constants/settlement-status';
 import { UserRole } from '../../../common/constants/user-role';
 import { UserStatus } from '../../../common/constants/user-status';
-import { PayoutNoSettlementsException, ForbiddenActionException } from '../../../common/errors/domain.exceptions';
+import { PayoutNoSettlementsException, PayoutNotFoundException, ForbiddenActionException } from '../../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { SellerSettlementRepository } from '../../orders/settlements/seller-settlement.repository';
@@ -18,6 +17,8 @@ describe('SellerPayoutService', () => {
     findById: jest.fn(),
     listItems: jest.fn(),
     save: jest.fn(),
+    approvePending: jest.fn(),
+    rejectPending: jest.fn(),
   };
   const settlementRepo = {
     findPendingReconcileForShopInPeriod: jest.fn(),
@@ -26,7 +27,7 @@ describe('SellerPayoutService', () => {
   const financeConfig = {
     requireActive: jest.fn(),
   };
-  const shopsRepo = { findById: jest.fn() };
+  const shopsRepo = { findById: jest.fn(), findByOwnerId: jest.fn() };
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   const orders = { find: jest.fn() };
   const notifications = { dispatch: jest.fn() };
@@ -64,7 +65,28 @@ describe('SellerPayoutService', () => {
     status: UserStatus.ACTIVE,
   };
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    // Atomic repo transitions echo the (locked) slip with the new status.
+    payoutRepo.approvePending.mockImplementation(async (id: string, actorId: string) => ({
+      ...(await payoutRepo.findById(id)),
+      status: PayoutStatus.COMPLETED,
+      approvedByUserId: actorId,
+      completedAt: new Date(),
+      gatewayRef: null,
+    }));
+    payoutRepo.rejectPending.mockImplementation(
+      async (id: string, actorId: string, reason: string) => ({
+        payout: {
+          ...(await payoutRepo.findById(id)),
+          status: PayoutStatus.REJECTED,
+          rejectionReason: reason,
+          approvedByUserId: actorId,
+        },
+        settlementIds: ['set-1'],
+      }),
+    );
+  });
 
   it('forbids Accountant from creating a shop reconciliation slip', async () => {
     await expect(
@@ -147,10 +169,13 @@ describe('SellerPayoutService', () => {
     });
 
     expect(result.data.netAmount).toBe('85.00');
-    expect(settlementRepo.updateStatusByIds).toHaveBeenCalledWith(
-      ['set-1'],
-      SettlementStatus.INCLUDED_IN_PAYOUT,
+    // settlements flip to INCLUDED_IN_PAYOUT inside the repo transaction (M8)
+    expect(payoutRepo.insertWithItems).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [{ settlementId: 'set-1', orderId: 'ord-1', amount: '100.00' }],
+      }),
     );
+    expect(settlementRepo.updateStatusByIds).not.toHaveBeenCalled();
   });
 
   it('computes multi-settlement fee books: gross − fee% − shipping', async () => {
@@ -266,11 +291,172 @@ describe('SellerPayoutService', () => {
     );
   });
 
-  it('forbids Accountant from approving a shop reconciliation slip', async () => {
-    await expect(service.approve(accountant, 'pay-1')).rejects.toBeInstanceOf(
-      ForbiddenActionException,
-    );
-    expect(payoutRepo.findById).not.toHaveBeenCalled();
+  // A2/A6: approve/reject is the checker step. ACCOUNTANT/ADMIN (APPROVE scope)
+  // may approve what SUPER_ADMIN created; SELLER/BUYER/etc. may not; nobody but
+  // SUPER_ADMIN may approve their own slip. (Replaces the old
+  // "forbids Accountant from approving" assertion, which encoded the A2 bug.)
+  describe('approve/reject authorization and maker-checker', () => {
+    const adminUser: AuthUser = {
+      id: 'adm-1',
+      email: 'adm@example.com',
+      roles: [UserRole.ADMIN],
+      status: UserStatus.ACTIVE,
+    };
+    const seller: AuthUser = {
+      id: 'sel-1',
+      email: 'sel@example.com',
+      roles: [UserRole.SELLER],
+      status: UserStatus.ACTIVE,
+    };
+    const pendingBy = (creatorId: string) => ({
+      id: 'pay-1',
+      shopId: 'shop-1',
+      periodStart: new Date('2026-07-01'),
+      periodEnd: new Date('2026-07-31'),
+      grossRevenue: '100.00',
+      platformFee: '10.00',
+      shippingFee: '5.00',
+      netAmount: '85.00',
+      currency: 'TWD',
+      status: PayoutStatus.PENDING,
+      rejectionReason: null,
+      createdByUserId: creatorId,
+      approvedByUserId: null,
+      completedAt: null,
+      gatewayRef: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    beforeEach(() => {
+      shopsRepo.findById.mockResolvedValue({
+        id: 'shop-1',
+        ownerId: 'owner-1',
+        bankInfo: { bankName: 'VCB', accountNumber: '1', accountName: 'O' },
+      });
+      payoutRepo.save.mockImplementation(async (p: unknown) => p);
+      payoutRepo.listItems.mockResolvedValue([{ settlementId: 'set-1' }]);
+    });
+
+    it.each([
+      ['seller', seller],
+      ['buyer', { ...seller, roles: [UserRole.BUYER] }],
+      ['warehouse', { ...seller, roles: [UserRole.WAREHOUSE] }],
+    ])('forbids %s from approving or rejecting', async (_n, actor) => {
+      await expect(service.approve(actor, 'pay-1')).rejects.toBeInstanceOf(
+        ForbiddenActionException,
+      );
+      await expect(
+        service.reject(actor, 'pay-1', 'x'),
+      ).rejects.toBeInstanceOf(ForbiddenActionException);
+      expect(payoutRepo.findById).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['ACCOUNTANT', accountant],
+      ['ADMIN', adminUser],
+    ])('%s can approve a slip created by SUPER_ADMIN', async (_n, actor) => {
+      payoutRepo.findById.mockResolvedValue(pendingBy(superAdmin.id));
+      const r = await service.approve(actor, 'pay-1');
+      expect(r.data.status).toBe(PayoutStatus.COMPLETED);
+      expect(audit.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'admin.finance.payout.approve',
+          meta: expect.objectContaining({ selfApproved: false }),
+        }),
+      );
+    });
+
+    it.each([
+      ['ACCOUNTANT', accountant],
+      ['ADMIN', adminUser],
+    ])('%s cannot approve or reject their own slip', async (_n, actor) => {
+      payoutRepo.findById.mockResolvedValue(pendingBy(actor.id));
+      await expect(service.approve(actor, 'pay-1')).rejects.toBeInstanceOf(
+        ForbiddenActionException,
+      );
+      await expect(
+        service.reject(actor, 'pay-1', 'x'),
+      ).rejects.toBeInstanceOf(ForbiddenActionException);
+      expect(payoutRepo.save).not.toHaveBeenCalled();
+      expect(settlementRepo.updateStatusByIds).not.toHaveBeenCalled();
+    });
+
+    it('SUPER_ADMIN may approve and reject its own slip; both are audited selfApproved=true', async () => {
+      payoutRepo.findById.mockResolvedValue(pendingBy(superAdmin.id));
+      await service.approve(superAdmin, 'pay-1');
+      expect(audit.info).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          action: 'admin.finance.payout.approve',
+          meta: expect.objectContaining({ selfApproved: true }),
+        }),
+      );
+      payoutRepo.findById.mockResolvedValue(pendingBy(superAdmin.id));
+      await service.reject(superAdmin, 'pay-1', 'typo');
+      expect(audit.info).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          action: 'admin.finance.payout.reject',
+          meta: expect.objectContaining({ selfApproved: true }),
+        }),
+      );
+    });
+  });
+
+  // A1: SELLER (SHOP scope) reads only its own shop's slips.
+  describe('shop-scoped reads (A1)', () => {
+    const seller: AuthUser = {
+      id: 'sel-1',
+      email: 'sel@example.com',
+      roles: [UserRole.SELLER],
+      status: UserStatus.ACTIVE,
+    };
+    beforeEach(() => {
+      shopsRepo.findByOwnerId.mockResolvedValue({ id: 'shop-own' });
+      payoutRepo.list.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 });
+      payoutRepo.listItems.mockResolvedValue([]);
+    });
+
+    it('list forces the seller own shopId, overriding a requested foreign shopId', async () => {
+      await service.list(seller, { page: 1, pageSize: 20, shopId: 'shop-other' });
+      expect(payoutRepo.list).toHaveBeenCalledWith(
+        expect.objectContaining({ shopId: 'shop-own' }),
+      );
+    });
+
+    it('accountant list is unrestricted', async () => {
+      await service.list(accountant, { page: 1, pageSize: 20 });
+      expect(payoutRepo.list).toHaveBeenCalledWith({ page: 1, pageSize: 20 });
+      expect(shopsRepo.findByOwnerId).not.toHaveBeenCalled();
+    });
+
+    it('detail of another shop slip is not found for the seller', async () => {
+      payoutRepo.findById.mockResolvedValue({
+        id: 'pay-9',
+        shopId: 'shop-other',
+      });
+      await expect(service.get(seller, 'pay-9')).rejects.toBeInstanceOf(
+        PayoutNotFoundException,
+      );
+    });
+
+    it('F06: roles with no PAYOUT_SELLER grant are forbidden on list and get (no fall-through)', async () => {
+      const buyer: AuthUser = { ...seller, roles: [UserRole.BUYER] };
+      await expect(
+        service.list(buyer, { page: 1, pageSize: 20 }),
+      ).rejects.toBeInstanceOf(ForbiddenActionException);
+      await expect(service.get(buyer, 'pay-1')).rejects.toBeInstanceOf(
+        ForbiddenActionException,
+      );
+      expect(payoutRepo.list).not.toHaveBeenCalled();
+      expect(payoutRepo.findById).not.toHaveBeenCalled();
+    });
+
+    it('seller without a shop is forbidden', async () => {
+      shopsRepo.findByOwnerId.mockResolvedValue(null);
+      await expect(
+        service.list(seller, { page: 1, pageSize: 20 }),
+      ).rejects.toBeInstanceOf(ForbiddenActionException);
+    });
   });
 
   it('approve records COMPLETED without wallet credit and marks settlements PAID_OUT', async () => {
@@ -312,17 +498,9 @@ describe('SellerPayoutService', () => {
     const result = await service.approve(superAdmin, 'pay-1');
 
     expect(result.data.status).toBe(PayoutStatus.COMPLETED);
-    expect(payoutRepo.save).toHaveBeenCalledWith(
-      expect.objectContaining({
-        status: PayoutStatus.COMPLETED,
-        approvedByUserId: superAdmin.id,
-        gatewayRef: null,
-      }),
-    );
-    expect(settlementRepo.updateStatusByIds).toHaveBeenCalledWith(
-      ['set-1', 'set-2'],
-      SettlementStatus.PAID_OUT,
-    );
+    expect(payoutRepo.approvePending).toHaveBeenCalledWith('pay-1', superAdmin.id);
+    expect(result.data.approvedByUserId).toBe(superAdmin.id);
+    expect(result.data.gatewayRef).toBeNull();
     expect(audit.info).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'admin.finance.payout.approve',

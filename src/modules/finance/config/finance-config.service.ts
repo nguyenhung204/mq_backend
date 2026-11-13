@@ -7,6 +7,7 @@ import {
   ForbiddenActionException,
 } from '../../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../../common/pagination';
+import { assertMakerChecker } from '../../../common/rbac/maker-checker';
 import { resolvePermissionScope } from '../../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
@@ -30,6 +31,8 @@ export class FinanceConfigService {
 
   async create(actor: AuthUser, dto: CreateFinanceConfigDto) {
     this.assertCanManage(actor);
+    this.assertPercent('platformFeePercent', dto.platformFeePercent);
+    this.assertPercent('commissionPercent', dto.commissionPercent);
     const pointUsdValue = await this.resolvePointUsdValueInput(dto.pointUsdValue);
     const saved = await this.repo.insert({
       platformFeePercent: dto.platformFeePercent,
@@ -78,6 +81,7 @@ export class FinanceConfigService {
   async approve(actor: AuthUser, configId: string) {
     this.assertCanApprove(actor);
     const cfg = await this.findOrFail(configId);
+    const { selfApproved } = assertMakerChecker(actor, cfg.createdByUserId);
     if (cfg.status !== FinanceConfigStatus.PENDING_APPROVAL) {
       throw new FinanceConfigNotPendingException();
     }
@@ -96,6 +100,7 @@ export class FinanceConfigService {
       actorId: actor.id,
       resourceType: 'finance_config',
       resourceId: saved.id,
+      meta: { selfApproved },
     });
 
     return {
@@ -107,6 +112,7 @@ export class FinanceConfigService {
   async reject(actor: AuthUser, configId: string, reason: string) {
     this.assertCanApprove(actor);
     const cfg = await this.findOrFail(configId);
+    const { selfApproved } = assertMakerChecker(actor, cfg.createdByUserId);
     if (cfg.status !== FinanceConfigStatus.PENDING_APPROVAL) {
       throw new FinanceConfigNotPendingException();
     }
@@ -123,6 +129,7 @@ export class FinanceConfigService {
       actorId: actor.id,
       resourceType: 'finance_config',
       resourceId: saved.id,
+      meta: { selfApproved },
     });
 
     return {
@@ -189,6 +196,14 @@ export class FinanceConfigService {
     const n = Number(raw);
     if (!Number.isFinite(n) || n <= 0) return String(DEFAULT_POINT_USD_VALUE);
     return String(Number(n.toFixed(8)));
+  }
+
+  /** M13: a percent must be a finite number in [0, 100]. */
+  private assertPercent(field: string, raw: string): void {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 100) {
+      throw new BadRequestException(`${field} must be a number between 0 and 100`);
+    }
   }
 
   private async resolvePointUsdValueInput(raw: string | undefined): Promise<string> {

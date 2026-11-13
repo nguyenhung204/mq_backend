@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { PasswordService } from '../auth/password.service';
 import { UsersModule } from '../users/users.module';
 import { AdminShopsController } from './admin-shops.controller';
 import { AdminShopsService } from './admin-shops.service';
@@ -23,6 +24,9 @@ import { ShopsService } from './shops.service';
   providers: [
     ShopsRepository,
     ShopsService,
+    // Stateless argon2 wrapper provided locally: importing AuthModule would close
+    // the cycle Shops -> Auth -> Wallet -> Finance -> Shops.
+    PasswordService,
     ShopDocumentService,
     ShopBrandingImageService,
     AdminShopsService,

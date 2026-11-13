@@ -1,3 +1,4 @@
+import { neutraliseFormulaCell } from '../shared/spreadsheet-safe';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
@@ -277,6 +278,10 @@ export class FinanceReportsService {
   }
 
   private rowValues(r: TxRow): string[] {
+    return this.rawRowValues(r).map((v) => neutraliseFormulaCell(String(v)));
+  }
+
+  private rawRowValues(r: TxRow): string[] {
     return [
       r.type,
       r.id,

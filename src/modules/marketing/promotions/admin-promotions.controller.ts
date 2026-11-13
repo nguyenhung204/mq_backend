@@ -16,6 +16,7 @@ import { Permission } from '../../../common/constants/permissions';
 import { PromotionStatus } from '../../../common/constants/promotion-status';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../../common/decorators/require-permissions.decorator';
+import { ApprovalAction, ScopedAdminRoute } from '../../../common/decorators/approval-action.decorator';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { normalizePagination } from '../../../common/pagination';
@@ -38,6 +39,7 @@ export class AdminPromotionsController {
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @RequirePermissions(Permission.MANAGE_PROMO)
+  @ScopedAdminRoute()
   @ApiOperation({
     summary:
       'Admin create promotion (ACTIVE). scopeType PLATFORM or TARGETED (SKU/category required)',
@@ -64,6 +66,7 @@ export class AdminPromotionsController {
 
   @Patch(':promotionId')
   @RequirePermissions(Permission.MANAGE_PROMO)
+  @ScopedAdminRoute()
   @ApiOperation({ summary: 'Admin update promotion' })
   update(
     @CurrentUser() actor: AuthUser,
@@ -76,6 +79,7 @@ export class AdminPromotionsController {
   @Post(':promotionId/approve')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.APPROVE_PROMO)
+  @ApprovalAction()
   @ApiOperation({ summary: 'Approve PENDING promotion → ACTIVE' })
   approve(
     @CurrentUser() actor: AuthUser,
@@ -87,6 +91,7 @@ export class AdminPromotionsController {
   @Post(':promotionId/reject')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.APPROVE_PROMO)
+  @ApprovalAction()
   @ApiOperation({ summary: 'Reject PENDING promotion with reason' })
   reject(
     @CurrentUser() actor: AuthUser,

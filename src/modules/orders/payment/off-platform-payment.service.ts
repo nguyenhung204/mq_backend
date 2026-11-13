@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { OrderStatus } from '../../../common/constants/order-status';
 import { NotificationType } from '../../../common/constants/notification-type';
 import {
@@ -16,10 +16,7 @@ import {
 } from '../../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
-import {
-  Order,
-  PaymentProofHistoryEntry,
-} from '../entities/order.entity';
+import { Order } from '../entities/order.entity';
 import { OrderAccessService } from '../shared/order-access.service';
 import { OrderItemRepository } from '../shared/order-item.repository';
 import { OrderNotifyService } from '../shared/order-notify.service';
@@ -59,33 +56,48 @@ export class OffPlatformPaymentService {
       throw new ForbiddenActionException();
     }
 
-    const previousUrl = order.paymentProofUrl;
-    const previousUploadedAt = order.paymentProofUploadedAt;
-    const previousRejectReason = order.paymentRejectedReason;
+    // Slow work (sharp + S3) BEFORE the row lock so the lock is held briefly.
     const url = await this.proofImages.upload(orderId, file);
     const now = new Date();
 
+    let result: { saved: Order; previousUrl: string | null };
+    try {
+      // M10: re-read under lock; the entity read above is stale by now (the
+      // 72h cron may have cancelled it, or staff confirmed/rejected).
+      result = await this.withLockedPending(orderId, async (locked, manager) => {
+        if (locked.buyerId !== buyerId) {
+          throw new ForbiddenActionException();
+        }
+        const previousUrl = locked.paymentProofUrl;
+        if (previousUrl && previousUrl !== url) {
+          locked.paymentProofHistory = [
+            ...(locked.paymentProofHistory ?? []),
+            {
+              url: previousUrl,
+              uploadedAt: (locked.paymentProofUploadedAt ?? now).toISOString(),
+              rejectedReason: locked.paymentRejectedReason,
+            },
+          ];
+        }
+        locked.paymentProofUrl = url;
+        locked.paymentProofUploadedAt = now;
+        locked.paymentProofPurgedAt = null;
+        if (!locked.paymentFirstProofAt) {
+          locked.paymentFirstProofAt = now;
+        }
+        locked.paymentRejectedReason = null;
+        const saved = await manager.save(Order, locked);
+        return { saved, previousUrl };
+      });
+    } catch (err) {
+      // The order moved on while we processed the image: do not orphan the file.
+      await this.proofImages.tryDeleteByUrl(url);
+      throw err;
+    }
+    const { saved, previousUrl } = result;
     if (previousUrl && previousUrl !== url) {
-      const history: PaymentProofHistoryEntry[] = [
-        ...(order.paymentProofHistory ?? []),
-        {
-          url: previousUrl,
-          uploadedAt: (previousUploadedAt ?? now).toISOString(),
-          rejectedReason: previousRejectReason,
-        },
-      ];
-      order.paymentProofHistory = history;
       await this.proofFiles.reclassifyPaymentToHistory(previousUrl);
     }
-
-    order.paymentProofUrl = url;
-    order.paymentProofUploadedAt = now;
-    order.paymentProofPurgedAt = null;
-    if (!order.paymentFirstProofAt) {
-      order.paymentFirstProofAt = now;
-    }
-    order.paymentRejectedReason = null;
-    const saved = await this.orderRepo.save(order);
     await this.proofFiles.record({
       kind: OrderProofKind.PAYMENT,
       orderId: saved.id,
@@ -172,13 +184,17 @@ export class OffPlatformPaymentService {
         'Payment review is escalated; only Admin/CS can reject this proof',
       );
     }
-    return this.rejectProof(order, actor.id, reason, { countSellerReject: true });
+    return this.rejectProof(order.id, actor.id, reason, {
+      countSellerReject: true,
+    });
   }
 
   async adminRejectPaid(actor: AuthUser, orderId: string, reason: string) {
     this.access.requireAllScope(actor.roles, Permission.FORCE_ORDER_PAYMENT);
     const order = await this.requirePendingOffPlatform(orderId);
-    return this.rejectProof(order, actor.id, reason, { countSellerReject: false });
+    return this.rejectProof(order.id, actor.id, reason, {
+      countSellerReject: false,
+    });
   }
 
   async buyerDisputePayment(buyerId: string, orderId: string, reason: string) {
@@ -198,12 +214,33 @@ export class OffPlatformPaymentService {
     }
 
     const trimmed = reason.trim();
-    const alreadyDisputed = Boolean(order.paymentDisputeReason?.trim());
-    order.paymentDisputeReason = trimmed;
-    if (!order.paymentEscalatedAt) {
-      order.paymentEscalatedAt = new Date();
-    }
-    const saved = await this.orderRepo.save(order);
+    const { saved, alreadyDisputed } = await this.withLockedPending(
+      orderId,
+      async (locked, manager) => {
+        if (locked.buyerId !== buyerId) {
+          throw new ForbiddenActionException();
+        }
+        if (!locked.paymentProofUrl) {
+          throw new OrderPaymentProofRequiredException(
+            'No payment proof to dispute',
+          );
+        }
+        if (!locked.paymentRejectedReason?.trim()) {
+          throw new BadRequestException(
+            'You can dispute only after the seller rejected the payment proof',
+          );
+        }
+        const already = Boolean(locked.paymentDisputeReason?.trim());
+        locked.paymentDisputeReason = trimmed;
+        if (!locked.paymentEscalatedAt) {
+          locked.paymentEscalatedAt = new Date();
+        }
+        return {
+          saved: await manager.save(Order, locked),
+          alreadyDisputed: already,
+        };
+      },
+    );
 
     if (!alreadyDisputed) {
       await this.notifyPaymentStaff(
@@ -273,12 +310,31 @@ export class OffPlatformPaymentService {
     };
   }
 
-  /** Cron helper: escalate stale proof reviews and notify admin/CS. */
+  /**
+   * Cron helper: escalate stale proof reviews and notify admin/CS.
+   * The passed entity may be stale; the row is re-read under lock.
+   */
   async escalateStaleProof(order: Order): Promise<Order> {
-    if (order.paymentEscalatedAt) return order;
-    order.paymentEscalatedAt = new Date();
-    const saved = await this.orderRepo.save(order);
+    const result = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(Order, {
+        where: { id: order.id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (
+        !locked ||
+        locked.status !== OrderStatus.PENDING ||
+        locked.paymentEscalatedAt
+      ) {
+        return { order: locked ?? order, escalated: false };
+      }
+      locked.paymentEscalatedAt = new Date();
+      return { order: await manager.save(Order, locked), escalated: true };
+    });
+    if (result.escalated) await this.afterEscalation(result.order);
+    return result.order;
+  }
 
+  private async afterEscalation(saved: Order): Promise<void> {
     this.audit.info({
       action: 'order.payment.escalate',
       outcome: 'success',
@@ -293,35 +349,50 @@ export class OffPlatformPaymentService {
       'Payment review overdue',
       `Order ${saved.code} has payment proof awaiting seller review over 48h.`,
     );
-
-    return saved;
   }
 
   private async rejectProof(
-    order: Order,
+    orderId: string,
     actorId: string,
     reason: string,
     opts: { countSellerReject: boolean },
   ) {
-    if (!order.paymentProofUrl) {
-      throw new OrderPaymentProofRequiredException(
-        'No payment proof to reject',
-      );
-    }
-
     const trimmed = reason.trim();
-    order.paymentRejectedReason = trimmed;
-    if (opts.countSellerReject) {
-      order.paymentRejectCount = (order.paymentRejectCount ?? 0) + 1;
-    }
-
-    let saved = await this.orderRepo.save(order);
-    if (
-      opts.countSellerReject &&
-      saved.paymentRejectCount >= ORDER_PAYMENT_MAX_SELLER_REJECTS
-    ) {
-      saved = await this.escalateStaleProof(saved);
-    }
+    const { saved, escalated } = await this.withLockedPending(
+      orderId,
+      async (locked, manager) => {
+        if (!locked.paymentProofUrl) {
+          throw new OrderPaymentProofRequiredException(
+            'No payment proof to reject',
+          );
+        }
+        // Re-check under lock: escalation may have happened since the
+        // controller-level check.
+        if (opts.countSellerReject && locked.paymentEscalatedAt) {
+          throw new ForbiddenActionException(
+            'Payment review is escalated; only Admin/CS can reject this proof',
+          );
+        }
+        locked.paymentRejectedReason = trimmed;
+        if (opts.countSellerReject) {
+          locked.paymentRejectCount = (locked.paymentRejectCount ?? 0) + 1;
+        }
+        let newlyEscalated = false;
+        if (
+          opts.countSellerReject &&
+          locked.paymentRejectCount >= ORDER_PAYMENT_MAX_SELLER_REJECTS &&
+          !locked.paymentEscalatedAt
+        ) {
+          locked.paymentEscalatedAt = new Date();
+          newlyEscalated = true;
+        }
+        return {
+          saved: await manager.save(Order, locked),
+          escalated: newlyEscalated,
+        };
+      },
+    );
+    if (escalated) await this.afterEscalation(saved);
 
     this.audit.info({
       action: 'order.payment.reject',
@@ -416,6 +487,32 @@ export class OffPlatformPaymentService {
       );
 
       return saved;
+    });
+  }
+
+  /**
+   * Reload the order with a row lock, re-check it is still an off-platform
+   * PENDING order, run `mutate` and persist through the same manager. Never
+   * save an entity read before the lock (a stale PENDING would overwrite a
+   * newer CANCELLED / PAID).
+   */
+  private async withLockedPending<T>(
+    orderId: string,
+    mutate: (locked: Order, manager: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    return this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(Order, {
+        where: { id: orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new OrderNotFoundException();
+      if (!OFF_PLATFORM_METHODS.has(locked.paymentMethod)) {
+        throw new OrderPaymentMethodInvalidException();
+      }
+      if (locked.status !== OrderStatus.PENDING) {
+        throw new OrderPaymentNotPendingException();
+      }
+      return mutate(locked, manager);
     });
   }
 

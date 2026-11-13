@@ -22,12 +22,25 @@ export class ReferralCommissionReversalListener {
         payload.orderId,
         CommissionType.REFERRAL,
       );
+      if (!reversed) {
+        // Nothing was reversed: no active row, or a shortfall parked the row
+        // (that case already wrote commission.reversal.failed). Do not log a
+        // success without a ledger id.
+        this.audit.info({
+          action: 'commission.referral.reverse',
+          outcome: 'denied',
+          resourceType: 'order',
+          resourceId: payload.orderId,
+          reason: 'no_row_reversed',
+        });
+        return;
+      }
       this.audit.info({
         action: 'commission.referral.reverse',
         outcome: 'success',
         resourceType: 'order',
         resourceId: payload.orderId,
-        meta: { reversedLedgerId: reversed?.id ?? null },
+        meta: { reversedLedgerId: reversed.id },
       });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);

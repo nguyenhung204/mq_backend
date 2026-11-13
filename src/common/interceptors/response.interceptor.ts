@@ -9,6 +9,7 @@ import { from, Observable, switchMap } from 'rxjs';
 import { StorageService } from '../../infra/storage/storage.service';
 import { RESPONSE_MESSAGE_KEY } from '../decorators/response-message.decorator';
 import { PaginatedData, PaginationMeta } from '../pagination';
+import { buildPrivateKeyPolicy } from './private-key-policy';
 
 export interface ApiResponseBody<T = unknown> {
   statusCode: number;
@@ -30,6 +31,15 @@ export class ResponseInterceptor implements NestInterceptor {
   ): Observable<ApiResponseBody> {
     const http = context.switchToHttp();
     const response = http.getResponse<{ statusCode: number }>();
+    const request = http.getRequest<{
+      originalUrl?: string;
+      url?: string;
+      user?: { id?: string };
+    }>();
+    const canSign = buildPrivateKeyPolicy(
+      request.originalUrl ?? request.url,
+      request.user?.id,
+    );
     const defaultMessage =
       this.reflector.getAllAndOverride<string>(RESPONSE_MESSAGE_KEY, [
         context.getHandler(),
@@ -64,7 +74,7 @@ export class ResponseInterceptor implements NestInterceptor {
         }
 
         return from(
-          this.storage.signPrivateUrlsIn(enveloped.data).then((data) => ({
+          this.storage.signPrivateUrlsIn(enveloped.data, canSign).then((data) => ({
             ...enveloped,
             data,
           })),

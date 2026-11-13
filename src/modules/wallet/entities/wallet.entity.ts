@@ -1,4 +1,5 @@
 import {
+  Check,
   Column,
   CreateDateColumn,
   Entity,
@@ -8,6 +9,11 @@ import {
 } from 'typeorm';
 import { WALLET_CURRENCY_PTS } from '../../../common/constants/wallet.constants';
 
+/** M14: mirrors migration 1724500000000 (kept so dev `synchronize` does not drop it). */
+@Check(
+  'chk_wallets_balances_non_negative',
+  '"available_balance" >= 0 AND "frozen_balance" >= 0',
+)
 @Entity({ name: 'wallets' })
 export class Wallet {
   @PrimaryGeneratedColumn('uuid')

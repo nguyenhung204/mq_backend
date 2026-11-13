@@ -4,6 +4,42 @@ import { Params } from 'nestjs-pino';
 import { randomUUID } from 'crypto';
 import { Options } from 'pino-http';
 
+/**
+ * Paths pino redacts. Bank data (S4) is covered at the top level, one and two
+ * wildcard levels deep, and under audit meta/before/after. Anything nested
+ * deeper than that is NOT covered: do not log whole payout/shop/RMA objects.
+ */
+export const LOG_REDACT_OPTIONS = {
+  paths: [
+      'req.headers.authorization',
+      'req.headers.cookie',
+      'req.body.password',
+      'req.body.currentPassword',
+      'req.body.newPassword',
+      'req.body.otp',
+      'req.body.code',
+      'req.body.refreshToken',
+      'req.body.accessToken',
+      'req.body.pin',
+      'otp',
+      'password',
+      'passwordHash',
+      'refreshToken',
+      'accessToken',
+      // S4: bank account data must never reach logs
+      'accountNumber',
+      'bankInfo',
+      '*.accountNumber',
+      '*.bankInfo',
+      '*.*.accountNumber',
+      '*.*.bankInfo',
+      'meta.bankInfo.accountNumber',
+      'before.bankInfo.accountNumber',
+      'after.bankInfo.accountNumber',
+  ],
+  censor: '[Redacted]',
+};
+
 type ReqWithId = IncomingMessage & {
   id?: string;
   method?: string;
@@ -98,26 +134,7 @@ export function buildPinoParams(config: ConfigService): Params {
           statusCode: res.statusCode,
         }),
       },
-      redact: {
-        paths: [
-          'req.headers.authorization',
-          'req.headers.cookie',
-          'req.body.password',
-          'req.body.currentPassword',
-          'req.body.newPassword',
-          'req.body.otp',
-          'req.body.code',
-          'req.body.refreshToken',
-          'req.body.accessToken',
-          'req.body.pin',
-          'otp',
-          'password',
-          'passwordHash',
-          'refreshToken',
-          'accessToken',
-        ],
-        censor: '[Redacted]',
-      },
+      redact: LOG_REDACT_OPTIONS,
       transport: isDev(config) ? buildPrettyTransport() : undefined,
     },
   };
