@@ -1,3 +1,4 @@
+import { dropScratchDb, openScratchDb } from '../../../common/testing/scratch-db';
 import {
   CategoryNotFoundException,
   CategoryParentCycleException,
@@ -150,17 +151,13 @@ const DB_URL = process.env.TEST_DB_URL;
 (DB_URL ? describe : describe.skip)('category cycle guard on real Postgres (P5)', () => {
   jest.setTimeout(60000);
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { DataSource } = require('typeorm') as typeof import('typeorm');
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { Category } = require('../entities/category.entity') as typeof import('../entities/category.entity');
   let ds: import('typeorm').DataSource;
   beforeAll(async () => {
-    ds = new DataSource({ type: 'postgres', url: DB_URL, entities: [Category], synchronize: true });
-    await ds.initialize();
+    ds = await openScratchDb('t_categories', { entities: [Category], synchronize: true });
   });
   afterAll(async () => {
-    await ds.query('DROP TABLE IF EXISTS categories');
-    await ds.destroy();
+    await dropScratchDb(ds, 't_categories');
   });
 
   it('chain of 60: every deep re-parent of the root is rejected, a legal one passes; concurrent opposite moves never both win', async () => {

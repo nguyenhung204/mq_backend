@@ -1,3 +1,4 @@
+import { dropScratchDb, openScratchDb } from '../../common/testing/scratch-db';
 import { MONEY_ACTION_PREFIXES } from './audit-actions';
 import { AuditCleanupJob } from './audit-cleanup.job';
 
@@ -92,18 +93,13 @@ describe('AuditCleanupJob retention', () => {
 const DB_URL = process.env.TEST_DB_URL;
 (DB_URL ? describe : describe.skip)('AuditCleanupJob purge on real Postgres', () => {
   jest.setTimeout(60000);
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { DataSource } = require('typeorm') as typeof import('typeorm');
   let ds: import('typeorm').DataSource;
   beforeAll(async () => {
-    ds = new DataSource({ type: 'postgres', url: DB_URL });
-    await ds.initialize();
-    await ds.query(`DROP TABLE IF EXISTS audit_logs`);
+    ds = await openScratchDb('t_audit_purge');
     await ds.query(`CREATE TABLE audit_logs (id serial primary key, ts timestamptz not null, action varchar(120) not null)`);
   });
   afterAll(async () => {
-    await ds.query(`DROP TABLE IF EXISTS audit_logs`);
-    await ds.destroy();
+    await dropScratchDb(ds, 't_audit_purge');
   });
 
   const AGES = [30, 89, 91, 200, 364, 366, 1000];

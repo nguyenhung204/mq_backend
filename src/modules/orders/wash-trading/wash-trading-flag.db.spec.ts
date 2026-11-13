@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import * as path from 'path';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
+import { dropScratchDb, openScratchDb } from '../../../common/testing/scratch-db';
 import { FinanceCryptoService } from '../../finance/shared/finance-crypto.service';
 import { WashTradingFlagService } from './wash-trading-flag.service';
 
@@ -16,16 +17,13 @@ const URL = process.env.TEST_DB_URL;
   let ds: DataSource;
   beforeAll(async () => {
     new FinanceCryptoService({ getOrThrow: () => '33'.repeat(32) } as unknown as ConfigService);
-    ds = new DataSource({
-      type: 'postgres',
-      url: URL,
+    ds = await openScratchDb('t_wash_trading', {
       entities: [path.join(__dirname, '../../../**/*.entity.ts')],
       synchronize: true,
     });
-    await ds.initialize();
   });
   afterAll(async () => {
-    await ds.destroy();
+    await dropScratchDb(ds, 't_wash_trading');
   });
 
   const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
