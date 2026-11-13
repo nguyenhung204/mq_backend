@@ -332,13 +332,17 @@ Backups stored in MinIO bucket (configurable) hoặc local volume.
 - `deploy/initdb` needs `order_refund_obligations` and the two indexes (see database-design.md section 5).
 
 ### Runbook: payouts stuck in PROCESSING / PAID_UNRECONCILED
-There is no admin endpoint to resolve these yet (planned for Phase 3). Funds stay frozen in the user's wallet until a human resolves the row. Always take a DB backup / use a transaction, and record the decision in the ticket.
-1. Find them: `SELECT id, user_id, amount, fiat_amount, status, gateway_ref, processed_at FROM payout_requests WHERE status IN ('PROCESSING','PAID_UNRECONCILED') ORDER BY processed_at;` (audit action `admin.wallet.payout.unreconciled`; staff were notified).
-2. **Decide whether the money left**: check the gateway/bank dashboard for the payout id (`payout_requests.id` is the idempotency key) and `gateway_ref`.
-3. **PAID_UNRECONCILED** (money left, wallet settlement failed): in one transaction consume the frozen funds the way `completeFrozen` does (`wallets.frozen_balance -= amount`, insert the matching `wallet_transactions` OUT row with `ref_type='payout_request'`, `ref_id=<payout id>`), then `UPDATE payout_requests SET status='COMPLETED' WHERE id=...`. Never release the funds: the user was already paid.
-4. **PROCESSING** (claimed, outcome unknown):
-   - money did NOT leave: release the frozen funds (`frozen_balance -= amount`, `available_balance += amount`, insert the release `wallet_transactions` row) and set `status='PAY_FAILED'`;
-   - money DID leave: same as step 3 (complete it, set `gateway_ref`).
-   Do not set the row back to `APPROVED` (that makes it re-payable).
-5. Verify `available + frozen` for the wallet is unchanged by step 3 or only moved between the two columns by step 4, and add a manual-adjust style audit note.
+Since Phase 3 use `POST /admin/wallet/payouts/:payoutId/resolve` (SUPER_ADMIN only; body `{ "outcome": "COMPLETED" | "FAILED", "gatewayRef"?: string, "note": string }`). Funds stay frozen in the user's wallet until a human resolves the row. The endpoint locks the row, moves the frozen funds in the same transaction, audits `admin.wallet.payout.resolve` (kept 365 days), notifies the owner and payout staff, and is idempotent (same outcome again = no-op; opposite outcome after resolution = 409).
+1. Find them: `GET /admin/wallet/payouts?status=PROCESSING` and `?status=PAID_UNRECONCILED` (or `SELECT id, user_id, amount, fiat_amount, status, gateway_ref, processed_at FROM payout_requests WHERE status IN ('PROCESSING','PAID_UNRECONCILED') ORDER BY processed_at;`; audit action `admin.wallet.payout.unreconciled`; staff were notified).
+2. **Decide whether the money left**: check the gateway/bank dashboard for the payout id (`payout_requests.id` is the idempotency key) and `gateway_ref`. Write down what you checked: it goes in `note`.
+3. **Money left** (PAID_UNRECONCILED, or PROCESSING with a bank debit): `outcome: "COMPLETED"`. PROCESSING rows have no gateway reference yet, so `gatewayRef` is required for them; PAID_UNRECONCILED rows keep theirs unless you send a corrected one. Never use FAILED here: the user was already paid.
+4. **Money did NOT leave**: `outcome: "FAILED"` releases the frozen funds back to available and sets `PAY_FAILED` (the user sees the generic failure reason). Do not set the row back to `APPROVED` (that makes it re-payable).
+5. Verify the wallet: COMPLETED reduces `frozen_balance` by the amount, FAILED moves the amount from `frozen_balance` to `available_balance`; `available + frozen` only changes for COMPLETED. Check the matching `wallet_transactions` row (`ref_type='payout_request'`).
+6. Manual SQL is a last resort (endpoint unavailable): same effect inside one transaction with the row locked (`SELECT ... FOR UPDATE`), plus an audit note.
 
+## 14. Phase 3 deploy notes
+
+- **New env vars**: `AUDIT_MONEY_RETENTION_DAYS` (default 365, minimum 90), `CSRF_ORIGIN_CHECK` (default on when `NODE_ENV=production`; set `false` to disable). With the check on, `CORS_ORIGINS` must list every browser origin that calls the API with cookies; the API's own host (Swagger UI) is always allowed.
+- **Migrations** (additive, idempotent, auto-run): `1724620000000` (two nullable columns on `rma_requests`), `1724630000000` (table `wash_trading_flags`). `deploy/initdb` must be updated to match.
+- **bank_info encryption**: `FINANCE_ENCRYPTION_KEY` must be set and stable before deploy (production already requires it). New and edited bank info is written encrypted; legacy plaintext rows stay readable. Do not roll the key without a re-encrypt plan. Rolling the code back after encrypted rows exist makes those rows unreadable by the old code: keep the new code, or decrypt first.
+- **Maintenance flag**: if a backup is killed, writes resume by themselves within 120 s (previously the key stayed forever).

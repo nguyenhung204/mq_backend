@@ -312,3 +312,15 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 | AZ-12 | Đổi tài khoản ngân hàng hoặc QR thanh toán của shop cần PIN ví (6 số) và được audit |
 
 Chi tiết kỹ thuật và bảng role x hành động: `security.md` mục 2.4a.
+
+## 13. Phase 3 rules
+
+| # | Rule |
+|---|------|
+| P3-01 | RMA refund amount (S3): the whole order `total` and `currency` are recorded on the RMA at approve (`refundAmount`, `refundCurrency` in RMA views). Information only; the platform moves no money. |
+| P3-02 | Payout resolve: SUPER_ADMIN may close a `PROCESSING` or `PAID_UNRECONCILED` payout as `COMPLETED` (consumes frozen funds; needs a gateway reference if none) or `FAILED` (releases frozen funds, status `PAY_FAILED`). Repeating the same outcome is a no-op; the opposite outcome on a resolved row is 409. A note (3-500 chars) is mandatory and audited. |
+| P3-03 | Refund obligations (M9) are listed read-only for ACCOUNTANT, ADMIN, SUPER_ADMIN (`GET /admin/orders/refund-obligations`). Marking one refunded is not implemented (client decision pending). |
+| P3-04 | Wash-trading signals are flags for review only: no blocking, no change to commission or payouts. |
+| P3-05 | A review hidden by a moderator cannot be deleted by its author. |
+| P3-06 | A category cannot be moved under itself or one of its descendants. |
+| P3-07 | Checkout accepts at most 50 lines and quantity 1..9999 per line. |

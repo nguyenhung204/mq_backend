@@ -64,7 +64,7 @@ function setup(opts: {
         orIgnore: () => q,
         returning: () => q,
         execute: async () => {
-          const key = `${values.orderId}|${values.rule}`;
+          const key = `${String(values.orderId)}|${String(values.rule)}`;
           if (existing.has(key)) return { raw: [] };
           existing.add(key);
           inserted.push({ values });

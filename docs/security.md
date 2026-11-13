@@ -308,6 +308,22 @@ app.enableCors({
 - Violation-locked shops (`violationFlag`, `isSuspended`, status REJECTED) are 404 on storefront and payment-profile.
 - Express `trust proxy` comes from `TRUST_PROXY` (hops or false).
 
+## 10c. Phase 3 hardening
+
+- **Audit persistence (S1)**: the money actions `admin.commission.period.mark_paid`, `fx.rates.update`, `settlement.void_on_refund` and `settlement.refund_after_payout` are now written to `audit_logs` (they were log-only). Money actions (prefixes in `MONEY_ACTION_PREFIXES`: `admin.wallet.`, `admin.commission.`, `admin.finance.`, `admin.order.`, `wallet.`, `commission.`, `finance.`, `fx.`, `settlement.`, `order.refund_obligation.`) are kept `AUDIT_MONEY_RETENTION_DAYS` (default 365, never below 90); other rows keep 90 days. A failed insert is logged at error level with the action name and counted (`AuditLogger.getPersistFailureCount()`); the request is not failed.
+- **Maintenance flag (S2)**: the backup worker sets `maintenance:writes` with a 120 s TTL, refreshes it every 30 s while the dump runs and deletes it in `finally`. A crashed worker leaves the platform read-only for at most 120 s.
+- **bank_info at rest (S4)**: `shops.bank_info`, `payout_requests.bank_info` and `rma_requests.bank_info` are encrypted (AES-256-GCM, `FINANCE_ENCRYPTION_KEY`) by a TypeORM column transformer (`common/crypto/bank-info-cipher.ts`). Stored value: `{"__enc":"v1","data":"iv.tag.cipher"}`. Reads accept both that envelope and legacy plaintext objects; writes always encrypt; there is no backfill (a legacy row is re-encrypted the next time its bank info is saved). In production an unconfigured cipher throws instead of writing plaintext. Changing `FINANCE_ENCRYPTION_KEY` makes existing ciphertext unreadable: rotate only with a re-encrypt step. Account numbers are masked (`****1234`) in notification bodies and redacted in logs.
+- **Formula injection (N7)**: CSV/XLSX finance exports prefix text cells starting with `= + - @` (after optional whitespace) or TAB/CR with `'`; plain numbers are untouched.
+- **KYC PDF (N8)**: the upload must start with `%PDF-`; stored with `Content-Disposition: attachment`.
+- **Transfer preview (N9)**: `POST /wallet/transfer/preview` returns `maskedEmail`, `maskedName`, `inNetwork` and `userId` only for downline recipients.
+- **Checkout limits (N10)**: at most 50 lines (`ArrayMaxSize`) and quantity 1..9999 on checkout, admin checkout and shipping quote.
+- **CSRF (N11)**: with `CSRF_ORIGIN_CHECK` on (default in production), POST/PUT/PATCH/DELETE that carry an auth cookie must have an `Origin` (or `Referer`) in `CORS_ORIGINS` or equal to the API's own host; otherwise 403 `CSRF_ORIGIN_REJECTED`. Requests without auth cookies (bearer clients, login) are not checked.
+- **Categories (P5)**: re-parenting rejects a parent that is the category or one of its descendants (422 `CATEGORY_PARENT_CYCLE`) under a tree-wide advisory lock; the descendant CTE is depth-capped at 32.
+- **Reviews (P6)**: a buyer cannot delete a review an admin hid (403 `REVIEW_NOT_ALLOWED`), so delete + re-post cannot reset moderation.
+- **Wash-trading flags (N3, flags only)**: on `ORDER_SALES_ELIGIBLE` the service records `wash_trading_flags` rows (rules `REFERRAL_CHAIN_LINK`, `SHARED_BANK_ACCOUNT`; account comparison by SHA-256 fingerprint in memory, nothing persisted) and an audit `commission.wash_trading.flag`. Nothing is blocked and no payout changes. Read with `GET /admin/wash-trading-flags` (VIEW_AUDIT_LOG).
+- **/admin/shops**: taxId, bank info and the KYC document URL are masked for readers without APPROVE_SELLER or PAYOUT_SELLER ALL/APPROVE (e.g. WAREHOUSE).
+- **Payout resolve**: `POST /admin/wallet/payouts/:id/resolve` is a direct SUPER_ADMIN action (PROCESS_PAYOUT, no `@ApprovalAction`), see deployment.md.
+
 ## 11. Maintenance Mode
 
 - `MaintenanceWritesInterceptor`: Block mọi POST/PUT/PATCH/DELETE khi maintenance
