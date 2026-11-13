@@ -26,6 +26,8 @@ import {
   AdminShippingQuoteDto,
 } from './dto/admin-checkout.dto';
 import { AdminListOrdersQueryDto } from './dto/admin-list-orders-query.dto';
+import { ListRefundObligationsQueryDto } from './dto/list-refund-obligations-query.dto';
+import { OrderRefundObligationsService } from './cancel/order-refund-obligations.service';
 import { CancelOrderDto } from './dto/cancel-order.dto';
 import { ForcePaidDto, RejectPaymentDto } from './dto/off-platform-payment.dto';
 import { OrderCancelService } from './cancel/order-cancel.service';
@@ -45,6 +47,7 @@ export class AdminOrdersController {
     private readonly ordersService: OrdersService,
     private readonly offPlatformPayment: OffPlatformPaymentService,
     private readonly fulfillmentComplaints: OrderFulfillmentComplaintsService,
+    private readonly refundObligations: OrderRefundObligationsService,
   ) {}
 
   @Get()
@@ -60,6 +63,27 @@ export class AdminOrdersController {
       paymentEscalated: query.paymentEscalated,
       ...pagination,
     });
+  }
+
+  /**
+   * M9 follow-up list (read only). Declared before any ':orderId' route.
+   * Finance staff only: APPROVE_PAYOUT is ACCOUNTANT/ADMIN (view) and
+   * SUPER_ADMIN, never SELLER/CS/WAREHOUSE/BUYER. No mutation here: marking
+   * an obligation refunded awaits the client's decision.
+   */
+  @Get('refund-obligations')
+  @RequirePermissions(Permission.APPROVE_PAYOUT)
+  @ApiOperation({ summary: 'List refund obligations (cancelled paid orders), read only' })
+  listRefundObligations(@Query() query: ListRefundObligationsQueryDto) {
+    const pagination = normalizePagination(query.page, query.pageSize);
+    return this.refundObligations.list({ ...pagination, status: query.status });
+  }
+
+  @Get('refund-obligations/:id')
+  @RequirePermissions(Permission.APPROVE_PAYOUT)
+  @ApiOperation({ summary: 'Refund obligation detail, read only' })
+  getRefundObligation(@Param('id', ParseUUIDPipe) id: string) {
+    return this.refundObligations.getById(id);
   }
 
   @Get('fulfillment-complaints')

@@ -309,6 +309,11 @@ describe('route authorization enumeration', () => {
     ['POST /admin/wallet/payouts/:payoutId/approve', T, T, T, F, F, F, F],
     ['POST /admin/wallet/payouts/:payoutId/reject', T, T, T, F, F, F, F],
     ['POST /admin/wallet/payouts/:payoutId/process', F, F, T, F, F, F, F],
+    // payout-resolve: direct SUPER_ADMIN action (PROCESS_PAYOUT), no approval marker
+    ['POST /admin/wallet/payouts/:payoutId/resolve', F, F, T, F, F, F, F],
+    // refund obligations: finance staff read only (ACCOUNTANT/ADMIN view, SUPER_ADMIN)
+    ['GET /admin/orders/refund-obligations', T, T, T, F, F, F, F],
+    ['GET /admin/orders/refund-obligations/:id', T, T, T, F, F, F, F],
     ['POST /admin/wallet/adjust', F, F, T, F, F, F, F],
     // seller payouts: maker = SUPER_ADMIN
     ['POST /admin/payouts', F, F, T, F, F, F, F],
@@ -384,5 +389,23 @@ describe('route authorization enumeration', () => {
       SELLER: sel,
       BUYER: buy,
     });
+  });
+
+  it('payout-resolve is a direct action: PROCESS_PAYOUT, never an @ApprovalAction', () => {
+    const r = find('POST /admin/wallet/payouts/:payoutId/resolve');
+    expect(r.permissions).toEqual([Permission.PROCESS_PAYOUT]);
+    expect(r.approval).toBe(false);
+  });
+
+  it('refund-obligation routes are read only (GET) and registered before any :orderId route', () => {
+    const under = routes.filter((r) => r.path.startsWith('/admin/orders/refund-obligations'));
+    expect(under.map((r) => r.method)).toEqual(['GET', 'GET']);
+    const ctrl = under[0].cls.prototype as Record<string, unknown>;
+    const names = Object.getOwnPropertyNames(ctrl);
+    const idx = names.indexOf(under[0].handlerName);
+    const paramGet = routes.filter(
+      (r) => r.cls === under[0].cls && r.method === 'GET' && r.path.startsWith('/admin/orders/:'),
+    );
+    for (const p of paramGet) expect(names.indexOf(p.handlerName)).toBeGreaterThan(idx);
   });
 });
