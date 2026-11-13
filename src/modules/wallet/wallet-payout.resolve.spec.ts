@@ -3,7 +3,6 @@ import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import { MlmUserPayoutInvalidStatusException } from '../../common/errors/domain.exceptions';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { BadRequestException } from '@nestjs/common';
 import { ForbiddenActionException } from '../../common/errors/domain.exceptions';
 import {
   PAY_FAILED_PUBLIC_REASON,
@@ -153,7 +152,7 @@ describe('WalletPayoutService.resolve (payout-resolve)', () => {
     const h = harness({ status: PayoutRequestStatus.PROCESSING });
     await expect(
       h.svc.resolve(superAdmin, 'p1', { outcome: 'COMPLETED', note: 'checked bank' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({ code: 'PAYOUT_GATEWAY_REF_REQUIRED' });
     expect(h.ledger.completeFrozen).not.toHaveBeenCalled();
     expect(h.db.status).toBe(PayoutRequestStatus.PROCESSING);
 
@@ -240,5 +239,49 @@ describe('WalletPayoutService.resolve (payout-resolve)', () => {
     expect(h.audit.info).toHaveBeenCalledWith(
       expect.objectContaining({ meta: expect.objectContaining({ selfApproved: true }) }),
     );
+  });
+
+  it('resolve FAILED during an in-flight process(): a late gateway success never re-opens the payout', async () => {
+    const h = harness({ status: PayoutRequestStatus.APPROVED });
+    let releaseGateway!: () => void;
+    const gate = new Promise<void>((res) => (releaseGateway = res));
+    h.gateway.transfer.mockImplementationOnce(async () => {
+      await gate;
+      return { success: true as const, gatewayRef: 'LATE-REF' };
+    });
+
+    const processing = h.svc.process(admin, 'p1');
+    // wait until process() has claimed the row and is inside the gateway call
+    while (h.db.status !== PayoutRequestStatus.PROCESSING) {
+      await new Promise((r) => setImmediate(r));
+    }
+    await h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'gateway hung, no debit' });
+    expect(h.db.status).toBe(PayoutRequestStatus.PAY_FAILED);
+
+    releaseGateway();
+    const res = await processing;
+
+    expect(h.db.status).toBe(PayoutRequestStatus.PAY_FAILED); // not PAID_UNRECONCILED
+    expect(h.ledger.releaseFrozen).toHaveBeenCalledTimes(1);
+    expect(h.ledger.completeFrozen).not.toHaveBeenCalled();
+    expect(h.audit.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'admin.wallet.payout.paid_after_manual_resolve',
+        meta: expect.objectContaining({ gatewayRef: 'LATE-REF', currentStatus: PayoutRequestStatus.PAY_FAILED }),
+      }),
+    );
+    expect(h.notify.toPayoutStaff).toHaveBeenCalledWith(
+      'Withdrawal PAID after manual resolve',
+      expect.stringContaining('LATE-REF'),
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(res.message).toMatch(/already been resolved manually/);
+
+    // a later COMPLETED cannot run completeFrozen on funds that were released
+    await expect(
+      h.svc.resolve(superAdmin, 'p1', { outcome: 'COMPLETED', gatewayRef: 'X', note: 'try again' }),
+    ).rejects.toBeInstanceOf(MlmUserPayoutInvalidStatusException);
+    expect(h.ledger.completeFrozen).not.toHaveBeenCalled();
   });
 });

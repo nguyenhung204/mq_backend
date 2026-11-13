@@ -954,6 +954,16 @@ export class MlmUserPayoutInvalidStatusException extends DomainException {
   }
 }
 
+export class PayoutGatewayRefRequiredException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PAYOUT_GATEWAY_REF_REQUIRED,
+      'gatewayRef is required to complete a payout that has no gateway reference',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
 export class MlmRankInvalidException extends DomainException {
   constructor() {
     super(

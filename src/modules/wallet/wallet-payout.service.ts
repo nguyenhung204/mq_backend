@@ -10,6 +10,7 @@ import {
 import {
   MlmUserPayoutInvalidStatusException,
   MlmUserPayoutNotFoundException,
+  PayoutGatewayRefRequiredException,
 } from '../../common/errors/domain.exceptions';
 import {
   getSkipTake,
@@ -36,7 +37,13 @@ import { WalletService } from './wallet.service';
 type ProcessResult =
   | { kind: 'ok'; locked: PayoutRequest }
   | { kind: 'failed'; locked: PayoutRequest; error: string }
-  | { kind: 'unreconciled'; locked: PayoutRequest; error: string };
+  | { kind: 'unreconciled'; locked: PayoutRequest; error: string }
+  | {
+      kind: 'paid_after_resolve';
+      locked: PayoutRequest;
+      error: string;
+      gatewayRef: string;
+    };
 
 /** Shown to the payout owner for PAY_FAILED rows (funds were returned). */
 export const PAY_FAILED_PUBLIC_REASON =
@@ -492,9 +499,7 @@ export class WalletPayoutService {
       if (input.outcome === 'COMPLETED') {
         const ref = gatewayRefIn ?? locked.gatewayRef;
         if (!ref) {
-          throw new BadRequestException(
-            'gatewayRef is required to complete a payout that has no gateway reference',
-          );
+          throw new PayoutGatewayRefRequiredException();
         }
         locked.status = PayoutRequestStatus.COMPLETED;
         locked.gatewayRef = ref;
@@ -617,9 +622,15 @@ export class WalletPayoutService {
       reason,
       meta: { gatewayRef },
     });
-    const locked = await this.payouts.manager.transaction(async (em) => {
+    const outcome = await this.payouts.manager.transaction(async (em) => {
       const row = await this.lockPayout(em, payoutId);
       if (!row) throw new MlmUserPayoutNotFoundException();
+      if (row.status !== PayoutRequestStatus.PROCESSING) {
+        // An operator resolved this payout while the gateway call was in
+        // flight (resolve()). Never overwrite that decision: the wallet was
+        // already settled by it. Surface the conflict instead.
+        return { conflict: true as const, row };
+      }
       row.status = PayoutRequestStatus.PAID_UNRECONCILED;
       row.processedByUserId = actor.id;
       row.processedAt = new Date();
@@ -627,12 +638,47 @@ export class WalletPayoutService {
       // Owner-visible (getMine/listMine): no internal error text. The detail
       // stays in the audit row above and the staff notification.
       row.rejectionReason = UNRECONCILED_PUBLIC_REASON;
-      return em.getRepository(PayoutRequest).save(row);
+      return {
+        conflict: false as const,
+        row: await em.getRepository(PayoutRequest).save(row),
+      };
     });
+    if (outcome.conflict) {
+      this.audit.error({
+        action: 'admin.wallet.payout.paid_after_manual_resolve',
+        outcome: 'failure',
+        actorId: actor.id,
+        actorEmail: actor.email,
+        resourceType: 'payout_request',
+        resourceId: payoutId,
+        reason,
+        meta: { gatewayRef, currentStatus: outcome.row.status },
+      });
+      return {
+        kind: 'paid_after_resolve' as const,
+        locked: outcome.row,
+        error: reason,
+        gatewayRef,
+      };
+    }
+    const locked = outcome.row;
     return { kind: 'unreconciled' as const, locked, error: reason };
   }
 
   private async finishProcess(actor: AuthUser, result: ProcessResult) {
+    if (result.kind === 'paid_after_resolve') {
+      await this.notify.toPayoutStaff(
+        'Withdrawal PAID after manual resolve',
+        `Payout ${result.locked.id} was resolved manually (now ${result.locked.status}) while the gateway call was in flight, and the gateway then PAID it (ref ${result.gatewayRef}). The wallet was NOT changed again: check the bank and reconcile by hand.`,
+        NotificationType.WALLET_WITHDRAW_STAFF_PAY_FAILED,
+        { payoutId: result.locked.id, userId: result.locked.userId },
+      );
+      return {
+        message:
+          'Payout was paid by the gateway but had already been resolved manually; flagged for manual reconcile',
+        data: this.toDto(result.locked),
+      };
+    }
     if (result.kind === 'unreconciled') {
       await this.notify.toPayoutStaff(
         'Withdrawal PAID but UNRECONCILED',
