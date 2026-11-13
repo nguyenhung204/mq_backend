@@ -29,6 +29,17 @@ export const MONEY_ACTION_PREFIXES = [
   'fx.',
   'settlement.',
   'order.refund_obligation.',
+  // M1: commission runs / rates / ranks, refund decisions, payment decisions
+  // and payout-destination changes are evidence that must outlive 90 days.
+  'admin.mlm.commissions.',
+  'admin.mlm.referral_rate.',
+  'admin.mlm.rank',
+  'mlm.rank.',
+  'rma.',
+  'order.payment.',
+  'order.sales_eligible',
+  'shop.bank_info.',
+  'shop.payment_qr.',
 ] as const;
 
 export function isMoneyAction(action: string): boolean {
