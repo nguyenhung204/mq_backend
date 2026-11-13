@@ -1,4 +1,5 @@
 import { RedisKeys } from '../../common/constants/redis-keys';
+import { until } from '../../common/testing/until';
 import {
   BackupsProcessor,
   MAINTENANCE_FLAG_TTL_SECONDS,
@@ -69,7 +70,7 @@ describe('BackupsProcessor maintenance flag (S2)', () => {
 
   it('sets the flag with a TTL, refreshes it while running, clears it in finally', async () => {
     const run = processor.process({ data: { backupId: 'b1' } } as never);
-    await jest.advanceTimersByTimeAsync(0);
+    await until(() => dumpCb !== undefined, 'pg_dump started (b1)');
     expect(redis.raw.set).toHaveBeenCalledWith(
       RedisKeys.maintenanceWrites,
       'b1',
@@ -93,7 +94,7 @@ describe('BackupsProcessor maintenance flag (S2)', () => {
 
   it('a heartbeat failure does not abort the backup', async () => {
     const run = processor.process({ data: { backupId: 'b2' } } as never);
-    await jest.advanceTimersByTimeAsync(0);
+    await until(() => dumpCb !== undefined, 'pg_dump started (b2)');
     redis.raw.set.mockRejectedValue(new Error('redis blip'));
     await jest.advanceTimersByTimeAsync(MAINTENANCE_HEARTBEAT_MS);
     dumpCb!(new Error('stop'));
@@ -103,7 +104,7 @@ describe('BackupsProcessor maintenance flag (S2)', () => {
 
   it('an in-flight heartbeat lands before the delete (flag cannot be re-armed after the run)', async () => {
     const run = processor.process({ data: { backupId: 'b3' } } as never);
-    await jest.advanceTimersByTimeAsync(0);
+    await until(() => dumpCb !== undefined, 'pg_dump started (b3)');
     const order: string[] = [];
     let finishBeat!: () => void;
     redis.raw.set.mockImplementationOnce(
@@ -121,7 +122,8 @@ describe('BackupsProcessor maintenance flag (S2)', () => {
     });
     await jest.advanceTimersByTimeAsync(MAINTENANCE_HEARTBEAT_MS); // heartbeat now pending
     dumpCb!(new Error('boom'));
-    await jest.advanceTimersByTimeAsync(0);
+    await until(() => backups.markFailed.mock.calls.length > 0, 'failure recorded (b3)');
+    for (let i = 0; i < 50; i += 1) await Promise.resolve(); // let finally reach `await lastBeat`
     expect(order).toEqual([]); // delete is waiting for the pending set
     finishBeat();
     await expect(run).rejects.toThrow('boom');
@@ -241,8 +243,8 @@ describe('BackupsProcessor dump and upload (X-06)', () => {
   it('pg_dump failure never leaks the password through the thrown error or markFailed', async () => {
     autoDump = false;
     const run = processor.process({ data: { backupId: 'b7' } } as never);
-    while (!dumpCb) await new Promise((r) => setImmediate(r));
-    dumpCb(new Error('pg_dump: connection to server failed'));
+    await until(() => dumpCb !== undefined, 'pg_dump started (b7)');
+    dumpCb!(new Error('pg_dump: connection to server failed'));
     await expect(run).rejects.toThrow();
     expect(JSON.stringify(backups.markFailed.mock.calls)).not.toContain('s3cr');
   });
@@ -345,8 +347,9 @@ describe('backup hardening (round 4)', () => {
     );
     const run = processor.process({ data: { backupId: 'b13' } } as never);
     const settled = run.catch((e: unknown) => e);
-    await jest.advanceTimersByTimeAsync(0);
+    await until(() => dumpCb !== undefined, 'pg_dump started (b13)');
     await jest.advanceTimersByTimeAsync(DUMP_SIZE_POLL_MS);
+    await until(() => lastChild.kill.mock.calls.length > 0, 'child killed (b13)');
     expect(lastChild.kill).toHaveBeenCalledWith('SIGKILL');
     dumpCb!(new Error('killed'));
     const err = await settled;
@@ -385,9 +388,9 @@ describe('backup hardening (round 4)', () => {
   it('N2-4: backup.error is a generic message per stage; the real cause only rides along as cause', async () => {
     autoDump = false;
     const run = processor.process({ data: { backupId: 'b17' } } as never);
-    while (!dumpCb) await new Promise((r) => setImmediate(r));
+    await until(() => dumpCb !== undefined, 'pg_dump started (b7)');
     const real = new Error('pg_dump: error: connection to server at "db.internal" (10.0.0.5), port 5432 failed for user "dbuser"');
-    dumpCb(real);
+    dumpCb!(real);
     await expect(run).rejects.toBe(real);
     const arg = backups.markFailed.mock.calls[0][1] as Error & { cause?: unknown };
     expect(arg.message).toBe('pg_dump failed (details are in the server log)');
