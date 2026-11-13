@@ -15,6 +15,14 @@ import { DB_BACKUP_QUEUE, BackupsService } from './backups.service';
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * S2: the write-freeze flag must expire on its own if the worker crashes
+ * mid-backup, otherwise every write (login included) would 503 until someone
+ * clears Redis by hand. A heartbeat refreshes it while the backup runs.
+ */
+export const MAINTENANCE_FLAG_TTL_SECONDS = 120;
+export const MAINTENANCE_HEARTBEAT_MS = 30_000;
+
 @Processor(DB_BACKUP_QUEUE, { concurrency: 1 })
 export class BackupsProcessor extends WorkerHost {
   constructor(
@@ -29,9 +37,14 @@ export class BackupsProcessor extends WorkerHost {
   async process(job: Job<{ backupId: string }>): Promise<void> {
     const { backupId } = job.data;
     const tempDir = join('/tmp/mq-backup', backupId);
+    let heartbeat: NodeJS.Timeout | undefined;
 
     try {
-      await this.redis.raw.set(RedisKeys.maintenanceWrites, backupId);
+      await this.setMaintenanceFlag(backupId);
+      heartbeat = setInterval(() => {
+        this.setMaintenanceFlag(backupId).catch(() => undefined);
+      }, MAINTENANCE_HEARTBEAT_MS);
+      heartbeat.unref?.();
       const postgresVersion = await this.getPostgresVersion();
       await this.backups.markRunning(backupId, postgresVersion);
 
@@ -68,9 +81,24 @@ export class BackupsProcessor extends WorkerHost {
       await this.backups.markFailed(backupId, err);
       throw err;
     } finally {
-      await this.redis.del(RedisKeys.maintenanceWrites);
-      await rm(tempDir, { recursive: true, force: true });
+      if (heartbeat) {
+        clearInterval(heartbeat);
+      }
+      try {
+        await this.redis.del(RedisKeys.maintenanceWrites);
+      } finally {
+        await rm(tempDir, { recursive: true, force: true });
+      }
     }
+  }
+
+  private async setMaintenanceFlag(backupId: string): Promise<void> {
+    await this.redis.raw.set(
+      RedisKeys.maintenanceWrites,
+      backupId,
+      'EX',
+      MAINTENANCE_FLAG_TTL_SECONDS,
+    );
   }
 
   private async getPostgresVersion(): Promise<string | null> {
