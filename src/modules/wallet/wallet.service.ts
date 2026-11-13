@@ -1,3 +1,4 @@
+import { maskEmail, maskName } from '../../common/pii-mask';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -158,11 +159,14 @@ export class WalletService {
     if (recipient.id === actorId) {
       throw new WalletTransferSelfException();
     }
+    // N9: the caller already knows the email they typed or the downline row
+    // they picked; do not echo identity for arbitrary ACTIVE emails.
+    const inNetwork = await this.closure.isDescendantOf(actorId, recipient.id);
     return {
-      userId: recipient.id,
-      email: recipient.email,
-      fullName: recipient.fullName,
-      inNetwork: await this.closure.isDescendantOf(actorId, recipient.id),
+      userId: inNetwork ? recipient.id : null,
+      maskedEmail: maskEmail(recipient.email),
+      maskedName: maskName(recipient.fullName),
+      inNetwork,
     };
   }
 
