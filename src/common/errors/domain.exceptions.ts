@@ -288,7 +288,7 @@ export class CategoryParentCycleException extends DomainException {
   constructor() {
     super(
       ErrorCode.CATEGORY_PARENT_CYCLE,
-      'A category cannot be its own ancestor: choose a parent that is not the category or one of its descendants',
+      'A category cannot be its own ancestor: choose a parent that is not the category or one of its descendants (a parent nested 1000 levels or deeper is also refused)',
       HttpStatus.UNPROCESSABLE_ENTITY,
     );
   }

@@ -135,6 +135,23 @@ describe('CategoriesService parent cycles (P5)', () => {
     expect(rows.get('c59')!.parentId).toBe('c0');
   });
 
+  it('F-R2-5: a parent nested 1000+ levels deep is refused with the documented message; 999 still works', async () => {
+    const mk = (n: number) => {
+      const t: Record<string, string | null> = { c0: null, lone: null };
+      for (let i = 1; i < n; i += 1) t[`c${i}`] = `c${i - 1}`;
+      return t;
+    };
+    const deep = setup(mk(1001)); // c1000 has 1001 nodes on its way to the root
+    const err = (await deep.service
+      .update('u', 'lone', { parentId: 'c1000' })
+      .catch((e: unknown) => e)) as CategoryParentCycleException;
+    expect(err).toBeInstanceOf(CategoryParentCycleException);
+    expect(JSON.stringify(err.getResponse())).toContain('1000 levels or deeper');
+    const ok = setup(mk(999));
+    await ok.service.update('u', 'lone', { parentId: 'c998' });
+    expect(ok.rows.get('lone')!.parentId).toBe('c998');
+  });
+
   it('F1: a walk that never reaches a root (existing loop elsewhere) is refused, not hung', async () => {
     const { service } = setup({ a: 'b', b: 'a', x: null });
     await expect(service.update('u', 'x', { parentId: 'a' })).rejects.toBeInstanceOf(
