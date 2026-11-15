@@ -16,7 +16,8 @@ export async function openScratchDb(
   const url = process.env.TEST_DB_URL as string;
   // one connection for the whole admin sequence: an advisory lock belongs to the session that took
   // it, so lock, create and unlock must run on the same client (a pool may hand out another one)
-  const admin = new DataSource({ type: 'postgres', url, extra: { max: 1 } });
+  // application_name tags this process's sessions so a spec can look at its own locks only
+  const admin = new DataSource({ type: 'postgres', url, extra: { max: 1, application_name: `mq-scratch-${process.pid}` } });
   await admin.initialize();
   const qr = admin.createQueryRunner();
   try {

@@ -4,6 +4,7 @@ import {
   PROOF_RETENTION_DAYS,
 } from '../../../common/constants/order.constants';
 import {
+  isClosedOrderPaymentProofPurgeable,
   proofNoticeCutoffAt,
   proofPurgeCutoffAt,
   isPaymentProofPurgeable,
@@ -157,3 +158,19 @@ describe('R7 payment proof retention: 1 year from completion (Asia/Taipei dates)
     });
   });
 });
+
+describe('isClosedOrderPaymentProofPurgeable (JS guard of the upload-based rule)', () => {
+  const now = new Date('2026-11-15T00:00:00Z');
+  const cutoff = proofPurgeCutoffAt(now);
+  it('purgeable exactly at the 60-day cutoff, kept 1 ms younger; only for closed statuses', () => {
+    for (const status of ['CANCELLED', 'REFUNDED', 'REFUND_APPROVED']) {
+      expect(isClosedOrderPaymentProofPurgeable({ status }, { uploadedAt: cutoff }, now)).toBe(true);
+      expect(isClosedOrderPaymentProofPurgeable({ status }, { uploadedAt: new Date(cutoff.getTime() + 1) }, now)).toBe(false);
+      expect(isClosedOrderPaymentProofPurgeable({ status }, { uploadedAt: new Date(cutoff.getTime() - 1) }, now)).toBe(true);
+    }
+    for (const status of ['PENDING', 'PAID', 'CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED']) {
+      expect(isClosedOrderPaymentProofPurgeable({ status }, { uploadedAt: new Date(0) }, now)).toBe(false);
+    }
+  });
+});
+

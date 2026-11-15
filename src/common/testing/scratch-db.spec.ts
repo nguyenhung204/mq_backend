@@ -31,8 +31,11 @@ const URL = process.env.TEST_DB_URL;
   it('takes and releases its advisory lock on ONE session: nothing lingers, 8 parallel opens work', async () => {
     const dss = await Promise.all(Array.from({ length: 8 }, () => openScratchDb('t_scratch_par')));
     const probe = dss[0];
+    // only sessions of THIS process (other jest processes on the same database may hold the key legitimately)
     const held = await probe.query(
-      `SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = 7770001`,
+      `SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+        WHERE l.locktype = 'advisory' AND l.objid = 7770001 AND a.application_name = $1`,
+      [`mq-scratch-${process.pid}`],
     );
     expect(held).toEqual([{ n: 0 }]);
     await Promise.all(dss.map((d) => dropScratchDb(d)));
