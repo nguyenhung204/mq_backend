@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { SCHEDULE_CRON_OPTIONS } from '@nestjs/schedule/dist/schedule.constants';
 import { Backup, BackupStatus, BackupType } from './entities/backup.entity';
 import {
+  backupRunningTimeoutMs,
   BackupsService,
   isDailyBackupEnabled,
   SCHEDULED_BACKUPS_KEPT,
@@ -61,7 +62,7 @@ function setup(seed: Row[] = []) {
   };
   const queue = { add: jest.fn() };
   const storage = { deleteObject: jest.fn() };
-  const audit = { info: jest.fn(), error: jest.fn() };
+  const audit = { info: jest.fn(), error: jest.fn(), warn: jest.fn() };
   const service = new BackupsService(repo as never, queue as never, storage as never, audit as never);
   return { rows, repo, queue, storage, audit, service, state };
 }
@@ -126,6 +127,53 @@ describe('R6 scheduled backup', () => {
       const created = s.audit.info.mock.calls.map((c) => c[0]).find((a) => a.action === 'admin.backup.created');
       expect(created).toMatchObject({ meta: { scheduled: true } });
       expect(created.actorId).toBeUndefined();
+    });
+
+    describe('a stuck QUEUED/RUNNING row does not block backups forever', () => {
+      const NOW = at('2026-11-15T15:00:00Z');
+      const H = 3_600_000;
+      it.each([BackupStatus.RUNNING, BackupStatus.QUEUED])(
+        'a %s row older than 6 h is marked FAILED with a note, logged at warn, and the new backup is queued',
+        async (status) => {
+          const s = setup([
+            { id: 'dead', status, scheduled: false, createdAt: new Date(NOW.getTime() - 7 * H), startedAt: new Date(NOW.getTime() - 6 * H - 1) },
+          ]);
+          await expect(s.service.createScheduled(NOW)).resolves.toMatchObject({ status: 'QUEUED' });
+          expect(s.rows.find((r) => r.id === 'dead')).toMatchObject({ status: BackupStatus.FAILED, finishedAt: NOW });
+          expect(s.rows.find((r) => r.id === 'dead')?.error).toMatch(/stuck in .* for more than 6 h/);
+          expect(s.audit.warn).toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'admin.backup.stale_marked_failed', resourceId: 'dead' }),
+          );
+        },
+      );
+
+      it('exactly 6 h is still active (skipped); 1 ms more is stale', async () => {
+        const row = { id: 'edge', status: BackupStatus.RUNNING, scheduled: false, createdAt: new Date(NOW.getTime() - 9 * H) };
+        const keep = setup([{ ...row, startedAt: new Date(NOW.getTime() - 6 * H) }]);
+        await expect(keep.service.createScheduled(NOW)).resolves.toEqual({ status: 'SKIPPED_ACTIVE' });
+        expect(keep.audit.warn).not.toHaveBeenCalled();
+        const stale = setup([{ ...row, startedAt: new Date(NOW.getTime() - 6 * H - 1) }]);
+        await expect(stale.service.createScheduled(NOW)).resolves.toMatchObject({ status: 'QUEUED' });
+      });
+
+      it('a QUEUED row without startedAt is aged from its creation', async () => {
+        const s = setup([{ id: 'q', status: BackupStatus.QUEUED, scheduled: false, createdAt: new Date(NOW.getTime() - 5 * H) }]);
+        await expect(s.service.createScheduled(NOW)).resolves.toEqual({ status: 'SKIPPED_ACTIVE' });
+      });
+
+      it('a manual create is unblocked too', async () => {
+        const s = setup([{ id: 'dead', status: BackupStatus.RUNNING, scheduled: false, createdAt: at('2020-01-01T00:00:00Z'), startedAt: at('2020-01-01T00:00:00Z') }]);
+        const b = await s.service.create('admin-1', { backupType: BackupType.FULL } as never);
+        expect(b.status).toBe(BackupStatus.QUEUED);
+        expect(s.rows.find((r) => r.id === 'dead')?.status).toBe(BackupStatus.FAILED);
+      });
+
+      it('BACKUP_RUNNING_TIMEOUT_HOURS configures the timeout; junk falls back to 6 h', () => {
+        expect(backupRunningTimeoutMs(undefined)).toBe(6 * H);
+        expect(backupRunningTimeoutMs('2')).toBe(2 * H);
+        expect(backupRunningTimeoutMs('0.5')).toBe(H / 2);
+        for (const junk of ['', 'abc', '0', '-3', 'NaN']) expect(backupRunningTimeoutMs(junk)).toBe(6 * H);
+      });
     });
 
     it.each([BackupStatus.QUEUED, BackupStatus.RUNNING])('skips when a backup is already %s (manual or scheduled)', async (status) => {

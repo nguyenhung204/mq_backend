@@ -31,6 +31,15 @@ export function isDailyBackupEnabled(raw = process.env.BACKUP_DAILY_ENABLED): bo
   return ['true', '1', 'on', 'yes'].includes((raw ?? '').trim().toLowerCase());
 }
 
+/** A QUEUED/RUNNING backup older than this is treated as dead (worker crash) and no longer blocks new ones. */
+export const DEFAULT_BACKUP_RUNNING_TIMEOUT_HOURS = 6;
+
+/** BACKUP_RUNNING_TIMEOUT_HOURS (positive number, default 6) in milliseconds. */
+export function backupRunningTimeoutMs(raw = process.env.BACKUP_RUNNING_TIMEOUT_HOURS): number {
+  const n = Number((raw ?? '').trim());
+  return (Number.isFinite(n) && n > 0 ? n : DEFAULT_BACKUP_RUNNING_TIMEOUT_HOURS) * 3_600_000;
+}
+
 export type ScheduledBackupResult =
   | { status: 'DISABLED' }
   | { status: 'SKIPPED_ACTIVE' | 'SKIPPED_ALREADY_TODAY' }
@@ -52,10 +61,7 @@ export class BackupsService {
       throw new BackupPartialUnsupportedException();
     }
 
-    const active = await this.backups.findOne({
-      where: [{ status: BackupStatus.QUEUED }, { status: BackupStatus.RUNNING }],
-      order: { createdAt: 'DESC' },
-    });
+    const active = await this.activeBackup(this.backups);
     if (active) {
       throw new BackupAlreadyInProgressException(active);
     }
@@ -95,6 +101,37 @@ export class BackupsService {
   }
 
   /**
+   * The QUEUED/RUNNING backup that really blocks a new one. A row stuck longer than the
+   * timeout (worker crashed mid-run) is marked FAILED with a note, logged at warn, and
+   * skipped, so one crash cannot disable manual and scheduled backups for good.
+   */
+  private async activeBackup(repo: Repository<Backup>, now = new Date()): Promise<Backup | null> {
+    const timeout = backupRunningTimeoutMs();
+    for (let i = 0; i < 20; i += 1) {
+      const active = await repo.findOne({
+        where: [{ status: BackupStatus.QUEUED }, { status: BackupStatus.RUNNING }],
+        order: { createdAt: 'DESC' },
+      });
+      if (!active) return null;
+      const since = (active.startedAt ?? active.createdAt).getTime();
+      if (now.getTime() - since <= timeout) return active;
+      const previous = active.status;
+      active.status = BackupStatus.FAILED;
+      active.error = `Marked failed: stuck in ${previous} for more than ${timeout / 3_600_000} h (worker presumed dead)`;
+      active.finishedAt = now;
+      await repo.save(active);
+      this.audit.warn({
+        action: 'admin.backup.stale_marked_failed',
+        resourceType: 'backup',
+        resourceId: active.id,
+        reason: active.error,
+        meta: { previousStatus: previous },
+      });
+    }
+    return null;
+  }
+
+  /**
    * Queue the daily backup with the system actor. Skips when a backup is already
    * queued/running, or when a scheduled backup was already created on this Taipei
    * day (a second app instance or a re-run cannot add another). The decision is
@@ -112,9 +149,7 @@ export class BackupsService {
         if (!lock?.locked) return { status: 'SKIPPED_ACTIVE' as const };
 
         const repo = manager.getRepository(Backup);
-        const active = await repo.findOne({
-          where: [{ status: BackupStatus.QUEUED }, { status: BackupStatus.RUNNING }],
-        });
+        const active = await this.activeBackup(repo, now);
         if (active) return { status: 'SKIPPED_ACTIVE' as const, activeId: active.id };
 
         const today = await repo

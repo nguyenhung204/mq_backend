@@ -47,7 +47,7 @@ describe('BackupsService', () => {
 
   it('rejects when a backup is already queued or running', async () => {
     const { service, repo, queue } = setup();
-    repo.findOne.mockResolvedValue({ id: 'old', status: BackupStatus.RUNNING });
+    repo.findOne.mockResolvedValue({ id: 'old', status: BackupStatus.RUNNING, createdAt: new Date() });
     await expect(
       service.create('u1', { backupType: BackupType.FULL } as never),
     ).rejects.toBeInstanceOf(BackupAlreadyInProgressException);
