@@ -34,6 +34,8 @@ export const MONEY_ACTION_PREFIXES = [
   'admin.mlm.commissions.',
   'admin.mlm.referral_rate.',
   'admin.mlm.rank',
+  // R2b/R2c: dividend rate and slot changes decide who is paid how much
+  'admin.dividend.',
   'mlm.rank.',
   'rma.',
   'order.payment.',
@@ -67,6 +69,7 @@ const MUTATING_PREFIXES = [
   'admin.rbac.',
   'admin.notification.',
   'admin.settings.',
+  'admin.dividend.',
   'admin.order.',
   'product.',
   'user.',

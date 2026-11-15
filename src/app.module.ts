@@ -52,6 +52,9 @@ import { OrderRefundObligation } from './modules/orders/entities/order-refund-ob
 import { SystemSettingHistory } from './modules/settings/entities/system-setting-history.entity';
 import { SystemSetting } from './modules/settings/entities/system-setting.entity';
 import { SettingsModule } from './modules/settings/settings.module';
+import { DividendModule } from './modules/dividend/dividend.module';
+import { DividendRate } from './modules/dividend/entities/dividend-rate.entity';
+import { DividendSlotEntry } from './modules/dividend/entities/dividend-slot-entry.entity';
 import { WashTradingFlag } from './modules/orders/wash-trading/wash-trading-flag.entity';
 import { OrderItem } from './modules/orders/entities/order-item.entity';
 import { OrderStatusHistory } from './modules/orders/entities/order-status-history.entity';
@@ -145,6 +148,8 @@ import { FxModule } from './modules/fx/fx.module';
           WashTradingFlag,
           SystemSetting,
           SystemSettingHistory,
+          DividendRate,
+          DividendSlotEntry,
           OrderItem,
           OrderStatusHistory,
           RmaRequest,
@@ -236,6 +241,7 @@ import { FxModule } from './modules/fx/fx.module';
     RbacAdminModule,
     FxModule,
     SettingsModule,
+    DividendModule,
   ],
   controllers: [HealthController],
   providers: [
