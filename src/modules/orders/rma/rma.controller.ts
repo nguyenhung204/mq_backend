@@ -81,13 +81,8 @@ export class RmaController {
     @Param('rmaId', ParseUUIDPipe) rmaId: string,
     @Body() dto: ApproveRmaDto,
   ) {
-    return this.rmaService.approve(
-      user.id,
-      user.roles,
-      rmaId,
-      dto.note,
-      dto.refundAmount,
-    );
+    // seller route: full remaining refund only (no refundAmount in this DTO)
+    return this.rmaService.approve(user.id, user.roles, rmaId, dto.note);
   }
 
   @Post(':rmaId/reject')

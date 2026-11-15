@@ -15,7 +15,13 @@ export class ApproveRmaDto {
   @IsString()
   @MaxLength(500)
   note?: string;
+}
 
+/**
+ * Staff (ADMIN / SUPER_ADMIN) approve on `/admin/rma/:id/approve`: may also set a partial
+ * refund. The seller route uses ApproveRmaDto, which has no such field.
+ */
+export class StaffApproveRmaDto extends ApproveRmaDto {
   @ApiPropertyOptional({
     example: '250.00',
     description:
