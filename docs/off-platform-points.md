@@ -44,7 +44,7 @@ Wallet credit dùng số điểm; meta lưu TWD gốc + FX.
 - Nếu bất kỳ tháng trong quý đã có GLOBAL `PAID` (job tháng cũ) → skip quý.
 - FX khóa ngày Q+1 (`quarterly_fx_locks`) — chỉ báo cáo/hiển thị; credit ví vẫn TWD → PTS.
 - Admin: `GET /admin/mlm/commissions/quarterly-overview`, `POST /admin/mlm/commissions/run-quarterly`.
-- TEAM / LOYALTY vẫn job tháng (`run-monthly`).
+- TEAM vẫn job tháng (`run-monthly`).
 
 ## Known follow-ups
 - T17/T18/T21 automation sâu hơn (công nợ điểm sau RMA, force-complete edge)

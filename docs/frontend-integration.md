@@ -1178,7 +1178,7 @@ Row: `{ type, id, shopId, shopName, shopOwnerName, buyerId, buyerName, amount, c
 | Tree | Closure; chỉ downline (BR_02); Acc/Admin `?userId=` |
 | Withdraw | `payout_requests` ≠ seller `/admin/payouts` |
 | Referral | `sales_eligible_at` + `subtotal >= 2000` → F1 (không credit lúc DELIVERED) |
-| Team / Loyalty / Global | Cron tháng; loyalty ≥ 2000 USD × 12 → 28000 |
+| Team / Global | Cron tháng (team) / quý (global); Loyalty đã bỏ (R1) |
 | Rank | Admin set tay `CONFIG_MLM` |
 | Idempotency | **P2P / withdraw / admin process** bắt buộc header `Idempotency-Key` (giống checkout). Commission: ledger key phía BE. |
 
@@ -1485,7 +1485,7 @@ Hiển thị danh sách cron jobs đang chạy trong hệ thống + thời gian 
       {
         "id": "monthly-commission",
         "name": "Monthly Commission",
-        "description": "Compute TEAM, LOYALTY, and GLOBAL fund commissions for the previous calendar month.",
+        "description": "Compute TEAM and GLOBAL fund commissions for the previous calendar month.",
         "cronExpression": "0 2 1 * *",
         "schedule": "1st of every month at 02:00 UTC",
         "nextRunAt": "2026-08-01T02:00:00.000Z",

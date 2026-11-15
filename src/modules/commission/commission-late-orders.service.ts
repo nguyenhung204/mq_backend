@@ -22,7 +22,7 @@ const MONTHLY_POLICY_KEY = 'monthly-commission-v1';
 
 /**
  * M3 (visibility only, no change to who gets paid): an order that becomes
- * sales-eligible AFTER the monthly (TEAM/LOYALTY) or quarterly (GLOBAL) batch of
+ * sales-eligible AFTER the monthly (TEAM) or quarterly (GLOBAL) batch of
  * the period containing its `sales_eligible_at` was COMPLETED is never picked up
  * by that batch. Record each such order as a DB audit entry and expose them to
  * admins read-only.
@@ -89,9 +89,9 @@ export class CommissionLateOrdersService {
         quarter,
         monthlyClosed,
         quarterlyClosed,
-        // not paid by the closed batches: TEAM/LOYALTY (monthly) and/or GLOBAL (quarterly)
+        // not paid by the closed batches: TEAM (monthly) and/or GLOBAL (quarterly)
         missedBy: [
-          ...(monthlyClosed ? ['TEAM', 'LOYALTY'] : []),
+          ...(monthlyClosed ? ['TEAM'] : []),
           ...(quarterlyClosed ? ['GLOBAL'] : []),
         ],
       },

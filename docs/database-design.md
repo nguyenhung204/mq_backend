@@ -332,7 +332,7 @@ stateDiagram-v2
 | `wallet_id` | UUID | FK → wallets | Ví |
 | `direction` | VARCHAR(3) | NOT NULL | IN / OUT |
 | `amount` | DECIMAL(14,2) | NOT NULL | Số tiền |
-| `reason` | VARCHAR(30) | NOT NULL | P2P/REFERRAL/TEAM/GLOBAL/LOYALTY/ADJUST/... |
+| `reason` | VARCHAR(30) | NOT NULL | P2P/REFERRAL/TEAM/GLOBAL/ADJUST/... (LOYALTY chỉ còn ở dòng lịch sử, đã bỏ ở R1) |
 | `reference_id` | UUID | NULLABLE | ID tham chiếu (order, commission...) |
 | `note` | TEXT | NULLABLE | Ghi chú |
 | `created_at` | TIMESTAMPTZ | auto | |
@@ -387,7 +387,7 @@ stateDiagram-v2
 | `id` | UUID | PK | |
 | `user_id` | UUID | FK → users | Người nhận commission |
 | `order_id` | UUID | FK → orders, NULLABLE | Đơn hàng trigger |
-| `type` | VARCHAR(20) | NOT NULL | REFERRAL/TEAM/GLOBAL/LOYALTY |
+| `type` | VARCHAR(20) | NOT NULL | REFERRAL/TEAM/GLOBAL (LOYALTY chỉ còn ở dòng lịch sử, đã bỏ ở R1) |
 | `amount` | DECIMAL(14,2) | NOT NULL | Số tiền |
 | `status` | VARCHAR(20) | DEFAULT 'PENDING' | PENDING/CREDITED/VOID |
 | `month` | VARCHAR(7) | NULLABLE | YYYY-MM (cho monthly) |

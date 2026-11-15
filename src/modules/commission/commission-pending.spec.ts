@@ -17,7 +17,7 @@ describe('M4 pending (held) commissions are counted separately', () => {
     expect(summarizePendingByType([]).pendingAmount).toBe('0.00');
   });
 
-  it('monthly overview: held TEAM/LOYALTY rows show in pending*, credited stays 0, action becomes RE_RUN_IDEMPOTENT', async () => {
+  it('monthly overview: held TEAM rows show in pending*, credited stays 0, action becomes RE_RUN_IDEMPOTENT', async () => {
     const qb = (raw: unknown[]) => {
       const q: any = {};
       for (const m of ['select', 'addSelect', 'where', 'andWhere', 'groupBy', 'addGroupBy', 'orderBy', 'limit'])
@@ -28,13 +28,12 @@ describe('M4 pending (held) commissions are counted separately', () => {
     const ordersQb = qb([{ yearMonth: '2026-05', orderCount: '3', gmv: '30000' }]);
     const ledgerQb = qb([
       { yearMonth: '2026-05', type: 'TEAM', status: 'PENDING', cnt: '2', payout: '1200.50' },
-      { yearMonth: '2026-05', type: 'LOYALTY', status: 'PENDING', cnt: '1', payout: '28000' },
     ]);
     const job = new MonthlyCommissionJob(
       { createQueryBuilder: () => ordersQb } as never,
       {} as never, {} as never, {} as never,
       { createQueryBuilder: () => ledgerQb } as never,
-      {} as never, {} as never, {} as never, {} as never, {} as never, {} as never,
+      {} as never, {} as never, {} as never, {} as never, {} as never,
     );
     const [row] = await job.listMonthlyOverview(1);
     expect(row.credited.teamCount).toBe(0);
@@ -42,10 +41,11 @@ describe('M4 pending (held) commissions are counted separately', () => {
     expect(row.pending).toEqual({
       teamCount: 2,
       teamPayoutTotal: '1200.50',
-      loyaltyCount: 1,
-      loyaltyPayoutTotal: '28000.00',
     });
-    expect(row.pendingAmount).toBe('29200.50');
+    expect(row.pendingAmount).toBe('1200.50');
+    expect(ledgerQb.andWhere).toHaveBeenCalledWith('c.type IN (:...types)', {
+      types: [CommissionType.TEAM],
+    });
     expect(row.suggestedAction).toBe('RE_RUN_IDEMPOTENT');
     expect(ledgerQb.andWhere).toHaveBeenCalledWith('c.status IN (:...statuses)', {
       statuses: [CommissionLedgerStatus.CREDITED, CommissionLedgerStatus.PENDING],

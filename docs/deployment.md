@@ -204,7 +204,7 @@ Production deploy uses `mq-seed` container:
 
 | Job | Schedule | Module | Mô tả |
 |-----|----------|--------|--------|
-| Monthly Commission | 1st of month, 00:00 | CommissionModule | Tính team/global/loyalty commission |
+| Monthly Commission | 1st of month, 00:00 | CommissionModule | Tính team commission (全勤獎/loyalty đã bỏ, CR 11/11 R1) |
 | Rank Reconcile | Daily 02:00 | MlmModule | Kiểm tra & cập nhật rank |
 | Expired Promotions | Daily 00:00 | MarketingModule | Chuyển promotion hết hạn → EXPIRED |
 
@@ -348,3 +348,20 @@ Since Phase 3 use `POST /admin/wallet/payouts/:payoutId/resolve` (SUPER_ADMIN on
 - **Maintenance flag**: if a backup is killed, writes resume by themselves within 120 s (previously the key stayed forever).
 - **Backups (X-06)**: `pg_dump` receives no DB URL in argv; the worker parses `DATABASE_URL` into `PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE/PGSSLMODE/PGSSLROOTCERT/...` for the child (plus `PATH`, nothing else inherited). Supported URL parameters: `sslmode`, `ssl=true` (-> `require`), `sslrootcert`, `sslcert`, `sslkey`, `connect_timeout`, `host`, `port`, `user`, `password`, `dbname`; IPv6 hosts and `postgres://u:p@/db?host=/socket` are handled. Any other parameter, an unparsable URL or a non-postgres scheme fails the backup with a generic error that never contains the URL. The zip is hashed and uploaded from a temp file as a stream with its length (never held in RAM). Size cap `BACKUP_MAX_BYTES` (positive integer, default 20 GiB; an invalid value logs a warning and uses the default): the dump file is measured every 2 s while `pg_dump` runs and the child is killed when it passes the cap (overshoot is at most 2 s of write throughput), and the finished dump and archive are checked again. The temp dir is created with `mkdtemp` under the OS temp dir (mode 0700, owner and mode verified), removed in `finally`, and the upload read stream is destroyed even when the upload rejects (the AWS SDK cannot retry a consumed stream: a failed upload fails the job and must be re-queued). `backups.error` (visible to admins) holds only a generic stage message such as "pg_dump failed (details are in the server log)"; the real error (host, user from `pg_dump` stderr) stays in the server log. The maintenance flag keeps its 120 s TTL and 30 s heartbeat. The worker needs temp space of roughly dump + zip.
 - **CI**: the workflow starts a `postgres:16-alpine` service and sets `TEST_DB_URL`, so the DB-gated specs run on every push (see testing.md).
+
+## 15. CR 11/11 phase A deploy notes
+
+### R1: 全勤獎 (LOYALTY) removed
+Code, API (`GET /admin/mlm/commissions/loyalty-history/:userId` is gone; the `loyalty` block is gone from `GET /admin/mlm/commissions/report` and `credited.loyalty*` / `pending.loyalty*` from the monthly overview), notification type `COMMISSION_LOYALTY_CREDITED` and the monthly job step are removed. **No data was deleted and no column was dropped.** Historical `commission_ledger` rows with `type = 'LOYALTY'` and `wallet_transactions` rows with `reason = 'LOYALTY'` stay readable; a historical PENDING LOYALTY row can still be flushed when the payout hold is released (it is credited with reason `LOYALTY` and a generic commission notification).
+
+Optional cleanup SQL (NOT run by any migration; run by hand only after taking a backup, and only if the owner confirms the LOYALTY rows are test data):
+
+```sql
+-- inspect first
+SELECT status, count(*), sum(payout_amount) FROM commission_ledger WHERE type = 'LOYALTY' GROUP BY status;
+-- reset the unused streak columns (harmless, optional)
+UPDATE users SET consecutive_qualifying_months = 0, last_loyalty_qualified_month = NULL
+ WHERE consecutive_qualifying_months <> 0 OR last_loyalty_qualified_month IS NOT NULL;
+-- destructive (irreversible): only for test databases
+-- DELETE FROM commission_ledger WHERE type = 'LOYALTY' AND status <> 'CREDITED';
+```

@@ -98,7 +98,7 @@ const CRON_JOBS_REGISTRY: CronJobRegistryEntry[] = [
     id: 'monthly-commission',
     name: "Calculate last month's commissions",
     description:
-      'On the 1st each month (Taiwan time): calculate team and loyalty commissions for the month just ended. Platform-wide rewards are handled separately by quarter.',
+      'On the 1st each month (Taiwan time): calculate team commissions for the month just ended. Platform-wide rewards are handled separately by quarter.',
     category: 'commission',
     cronExpression: '0 2 1 * *',
     schedule: `1st of each month at 02:00 ${SETTLEMENT_TIMEZONE}`,

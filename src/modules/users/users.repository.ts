@@ -144,22 +144,6 @@ export class UsersRepository {
     );
   }
 
-  async updateLoyaltyProgress(
-    userId: string,
-    data: {
-      consecutiveQualifyingMonths: number;
-      lastLoyaltyQualifiedMonth: string | null | undefined;
-    },
-  ): Promise<void> {
-    await this.orm.update(
-      { id: userId },
-      {
-        consecutiveQualifyingMonths: data.consecutiveQualifyingMonths,
-        lastLoyaltyQualifiedMonth: data.lastLoyaltyQualifiedMonth ?? null,
-      },
-    );
-  }
-
   async referralCodeExists(code: string): Promise<boolean> {
     const count = await this.orm.count({
       where: { referralCode: code.toUpperCase() },

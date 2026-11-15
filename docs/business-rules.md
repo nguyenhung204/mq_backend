@@ -196,11 +196,11 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 | C-02 | Referral rate: theo rank config (hoặc per-user override), cap 10% |
 | C-03 | Team commission: cho upline rank cao hơn F1 (differential) |
 | C-04 | Global fund: 2% doanh số platform → chia cho top ranks |
-| C-05 | Loyalty bonus: 28,000 TWD nếu đạt ≥ 2000 TWD/tháng × 12 tháng liên tiếp |
+| C-05 | ~~Loyalty bonus (全勤獎)~~ **đã bỏ (CR 11/11, R1)**: không còn job, API `loyalty-history`, báo cáo, thông báo. Dòng `commission_ledger.type='LOYALTY'` và `wallet_transactions.reason='LOYALTY'` cũ giữ nguyên để đọc lịch sử (enum đánh dấu deprecated); cột `users.consecutive_qualifying_months`, `users.last_loyalty_qualified_month` giữ lại nhưng không còn được ghi. SQL dọn dẹp tùy chọn: deployment.md mục 15 |
 | C-06 | Commission PENDING → CREDITED (credit vào ví) |
 | C-07 | Commission có thể VOID nếu order bị cancel/refund. Đảo hoa hồng CREDITED trừ ĐÚNG số điểm (PTS) đã cộng (đọc từ giao dịch ví cộng / `meta.points`, không tính lại từ TWD hay tỷ giá hiện tại); hàm đảo dùng cho cả 4 loại, hiện chỉ REFERRAL có `source_order_id` nên chỉ REFERRAL được kích hoạt theo đơn hoàn. Dòng PENDING chỉ bị VOID. Khóa dòng ledger (`pessimistic_write`) khi đảo để không ghi VOID đè CREDITED do flush |
 | C-09 | Đảo thiếu số dư (available < điểm đã cộng): fail closed, không trừ một phần, không âm; dòng giữ CREDITED với `meta.reversalPending=true` + `reversalPendingReason`, audit DB `commission.reversal.failed`, báo admin (`COMMISSION_JOB_FAILED`); thử lại bằng cron hàng giờ (`retryPendingReversals`, phút 17; chỉ audit, không báo lại) và ở lần đảo kế tiếp của cùng đơn. Không có sổ nợ |
-| C-10 | Đơn trở thành sales-eligible khi kỳ chứa `sales_eligible_at` đã có batch COMPLETED (tháng: TEAM/LOYALTY; quý: GLOBAL) được ghi audit `commission.late_order` và xem qua `GET /admin/commission/periods/late-orders?period=YYYY-MM|YYYYQn` (chỉ đọc; không đổi ai được trả). Bản ghi `commission.late_order`, `commission.reversal.failed`, `admin.wallet.payout.unreconciled` được loại khỏi job dọn audit 90 ngày |
+| C-10 | Đơn trở thành sales-eligible khi kỳ chứa `sales_eligible_at` đã có batch COMPLETED (tháng: TEAM; quý: GLOBAL) được ghi audit `commission.late_order` và xem qua `GET /admin/commission/periods/late-orders?period=YYYY-MM|YYYYQn` (chỉ đọc; không đổi ai được trả). Bản ghi `commission.late_order`, `commission.reversal.failed`, `admin.wallet.payout.unreconciled` được loại khỏi job dọn audit 90 ngày |
 | C-11 | Overview tháng, báo cáo hoa hồng và cây MLM tách hoa hồng PENDING (đang giữ do `COMMISSION_PAYOUT_HOLD`) ra `pendingAmount`/`pending`; các trường cũ chỉ tính CREDITED |
 | C-12 | `ensureSeeded` của rank config chỉ thêm rank còn thiếu (INSERT ... ON CONFLICT DO NOTHING); không bao giờ ghi đè tên/`globalFundTier`/% mà admin đã sửa |
 | C-08 | Monthly calculation chạy bằng cron job |
@@ -212,7 +212,7 @@ Seller-first; tiền hoàn **ngoài app**. Chi tiết: plan `rma_seller-first_fl
 | REFERRAL | Order sales-eligible | `order.subtotal × referralRate` |
 | TEAM | Order delivered (F2+) | Differential engine (rank gap) |
 | GLOBAL | Monthly cron | `2% × platform_revenue / eligible_users` |
-| LOYALTY | Monthly cron | 28,000 TWD lump sum nếu đạt điều kiện |
+| ~~LOYALTY~~ | (đã bỏ, R1) | không còn được tính; chỉ còn dòng lịch sử |
 
 ---
 
