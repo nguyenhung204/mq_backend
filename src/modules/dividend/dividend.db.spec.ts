@@ -334,6 +334,20 @@ const URL = process.env.TEST_DB_URL;
       expect(h.totalSlots).toBe(6); // conserved
     });
 
+    it('transfer of the ENTIRE balance leaves the source at 0 and the receiver with all of it; one more slot is refused', async () => {
+      await user(1);
+      await user(2);
+      await slots.setSlots(ADMIN, { userId: U(1), slots: 5, reason: 'seed' });
+      await expect(
+        slots.transfer(ADMIN, { fromUserId: U(1), toUserId: U(2), slots: 6, reason: 'too many' }),
+      ).rejects.toMatchObject({ response: { error: { code: 'DIVIDEND_SLOT_INSUFFICIENT' } } });
+      const r = await slots.transfer(ADMIN, { fromUserId: U(1), toUserId: U(2), slots: 5, reason: 'all of it' });
+      expect(r.legs.map((l) => [l.userId, l.slots])).toEqual([[U(1), 0], [U(2), 5]]);
+      const h = await slots.holdings();
+      expect(h.items.map((i) => [i.userId, i.slots])).toEqual([[U(2), 5]]);
+      expect(h.totalSlots).toBe(5);
+    });
+
     it('transfer atomicity: a failure on the second leg leaves NEITHER leg behind', async () => {
       await user(1);
       await user(2);
