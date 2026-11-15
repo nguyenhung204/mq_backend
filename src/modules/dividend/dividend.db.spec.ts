@@ -5,6 +5,7 @@ import { DividendRates1724740000000 } from '../../database/migrations/1724740000
 import { DividendSlots1724750000000 } from '../../database/migrations/1724750000000-DividendSlots';
 import { Order } from '../orders/entities/order.entity';
 import { RmaRequest } from '../orders/entities/rma-request.entity';
+import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { User } from '../users/entities/user.entity';
 import { SettingsService } from '../settings/settings.service';
 import { addDays } from './dividend-calc';
@@ -19,7 +20,7 @@ const URL = process.env.TEST_DB_URL;
   jest.setTimeout(120000);
   let ds: DataSource;
   const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-  const ADMIN = { id: U(900) } as never;
+  const ADMIN = { id: U(900) } as unknown as AuthUser;
   const audit = { info: jest.fn(), error: jest.fn() };
 
   let days: number | null = null;
