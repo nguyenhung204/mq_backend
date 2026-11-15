@@ -170,10 +170,7 @@ describe('OrderProofRetentionJob', () => {
       OrderStatus.CONFIRMED,
       OrderStatus.PACKED,
       OrderStatus.SHIPPED,
-      OrderStatus.CANCELLED,
-      OrderStatus.REFUND_APPROVED,
-      OrderStatus.REFUNDED,
-    ])('never purges the bill of a %s order even if the query returned it', async (status) => {
+    ])('never purges the bill of an in-flight %s order even if a query returned it', async (status) => {
       orderRepo.findById.mockResolvedValue({ ...deliveredOrder, status });
       proofFiles.findPaymentDueForPurge.mockResolvedValueOnce([
         { ...file },
@@ -183,6 +180,47 @@ describe('OrderProofRetentionJob', () => {
       expect(paymentImages.tryDeleteByUrl).not.toHaveBeenCalled();
       expect(managerSave).not.toHaveBeenCalled();
       expect(proofFiles.stampPurge).not.toHaveBeenCalled();
+    });
+
+    describe('orders that closed without completion: upload-based 60 days, not a year', () => {
+      const NOW60 = new Date('2026-11-15T00:00:00Z');
+      const old = new Date('2026-09-01T00:00:00Z'); // > 60 days before NOW60
+      const recent = new Date('2026-10-20T00:00:00Z'); // < 60 days
+      it.each([OrderStatus.CANCELLED, OrderStatus.REFUND_APPROVED, OrderStatus.REFUNDED])(
+        'a %s order: the bill and its history are purged once 60 days after upload have passed',
+        async (status) => {
+          orderRepo.findById.mockResolvedValue({ ...deliveredOrder, status });
+          proofFiles.findDueForPurge.mockResolvedValueOnce([
+            { ...file, uploadedAt: old },
+            { ...file, id: 'h1', kind: OrderProofKind.PAYMENT_HISTORY, url: 'https://cdn.example/old.webp', uploadedAt: old },
+          ]);
+          await job.purgeDue(NOW60);
+          expect(paymentImages.tryDeleteByUrl).toHaveBeenCalledTimes(2);
+          expect(proofFiles.stampPurge).toHaveBeenCalledWith(['file-1', 'h1'], NOW60);
+        },
+      );
+
+      it('a DELIVERED order later REFUNDED is no longer on the 1-year rule', async () => {
+        orderRepo.findById.mockResolvedValue({ ...deliveredOrder, status: OrderStatus.REFUNDED });
+        proofFiles.findDueForPurge.mockResolvedValueOnce([{ ...file, uploadedAt: old }]);
+        await job.purgeDue(NOW60);
+        expect(paymentImages.tryDeleteByUrl).toHaveBeenCalledTimes(1);
+      });
+
+      it('a closed order whose bill is younger than 60 days is kept', async () => {
+        orderRepo.findById.mockResolvedValue({ ...deliveredOrder, status: OrderStatus.CANCELLED });
+        proofFiles.findDueForPurge.mockResolvedValueOnce([{ ...file, uploadedAt: recent }]);
+        await job.purgeDue(NOW60);
+        expect(paymentImages.tryDeleteByUrl).not.toHaveBeenCalled();
+        expect(proofFiles.stampPurge).not.toHaveBeenCalled();
+      });
+
+      it('a DELIVERED order is never purged through the upload-based path, however old the bill', async () => {
+        orderRepo.findById.mockResolvedValue({ ...deliveredOrder, deliveredAt: new Date('2026-06-01T00:00:00Z') });
+        proofFiles.findDueForPurge.mockResolvedValueOnce([{ ...file, uploadedAt: old }]);
+        await job.purgeDue(NOW60);
+        expect(paymentImages.tryDeleteByUrl).not.toHaveBeenCalled();
+      });
     });
 
     it('never purges a DELIVERED order that has no delivered_at, or a missing order', async () => {

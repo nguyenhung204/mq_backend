@@ -142,3 +142,21 @@ export function toPaymentProofRetentionView(input: {
     daysUntilDelete,
   };
 }
+
+/**
+ * Payment proof of a CANCELLED / REFUNDED / REFUND_APPROVED order (including a DELIVERED
+ * order that was refunded later): kept for the upload-based period only (same cutoff as the
+ * RMA files), not for a year. In-flight and DELIVERED orders never match here.
+ */
+export function isClosedOrderPaymentProofPurgeable(
+  order: { status: string },
+  file: { uploadedAt: Date },
+  now: Date,
+): boolean {
+  return (
+    (CLOSED_STATUS_VALUES as readonly string[]).includes(order.status) &&
+    file.uploadedAt.getTime() <= proofPurgeCutoffAt(now).getTime()
+  );
+}
+
+const CLOSED_STATUS_VALUES = ['CANCELLED', 'REFUNDED', 'REFUND_APPROVED'] as const;

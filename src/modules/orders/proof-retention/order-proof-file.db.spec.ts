@@ -112,6 +112,25 @@ const URL = process.env.TEST_DB_URL;
     expect(await repo.findPaymentDueForNotice(15, far)).toEqual([]);
   });
 
+  it('payment proofs of CANCELLED / REFUNDED / REFUND_APPROVED orders follow the upload-based 60/45/30-day queries; in-flight and DELIVERED never do', async () => {
+    const now = new Date('2026-11-15T00:00:00Z');
+    const closed: string[] = [];
+    for (const status of ['CANCELLED', 'REFUNDED', 'REFUND_APPROVED']) {
+      closed.push(await seed(status, null));
+    }
+    for (const status of ['PENDING', 'PAID', 'CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED']) {
+      await seed(status, new Date('2020-01-01T00:00:00Z'));
+    }
+    expect(ids(await repo.findDueForPurge(now)).sort()).toEqual([...closed].sort()); // uploaded 2020
+    // a bill uploaded 50 days before `now` is in the 45-day reminder window, 35 days in the 30-day notice window
+    await ds.query(`UPDATE order_proof_files SET uploaded_at = $1`, [new Date(now.getTime() - 50 * 86_400_000)]);
+    expect(ids(await repo.findDueForPurge(now))).toEqual([]);
+    expect(ids(await repo.findDueForRemind(now)).sort()).toEqual([...closed].sort());
+    await ds.query(`UPDATE order_proof_files SET uploaded_at = $1`, [new Date(now.getTime() - 35 * 86_400_000)]);
+    expect(ids(await repo.findDueForNotice(now)).sort()).toEqual([...closed].sort());
+    expect(ids(await repo.findDueForRemind(now))).toEqual([]);
+  });
+
   it('RMA files are served only by the legacy upload-based queries, payment files only by the new ones', async () => {
     const now = new Date('2026-11-15T00:00:00Z');
     const pay = await seed('DELIVERED', new Date('2020-01-01T00:00:00Z'));

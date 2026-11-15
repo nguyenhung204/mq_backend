@@ -18,6 +18,27 @@ const DEFAULT_LIMIT = 200;
 
 const PAYMENT_KINDS = [OrderProofKind.PAYMENT, OrderProofKind.PAYMENT_HISTORY];
 const RMA_KINDS = [OrderProofKind.RMA_EVIDENCE, OrderProofKind.RMA_REFUND];
+/**
+ * Orders that will never complete normally (or no longer count as completed): their payment
+ * proofs follow the upload-based 30/45/60-day rule, not the 1-year-from-completion rule.
+ * Not listed (PENDING, PAID, CONFIRMED, PACKED, SHIPPED) = still in flight = never purged;
+ * DELIVERED has its own R7 queries.
+ */
+export const CLOSED_ORDER_STATUSES = [
+  OrderStatus.CANCELLED,
+  OrderStatus.REFUNDED,
+  OrderStatus.REFUND_APPROVED,
+] as const;
+/** Upload-based (60-day) rule applies to: RMA files, and payment files of closed orders. */
+const UPLOAD_BASED_WHERE = `(
+  f.kind IN (:...rmaKinds)
+  OR (f.kind IN (:...payKinds) AND f.order_id IN (SELECT co.id FROM orders co WHERE co.status IN (:...closedStatuses)))
+)`;
+const UPLOAD_BASED_PARAMS = {
+  rmaKinds: RMA_KINDS,
+  payKinds: PAYMENT_KINDS,
+  closedStatuses: [...CLOSED_ORDER_STATUSES],
+};
 
 /**
  * R7: first day (Asia/Taipei date) a payment proof may be deleted =
@@ -92,7 +113,7 @@ export class OrderProofFileRepository {
     return this.orm
       .createQueryBuilder('f')
       .where('f.purged_at IS NULL')
-      .andWhere('f.kind IN (:...kinds)', { kinds: RMA_KINDS })
+      .andWhere(UPLOAD_BASED_WHERE, UPLOAD_BASED_PARAMS)
       .andWhere('f.uploaded_at <= :cutoff', { cutoff: proofPurgeCutoffAt(now) })
       .orderBy('f.uploaded_at', 'ASC')
       .take(limit)
@@ -103,7 +124,7 @@ export class OrderProofFileRepository {
     return this.orm
       .createQueryBuilder('f')
       .where('f.purged_at IS NULL')
-      .andWhere('f.kind IN (:...kinds)', { kinds: RMA_KINDS })
+      .andWhere(UPLOAD_BASED_WHERE, UPLOAD_BASED_PARAMS)
       .andWhere('f.notice_45_at IS NULL')
       .andWhere('f.uploaded_at <= :remind', { remind: proofRemindCutoffAt(now) })
       .andWhere('f.uploaded_at > :purge', { purge: proofPurgeCutoffAt(now) })
@@ -116,7 +137,7 @@ export class OrderProofFileRepository {
     return this.orm
       .createQueryBuilder('f')
       .where('f.purged_at IS NULL')
-      .andWhere('f.kind IN (:...kinds)', { kinds: RMA_KINDS })
+      .andWhere(UPLOAD_BASED_WHERE, UPLOAD_BASED_PARAMS)
       .andWhere('f.notice_30_at IS NULL')
       .andWhere('f.uploaded_at <= :notice', { notice: proofNoticeCutoffAt(now) })
       .andWhere('f.uploaded_at > :remind', { remind: proofRemindCutoffAt(now) })

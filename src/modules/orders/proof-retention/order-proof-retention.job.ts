@@ -16,7 +16,7 @@ import { RmaRepository } from '../rma/rma.repository';
 import { OrderNotifyService } from '../shared/order-notify.service';
 import { OrderRepository } from '../shared/order.repository';
 import { OrderProofFileRepository } from './order-proof-file.repository';
-import { isPaymentProofPurgeable } from './proof-retention';
+import { isClosedOrderPaymentProofPurgeable, isPaymentProofPurgeable } from './proof-retention';
 
 /** Milestone 30 = 30 days left, 45 = 15 days left (name kept from the RMA upload-based notices). */
 const DAYS_LEFT_BY_MILESTONE = { 30: '30', 45: '15' } as const;
@@ -39,7 +39,8 @@ export class OrderProofRetentionJob {
    * Daily 03:00 GMT+8.
    * Payment proofs (R7): purge from the day after the 1-year anniversary of the
    * order's completion; notices 30 and 15 days before that day.
-   * RMA evidence / refund proofs (unchanged): 30/45-day reminders, 60-day purge.
+   * RMA evidence / refund proofs, and payment proofs of CANCELLED / REFUNDED / REFUND_APPROVED
+   * orders: 30/45-day reminders, 60-day purge from upload.
    */
   @Cron('0 3 * * *', { timeZone: SETTLEMENT_IANA_TZ })
   async runDailyRetention(): Promise<void> {
@@ -150,13 +151,18 @@ export class OrderProofRetentionJob {
 
     for (const file of files) {
       // R7: a payment proof is deleted only for a COMPLETED (DELIVERED) order and
-      // only from the day after its 1-year anniversary. The query already
+      // only from the day after its 1-year anniversary, or, for a CANCELLED / REFUNDED /
+      // REFUND_APPROVED order, once the upload-based 60 days are over. The query already
       // filters this; the check is repeated on the order as read here so a
       // status change in between (or a query/JS disagreement) keeps the file.
       if (
         (file.kind === OrderProofKind.PAYMENT ||
           file.kind === OrderProofKind.PAYMENT_HISTORY) &&
-        !(order && isPaymentProofPurgeable(order, now))
+        !(
+          order &&
+          (isPaymentProofPurgeable(order, now) ||
+            isClosedOrderPaymentProofPurgeable(order, file, now))
+        )
       ) {
         this.logger.info(
           { fileId: file.id, orderId },
