@@ -16,6 +16,17 @@ export async function openScratchDb(
   const url = process.env.TEST_DB_URL as string;
   const admin = new DataSource({ type: 'postgres', url });
   await admin.initialize();
+  // TypeORM runs CREATE EXTENSION IF NOT EXISTS "uuid-ossp" on every synchronize; on a fresh
+  // database several suites doing that at once can collide on pg_extension. Create it once,
+  // serialised by an advisory lock (best effort: a role without the privilege just skips).
+  try {
+    await admin.query('SELECT pg_advisory_lock(7770001)');
+    await admin.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp" SCHEMA public');
+  } catch {
+    /* synchronize will report a real problem */
+  } finally {
+    await admin.query('SELECT pg_advisory_unlock(7770001)').catch(() => undefined);
+  }
   await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
   await admin.query(`CREATE SCHEMA "${schema}"`);
   await admin.destroy();

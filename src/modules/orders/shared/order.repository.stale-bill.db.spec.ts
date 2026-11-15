@@ -1,5 +1,4 @@
 import 'reflect-metadata';
-import * as path from 'path';
 import { DataSource } from 'typeorm';
 import { dropScratchDb, openScratchDb } from '../../../common/testing/scratch-db';
 import { Order } from '../entities/order.entity';
@@ -16,7 +15,7 @@ const URL = process.env.TEST_DB_URL;
 
   beforeAll(async () => {
     ds = await openScratchDb('t_stale_bill', {
-      entities: [path.join(__dirname, '../../../**/*.entity.ts')],
+      entities: [Order],
       synchronize: true,
     });
     repo = new OrderRepository(ds.getRepository(Order));

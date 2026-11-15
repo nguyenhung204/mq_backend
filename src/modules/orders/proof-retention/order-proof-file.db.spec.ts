@@ -1,5 +1,4 @@
 import 'reflect-metadata';
-import * as path from 'path';
 import { DataSource } from 'typeorm';
 import { dropScratchDb, openScratchDb } from '../../../common/testing/scratch-db';
 import { OrderProofFile, OrderProofKind } from '../entities/order-proof-file.entity';
@@ -20,7 +19,7 @@ const URL = process.env.TEST_DB_URL;
 
   beforeAll(async () => {
     ds = await openScratchDb('t_proof_ret', {
-      entities: [path.join(__dirname, '../../../**/*.entity.ts')],
+      entities: [Order, OrderProofFile],
       synchronize: true,
     });
     repo = new OrderProofFileRepository(ds.getRepository(OrderProofFile));
