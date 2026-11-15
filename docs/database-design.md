@@ -521,6 +521,7 @@ stateDiagram-v2
 |--------|-----------|
 | `dividend_rates` | `id uuid` PK, `seq bigserial` (unique), `rate_bps int` CHECK 0..10000, `effective_date date`, `reason text`, `created_by uuid`, `created_at`; index `(effective_date, seq)`. Trigger `trg_dividend_rates_guard`: INSERT with `effective_date` < today (Asia/Taipei) is rejected, UPDATE/DELETE are rejected. |
 | `dividend_slot_entries` | `id uuid` PK, `seq bigserial` (unique), `user_id uuid`, `quarter varchar(6)` CHECK `^\d{4}Q[1-4]$`, `slots int` CHECK >= 0, `expires_at timestamptz` NULL, `kind` in (SET, TRANSFER_OUT, TRANSFER_IN), `transfer_id uuid`, `counterparty_user_id uuid` (both set for transfer legs and only for them), `reason text`, `created_by uuid`, `created_at`; indexes `(user_id, quarter, seq)`, `(transfer_id)`. **Append-only**: trigger `trg_dividend_slot_entries_append_only`. |
+| `orders.payment_reuploaded_at` | timestamptz NULL (migration 1724770000000): stamped by a buyer re-upload of a bill that carried a rejection (seller or staff); restarts the stale-bill clock. |
 | `rma_requests.refund_amount` | unchanged column (migration 1724620000000); R3 now stores a partial amount in it. |
 
 `deploy/initdb` is NOT updated by this job: it needs the two tables, the two trigger functions/triggers and the 3 indexes above.

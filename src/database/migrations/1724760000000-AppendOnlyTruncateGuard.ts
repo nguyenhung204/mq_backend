@@ -4,7 +4,9 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * CR 11/11 review round 1: the append-only triggers of the settings history, the dividend
  * rates and the dividend slot entries are row-level and never fire for TRUNCATE. Add
  * statement-level BEFORE TRUNCATE triggers that refuse it. Additive and idempotent; down
- * removes only these triggers and the function. Tables that do not exist yet are skipped.
+ * removes only these triggers and the function. The three tables are created by earlier
+ * migrations (1724700000000, 1724740000000, 1724750000000), which run first: this migration does
+ * not create them and fails if one is missing.
  */
 const TABLES = ['system_settings_history', 'dividend_rates', 'dividend_slot_entries'];
 
