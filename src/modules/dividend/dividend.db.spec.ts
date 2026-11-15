@@ -159,6 +159,20 @@ const URL = process.env.TEST_DB_URL;
       expect(await ds.query(`SELECT count(*)::int AS n FROM dividend_rates`)).toEqual([{ n: 3 }]); // nothing was rewritten
     });
 
+    it('newest-first ordering uses the numeric seq (9 -> 10 must not sort as text)', async () => {
+      await user(1);
+      const f = addDays(taipeiToday(new Date()), 9);
+      for (let i = 1; i <= 12; i += 1) {
+        await rates.create(ADMIN, { ratePercent: i, effectiveDate: f, reason: `r${i}` });
+        await slots.setSlots(ADMIN, { userId: U(1), slots: i, reason: `s${i}` });
+      }
+      const items = (await rates.list()).items;
+      expect(items.map((i) => i.ratePercent)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+      expect(items[0].status).toBe('upcoming');
+      expect((await slots.history({ userId: U(1) })).map((h) => h.slots)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+      expect((await slots.history({})).map((h) => h.slots)[0]).toBe(12);
+    });
+
     it('concurrent writers of the same future date both land (serialised, latest seq wins)', async () => {
       const f = addDays(taipeiToday(new Date()), 7);
       await Promise.all([

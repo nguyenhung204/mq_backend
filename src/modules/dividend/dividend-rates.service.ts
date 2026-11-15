@@ -72,7 +72,7 @@ export class DividendRatesService {
     const today = taipeiToday(this.now());
     const rows: RateDbRow[] = await this.dataSource.query(
       `SELECT id, seq::text AS seq, rate_bps, effective_date::text AS effective_date, reason, created_by, created_at
-         FROM dividend_rates ORDER BY effective_date DESC, seq DESC`,
+         FROM dividend_rates ORDER BY dividend_rates.effective_date DESC, dividend_rates.seq DESC`,
     );
     const rateRows = rows.map(toRateRow);
     const now = rateOn(today, rateRows);

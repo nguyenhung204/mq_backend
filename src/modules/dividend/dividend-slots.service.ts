@@ -259,11 +259,11 @@ export class DividendSlotsService {
     const take = Math.min(Math.max(Math.trunc(opts.limit ?? 50) || 50, 1), 200);
     const rows: EntryDbRow[] = opts.userId
       ? await this.dataSource.query(
-          `SELECT ${ENTRY_COLUMNS} FROM dividend_slot_entries WHERE user_id = $1 ORDER BY seq DESC LIMIT $2`,
+          `SELECT ${ENTRY_COLUMNS} FROM dividend_slot_entries WHERE user_id = $1 ORDER BY dividend_slot_entries.seq DESC LIMIT $2`,
           [opts.userId, take],
         )
       : await this.dataSource.query(
-          `SELECT ${ENTRY_COLUMNS} FROM dividend_slot_entries ORDER BY seq DESC LIMIT $1`,
+          `SELECT ${ENTRY_COLUMNS} FROM dividend_slot_entries ORDER BY dividend_slot_entries.seq DESC LIMIT $1`,
           [take],
         );
     return rows.map(entryView);
