@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import { dropScratchDb, openScratchDb } from '../../common/testing/scratch-db';
 import { SystemSettings1724700000000 } from '../../database/migrations/1724700000000-SystemSettings';
+import { AppendOnlyTruncateGuard1724760000000 } from '../../database/migrations/1724760000000-AppendOnlyTruncateGuard';
 import { DividendRates1724740000000 } from '../../database/migrations/1724740000000-DividendRates';
 import { DividendSlots1724750000000 } from '../../database/migrations/1724750000000-DividendSlots';
 import { Order } from '../orders/entities/order.entity';
@@ -43,6 +44,9 @@ const URL = process.env.TEST_DB_URL;
       await m.up(qr);
       await m.up(qr); // idempotent
     }
+    const guard = new AppendOnlyTruncateGuard1724760000000();
+    await guard.up(qr);
+    await guard.up(qr); // idempotent
     await qr.release();
     rates = new DividendRatesService(ds, audit as never);
     locks = new DividendLockService(ds);
@@ -109,6 +113,20 @@ const URL = process.env.TEST_DB_URL;
       await expect(
         ds.query(`INSERT INTO dividend_slot_entries (user_id, quarter, slots, kind, reason, created_by) VALUES ('${U(1)}', '2026Q4', 1, 'TRANSFER_IN', 'r', '${U(9)}')`),
       ).rejects.toThrow(/ck_dividend_slot_entries_transfer/);
+    });
+
+    it('TRUNCATE is refused on all three append-only tables (statement-level trigger), data survives', async () => {
+      await user(1);
+      await slots.setSlots(ADMIN, { userId: U(1), slots: 3, reason: 'first' });
+      await rates.create(ADMIN, { ratePercent: 12, effectiveDate: addDays(taipeiToday(new Date()), 30), reason: 'client' });
+      await ds.query(
+        `INSERT INTO system_settings_history (key, old_value, new_value, reason) VALUES ('maxTotalSlots', 'null'::jsonb, '5'::jsonb, 'x')`,
+      );
+      for (const t of ['dividend_slot_entries', 'dividend_rates', 'system_settings_history']) {
+        await expect(ds.query(`TRUNCATE ${t}`)).rejects.toThrow(/TRUNCATE is not allowed/);
+        await expect(ds.query(`TRUNCATE ${t} CASCADE`)).rejects.toThrow(/TRUNCATE is not allowed/);
+        expect(await ds.query(`SELECT count(*)::int AS n FROM ${t}`)).not.toEqual([{ n: 0 }]);
+      }
     });
 
     it('rate rows reject UPDATE, DELETE and an effective date in the past even through raw SQL', async () => {

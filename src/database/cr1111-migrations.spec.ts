@@ -4,6 +4,7 @@ import { StaleBillReminder1724720000000 } from './migrations/1724720000000-Stale
 import { BackupScheduled1724730000000 } from './migrations/1724730000000-BackupScheduled';
 import { DividendRates1724740000000 } from './migrations/1724740000000-DividendRates';
 import { DividendSlots1724750000000 } from './migrations/1724750000000-DividendSlots';
+import { AppendOnlyTruncateGuard1724760000000 } from './migrations/1724760000000-AppendOnlyTruncateGuard';
 
 const run = async (
   m: { up: (q: never) => Promise<void>; down: (q: never) => Promise<void> },
@@ -22,6 +23,7 @@ describe('CR 11/11 phase A migrations are additive and idempotent', () => {
     new BackupScheduled1724730000000(),
     new DividendRates1724740000000(),
     new DividendSlots1724750000000(),
+    new AppendOnlyTruncateGuard1724760000000(),
   ];
 
   it('are named with a timestamp after the last phase 3 migration', () => {
@@ -32,7 +34,8 @@ describe('CR 11/11 phase A migrations are additive and idempotent', () => {
 
   it.each(all.map((m) => [m.name, m] as const))('%s up: no destructive statements, everything guarded', async (_n, m) => {
     const sql = await run(m, 'up');
-    expect(sql).not.toMatch(/\bDELETE\s+FROM\b|\bUPDATE\s+"?\w+"?\s+SET\b|\bTRUNCATE\b|\bDROP TABLE\b|\bDROP COLUMN\b/i);
+    // the truncate GUARD (trigger + message) is not a truncate
+    expect(sql.replace(/BEFORE TRUNCATE|TRUNCATE is not allowed/g, '')).not.toMatch(/\bDELETE\s+FROM\b|\bUPDATE\s+"?\w+"?\s+SET\b|\bTRUNCATE\b|\bDROP TABLE\b|\bDROP COLUMN\b/i);
     for (const stmt of sql.split(/\n(?=\s*(?:CREATE|ALTER|DROP))/)) {
       if (/CREATE TABLE|ADD COLUMN|CREATE INDEX|CREATE UNIQUE INDEX/i.test(stmt)) {
         expect(stmt).toMatch(/IF NOT EXISTS/i);
@@ -102,5 +105,17 @@ describe('CR 11/11 phase A migrations are additive and idempotent', () => {
     const down = await run(m, 'down');
     expect(down).toMatch(/DROP TABLE IF EXISTS "dividend_slot_entries"/);
     expect(down).not.toMatch(/\borders\b|\busers\b|system_settings/);
+  });
+
+  it('AppendOnlyTruncateGuard adds statement-level BEFORE TRUNCATE triggers to the three append-only tables; down removes only them', async () => {
+    const m = all[6];
+    const up = await run(m, 'up');
+    for (const t of ['system_settings_history', 'dividend_rates', 'dividend_slot_entries']) {
+      expect(up).toMatch(new RegExp(`CREATE TRIGGER "trg_${t}_no_truncate"\\s+BEFORE TRUNCATE ON "${t}"\\s+FOR EACH STATEMENT`));
+      expect(up).toMatch(new RegExp(`DROP TRIGGER IF EXISTS "trg_${t}_no_truncate"`));
+    }
+    const down = await run(m, 'down');
+    expect(down).toMatch(/DROP FUNCTION IF EXISTS append_only_truncate_guard\(\)/);
+    expect(down).not.toMatch(/DROP TABLE/);
   });
 });
