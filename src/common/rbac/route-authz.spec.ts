@@ -337,6 +337,14 @@ describe('route authorization enumeration', () => {
     ['GET /admin/settings', F, T, T, F, F, F, F],
     ['GET /admin/settings/:key/history', F, T, T, F, F, F, F],
     ['PUT /admin/settings/:key', F, F, T, F, F, F, F],
+    // R2b-e dividend: reads = VIEW_MLM_COMSN (staff only on /admin), writes = CONFIG_MLM without approval marker (SUPER_ADMIN only)
+    ['GET /admin/dividend/rates', T, T, T, F, F, F, F],
+    ['GET /admin/dividend/slots', T, T, T, F, F, F, F],
+    ['GET /admin/dividend/slots/history', T, T, T, F, F, F, F],
+    ['GET /admin/dividend/quarters/:quarter/report', T, T, T, F, F, F, F],
+    ['POST /admin/dividend/rates', F, F, T, F, F, F, F],
+    ['POST /admin/dividend/slots', F, F, T, F, F, F, F],
+    ['POST /admin/dividend/slots/transfer', F, F, T, F, F, F, F],
     // direct config writes
     ['PUT /admin/fx/rates', F, F, T, F, F, F, F],
     ['POST /admin/backups', F, F, T, F, F, F, F],

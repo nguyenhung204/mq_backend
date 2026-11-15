@@ -2,6 +2,8 @@ import { SystemSettings1724700000000 } from './migrations/1724700000000-SystemSe
 import { ProofRetentionAnniversary1724710000000 } from './migrations/1724710000000-ProofRetentionAnniversary';
 import { StaleBillReminder1724720000000 } from './migrations/1724720000000-StaleBillReminder';
 import { BackupScheduled1724730000000 } from './migrations/1724730000000-BackupScheduled';
+import { DividendRates1724740000000 } from './migrations/1724740000000-DividendRates';
+import { DividendSlots1724750000000 } from './migrations/1724750000000-DividendSlots';
 
 const run = async (
   m: { up: (q: never) => Promise<void>; down: (q: never) => Promise<void> },
@@ -18,6 +20,8 @@ describe('CR 11/11 phase A migrations are additive and idempotent', () => {
     new ProofRetentionAnniversary1724710000000(),
     new StaleBillReminder1724720000000(),
     new BackupScheduled1724730000000(),
+    new DividendRates1724740000000(),
+    new DividendSlots1724750000000(),
   ];
 
   it('are named with a timestamp after the last phase 3 migration', () => {
@@ -77,5 +81,26 @@ describe('CR 11/11 phase A migrations are additive and idempotent', () => {
     expect(down).toMatch(/DROP COLUMN IF EXISTS "pruned_at"/);
     expect(down).toMatch(/DROP COLUMN IF EXISTS "scheduled"/);
     expect(down).not.toMatch(/DROP TABLE/);
+  });
+
+  it('DividendRates creates one table with the guard trigger; down removes only it', async () => {
+    const m = all[4];
+    const up = await run(m, 'up');
+    expect(up).toMatch(/CREATE TABLE IF NOT EXISTS "dividend_rates"/);
+    expect(up).toMatch(/BEFORE INSERT OR UPDATE OR DELETE ON "dividend_rates"/);
+    expect(up).toMatch(/DROP TRIGGER IF EXISTS "trg_dividend_rates_guard"/); // re-runnable
+    const down = await run(m, 'down');
+    expect(down).toMatch(/DROP TABLE IF EXISTS "dividend_rates"/);
+    expect(down).not.toMatch(/\borders\b|\busers\b|system_settings/);
+  });
+
+  it('DividendSlots creates one table with the append-only trigger; down removes only it', async () => {
+    const m = all[5];
+    const up = await run(m, 'up');
+    expect(up).toMatch(/CREATE TABLE IF NOT EXISTS "dividend_slot_entries"/);
+    expect(up).toMatch(/BEFORE UPDATE OR DELETE ON "dividend_slot_entries"/);
+    const down = await run(m, 'down');
+    expect(down).toMatch(/DROP TABLE IF EXISTS "dividend_slot_entries"/);
+    expect(down).not.toMatch(/\borders\b|\busers\b|system_settings/);
   });
 });
