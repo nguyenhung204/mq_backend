@@ -164,4 +164,30 @@ describe('cancelStaleBill', () => {
       else expect(s.stock.release).not.toHaveBeenCalled();
     }
   });
+
+  describe('clock after a rejection (proof d0, reject d1, re-upload d9, N = 7)', () => {
+    const D = (n: number) => new Date(Date.UTC(2026, 10, 1 + n, 2, 0, 0));
+    const cut = (nowDay: number) => new Date(D(nowDay).getTime() - 7 * 86_400_000);
+    const rejectedThenReuploaded = {
+      paymentFirstProofAt: D(0),
+      paymentProofUploadedAt: D(9),
+      paymentRejectCount: 1,
+      paymentRejectedReason: null, // cleared by the re-upload
+    };
+
+    it('is NOT cancelled on day 9 or day 15, but is on day 16 (7 days after the re-upload)', async () => {
+      const s = setup(rejectedThenReuploaded);
+      await expect(s.service.cancelStaleBill('o1', cut(9), 7)).resolves.toBe(false);
+      await expect(s.service.cancelStaleBill('o1', cut(15), 7)).resolves.toBe(false);
+      expect(row(s.db).status).toBe('PENDING');
+      expect(s.stock.release).not.toHaveBeenCalled();
+      await expect(s.service.cancelStaleBill('o1', cut(16), 7)).resolves.toBe(true);
+    });
+
+    it('control: without a rejection the first proof is still the clock', async () => {
+      const s = setup({ paymentFirstProofAt: D(0), paymentProofUploadedAt: D(9), paymentRejectCount: 0 });
+      await expect(s.service.cancelStaleBill('o1', cut(7), 7)).resolves.toBe(true);
+    });
+  });
 });
+

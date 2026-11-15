@@ -1,3 +1,4 @@
+import { staleBillSince } from '../shared/stale-bill-clock';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import {
@@ -202,7 +203,7 @@ export class OrderCancelService {
   /**
    * R5: auto-cancel a PENDING order whose bill the seller left unhandled. The candidate
    * was read before the lock, so everything is re-checked on the locked row: still PENDING,
-   * bill still present and first uploaded at or before `firstProofBefore`, not purged, no
+   * bill still present and its clock (stale-bill-clock.ts) at or before `firstProofBefore`, not purged, no
    * seller rejection. Stock is released in the same transaction as the status change, and
    * a second call finds CANCELLED and does nothing (no double release). Returns whether
    * this call cancelled the order.
@@ -221,8 +222,8 @@ export class OrderCancelService {
       if (!order || order.status !== OrderStatus.PENDING) return null;
       if (
         !order.paymentProofUrl ||
-        !order.paymentFirstProofAt ||
-        order.paymentFirstProofAt.getTime() > firstProofBefore.getTime() ||
+        !staleBillSince(order) ||
+        staleBillSince(order)!.getTime() > firstProofBefore.getTime() ||
         order.paymentProofPurgedAt ||
         order.paymentRejectedReason
       ) {
@@ -242,6 +243,7 @@ export class OrderCancelService {
         buyerId: updated.buyerId,
         thresholdDays,
         firstProofAt: updated.paymentFirstProofAt?.toISOString() ?? null,
+        waitingSince: staleBillSince(updated)?.toISOString() ?? null,
         total: updated.total,
         currency: updated.currency,
       },

@@ -50,6 +50,18 @@ const URL = process.env.TEST_DB_URL;
     expect(rows.map((r) => r.id)).toEqual([ok]);
   });
 
+  it('clock after a rejection: proof d0, reject d1, re-upload d9, N = 7 -> not a candidate until d16; no rejection -> first proof', async () => {
+    const D = (n: number) => new Date(Date.UTC(2026, 10, 1 + n, 2, 0, 0));
+    const cut = (day: number) => new Date(D(day).getTime() - 7 * 86_400_000);
+    const re = await seed(30, { paymentFirstProofAt: D(0), paymentProofUploadedAt: D(9), paymentRejectCount: 1 });
+    const plain = await seed(31, { paymentFirstProofAt: D(0), paymentProofUploadedAt: D(9), paymentRejectCount: 0 });
+    const ids = async (day: number) =>
+      (await repo.findStaleBillCandidates({ firstProofBefore: cut(day) })).map((o) => o.id).sort();
+    expect(await ids(9)).toEqual([plain]);
+    expect(await ids(15)).toEqual([plain]);
+    expect(await ids(16)).toEqual([re, plain].sort());
+  });
+
   it('keyset-pages by id', async () => {
     for (let i = 20; i < 25; i += 1) await seed(i);
     const p1 = await repo.findStaleBillCandidates({ firstProofBefore: T0, limit: 2 });

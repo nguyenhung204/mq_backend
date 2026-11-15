@@ -1,3 +1,4 @@
+import { StaleBillClockFields, staleBillSince } from '../shared/stale-bill-clock';
 import { Injectable } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
@@ -101,8 +102,8 @@ export class StaleBillOrdersJob {
           // "needs handling" marker = the existing escalation flag (idempotent, locked re-check inside)
           if (
             !order.paymentEscalatedAt &&
-            order.paymentFirstProofAt &&
-            order.paymentFirstProofAt.getTime() <= escalateBefore.getTime()
+            staleBillSince(order) &&
+            staleBillSince(order)!.getTime() <= escalateBefore.getTime()
           ) {
             const result = await this.offPlatformPayment.escalateStaleProof(order);
             if (result.paymentEscalatedAt && !order.paymentEscalatedAt) escalated += 1;
@@ -122,16 +123,15 @@ export class StaleBillOrdersJob {
   }
 
   private async sendReminder(
-    order: { id: string; code: string; shopId: string; paymentFirstProofAt: Date | null },
+    order: { id: string; code: string; shopId: string } & StaleBillClockFields,
     now: Date,
     autoDays: number | null,
   ): Promise<void> {
-    const waited = order.paymentFirstProofAt
-      ? Math.max(1, Math.floor((now.getTime() - order.paymentFirstProofAt.getTime()) / MS_DAY))
-      : 1;
+    const since = staleBillSince(order);
+    const waited = since ? Math.max(1, Math.floor((now.getTime() - since.getTime()) / MS_DAY)) : 1;
     const tail =
       autoDays != null
-        ? ` The order is cancelled automatically ${autoDays} days after the first proof if it is still unhandled.`
+        ? ` The order is cancelled automatically ${autoDays} days after the bill was submitted (the latest upload after a rejection) if it is still unhandled.`
         : '';
     await this.orderNotify.toShopOwner(
       order.shopId,

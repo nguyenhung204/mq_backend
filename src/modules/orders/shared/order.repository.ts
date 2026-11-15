@@ -1,3 +1,4 @@
+import { STALE_BILL_SINCE_SQL } from './stale-bill-clock';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
@@ -156,8 +157,8 @@ export class OrderRepository {
   }
 
   /**
-   * R5: PENDING orders whose bill is waiting for the seller: a live bill, a first-proof
-   * stamp at or before `firstProofBefore`, not retention-purged, and no seller rejection
+   * R5: PENDING orders whose bill is waiting for the seller: a live bill, a bill clock
+   * (see stale-bill-clock.ts) at or before `firstProofBefore`, not retention-purged, and no seller rejection
    * on record (a rejected bill is back with the buyer, not unhandled). Keyset-paged by id.
    */
   async findStaleBillCandidates(opts: {
@@ -169,8 +170,8 @@ export class OrderRepository {
       .createQueryBuilder('o')
       .where('o.status = :status', { status: OrderStatus.PENDING })
       .andWhere('o.paymentProofUrl IS NOT NULL')
-      .andWhere('o.paymentFirstProofAt IS NOT NULL')
-      .andWhere('o.paymentFirstProofAt <= :before', { before: opts.firstProofBefore })
+      .andWhere(`${STALE_BILL_SINCE_SQL} IS NOT NULL`)
+      .andWhere(`${STALE_BILL_SINCE_SQL} <= :before`, { before: opts.firstProofBefore })
       .andWhere('o.paymentProofPurgedAt IS NULL')
       .andWhere('o.paymentRejectedReason IS NULL');
     if (opts.afterId) qb.andWhere('o.id > :afterId', { afterId: opts.afterId });
