@@ -170,6 +170,18 @@ export class DividendSlotsService {
       await this.assertUsers(manager, [fromUserId, toUserId]);
 
       const entries = await loadEntryLites(manager);
+      // A leg written at quarter Q carries forward only until the account's next version.
+      // If either account already has a later version, the two legs would no longer
+      // cancel out in that later quarter (slots created or destroyed): refuse.
+      const later = entries.filter(
+        (e) => e.quarter > quarter && (e.userId === fromUserId || e.userId === toUserId),
+      );
+      if (later.length > 0) {
+        throw dividendInvalid(
+          'An account involved already has a later-quarter version; transfer at the latest quarter instead',
+          { quarter, laterQuarters: [...new Set(later.map((e) => e.quarter))].sort() },
+        );
+      }
       const h = holdingsAt(entries, quarter);
       const from = h.get(fromUserId);
       const to = h.get(toUserId);

@@ -139,7 +139,9 @@ const URL = process.env.TEST_DB_URL;
     });
 
     it('today is allowed, but a date that already applies cannot be replaced; a future date can be superseded', async () => {
-      const today = taipeiToday(new Date());
+      const nowInstant = new Date();
+      rates.now = () => nowInstant;
+      const today = taipeiToday(nowInstant);
       await rates.create(ADMIN, { ratePercent: 8, effectiveDate: today, reason: 'now' });
       await expect(rates.create(ADMIN, { ratePercent: 9, effectiveDate: today, reason: 'rewrite' })).rejects.toMatchObject({
         response: { error: { code: 'DIVIDEND_RATE_CONFLICT' } },
@@ -296,6 +298,30 @@ const URL = process.env.TEST_DB_URL;
         { user_id: U(1), kind: 'SET', slots: 5 },
       ]);
       expect(audit.info).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'admin.dividend.slots.transfer' }));
+    });
+
+    it('transfer at an older open quarter is refused when an account has a later version (no slots created or destroyed)', async () => {
+      await user(1);
+      await user(2);
+      days = 15;
+      slots.now = () => new Date('2026-10-10T00:00:00Z'); // Q3 still open (XX = 15), Q4 current
+      await slots.setSlots(ADMIN, { userId: U(1), slots: 5, quarter: '2026Q3', reason: 'seed' });
+      await slots.setSlots(ADMIN, { userId: U(1), slots: 2, quarter: '2026Q4', reason: 'later version' });
+      const total = async () => (await slots.holdings('2026Q4')).totalSlots;
+      expect(await total()).toBe(2);
+      await expect(
+        slots.transfer(ADMIN, { fromUserId: U(1), toUserId: U(2), slots: 3, quarter: '2026Q3', reason: 'x' }),
+      ).rejects.toMatchObject({ response: { error: { code: 'DIVIDEND_INPUT_INVALID', details: { laterQuarters: ['2026Q4'] } } } });
+      // mirror: the receiver has the later version
+      await slots.setSlots(ADMIN, { userId: U(2), slots: 1, quarter: '2026Q4', reason: 'later version' });
+      await expect(
+        slots.transfer(ADMIN, { fromUserId: U(1), toUserId: U(2), slots: 3, quarter: '2026Q3', reason: 'x' }),
+      ).rejects.toBeDefined();
+      expect(await total()).toBe(3);
+      expect(await ds.query(`SELECT count(*)::int AS n FROM dividend_slot_entries WHERE kind <> 'SET'`)).toEqual([{ n: 0 }]);
+      // at the latest quarter it works and conserves the total
+      await slots.transfer(ADMIN, { fromUserId: U(1), toUserId: U(2), slots: 1, quarter: '2026Q4', reason: 'ok' });
+      expect(await total()).toBe(3);
     });
 
     it('transfer rules: same account, not enough slots, expiring source, unknown target', async () => {
