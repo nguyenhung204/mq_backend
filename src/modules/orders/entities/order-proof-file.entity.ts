@@ -46,6 +46,18 @@ export class OrderProofFile {
   @Column({ name: 'notice_45_at', type: 'timestamptz', nullable: true })
   notice45At: Date | null;
 
+  /**
+   * R7 (payment kinds only): notice sent 30 days before the deletion day.
+   * notice_30_at / notice_45_at above are the legacy upload-based notices and
+   * are only used for RMA evidence / refund proofs now.
+   */
+  @Column({ name: 'notice_before_30d_at', type: 'timestamptz', nullable: true })
+  noticeBefore30dAt: Date | null;
+
+  /** R7 (payment kinds only): notice sent 15 days before the deletion day. */
+  @Column({ name: 'notice_before_15d_at', type: 'timestamptz', nullable: true })
+  noticeBefore15dAt: Date | null;
+
   @Column({ name: 'purged_at', type: 'timestamptz', nullable: true })
   purgedAt: Date | null;
 

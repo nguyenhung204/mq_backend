@@ -7,7 +7,7 @@ import {
   isAwaitingUnpaidProof,
   unpaidNoBillDueAt,
 } from '../cancel/unpaid-no-bill';
-import { toProofRetentionView } from '../proof-retention/proof-retention';
+import { toPaymentProofRetentionView } from '../proof-retention/proof-retention';
 import { resolvePayable } from './payable-amount';
 
 export function toOrderItemView(item: OrderItem) {
@@ -68,10 +68,11 @@ export function toOrderView(
     paymentProofUploadedAt: order.paymentProofUploadedAt,
     paymentFirstProofAt: order.paymentFirstProofAt,
     paymentProofPurgedAt: order.paymentProofPurgedAt ?? null,
-    paymentProofRetention: toProofRetentionView({
+    paymentProofRetention: toPaymentProofRetentionView({
       url: order.paymentProofUrl,
       uploadedAt: order.paymentProofUploadedAt,
       purgedAt: order.paymentProofPurgedAt,
+      order,
     }),
     paymentRejectedReason: order.paymentRejectedReason,
     paymentRejectCount: order.paymentRejectCount ?? 0,

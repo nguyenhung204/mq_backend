@@ -17,7 +17,9 @@ import { RmaRepository } from '../rma/rma.repository';
 import { OrderNotifyService } from '../shared/order-notify.service';
 import { OrderRepository } from '../shared/order.repository';
 import { OrderProofFileRepository } from './order-proof-file.repository';
+import { isPaymentProofPurgeable } from './proof-retention';
 
+/** Milestone 30 = 30 days left, 45 = 15 days left (name kept from the RMA upload-based notices). */
 const DAYS_LEFT_BY_MILESTONE = { 30: '30', 45: '15' } as const;
 
 @Injectable()
@@ -34,17 +36,27 @@ export class OrderProofRetentionJob {
     private readonly logger: PinoLogger,
   ) {}
 
-  /** Daily 03:00 GMT+8 — 30/45-day reminders and 60-day S3 purge. */
+  /**
+   * Daily 03:00 GMT+8.
+   * Payment proofs (R7): purge from the day after the 1-year anniversary of the
+   * order's completion; notices 30 and 15 days before that day.
+   * RMA evidence / refund proofs (unchanged): 30/45-day reminders, 60-day purge.
+   */
   @Cron('0 3 * * *', { timeZone: SETTLEMENT_IANA_TZ })
   async runDailyRetention(): Promise<void> {
     const now = new Date();
     await this.purgeDue(now);
     await this.notifyMilestone(45, now);
     await this.notifyMilestone(30, now);
+    await this.notifyPaymentNotice(15, now);
+    await this.notifyPaymentNotice(30, now);
   }
 
   async purgeDue(now = new Date()): Promise<void> {
-    const files = await this.proofFiles.findDueForPurge(now);
+    const files = [
+      ...(await this.proofFiles.findDueForPurge(now)),
+      ...(await this.proofFiles.findPaymentDueForPurge(now)),
+    ];
     if (files.length === 0) return;
 
     this.logger.info(
@@ -89,6 +101,26 @@ export class OrderProofRetentionJob {
     }
   }
 
+  /** R7: payment-proof notice `daysBefore` the deletion day (30 or 15 days). */
+  async notifyPaymentNotice(daysBefore: 30 | 15, now = new Date()): Promise<void> {
+    const files = await this.proofFiles.findPaymentDueForNotice(daysBefore, now);
+    if (files.length === 0) return;
+
+    this.logger.info(
+      { count: files.length, daysBefore },
+      '[OrderProofRetentionJob] Sending payment proof retention notices',
+    );
+
+    for (const group of this.groupByOrder(files)) {
+      await this.proofFiles.stampPaymentNotice(
+        daysBefore,
+        group.files.map((f) => f.id),
+        now,
+      );
+      await this.notifyOrder(group.orderId, group.files, daysBefore === 30 ? 30 : 45);
+    }
+  }
+
   private groupByOrder(
     files: OrderProofFile[],
   ): Array<{ orderId: string; files: OrderProofFile[] }> {
@@ -118,16 +150,18 @@ export class OrderProofRetentionJob {
     const succeeded: OrderProofFile[] = [];
 
     for (const file of files) {
-      // H4: the live bill of a still-PENDING order is what the seller/admin
-      // must see to confirm it. Purging it strands the order (cannot be
-      // confirmed, never auto-cancelled), so keep it until the order moves on.
+      // R7: a payment proof is deleted only for a COMPLETED (DELIVERED) order and
+      // only from the day after its 1-year anniversary. The query already
+      // filters this; the check is repeated on the order as read here so a
+      // status change in between (or a query/JS disagreement) keeps the file.
       if (
-        order?.status === OrderStatus.PENDING &&
-        file.kind === OrderProofKind.PAYMENT
+        (file.kind === OrderProofKind.PAYMENT ||
+          file.kind === OrderProofKind.PAYMENT_HISTORY) &&
+        !(order && isPaymentProofPurgeable(order, now))
       ) {
         this.logger.info(
           { fileId: file.id, orderId },
-          '[OrderProofRetentionJob] Keeping payment proof of PENDING order',
+          '[OrderProofRetentionJob] Keeping payment proof: order not completed or retention year not over',
         );
         continue;
       }

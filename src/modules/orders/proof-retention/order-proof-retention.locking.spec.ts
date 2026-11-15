@@ -23,7 +23,8 @@ describe('OrderProofRetentionJob purge vs concurrent writer (RJ02)', () => {
       code: 'ORD-1',
       buyerId: 'b',
       shopId: 's',
-      status: OrderStatus.PAID,
+      status: OrderStatus.DELIVERED,
+      deliveredAt: new Date('2025-01-01T00:00:00Z'),
       paymentProofUrl: url,
       paymentProofPurgedAt: null,
       paymentProofHistory: [],
@@ -31,7 +32,8 @@ describe('OrderProofRetentionJob purge vs concurrent writer (RJ02)', () => {
     });
     const job = new OrderProofRetentionJob(
       {
-        findDueForPurge: jest.fn(async () => [{ ...file }]),
+        findDueForPurge: jest.fn(async () => []),
+        findPaymentDueForPurge: jest.fn(async () => [{ ...file }]),
         stampPurge: jest.fn(),
       } as never,
       { findById: jest.fn((id: string) => db.read(Order, id)) } as never,
@@ -57,7 +59,7 @@ describe('OrderProofRetentionJob purge vs concurrent writer (RJ02)', () => {
         await m.save(Order, o);
       });
     };
-    await Promise.all([job.purgeDue(), cancel()]);
+    await Promise.all([job.purgeDue(new Date('2027-06-01T00:00:00Z')), cancel()]);
     return db.get<{ status: string; cancelReason: string | null; paymentProofUrl: string | null }>(
       Order,
       'o1',
