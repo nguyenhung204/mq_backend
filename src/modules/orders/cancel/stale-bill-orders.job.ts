@@ -109,7 +109,17 @@ export class StaleBillOrdersJob {
             if (result.paymentEscalatedAt && !order.paymentEscalatedAt) escalated += 1;
           }
           if (await this.orderRepo.claimStaleBillReminder(order.id, today)) {
-            await this.sendReminder(order, now, autoDays);
+            try {
+              await this.sendReminder(order, now, autoDays);
+            } catch (err) {
+              // keep the per-day claim only if the reminder went out: hand it back so the next run retries
+              await this.orderRepo.releaseStaleBillReminder(
+                order.id,
+                today,
+                order.staleBillRemindedOn ?? null,
+              );
+              throw err;
+            }
             reminded += 1;
           }
         } catch (err) {

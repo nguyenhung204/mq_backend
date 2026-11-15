@@ -62,6 +62,16 @@ const URL = process.env.TEST_DB_URL;
     expect(await ids(16)).toEqual([re, plain].sort());
   });
 
+  it('a released claim can be claimed again the same day, but only while it still holds that day', async () => {
+    const id = await seed(40);
+    expect(await repo.claimStaleBillReminder(id, '2026-11-15')).toBe(true);
+    expect(await repo.claimStaleBillReminder(id, '2026-11-15')).toBe(false);
+    await repo.releaseStaleBillReminder(id, '2026-11-14', null); // not today's claim: untouched
+    expect(await repo.claimStaleBillReminder(id, '2026-11-15')).toBe(false);
+    await repo.releaseStaleBillReminder(id, '2026-11-15', null);
+    expect(await repo.claimStaleBillReminder(id, '2026-11-15')).toBe(true);
+  });
+
   it('keyset-pages by id', async () => {
     for (let i = 20; i < 25; i += 1) await seed(i);
     const p1 = await repo.findStaleBillCandidates({ firstProofBefore: T0, limit: 2 });

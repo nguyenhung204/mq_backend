@@ -16,7 +16,7 @@ const order = (id: string, hoursAgo: number, over: Partial<O> = {}): O => ({
 });
 
 describe('StaleBillOrdersJob (R5)', () => {
-  const orderRepo = { findStaleBillCandidates: jest.fn(), claimStaleBillReminder: jest.fn() };
+  const orderRepo = { findStaleBillCandidates: jest.fn(), claimStaleBillReminder: jest.fn(), releaseStaleBillReminder: jest.fn() };
   const cancelService = { cancelStaleBill: jest.fn() };
   const payment = { escalateStaleProof: jest.fn() };
   const notify = { toShopOwner: jest.fn() };
@@ -51,6 +51,9 @@ describe('StaleBillOrdersJob (R5)', () => {
       if (prev && prev >= today) return false;
       claimedDays.set(id, today);
       return true;
+    });
+    orderRepo.releaseStaleBillReminder.mockImplementation(async (id: string, today: string) => {
+      if (claimedDays.get(id) === today) claimedDays.delete(id);
     });
     cancelService.cancelStaleBill.mockResolvedValue(true);
     payment.escalateStaleProof.mockImplementation(async (o: O) => ({ ...o, paymentEscalatedAt: NOW }));
@@ -114,6 +117,31 @@ describe('StaleBillOrdersJob (R5)', () => {
       expect(notify.toShopOwner).toHaveBeenCalledTimes(2);
       expect(res.reminded).toBe(1);
       expect(logger.error).toHaveBeenCalledTimes(1);
+    });
+
+    it('a failed send hands the per-day claim back, so the next run the same day retries it (and a success keeps it)', async () => {
+      rows = [order('a', 30)];
+      notify.toShopOwner.mockRejectedValueOnce(new Error('boom'));
+      const first = await job.run(NOW);
+      expect(first.reminded).toBe(0);
+      expect(orderRepo.releaseStaleBillReminder).toHaveBeenCalledWith('a', '2026-11-15', null);
+      const second = await job.run(new Date(NOW.getTime() + 3600_000));
+      expect(second.reminded).toBe(1);
+      await job.run(new Date(NOW.getTime() + 7200_000));
+      expect(notify.toShopOwner).toHaveBeenCalledTimes(2); // claim kept after the success
+      expect(orderRepo.releaseStaleBillReminder).toHaveBeenCalledTimes(1);
+    });
+
+    it('the waited days of a re-uploaded bill count from the latest upload after a rejection', async () => {
+      rows = [
+        order('r', 30, {
+          paymentFirstProofAt: new Date(NOW.getTime() - 10 * 24 * 3600_000),
+          paymentProofUploadedAt: new Date(NOW.getTime() - 30 * 3600_000),
+          paymentRejectCount: 1,
+        } as never),
+      ];
+      await job.run(NOW);
+      expect(notify.toShopOwner.mock.calls[0][2] as string).toContain('1 day(s)');
     });
 
     it('pages through more orders than one page without repeating or skipping any', async () => {

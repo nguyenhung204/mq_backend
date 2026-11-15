@@ -195,6 +195,20 @@ export class OrderRepository {
   }
 
   /**
+   * Undo a claim of `today` after the reminder could not be sent, so the next run can try
+   * again. Only touches the row while it still carries exactly today's claim.
+   */
+  async releaseStaleBillReminder(orderId: string, today: string, previous: string | null): Promise<void> {
+    await this.orm
+      .createQueryBuilder()
+      .update(Order)
+      .set({ staleBillRemindedOn: previous })
+      .where('id = :id', { id: orderId })
+      .andWhere('stale_bill_reminded_on = :today', { today })
+      .execute();
+  }
+
+  /**
    * PENDING with first proof before `uploadedBefore` and not yet escalated.
    * Clock is `paymentFirstProofAt` so re-uploads cannot stall SLA.
    */
