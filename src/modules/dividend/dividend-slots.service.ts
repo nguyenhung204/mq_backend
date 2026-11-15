@@ -115,7 +115,7 @@ export class DividendSlotsService {
     const out = await this.dataSource.transaction(async (manager) => {
       await this.lockSlots(manager);
       const now = this.now();
-      await this.assertEditable(quarter, now);
+      await this.assertEditable(quarter, now, manager);
       await this.assertUsers(manager, [userId]);
 
       const entries = await loadEntryLites(manager);
@@ -166,7 +166,7 @@ export class DividendSlotsService {
     const out = await this.dataSource.transaction(async (manager) => {
       await this.lockSlots(manager);
       const now = this.now();
-      await this.assertEditable(quarter, now);
+      await this.assertEditable(quarter, now, manager);
       await this.assertUsers(manager, [fromUserId, toUserId]);
 
       const entries = await loadEntryLites(manager);
@@ -289,8 +289,8 @@ export class DividendSlotsService {
   }
 
   /** R8: a locked quarter rejects every edit. */
-  private async assertEditable(quarter: string, now: Date): Promise<void> {
-    const lock = await this.locks.state(quarter, now);
+  private async assertEditable(quarter: string, now: Date, manager: EntityManager): Promise<void> {
+    const lock = await this.locks.state(quarter, now, manager);
     if (lock.locked) throw dividendQuarterLocked(quarter, lock.lockAt);
   }
 

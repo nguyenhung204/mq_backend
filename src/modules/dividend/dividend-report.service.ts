@@ -50,6 +50,11 @@ export class DividendReportService {
     const firstDay = taipeiToday(start);
     const lastDay = taipeiToday(new Date(end.getTime() - 1));
 
+    // R8 for the report: once the quarter is locked its figures must not move, so only
+    // refunds COMPLETED up to the lock instant are subtracted; later ones are shown apart.
+    const lock = await this.locks.state(quarter, now);
+    const cutoff = lock.locked ? lock.lockAt : null;
+
     const data = await this.dataSource.transaction('REPEATABLE READ', async (manager) => {
       await manager.query('SET TRANSACTION READ ONLY');
       const rateRows: RateRow[] = (
@@ -58,19 +63,22 @@ export class DividendReportService {
              FROM dividend_rates`,
         )
       ).map(toRateRow);
-      const daily: Array<{ d: string; orders: string; base_cents: string }> = await manager.query(
+      const daily: Array<{ d: string; orders: string; base_cents: string; late_cents: string; late_orders: string }> = await manager.query(
         `SELECT to_char((o.sales_eligible_at AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS d,
                 COUNT(*)::text AS orders,
-                SUM(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0))::text AS base_cents
+                SUM(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0))::text AS base_cents,
+                SUM(COALESCE(r.late, 0))::text AS late_cents,
+                COUNT(*) FILTER (WHERE COALESCE(r.late, 0) > 0)::text AS late_orders
            FROM orders o
            LEFT JOIN LATERAL (
-             SELECT SUM(ROUND(x.refund_amount * 100)) AS cents
+             SELECT SUM(ROUND(x.refund_amount * 100)) FILTER (WHERE $3::timestamptz IS NULL OR x.status_changed_at <= $3::timestamptz) AS cents,
+                    SUM(ROUND(x.refund_amount * 100)) FILTER (WHERE $3::timestamptz IS NOT NULL AND x.status_changed_at > $3::timestamptz) AS late
                FROM rma_requests x
               WHERE x.order_id = o.id AND x.status = 'COMPLETED'
            ) r ON TRUE
           WHERE o.sales_eligible_at >= $1 AND o.sales_eligible_at < $2 AND o.status = 'DELIVERED'
           GROUP BY 1 ORDER BY 1`,
-        [start, end],
+        [start, end, cutoff],
       );
       const pending: Array<{ n: string }> = await manager.query(
         `SELECT COUNT(*)::text AS n FROM orders
@@ -91,7 +99,6 @@ export class DividendReportService {
       accounts: holdings.map((h) => ({ userId: h.userId, slots: h.slots })),
     });
     const users = await this.slots.userInfo(calc.shares.map((s) => s.userId));
-    const lock = await this.locks.state(quarter, now);
     const closed = now.getTime() >= end.getTime();
     const salesBaseCents = intervals.reduce((a, i) => a + i.salesBaseCents, 0);
 
@@ -145,6 +152,13 @@ export class DividendReportService {
         amount: formatCents(calc.remainderCents),
       },
       excluded: { pendingRefundOrders: data.pendingRefundOrders },
+      /** Informational only, NOT applied to the pool: partial refunds completed after the quarter locked. */
+      refundsAfterLock: {
+        refundCents: data.daily.reduce((a, r) => a + num(r.late_cents), 0),
+        refund: formatCents(data.daily.reduce((a, r) => a + num(r.late_cents), 0)),
+        orderCount: data.daily.reduce((a, r) => a + num(r.late_orders), 0),
+        appliedToPool: false,
+      },
     };
   }
 }

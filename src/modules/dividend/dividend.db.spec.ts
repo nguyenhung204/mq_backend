@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import { dropScratchDb, openScratchDb } from '../../common/testing/scratch-db';
+import { SystemSettings1724700000000 } from '../../database/migrations/1724700000000-SystemSettings';
 import { DividendRates1724740000000 } from '../../database/migrations/1724740000000-DividendRates';
 import { DividendSlots1724750000000 } from '../../database/migrations/1724750000000-DividendSlots';
 import { Order } from '../orders/entities/order.entity';
@@ -23,14 +24,11 @@ const URL = process.env.TEST_DB_URL;
   const ADMIN = { id: U(900) } as unknown as AuthUser;
   const audit = { info: jest.fn(), error: jest.fn() };
 
-  let days: number | null = null;
   let caps: Record<string, number | null> = {};
   const settings = {
-    getDividendEditWindowDays: async () => days ?? 0,
-    history: async () => [], // XX never changed in these tests
     get: async (k: string) => caps[k] ?? null,
   } as unknown as SettingsService;
-  const locks = new DividendLockService(settings);
+  let locks: DividendLockService;
 
   let rates: DividendRatesService;
   let slots: DividendSlotsService;
@@ -41,18 +39,31 @@ const URL = process.env.TEST_DB_URL;
   beforeAll(async () => {
     ds = await openScratchDb('t_dividend', { entities: [Order, RmaRequest, User], synchronize: true });
     const qr = ds.createQueryRunner();
-    for (const m of [new DividendRates1724740000000(), new DividendSlots1724750000000()]) {
+    for (const m of [new SystemSettings1724700000000(), new DividendRates1724740000000(), new DividendSlots1724750000000()]) {
       await m.up(qr);
       await m.up(qr); // idempotent
     }
     await qr.release();
     rates = new DividendRatesService(ds, audit as never);
+    locks = new DividendLockService(ds);
     slots = new DividendSlotsService(ds, settings, locks, audit as never);
     report = new DividendReportService(ds, locks, slots, rates);
   });
   afterAll(async () => {
     await dropScratchDb(ds, 't_dividend');
   });
+
+  /** XX in force since "always" (history row dated 2000-01-01), straight into the settings tables. */
+  async function setXX(days: number | null) {
+    await ds.query(`DELETE FROM system_settings WHERE key = 'dividendEditWindowDays'`);
+    if (days !== null) {
+      await ds.query(`INSERT INTO system_settings (key, value) VALUES ('dividendEditWindowDays', $1::jsonb)`, [JSON.stringify(days)]);
+      await ds.query(
+        `INSERT INTO system_settings_history (key, old_value, new_value, reason, at) VALUES ('dividendEditWindowDays', 'null'::jsonb, $1::jsonb, 'test', '2000-01-01T00:00:00Z')`,
+        [JSON.stringify(days)],
+      );
+    }
+  }
 
   async function user(n: number) {
     await ds.query(
@@ -64,12 +75,15 @@ const URL = process.env.TEST_DB_URL;
 
   beforeEach(async () => {
     audit.info.mockReset();
-    days = null;
+    await setXX(null);
     caps = {};
     slots.now = () => NOW;
     rates.now = () => new Date();
     report.now = () => NOW;
     // append-only tables are cleared by dropping the triggers for the test only
+    await ds.query(`ALTER TABLE system_settings_history DISABLE TRIGGER trg_system_settings_history_append_only`);
+    await ds.query(`DELETE FROM system_settings_history`);
+    await ds.query(`ALTER TABLE system_settings_history ENABLE TRIGGER trg_system_settings_history_append_only`);
     for (const t of ['dividend_slot_entries', 'dividend_rates']) {
       const trg = t === 'dividend_rates' ? 'trg_dividend_rates_guard' : 'trg_dividend_slot_entries_append_only';
       await ds.query(`ALTER TABLE ${t} DISABLE TRIGGER ${trg}`);
@@ -237,7 +251,7 @@ const URL = process.env.TEST_DB_URL;
 
     it('R8 window: with XX = 15 the just-closed quarter stays editable until 00:01 of day T+XX+1, then locks', async () => {
       await user(1);
-      days = 15;
+      await setXX(15);
       slots.now = () => new Date('2026-10-15T16:00:59.999Z'); // 1 ms before 2026-10-16 00:01 Taipei
       await slots.setSlots(ADMIN, { userId: U(1), slots: 4, quarter: '2026Q3', reason: 'inside window' });
       slots.now = () => new Date('2026-10-15T16:01:00.000Z');
@@ -317,7 +331,7 @@ const URL = process.env.TEST_DB_URL;
     it('transfer at an older open quarter is refused when an account has a later version (no slots created or destroyed)', async () => {
       await user(1);
       await user(2);
-      days = 15;
+      await setXX(15);
       slots.now = () => new Date('2026-10-10T00:00:00Z'); // Q3 still open (XX = 15), Q4 current
       await slots.setSlots(ADMIN, { userId: U(1), slots: 5, quarter: '2026Q3', reason: 'seed' });
       await slots.setSlots(ADMIN, { userId: U(1), slots: 2, quarter: '2026Q4', reason: 'later version' });
@@ -336,6 +350,22 @@ const URL = process.env.TEST_DB_URL;
       // at the latest quarter it works and conserves the total
       await slots.transfer(ADMIN, { fromUserId: U(1), toUserId: U(2), slots: 1, quarter: '2026Q4', reason: 'ok' });
       expect(await total()).toBe(3);
+    });
+
+    it('R8 reads the FULL XX history from the database: with > 200 changes a locked quarter stays locked', async () => {
+      await user(1);
+      // XX = 0 until 2026-10-05 (Q3 locked at 2026-10-01 00:01 Taipei under it), then 250 later changes
+      await ds.query(`DELETE FROM system_settings WHERE key = 'dividendEditWindowDays'`);
+      await ds.query(
+        `INSERT INTO system_settings_history (key, old_value, new_value, reason, at)
+         SELECT 'dividendEditWindowDays', CASE WHEN g = 1 THEN 'null'::jsonb ELSE to_jsonb(300 + (g % 2)) END, to_jsonb(300 + ((g + 1) % 2)),
+                'bulk', timestamptz '2026-10-05T00:00:00Z' + (g || ' minutes')::interval
+           FROM generate_series(1, 250) g`,
+      );
+      await ds.query(`INSERT INTO system_settings (key, value) VALUES ('dividendEditWindowDays', '300'::jsonb)`);
+      await expect(
+        slots.setSlots(ADMIN, { userId: U(1), slots: 1, quarter: '2026Q3', reason: 'x' }),
+      ).rejects.toMatchObject({ response: { error: { code: 'DIVIDEND_QUARTER_LOCKED' } } });
     });
 
     it('transfer rules: same account, not enough slots, expiring source, unknown target', async () => {
@@ -389,9 +419,10 @@ const URL = process.env.TEST_DB_URL;
       } as never);
       return U(1000 + n);
     }
-    async function rma(orderId: string, status: string, amount: string | null) {
+    async function rma(orderId: string, status: string, amount: string | null, changedAt?: string) {
       await ds.getRepository(RmaRequest).insert({
         orderId, buyerId: U(1), shopId: U(2), status, reason: 'r',
+        ...(changedAt ? { statusChangedAt: new Date(changedAt) } : {}),
         bankInfo: { bankName: 'b', accountNumber: '1', accountName: 'a' },
         refundAmount: amount,
       } as never);
@@ -445,6 +476,35 @@ const URL = process.env.TEST_DB_URL;
       expect(r.totals.salesBaseCents).toBe(95_000 + 39_475);
       expect(r.totals.orderCount).toBe(3);
       expect(r.excluded.pendingRefundOrders).toBe(1);
+    });
+
+    it('a LOCKED quarter is stable: refunds completed after the lock are shown apart and not applied; an unlocked one counts them', async () => {
+      await user(1);
+      await slotRow(U(1), 1);
+      const o = await order(1, { total: '1000.00', shipping: '0.00', eligibleAt: '2099-05-01T04:00:00Z' });
+      await rma(o, 'COMPLETED', '100.00', '2099-06-10T00:00:00Z'); // before the lock
+      // XX = 0: Q2 2099 locks at 2099-06-30T16:01:00Z
+      await rma(o, 'COMPLETED', '400.00', '2099-06-30T16:01:00.001Z'); // after the lock
+      let r = await report.report(Q);
+      expect(r.locked).toBe(true);
+      expect(r.totals.salesBaseCents).toBe(90_000); // only the 100.00 completed before the lock
+      expect(r.totals.poolCents).toBe(9_000);
+      expect(r.refundsAfterLock).toEqual({ refundCents: 40_000, refund: '400.00', orderCount: 1, appliedToPool: false });
+      // the instant itself still counts as before the lock
+      await ds.query(`DELETE FROM rma_requests`);
+      await rma(o, 'COMPLETED', '400.00', '2099-06-30T16:01:00.000Z');
+      r = await report.report(Q);
+      expect(r.totals.salesBaseCents).toBe(60_000);
+      expect(r.refundsAfterLock.refundCents).toBe(0);
+      // unlocked: everything counts, nothing is "after the lock"
+      await ds.query(`DELETE FROM rma_requests`);
+      await rma(o, 'COMPLETED', '100.00', '2099-06-10T00:00:00Z');
+      await rma(o, 'COMPLETED', '400.00', '2099-06-30T16:01:00.001Z');
+      report.now = () => new Date('2099-06-20T00:00:00Z');
+      r = await report.report(Q);
+      expect(r.locked).toBe(false);
+      expect(r.totals.salesBaseCents).toBe(50_000);
+      expect(r.refundsAfterLock).toMatchObject({ refundCents: 0, orderCount: 0 });
     });
 
     it('rate change inside the quarter: orders before the effective date use 10%, from it 12% (reward date in Taipei)', async () => {
