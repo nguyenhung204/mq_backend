@@ -362,3 +362,10 @@ app.enableCors({
 | 11 | Set strong `MINIO_ROOT_PASSWORD` | Required |
 | 12 | Restrict Postgres to internal network | Required |
 | 13 | Set `TRUST_PROXY=<hops>` (e.g. `1`) when the API sits behind a reverse proxy; default `false`. Never `true` (client-spoofable). Without it the login throttler shares one bucket for all clients and audit IPs are the proxy's | Required behind proxy |
+
+## 10d. CR 11/11 phase A
+
+- **Settings store**: `GET /admin/settings`, `GET /admin/settings/:key/history` need `CONFIG_SYS` (ADMIN has the APPROVE scope, which is enough for reads; SUPER_ADMIN). `PUT /admin/settings/:key` needs `CONFIG_SYS` and is not an `@ApprovalAction`, so an APPROVE-scope role is refused on the mutating route: **only SUPER_ADMIN can write** (same pattern as `PUT /admin/fx/rates`). BUYER and SELLER get 403 (route-authz test). Each change needs a reason, is persisted to `audit_logs` (`admin.settings.update`, before/after) and appended to the DB-immutable `system_settings_history`.
+- **Auto-cancel of stale bills** is a system action: audit `order.auto_cancel_stale_bill` is in the money families (365 days), actor null.
+- **Scheduled backup** actor is the all-zero UUID (no real user); its audit rows carry no actor. Backup files of scheduled runs older than the 7 newest are deleted from object storage.
+- **Proof retention**: payment bills are kept 1 year from completion (business-rules CR-R7); the money audit retention (365 days) is unchanged.

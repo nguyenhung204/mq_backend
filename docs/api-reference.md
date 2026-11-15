@@ -403,3 +403,32 @@ Response meta:
 | `NOTIFICATION_BROADCAST_FORBIDDEN` | 400 | Admin gửi type `system` (catalog khóa) |
 | `NOTIFICATION_INVALID_TARGETS` | 400 | Targets rỗng / không hợp lệ |
 | `INTERNAL_ERROR` | 500 | Lỗi hệ thống |
+
+---
+
+## 20. CR 11/11 phase A additions
+
+### Settings — `/admin/settings` (R2a)
+
+| Method | Endpoint | Mô tả | Permission |
+|--------|----------|--------|-----------|
+| GET | `/admin/settings` | List all settings | CONFIG_SYS (ADMIN, SUPER_ADMIN) |
+| GET | `/admin/settings/:key/history?limit=` | Append-only change history, newest first (limit 1..200, default 50) | CONFIG_SYS |
+| PUT | `/admin/settings/:key` | Change one setting | CONFIG_SYS, SUPER_ADMIN only |
+
+`GET /admin/settings` -> `{ message, data: { items: [{ key, value, default, isDefault, min, max, nullable, description, nullMeaning, updatedBy, updatedAt }] } }` where `key` is one of `dividendEditWindowDays`, `proofStaleAutoCancelDays`, `maxSlotsPerAccount`, `maxTotalSlots`; `value` is an integer or null.
+`PUT /admin/settings/:key` body `{ "value": 15 | null, "reason": "3..500 chars" }` -> 200 `{ message: 'Setting updated' | 'Setting unchanged', data: { ...item, changed } }`. 400 `SETTING_INVALID` (not an integer, outside min/max, null where not allowed), 404 `SETTING_NOT_FOUND` (unknown key), 400 validation (reason missing/short, extra fields), 403 for other roles. History item: `{ id, key, oldValue, newValue, changedBy, reason, at }`.
+
+### Order views (R4, R7)
+
+Every order view (`/orders*`, `/admin/orders*`) gains `payableAmount: number`, `payableCurrency: string`, `fxRateLocked: number | null` (see business-rules CR-R4). `total`/`currency` remain the internal TWD amounts; show `payableAmount payableCurrency` to the buyer. `paymentProofRetention` for a bill: `status` `live` with `deleteAt: null` while the order is not completed; after completion `deleteAt` = first deletion day (Taipei midnight, ISO), `status: 'notice'` from 30 days before.
+
+### Removed (R1)
+
+`GET /admin/mlm/commissions/loyalty-history/:userId` is removed. `GET /admin/mlm/commissions/report` no longer has the `loyalty` block; `GET /admin/mlm/commissions/monthly-overview` rows no longer have `credited.loyaltyCount`, `credited.loyaltyPayoutTotal`, `pending.loyaltyCount`, `pending.loyaltyPayoutTotal`. `pending` of the report still lists a `LOYALTY` key (0 unless a historical held row exists).
+
+### Backups (R6)
+
+`GET /admin/backups` rows gain `scheduled: boolean` and `prunedAt: string | null`; scheduled rows have `createdBy = 00000000-0000-0000-0000-000000000000` (show as "system"). A pruned row has `storageKey: null` and cannot be downloaded.
+
+New error codes: `SETTING_INVALID` (400), `SETTING_NOT_FOUND` (404). New notification type: `ORDER_STALE_BILL_REMINDER` (seller). Removed: `COMMISSION_LOYALTY_CREDITED`.

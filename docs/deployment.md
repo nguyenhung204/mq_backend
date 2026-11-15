@@ -365,3 +365,13 @@ UPDATE users SET consecutive_qualifying_months = 0, last_loyalty_qualified_month
 -- destructive (irreversible): only for test databases
 -- DELETE FROM commission_ledger WHERE type = 'LOYALTY' AND status <> 'CREDITED';
 ```
+
+### R2a / R4 / R5 / R6 / R7 deploy notes
+
+- **Migrations (additive, idempotent, auto-run, `down()` provided)**: `1724700000000-SystemSettings` (tables `system_settings`, `system_settings_history`, function `system_settings_history_append_only()` + trigger), `1724710000000-ProofRetentionAnniversary` (`order_proof_files.notice_before_30d_at`, `notice_before_15d_at`), `1724720000000-StaleBillReminder` (`orders.stale_bill_reminded_on date NULL`, metadata-only), `1724730000000-BackupScheduled` (`backups.scheduled boolean NOT NULL DEFAULT false`, `backups.pruned_at`). **`deploy/initdb` must be updated by hand to match** (not done by this job).
+- **New env var**: `BACKUP_DAILY_ENABLED` (default false; true/1/on/yes enable). Listed in `.env.example`, also the already existing `BACKUP_MAX_BYTES`.
+- **Settings defaults**: nothing is seeded. Until an admin writes them: `proofStaleAutoCancelDays` null (no auto-cancel), `dividendEditWindowDays` null (read as 0), slot caps null (no cap).
+- **Cron jobs added**: `stale-bill-orders` 09:00 Asia/Taipei (reminders always on; auto-cancel only if the setting is set), `backup-daily` 23:00 Asia/Taipei (only if `BACKUP_DAILY_ENABLED`). `order-proof-retention` (03:00) now purges payment bills 1 year after completion.
+- **Storage cost of daily backups**: up to 7 scheduled full backups plus all manual ones are stored in object storage (about 7 x the zipped dump size), and each run needs temp space of about dump + zip under `/tmp` (the worker also freezes writes with the maintenance flag while the dump runs, 23:00 Taipei is the low-traffic slot). Size `BACKUP_MAX_BYTES` and the bucket accordingly; manual backups are not pruned and must be cleaned by hand.
+- **Proof retention behaviour change**: payment bills of orders that are not DELIVERED are no longer deleted at all, and delivered orders keep them 1 year. Bills that the old 60-day rule already deleted are gone for good.
+- **LOYALTY cleanup SQL**: see section 15 above (not run).

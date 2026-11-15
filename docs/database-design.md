@@ -500,3 +500,17 @@ stateDiagram-v2
 - Phase 2 (builder A): `1724500000000-WalletBalanceNonNegativeCheck` (CHECK NOT VALID, idempotent, `down()` bỏ constraint). Không có bảng/cột mới nào khác; trạng thái payout mới (`PROCESSING`, `PAID_UNRECONCILED`) nằm trong cột `varchar(20)` hiện có. `deploy/initdb` cần thêm constraint tương ứng (xem build-report).
 - Phase 2 (builder B): `1724600000000-OrderRefundObligations` (bảng `order_refund_obligations`: id, order_id UNIQUE, amount numeric(14,2), currency, reason, created_by, status OPEN, created_at; index `(status, created_at)`; `down()` drop bảng) và `1724610000000-StockLedgerSlipItemUnique` (unique `uq_stock_ledger_slip_item_type` trên `(slip_item_id, type)` — không chỉ `slip_item_id` vì chuyển kho có cả TRANSFER_OUT và TRANSFER_IN cùng item; migration kiểm trùng trước, nếu có trùng thì bỏ qua và `RAISE NOTICE`, không đổi dữ liệu). `deploy/initdb` cần thêm bảng và index tương ứng.
 - Phase 3 (builder C): `1724620000000-RmaRefundAmount` (`rma_requests.refund_amount numeric(14,2) NULL`, `refund_currency varchar(8) NULL`; set from `orders.total`/`orders.currency` at approve, filled at refund-sent for legacy rows; record only, no wallet movement; `down()` drops both columns) and `1724630000000-WashTradingFlags` (table `wash_trading_flags`: id, order_id, buyer_id, shop_id, seller_id, rule varchar(40), details jsonb, created_at; UNIQUE `(order_id, rule)`; index on `created_at`; `down()` drops the table). `bank_info` columns keep their type (jsonb / simple-json); the value is now an encryption envelope or legacy plaintext (see security.md 10c), no migration. `deploy/initdb` needs the two columns and the new table.
+
+### 3.14 CR 11/11 phase A (additive, migrations 1724700000000 .. 1724730000000)
+
+| Object | Definition |
+|--------|-----------|
+| `system_settings` | `key varchar(64)` PK, `value jsonb` NULL, `updated_by uuid` NULL, `updated_at timestamptz`. A missing row means the registry default. |
+| `system_settings_history` | `id uuid` PK, `key`, `old_value jsonb`, `new_value jsonb`, `changed_by uuid`, `reason text`, `at timestamptz`; index `(key, at)`. **Append-only**: trigger `trg_system_settings_history_append_only` rejects UPDATE and DELETE. |
+| `order_proof_files.notice_before_30d_at`, `notice_before_15d_at` | timestamptz NULL, R7 notice stamps for payment kinds (`notice_30_at` / `notice_45_at` stay for RMA files). |
+| `orders.stale_bill_reminded_on` | date NULL, last Asia/Taipei day the seller got the R5 reminder (atomic claim). |
+| `backups.scheduled` | boolean NOT NULL DEFAULT false, set by the daily job. |
+| `backups.pruned_at` | timestamptz NULL, the stored file of an old scheduled backup was deleted (the row stays; `storage_key` becomes NULL). |
+| Unchanged, deprecated | `users.consecutive_qualifying_months`, `users.last_loyalty_qualified_month` (R1: kept, no longer written); `commission_ledger.type = 'LOYALTY'` and `wallet_transactions.reason = 'LOYALTY'` rows stay readable. |
+
+`deploy/initdb` is NOT updated by this job (outside the allowed scope): it needs the two tables, the trigger function/trigger, the 5 new columns and the index above to match (see deployment.md section 15).
