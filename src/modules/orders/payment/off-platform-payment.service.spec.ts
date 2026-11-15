@@ -241,6 +241,23 @@ describe('OffPlatformPaymentService', () => {
     );
   });
 
+  it('a re-upload of a rejected bill (seller OR staff reject, escalated or not) stamps paymentReuploadedAt; a plain replacement does not', async () => {
+    proofImages.upload.mockResolvedValue('https://cdn.example.com/proof-3.jpg');
+    const file = { buffer: Buffer.from('x') } as Express.Multer.File;
+    const cases: Array<[string, Record<string, unknown>, boolean]> = [
+      ['seller reject', { paymentRejectedReason: 'Blurry', paymentRejectCount: 1 }, true],
+      ['staff reject (count stays 0), escalated', { paymentRejectedReason: 'Wrong amount', paymentRejectCount: 0, paymentEscalatedAt: new Date('2026-08-03T00:00:00Z') }, true],
+      ['no rejection on record', { paymentRejectedReason: null, paymentRejectCount: 0 }, false],
+    ];
+    for (const [label, over, stamped] of cases) {
+      managerSave.mockClear();
+      orderRepo.findById.mockResolvedValue({ ...pendingOrder, paymentFirstProofAt: new Date('2026-08-01T00:00:00Z'), ...over });
+      await service.uploadPaymentProof('buyer-1', 'order-1', file);
+      const saved = managerSave.mock.calls[0][1] as { paymentReuploadedAt?: Date | null };
+      expect({ label, stamped: saved.paymentReuploadedAt instanceof Date }).toEqual({ label, stamped });
+    }
+  });
+
   it('auto-escalates and notifies Admin/CS on the second seller reject', async () => {
     orderRepo.findById.mockResolvedValue({
       ...pendingOrder,

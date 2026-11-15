@@ -189,5 +189,23 @@ describe('cancelStaleBill', () => {
       await expect(s.service.cancelStaleBill('o1', cut(7), 7)).resolves.toBe(true);
     });
   });
+
+  describe('clock after a STAFF rejection (count stays 0) and re-upload, escalated or not', () => {
+    const D = (n: number) => new Date(Date.UTC(2026, 10, 1 + n, 2, 0, 0));
+    const cut = (nowDay: number) => new Date(D(nowDay).getTime() - 7 * 86_400_000);
+    it.each([[false], [true]])('escalated=%s: not cancelled on d10 or d15, cancelled on d16', async (escalated) => {
+      const s = setup({
+        paymentFirstProofAt: D(0),
+        paymentProofUploadedAt: D(9),
+        paymentReuploadedAt: D(9),
+        paymentRejectCount: 0,
+        paymentRejectedReason: null,
+        paymentEscalatedAt: escalated ? D(3) : null,
+      });
+      await expect(s.service.cancelStaleBill('o1', cut(10), 7)).resolves.toBe(false);
+      await expect(s.service.cancelStaleBill('o1', cut(15), 7)).resolves.toBe(false);
+      await expect(s.service.cancelStaleBill('o1', cut(16), 7)).resolves.toBe(true);
+    });
+  });
 });
 

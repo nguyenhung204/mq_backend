@@ -62,6 +62,19 @@ const URL = process.env.TEST_DB_URL;
     expect(await ids(16)).toEqual([re, plain].sort());
   });
 
+  it('staff reject (count 0) + re-upload d9, N = 7: not a candidate until d16, escalated or not (real DB)', async () => {
+    const D = (n: number) => new Date(Date.UTC(2026, 10, 1 + n, 2, 0, 0));
+    const cut = (day: number) => new Date(D(day).getTime() - 7 * 86_400_000);
+    const plain = await seed(50, { paymentFirstProofAt: D(0), paymentProofUploadedAt: D(9), paymentReuploadedAt: D(9), paymentRejectCount: 0 });
+    const esc = await seed(51, { paymentFirstProofAt: D(0), paymentProofUploadedAt: D(9), paymentReuploadedAt: D(9), paymentRejectCount: 0, paymentEscalatedAt: D(3) });
+    const old = await seed(52, { paymentFirstProofAt: D(0), paymentProofUploadedAt: D(0), paymentRejectCount: 0 });
+    const ids = async (day: number) =>
+      (await repo.findStaleBillCandidates({ firstProofBefore: cut(day) })).map((o) => o.id).sort();
+    expect(await ids(10)).toEqual([old]);
+    expect(await ids(15)).toEqual([old]);
+    expect(await ids(16)).toEqual([plain, esc, old].sort());
+  });
+
   it('a released claim can be claimed again the same day, but only while it still holds that day', async () => {
     const id = await seed(40);
     expect(await repo.claimStaleBillReminder(id, '2026-11-15')).toBe(true);

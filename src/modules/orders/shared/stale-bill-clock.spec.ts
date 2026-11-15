@@ -10,4 +10,12 @@ describe('staleBillSince', () => {
     expect(staleBillSince({ paymentFirstProofAt: a, paymentProofUploadedAt: null, paymentRejectCount: 1 })).toBe(a);
     expect(staleBillSince({})).toBeNull();
   });
+
+  it('a re-upload after ANY rejection (staff reject leaves the count at 0) is the clock; it wins over the legacy rule', () => {
+    const r = new Date('2026-11-12T00:00:00Z');
+    expect(staleBillSince({ paymentFirstProofAt: a, paymentProofUploadedAt: b, paymentRejectCount: 0, paymentReuploadedAt: r })).toBe(r);
+    expect(staleBillSince({ paymentFirstProofAt: a, paymentProofUploadedAt: b, paymentRejectCount: 2, paymentReuploadedAt: r })).toBe(r);
+    expect(staleBillSince({ paymentFirstProofAt: a, paymentReuploadedAt: null })).toBe(a);
+  });
 });
+

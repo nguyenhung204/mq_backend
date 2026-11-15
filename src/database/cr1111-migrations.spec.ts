@@ -5,6 +5,7 @@ import { BackupScheduled1724730000000 } from './migrations/1724730000000-BackupS
 import { DividendRates1724740000000 } from './migrations/1724740000000-DividendRates';
 import { DividendSlots1724750000000 } from './migrations/1724750000000-DividendSlots';
 import { AppendOnlyTruncateGuard1724760000000 } from './migrations/1724760000000-AppendOnlyTruncateGuard';
+import { PaymentReuploadedAt1724770000000 } from './migrations/1724770000000-PaymentReuploadedAt';
 
 const run = async (
   m: { up: (q: never) => Promise<void>; down: (q: never) => Promise<void> },
@@ -24,6 +25,7 @@ describe('CR 11/11 phase A migrations are additive and idempotent', () => {
     new DividendRates1724740000000(),
     new DividendSlots1724750000000(),
     new AppendOnlyTruncateGuard1724760000000(),
+    new PaymentReuploadedAt1724770000000(),
   ];
 
   it('are named with a timestamp after the last phase 3 migration', () => {
@@ -117,5 +119,13 @@ describe('CR 11/11 phase A migrations are additive and idempotent', () => {
     const down = await run(m, 'down');
     expect(down).toMatch(/DROP FUNCTION IF EXISTS append_only_truncate_guard\(\)/);
     expect(down).not.toMatch(/DROP TABLE/);
+  });
+
+  it('PaymentReuploadedAt adds one nullable timestamptz column to orders without a default; down drops only it', async () => {
+    const m = all[7];
+    const up = await run(m, 'up');
+    expect(up).toMatch(/ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "payment_reuploaded_at" TIMESTAMPTZ NULL/);
+    expect(up).not.toMatch(/NOT NULL|DEFAULT/i);
+    expect(await run(m, 'down')).toMatch(/DROP COLUMN IF EXISTS "payment_reuploaded_at"/);
   });
 });

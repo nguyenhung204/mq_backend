@@ -119,6 +119,25 @@ describe('StaleBillOrdersJob (R5)', () => {
       expect(logger.error).toHaveBeenCalledTimes(1);
     });
 
+    it('the needs-handling marker follows the bill clock: a bill re-uploaded after a (staff) rejection is not flagged until 48 h after the re-upload', async () => {
+      const reup = (hours: number) => new Date(NOW.getTime() - hours * 3600_000);
+      rows = [
+        order('fresh', 100, { paymentReuploadedAt: reup(30) } as never), // first proof 100 h ago, re-upload 30 h ago
+        order('due', 100, { paymentReuploadedAt: reup(49) } as never),
+      ];
+      const res = await job.run(NOW);
+      expect(payment.escalateStaleProof.mock.calls.map((c) => (c[0] as O).id)).toEqual(['due']);
+      expect(res.escalated).toBe(1);
+    });
+
+    it('a claim that replaces an OLDER day is handed back as that older day, not as null', async () => {
+      rows = [order('a', 30, { staleBillRemindedOn: '2026-11-13' } as never)];
+      claimedDays.set('a', '2026-11-13');
+      notify.toShopOwner.mockRejectedValueOnce(new Error('boom'));
+      await job.run(NOW);
+      expect(orderRepo.releaseStaleBillReminder).toHaveBeenCalledWith('a', '2026-11-15', '2026-11-13');
+    });
+
     it('a failed send hands the per-day claim back, so the next run the same day retries it (and a success keeps it)', async () => {
       rows = [order('a', 30)];
       notify.toShopOwner.mockRejectedValueOnce(new Error('boom'));
