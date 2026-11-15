@@ -514,3 +514,13 @@ stateDiagram-v2
 | Unchanged, deprecated | `users.consecutive_qualifying_months`, `users.last_loyalty_qualified_month` (R1: kept, no longer written); `commission_ledger.type = 'LOYALTY'` and `wallet_transactions.reason = 'LOYALTY'` rows stay readable. |
 
 `deploy/initdb` is NOT updated by this job (outside the allowed scope): it needs the two tables, the trigger function/trigger, the 5 new columns and the index above to match (see deployment.md section 15).
+
+### 3.15 CR 11/11 phase A2 (additive, migrations 1724740000000, 1724750000000)
+
+| Object | Definition |
+|--------|-----------|
+| `dividend_rates` | `id uuid` PK, `seq bigserial` (unique), `rate_bps int` CHECK 0..10000, `effective_date date`, `reason text`, `created_by uuid`, `created_at`; index `(effective_date, seq)`. Trigger `trg_dividend_rates_guard`: INSERT with `effective_date` < today (Asia/Taipei) is rejected, UPDATE/DELETE are rejected. |
+| `dividend_slot_entries` | `id uuid` PK, `seq bigserial` (unique), `user_id uuid`, `quarter varchar(6)` CHECK `^\d{4}Q[1-4]$`, `slots int` CHECK >= 0, `expires_at timestamptz` NULL, `kind` in (SET, TRANSFER_OUT, TRANSFER_IN), `transfer_id uuid`, `counterparty_user_id uuid` (both set for transfer legs and only for them), `reason text`, `created_by uuid`, `created_at`; indexes `(user_id, quarter, seq)`, `(transfer_id)`. **Append-only**: trigger `trg_dividend_slot_entries_append_only`. |
+| `rma_requests.refund_amount` | unchanged column (migration 1724620000000); R3 now stores a partial amount in it. |
+
+`deploy/initdb` is NOT updated by this job: it needs the two tables, the two trigger functions/triggers and the 3 indexes above.

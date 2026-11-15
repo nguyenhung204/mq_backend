@@ -432,3 +432,23 @@ Every order view (`/orders*`, `/admin/orders*`) gains `payableAmount: number`, `
 `GET /admin/backups` rows gain `scheduled: boolean` and `prunedAt: string | null`; scheduled rows have `createdBy = 00000000-0000-0000-0000-000000000000` (show as "system"). A pruned row has `storageKey: null` and cannot be downloaded.
 
 New error codes: `SETTING_INVALID` (400), `SETTING_NOT_FOUND` (404). New notification type: `ORDER_STALE_BILL_REMINDER` (seller). Removed: `COMMISSION_LOYALTY_CREDITED`.
+
+### Dividend (加盟主分紅) — `/admin/dividend` (R2b-e, R8)
+
+Reads need `VIEW_MLM_COMSN` (ACCOUNTANT, ADMIN, SUPER_ADMIN). Writes need `CONFIG_MLM` without approval marker (SUPER_ADMIN only), an `Idempotency-Key` header and a `reason` (3..500). BUYER/SELLER/WAREHOUSE/CS get 403. Nothing here writes to wallet, ledger or orders.
+
+| Method | Endpoint | Mô tả |
+|--------|----------|-------|
+| GET | `/admin/dividend/rates` | `data: { today, default:{rateBps,ratePercent}, current:{rateBps,ratePercent,rateId}, items:[{id,rateBps,ratePercent,effectiveDate,reason,createdBy,createdAt,status:'effective'|'upcoming'|'superseded',current}] }` |
+| POST | `/admin/dividend/rates` | body `{ratePercent:0..100 (2 decimals), effectiveDate:'YYYY-MM-DD' (today or later, GMT+8), reason}` -> 201 the new item. 400 `DIVIDEND_INPUT_INVALID` (past/invalid date, bad percent), 409 `DIVIDEND_RATE_CONFLICT` (that date already applies) |
+| GET | `/admin/dividend/slots?quarter=2026Q4` | `data: { quarter, locked, lockAt, editWindowDays, caps:{maxSlotsPerAccount,maxTotalSlots}, totalSlots, items:[{userId,email,fullName,slots,expiresAt,sinceQuarter}] }` (default current quarter) |
+| GET | `/admin/dividend/slots/history?userId=&limit=` | append-only log newest first: `{id,userId,quarter,slots,expiresAt,kind,transferId,counterpartyUserId,reason,createdBy,createdAt}` |
+| POST | `/admin/dividend/slots` | body `{userId, slots (absolute, >= 0), quarter? ('2026Q4', default current, not future), expiresAt? (ISO), reason}` -> 201 the new version. 409 `DIVIDEND_QUARTER_LOCKED` (details `{quarter,lockedAt}`), 409 `DIVIDEND_SLOT_CAP_EXCEEDED` (details `{violations,caps}`), 404 `DIVIDEND_USER_NOT_FOUND`, 400 `DIVIDEND_INPUT_INVALID` (also "no change") |
+| POST | `/admin/dividend/slots/transfer` | body `{fromUserId,toUserId,slots>=1,quarter?,reason}` -> 201 `{transferId, legs:[out,in]}`. 409 `DIVIDEND_SLOT_INSUFFICIENT` (not enough / expiring source), plus the lock/cap/user errors above |
+| GET | `/admin/dividend/quarters/:quarter/report` | READ-ONLY preview/report, see below |
+
+Report `data`: `{ quarter, range:{start,end,firstDay,lastDay}, closed, locked, lockAt, editWindowDays, currentQuarter, rewardDateSource:'orders.sales_eligible_at', byRateInterval:[{from,to,rateBps,ratePercent,rateId,isDefaultRate,orderCount,salesBaseCents,poolCents}], totals:{orderCount,salesBaseCents,salesBase,rawPoolCents,poolCents,pool,totalSlots,distributedNtd}, byAccount:[{userId,email,fullName,slots,shareNtd}], remainder:{label:'khoản thu từ tính toán chênh lệch',cents,amount}, excluded:{pendingRefundOrders} }`. Money is integer cents (`...Cents`) or a 2-decimal string; shares are whole NTD. `closed=false` means a projection of the running quarter. `poolCents` is 0 when `totalSlots` is 0 (`rawPoolCents` shows what the sales would give).
+
+### RMA approve with a partial refund (R3)
+
+`POST /rma/:rmaId/approve` and `POST /admin/rma/:rmaId/approve` accept an optional `refundAmount` (string or number, > 0, at most 2 decimals, at most what is left of the order total). Omitted = the whole remaining amount. `rma.refundAmount` / `refundCurrency` (TWD) show it. A partial refund keeps the order DELIVERED after completion (no REFUNDED, no commission reversal). 400 `RMA_REFUND_AMOUNT_INVALID` (details `{orderTotal, alreadyRefunded, requested}`).

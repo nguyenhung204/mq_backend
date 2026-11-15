@@ -375,3 +375,10 @@ UPDATE users SET consecutive_qualifying_months = 0, last_loyalty_qualified_month
 - **Storage cost of daily backups**: up to 7 scheduled full backups plus all manual ones are stored in object storage (about 7 x the zipped dump size), and each run needs temp space of about dump + zip under `/tmp` (the worker also freezes writes with the maintenance flag while the dump runs, 23:00 Taipei is the low-traffic slot). Size `BACKUP_MAX_BYTES` and the bucket accordingly; manual backups are not pruned and must be cleaned by hand.
 - **Proof retention behaviour change**: payment bills of orders that are not DELIVERED are no longer deleted at all, and delivered orders keep them 1 year. Bills that the old 60-day rule already deleted are gone for good.
 - **LOYALTY cleanup SQL**: see section 15 above (not run).
+
+### R2b-e / R3 (phase A2) deploy notes
+
+- **Migrations (additive, idempotent, auto-run, `down()` provided)**: `1724740000000-DividendRates` (`dividend_rates` + guard trigger), `1724750000000-DividendSlots` (`dividend_slot_entries` + append-only trigger). **`deploy/initdb` must be updated by hand to match** (not done by this job).
+- No new env var. Nothing seeded: the default rate (10%) is implicit; slots start empty, so every quarter report shows fund 0 until an admin allocates slots.
+- Nothing pays out: the dividend module only previews. No cron.
+- Order of use: set `dividendEditWindowDays` (and the slot caps if any) in `/admin/settings`, allocate slots, then read `/admin/dividend/quarters/:quarter/report`.
