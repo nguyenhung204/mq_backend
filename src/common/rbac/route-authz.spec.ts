@@ -333,6 +333,10 @@ describe('route authorization enumeration', () => {
     ['POST /admin/mlm/commissions/run-monthly', F, F, T, F, F, F, F],
     ['POST /admin/mlm/commissions/run-quarterly', F, F, T, F, F, F, F],
     ['POST /admin/mlm/commissions/flush-pending', F, F, T, F, F, F, F],
+    // R2a settings store: ADMIN (CONFIG_SYS = APPROVE scope) may read, only SUPER_ADMIN writes
+    ['GET /admin/settings', F, T, T, F, F, F, F],
+    ['GET /admin/settings/:key/history', F, T, T, F, F, F, F],
+    ['PUT /admin/settings/:key', F, F, T, F, F, F, F],
     // direct config writes
     ['PUT /admin/fx/rates', F, F, T, F, F, F, F],
     ['POST /admin/backups', F, F, T, F, F, F, F],

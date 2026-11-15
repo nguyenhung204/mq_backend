@@ -64,6 +64,7 @@ const MUTATING_PREFIXES = [
   'admin.finance.',
   'admin.rbac.',
   'admin.notification.',
+  'admin.settings.',
   'admin.order.',
   'product.',
   'user.',

@@ -49,6 +49,9 @@ import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
 import { Order } from './modules/orders/entities/order.entity';
 import { OrderProofFile } from './modules/orders/entities/order-proof-file.entity';
 import { OrderRefundObligation } from './modules/orders/entities/order-refund-obligation.entity';
+import { SystemSettingHistory } from './modules/settings/entities/system-setting-history.entity';
+import { SystemSetting } from './modules/settings/entities/system-setting.entity';
+import { SettingsModule } from './modules/settings/settings.module';
 import { WashTradingFlag } from './modules/orders/wash-trading/wash-trading-flag.entity';
 import { OrderItem } from './modules/orders/entities/order-item.entity';
 import { OrderStatusHistory } from './modules/orders/entities/order-status-history.entity';
@@ -140,6 +143,8 @@ import { FxModule } from './modules/fx/fx.module';
           OrderProofFile,
           OrderRefundObligation,
           WashTradingFlag,
+          SystemSetting,
+          SystemSettingHistory,
           OrderItem,
           OrderStatusHistory,
           RmaRequest,
@@ -230,6 +235,7 @@ import { FxModule } from './modules/fx/fx.module';
     SellerDashboardModule,
     RbacAdminModule,
     FxModule,
+    SettingsModule,
   ],
   controllers: [HealthController],
   providers: [
