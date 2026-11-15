@@ -379,6 +379,8 @@ UPDATE users SET consecutive_qualifying_months = 0, last_loyalty_qualified_month
 ### R2b-e / R3 (phase A2) deploy notes
 
 - **Migrations (additive, idempotent, auto-run, `down()` provided)**: `1724740000000-DividendRates` (`dividend_rates` + guard trigger), `1724750000000-DividendSlots` (`dividend_slot_entries` + append-only trigger). **`deploy/initdb` must be updated by hand to match** (not done by this job).
-- No new env var. Nothing seeded: the default rate (10%) is implicit; slots start empty, so every quarter report shows fund 0 until an admin allocates slots.
+- Migration `1724760000000-AppendOnlyTruncateGuard` (statement-level BEFORE TRUNCATE triggers on `system_settings_history`, `dividend_rates`, `dividend_slot_entries`; function `append_only_truncate_guard()`); `deploy/initdb` needs the same.
+- New optional env var `BACKUP_RUNNING_TIMEOUT_HOURS` (default 6): a QUEUED/RUNNING backup older than this is marked FAILED (audit `admin.backup.stale_marked_failed`, warn) and stops blocking new backups.
+- No other new env var. Nothing seeded: the default rate (10%) is implicit; slots start empty, so every quarter report shows fund 0 until an admin allocates slots.
 - Nothing pays out: the dividend module only previews. No cron.
 - Order of use: set `dividendEditWindowDays` (and the slot caps if any) in `/admin/settings`, allocate slots, then read `/admin/dividend/quarters/:quarter/report`.
