@@ -158,10 +158,17 @@ const URL = process.env.TEST_DB_URL;
         response: { error: { code: 'DIVIDEND_INPUT_INVALID' } },
       });
       await expect(rates.create(ADMIN, { ratePercent: 12.345, effectiveDate: today, reason: 'x' })).rejects.toBeDefined();
+      for (const bad of [12.345, 1e-9, 0.001, 0.005, 10.004]) {
+        await expect(rates.create(ADMIN, { ratePercent: bad, effectiveDate: today, reason: 'x' })).rejects.toMatchObject({
+          response: { error: { code: 'DIVIDEND_INPUT_INVALID' } },
+        });
+      }
       await expect(rates.create(ADMIN, { ratePercent: 101, effectiveDate: today, reason: 'x' })).rejects.toBeDefined();
       expect((await rates.list()).items).toEqual([]);
 
       const next = addDays(today, 10);
+      await rates.create(ADMIN, { ratePercent: 0.07, effectiveDate: addDays(today, 3), reason: 'tiny but exact' });
+      expect((await rates.list()).items[0].rateBps).toBe(7);
       const created = await rates.create(ADMIN, { ratePercent: 12.5, effectiveDate: next, reason: 'client letter' });
       expect(created).toMatchObject({ rateBps: 1250, ratePercent: 12.5, effectiveDate: next, status: 'upcoming', createdBy: ADMIN.id });
       const list = await rates.list();

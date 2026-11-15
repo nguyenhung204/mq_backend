@@ -109,7 +109,8 @@ export class DividendRatesService {
       throw dividendInvalid('ratePercent must be between 0 and 100', { field: 'ratePercent' });
     }
     const rateBps = Math.round(ratePercent * 100);
-    if (Math.abs(ratePercent * 100 - rateBps) > 1e-6) {
+    // exact: the percent must be the 2-decimal value of its own basis points (1e-9 or 0.001 are not)
+    if (rateBps / 100 !== ratePercent) {
       throw dividendInvalid('ratePercent allows at most 2 decimals', { field: 'ratePercent' });
     }
     if (!isRealDate(effectiveDate)) {
