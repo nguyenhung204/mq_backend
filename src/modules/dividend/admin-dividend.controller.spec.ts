@@ -5,6 +5,7 @@ import { Permission } from '../../common/constants/permissions';
 import { IDEMPOTENT_KEY } from '../../common/decorators/idempotent.decorator';
 import { PERMISSIONS_KEY } from '../../common/decorators/require-permissions.decorator';
 import { AdminDividendController } from './admin-dividend.controller';
+import { UpdateSettingDto } from '../settings/dto/update-setting.dto';
 import { CreateDividendRateDto, SetDividendSlotsDto, TransferDividendSlotsDto } from './dto/dividend.dto';
 
 const U1 = '00000000-0000-4000-8000-000000000001';
@@ -52,5 +53,23 @@ describe('AdminDividendController metadata and DTOs', () => {
     expect(await errs(TransferDividendSlotsDto, t)).toEqual([]);
     expect(await errs(TransferDividendSlotsDto, { ...t, slots: 0 })).toEqual(['slots']);
     expect(await errs(TransferDividendSlotsDto, { ...t, toUserId: 'nope' })).toEqual(['toUserId']);
+  });
+});
+
+describe('reasons are trimmed and whitespace-only is rejected (rate, slots, transfer, settings)', () => {
+  const U = '00000000-0000-4000-8000-000000000001';
+  const cases: Array<[string, new () => object, object]> = [
+    ['rate', CreateDividendRateDto, { ratePercent: 5, effectiveDate: '2026-12-01' }],
+    ['slots', SetDividendSlotsDto, { userId: U, slots: 1 }],
+    ['transfer', TransferDividendSlotsDto, { fromUserId: U, toUserId: U, slots: 1 }],
+    ['settings', UpdateSettingDto, { value: 1 }],
+  ];
+  it.each(cases)('%s DTO', async (_n, cls, base) => {
+    const make = (reason: string) => plainToInstance(cls as new () => { reason: string }, { ...base, reason });
+    expect((await validate(make('     '))).map((e) => e.property)).toEqual(['reason']);
+    expect((await validate(make('  ab  '))).map((e) => e.property)).toEqual(['reason']); // 2 chars once trimmed
+    const ok = make('  because  ');
+    expect(await validate(ok)).toEqual([]);
+    expect(ok.reason).toBe('because');
   });
 });

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsDate,
   IsInt,
@@ -26,7 +26,8 @@ export class CreateDividendRateDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   effectiveDate: string;
 
-  @ApiProperty({ minLength: 3, maxLength: 500 })
+  @ApiProperty({ minLength: 3, maxLength: 500, description: 'Trimmed; whitespace-only is rejected' })
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @MinLength(3)
   @MaxLength(500)
@@ -55,7 +56,8 @@ export class SetDividendSlotsDto {
   @IsDate()
   expiresAt?: Date;
 
-  @ApiProperty({ minLength: 3, maxLength: 500 })
+  @ApiProperty({ minLength: 3, maxLength: 500, description: 'Trimmed; whitespace-only is rejected' })
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @MinLength(3)
   @MaxLength(500)
@@ -82,7 +84,8 @@ export class TransferDividendSlotsDto {
   @Matches(/^\d{4}Q[1-4]$/)
   quarter?: string;
 
-  @ApiProperty({ minLength: 3, maxLength: 500 })
+  @ApiProperty({ minLength: 3, maxLength: 500, description: 'Trimmed; whitespace-only is rejected' })
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @MinLength(3)
   @MaxLength(500)
