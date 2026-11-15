@@ -338,6 +338,16 @@ export class RmaService {
     note?: string,
     refundAmount?: string,
   ) {
+    // A partial refund avoids REFUNDED and the commission reversal, so only
+    // platform staff may choose it; the seller approves the full remaining amount.
+    if (
+      refundAmount !== undefined &&
+      !actorRoles.some((r) => r === UserRole.ADMIN || r === UserRole.SUPER_ADMIN)
+    ) {
+      throw new RmaRefundAmountInvalidException(
+        'Only platform staff (ADMIN, SUPER_ADMIN) can set a partial refundAmount',
+      );
+    }
     const existing = await this.rmaRepo.findById(rmaId);
     if (!existing) throw new RmaNotFoundException();
     if (!isRmaOpenRequest(existing.status)) {
@@ -1772,10 +1782,8 @@ export class RmaService {
       return { rma: savedRma, order, partial };
     });
 
-    // A partial refund leaves a DELIVERED order: it may now pass the return window.
-    if (result.partial) {
-      await this.salesEligibility.markEligibleIfReady(result.order.id);
-    }
+    // A partial completion never touches orders.sales_eligible_at (markEligibleIfReady
+    // would backdate it); the regular eligibility job decides later, as for any DELIVERED order.
     return result;
   }
 

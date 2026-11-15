@@ -451,4 +451,4 @@ Report `data`: `{ quarter, range:{start,end,firstDay,lastDay}, closed, locked, l
 
 ### RMA approve with a partial refund (R3)
 
-`POST /rma/:rmaId/approve` and `POST /admin/rma/:rmaId/approve` accept an optional `refundAmount` (string or number, > 0, at most 2 decimals, at most what is left of the order total). Omitted = the whole remaining amount. `rma.refundAmount` / `refundCurrency` (TWD) show it. A partial refund keeps the order DELIVERED after completion (no REFUNDED, no commission reversal). 400 `RMA_REFUND_AMOUNT_INVALID` (details `{orderTotal, alreadyRefunded, requested}`).
+`POST /rma/:rmaId/approve` and `POST /admin/rma/:rmaId/approve` accept an optional `refundAmount` (staff only: ADMIN/SUPER_ADMIN; anyone else sending it gets 400 `RMA_REFUND_AMOUNT_INVALID`) (string or number, > 0, at most 2 decimals, at most what is left of the order total). Omitted = the whole remaining amount. `rma.refundAmount` / `refundCurrency` (TWD) show it. A partial refund keeps the order DELIVERED after completion (no REFUNDED, no commission reversal). 400 `RMA_REFUND_AMOUNT_INVALID` (details `{orderTotal, alreadyRefunded, requested}`).

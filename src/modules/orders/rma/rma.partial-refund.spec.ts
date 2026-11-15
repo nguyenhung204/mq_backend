@@ -44,6 +44,7 @@ describe('RmaService partial refund (R3)', () => {
     salesEligibility as never,
   );
 
+  const ELIGIBLE = new Date('2026-11-01T00:00:00Z');
   const rmaBase = {
     id: 'rma-1',
     orderId: 'order-1',
@@ -64,6 +65,7 @@ describe('RmaService partial refund (R3)', () => {
     status: OrderStatus.DELIVERED,
     total: '1000.00',
     currency: 'TWD',
+    salesEligibleAt: ELIGIBLE,
   };
 
   function withManagerRows(rma: object, order: object) {
@@ -105,7 +107,7 @@ describe('RmaService partial refund (R3)', () => {
 
     it('stores a partial amount (2 decimals) and flags it partial in the audit row', async () => {
       withManagerRows(rmaBase, orderBase);
-      const r = await service.approve('s', [UserRole.SELLER], 'rma-1', 'ok', '250.5');
+      const r = await service.approve('s', [UserRole.ADMIN], 'rma-1', 'ok', '250.5');
       expect(r.data.refundAmount).toBe('250.50');
       expect(r.data.refundCurrency).toBe('TWD');
       expect(orderRepo.save).toHaveBeenCalledWith(
@@ -120,6 +122,27 @@ describe('RmaService partial refund (R3)', () => {
       );
     });
 
+    it.each([[[UserRole.SELLER]], [[UserRole.CS]], [[UserRole.BUYER]], [[UserRole.SELLER, UserRole.CS]]])(
+      'roles %j cannot set a partial refundAmount (even a full-looking one): RMA_REFUND_AMOUNT_INVALID, nothing written',
+      async (roles) => {
+        withManagerRows(rmaBase, orderBase);
+        await expect(service.approve('s', roles, 'rma-1', undefined, '250.00')).rejects.toMatchObject({
+          response: { error: { code: 'RMA_REFUND_AMOUNT_INVALID' } },
+        });
+        await expect(service.approve('s', roles, 'rma-1', undefined, '1000.00')).rejects.toBeInstanceOf(
+          RmaRefundAmountInvalidException,
+        );
+        expect(orderRepo.save).not.toHaveBeenCalled();
+        expect(rmaRepo.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('a seller approving without refundAmount still gets the full-refund approve', async () => {
+      withManagerRows(rmaBase, orderBase);
+      const r = await service.approve('s', [UserRole.SELLER], 'rma-1');
+      expect(r.data.refundAmount).toBe('1000.00');
+    });
+
     it('default is the whole total, kept verbatim, and not partial', async () => {
       withManagerRows(rmaBase, orderBase);
       const r = await service.approve('s', [UserRole.SELLER], 'rma-1');
@@ -131,7 +154,7 @@ describe('RmaService partial refund (R3)', () => {
 
     it.each(['1000.01', '0', '0.00', '99999'])('rejects %s (above the total or not positive)', async (amt) => {
       withManagerRows(rmaBase, orderBase);
-      await expect(service.approve('s', [UserRole.SELLER], 'rma-1', undefined, amt)).rejects.toBeInstanceOf(
+      await expect(service.approve('s', [UserRole.ADMIN], 'rma-1', undefined, amt)).rejects.toBeInstanceOf(
         RmaRefundAmountInvalidException,
       );
       expect(orderRepo.save).not.toHaveBeenCalled();
@@ -145,7 +168,7 @@ describe('RmaService partial refund (R3)', () => {
       expect(def.data.refundAmount).toBe('600.00');
       withManagerRows(rmaBase, orderBase);
       await expect(
-        service.approve('s', [UserRole.SELLER], 'rma-1', undefined, '600.01'),
+        service.approve('s', [UserRole.SUPER_ADMIN], 'rma-1', undefined, '600.01'),
       ).rejects.toBeInstanceOf(RmaRefundAmountInvalidException);
     });
   });
@@ -170,7 +193,11 @@ describe('RmaService partial refund (R3)', () => {
       );
       expect(events.emit).not.toHaveBeenCalledWith(ORDER_REFUNDED_EVENT, expect.anything());
       expect(salesEligibility.clearOnRefund).not.toHaveBeenCalled();
-      expect(salesEligibility.markEligibleIfReady).toHaveBeenCalledWith('order-1');
+      // sales_eligible_at is never touched on the partial path: the order object keeps its value
+      // and no eligibility call (which could backdate it) is made
+      expect(salesEligibility.markEligibleIfReady).not.toHaveBeenCalled();
+      const saved = orderRepo.save.mock.calls.map((c) => c[0] as { salesEligibleAt?: Date | null });
+      expect(saved.every((o) => o.salesEligibleAt === ELIGIBLE)).toBe(true);
     });
 
     it('full amount equal to the total keeps the old behaviour (REFUNDED, clear, event)', async () => {
