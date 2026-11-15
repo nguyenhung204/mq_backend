@@ -156,6 +156,44 @@ export class OrderRepository {
   }
 
   /**
+   * R5: PENDING orders whose bill is waiting for the seller: a live bill, a first-proof
+   * stamp at or before `firstProofBefore`, not retention-purged, and no seller rejection
+   * on record (a rejected bill is back with the buyer, not unhandled). Keyset-paged by id.
+   */
+  async findStaleBillCandidates(opts: {
+    firstProofBefore: Date;
+    afterId?: string | null;
+    limit?: number;
+  }): Promise<Order[]> {
+    const qb = this.orm
+      .createQueryBuilder('o')
+      .where('o.status = :status', { status: OrderStatus.PENDING })
+      .andWhere('o.paymentProofUrl IS NOT NULL')
+      .andWhere('o.paymentFirstProofAt IS NOT NULL')
+      .andWhere('o.paymentFirstProofAt <= :before', { before: opts.firstProofBefore })
+      .andWhere('o.paymentProofPurgedAt IS NULL')
+      .andWhere('o.paymentRejectedReason IS NULL');
+    if (opts.afterId) qb.andWhere('o.id > :afterId', { afterId: opts.afterId });
+    return qb.orderBy('o.id', 'ASC').take(opts.limit ?? 100).getMany();
+  }
+
+  /**
+   * R5: claim the reminder of `today` (Asia/Taipei date) for one order. True only for the
+   * caller that moved the stamp forward, so two instances / two runs cannot both send.
+   */
+  async claimStaleBillReminder(orderId: string, today: string): Promise<boolean> {
+    const res = await this.orm
+      .createQueryBuilder()
+      .update(Order)
+      .set({ staleBillRemindedOn: today })
+      .where('id = :id', { id: orderId })
+      .andWhere('status = :status', { status: OrderStatus.PENDING })
+      .andWhere('(stale_bill_reminded_on IS NULL OR stale_bill_reminded_on < :today)', { today })
+      .execute();
+    return (res.affected ?? 0) > 0;
+  }
+
+  /**
    * PENDING with first proof before `uploadedBefore` and not yet escalated.
    * Clock is `paymentFirstProofAt` so re-uploads cannot stall SLA.
    */

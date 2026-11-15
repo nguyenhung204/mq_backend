@@ -37,6 +37,8 @@ export const MONEY_ACTION_PREFIXES = [
   'mlm.rank.',
   'rma.',
   'order.payment.',
+  // R5: system cancel of a PENDING order whose bill the seller left unhandled
+  'order.auto_cancel_stale_bill',
   'order.sales_eligible',
   'shop.bank_info.',
   'shop.payment_qr.',

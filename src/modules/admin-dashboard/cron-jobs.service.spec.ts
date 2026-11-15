@@ -27,4 +27,11 @@ describe('CronJobsService', () => {
       timezone: SETTLEMENT_IANA_TZ,
     });
   });
+
+  it('registers the daily stale-bill job at 09:00 GMT+8', () => {
+    expect(jobs.find((j) => j.id === 'stale-bill-orders')).toMatchObject({
+      cronExpression: '0 9 * * *',
+      timezone: SETTLEMENT_IANA_TZ,
+    });
+  });
 });

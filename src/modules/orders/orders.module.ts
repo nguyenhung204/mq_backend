@@ -25,6 +25,8 @@ import { OrderCancelService } from './cancel/order-cancel.service';
 import { OrderRefundObligationsService } from './cancel/order-refund-obligations.service';
 import { OrderRefundObligation } from './entities/order-refund-obligation.entity';
 import { OrderExpiryJob } from './cancel/order-expiry.job';
+import { StaleBillOrdersJob } from './cancel/stale-bill-orders.job';
+import { SettingsModule } from '../settings/settings.module';
 import { OrderProofFileRepository } from './proof-retention/order-proof-file.repository';
 import { OrderProofRetentionJob } from './proof-retention/order-proof-retention.job';
 import { OrderFulfillmentComplaintsService } from './fulfillment/order-fulfillment-complaints.service';
@@ -67,6 +69,7 @@ import { FxModule } from '../fx/fx.module';
       WashTradingFlag,
     ]),
     InventoryModule,
+    SettingsModule,
     ProductsModule,
     ShopsModule,
     UsersModule,
@@ -111,6 +114,7 @@ import { FxModule } from '../fx/fx.module';
     OffPlatformPaymentService,
     OrderFulfillmentComplaintsService,
     OrderExpiryJob,
+    StaleBillOrdersJob,
     OrderProofFileRepository,
     OrderProofRetentionJob,
   ],

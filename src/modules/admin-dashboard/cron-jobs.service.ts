@@ -65,10 +65,21 @@ const CRON_JOBS_REGISTRY: CronJobRegistryEntry[] = [
     id: 'order-proof-retention',
     name: 'Delete expired order proof files',
     description:
-      'Daily 03:00 GMT+8: remind at 30 and 45 days after upload; delete S3 proof files after 60 elapsed days (payment bills, RMA evidence, refund proof).',
+      'Daily 03:00 GMT+8: payment bills of completed (delivered) orders are deleted from the day after the 1-year anniversary of completion, with notices 30 and 15 days before; RMA evidence and refund proofs keep the 60-day rule.',
     category: 'orders',
     cronExpression: '0 3 * * *',
     schedule: `Every day at 03:00 ${SETTLEMENT_TIMEZONE}`,
+    timezone: CRON_TZ,
+    timezoneLabel: SETTLEMENT_TIMEZONE,
+  },
+  {
+    id: 'stale-bill-orders',
+    name: 'Remind sellers about unhandled payment proofs',
+    description:
+      'Daily 09:00 GMT+8: PENDING orders whose payment proof has waited over a day get one reminder to the seller and the needs-handling flag (after 48h); when the auto-cancel setting is on, orders unhandled for that many days are cancelled and stock released.',
+    category: 'orders',
+    cronExpression: '0 9 * * *',
+    schedule: `Every day at 09:00 ${SETTLEMENT_TIMEZONE}`,
     timezone: CRON_TZ,
     timezoneLabel: SETTLEMENT_TIMEZONE,
   },

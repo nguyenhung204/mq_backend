@@ -1,0 +1,76 @@
+import 'reflect-metadata';
+import * as path from 'path';
+import { DataSource } from 'typeorm';
+import { dropScratchDb, openScratchDb } from '../../../common/testing/scratch-db';
+import { Order } from '../entities/order.entity';
+import { OrderRepository } from './order.repository';
+
+/** R5: the candidate query and the per-day reminder claim on real Postgres. Gated on TEST_DB_URL. */
+const URL = process.env.TEST_DB_URL;
+(URL ? describe : describe.skip)('OrderRepository stale-bill queries (R5)', () => {
+  jest.setTimeout(120000);
+  let ds: DataSource;
+  let repo: OrderRepository;
+  const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const T0 = new Date('2026-11-10T00:00:00Z');
+
+  beforeAll(async () => {
+    ds = await openScratchDb('t_stale_bill', {
+      entities: [path.join(__dirname, '../../../**/*.entity.ts')],
+      synchronize: true,
+    });
+    repo = new OrderRepository(ds.getRepository(Order));
+  });
+  afterAll(async () => {
+    await dropScratchDb(ds, 't_stale_bill');
+  });
+  beforeEach(async () => {
+    await ds.query('DELETE FROM orders');
+  });
+
+  async function seed(n: number, over: Record<string, unknown> = {}) {
+    await ds.getRepository(Order).insert({
+      id: U(n), code: `T${n}`, buyerId: U(1), shopId: U(2), status: 'PENDING',
+      subtotal: '10.00', shippingFee: '0.00', total: '10.00',
+      paymentMethod: 'OFF_PLATFORM', shippingAddress: { fullName: 'a' },
+      paymentProofUrl: 'https://cdn/p.webp', paymentFirstProofAt: T0,
+      ...over,
+    } as never);
+    return U(n);
+  }
+
+  it('returns only PENDING orders with a live, unpurged, unrejected bill at or before the cut', async () => {
+    const ok = await seed(10);
+    await seed(11, { status: 'PAID' });
+    await seed(12, { paymentProofUrl: null });
+    await seed(13, { paymentFirstProofAt: null });
+    await seed(14, { paymentProofPurgedAt: T0 });
+    await seed(15, { paymentRejectedReason: 'blurry' });
+    await seed(16, { paymentFirstProofAt: new Date(T0.getTime() + 1) });
+    const rows = await repo.findStaleBillCandidates({ firstProofBefore: T0 });
+    expect(rows.map((r) => r.id)).toEqual([ok]);
+  });
+
+  it('keyset-pages by id', async () => {
+    for (let i = 20; i < 25; i += 1) await seed(i);
+    const p1 = await repo.findStaleBillCandidates({ firstProofBefore: T0, limit: 2 });
+    const p2 = await repo.findStaleBillCandidates({ firstProofBefore: T0, limit: 2, afterId: p1[1].id });
+    const p3 = await repo.findStaleBillCandidates({ firstProofBefore: T0, limit: 2, afterId: p2[1].id });
+    expect([...p1, ...p2, ...p3].map((r) => r.id)).toEqual([20, 21, 22, 23, 24].map(U));
+  });
+
+  it('claims the reminder once per Taipei day, also under concurrency; never for a non-PENDING order', async () => {
+    const id = await seed(30);
+    const claims = await Promise.all(
+      Array.from({ length: 6 }, () => repo.claimStaleBillReminder(id, '2026-11-15')),
+    );
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    expect(await repo.claimStaleBillReminder(id, '2026-11-15')).toBe(false);
+    expect(await repo.claimStaleBillReminder(id, '2026-11-14')).toBe(false); // never goes backwards
+    expect(await repo.claimStaleBillReminder(id, '2026-11-16')).toBe(true);
+    const [r] = await ds.query('SELECT stale_bill_reminded_on::text AS d FROM orders WHERE id = $1', [id]);
+    expect(r.d).toBe('2026-11-16');
+    const paid = await seed(31, { status: 'PAID' });
+    expect(await repo.claimStaleBillReminder(paid, '2026-11-15')).toBe(false);
+  });
+});

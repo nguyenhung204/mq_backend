@@ -199,6 +199,69 @@ export class OrderCancelService {
     };
   }
 
+  /**
+   * R5: auto-cancel a PENDING order whose bill the seller left unhandled. The candidate
+   * was read before the lock, so everything is re-checked on the locked row: still PENDING,
+   * bill still present and first uploaded at or before `firstProofBefore`, not purged, no
+   * seller rejection. Stock is released in the same transaction as the status change, and
+   * a second call finds CANCELLED and does nothing (no double release). Returns whether
+   * this call cancelled the order.
+   */
+  async cancelStaleBill(
+    orderId: string,
+    firstProofBefore: Date,
+    thresholdDays: number,
+  ): Promise<boolean> {
+    const reason = `Auto-cancelled: payment proof not handled by the seller for ${thresholdDays} days`;
+    const updated = await this.dataSource.transaction(async (manager) => {
+      const order = await manager.findOne(Order, {
+        where: { id: orderId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!order || order.status !== OrderStatus.PENDING) return null;
+      if (
+        !order.paymentProofUrl ||
+        !order.paymentFirstProofAt ||
+        order.paymentFirstProofAt.getTime() > firstProofBefore.getTime() ||
+        order.paymentProofPurgedAt ||
+        order.paymentRejectedReason
+      ) {
+        return null;
+      }
+      return this.releaseAndMarkCancelled(order, reason, null, manager);
+    });
+    if (!updated) return false;
+
+    this.audit.info({
+      action: 'order.auto_cancel_stale_bill',
+      outcome: 'success',
+      resourceType: 'order',
+      resourceId: updated.id,
+      meta: {
+        shopId: updated.shopId,
+        buyerId: updated.buyerId,
+        thresholdDays,
+        firstProofAt: updated.paymentFirstProofAt?.toISOString() ?? null,
+        total: updated.total,
+        currency: updated.currency,
+      },
+    });
+    try {
+      await this.notifyCancelled(updated, reason);
+    } catch (err) {
+      // the cancel is committed; a failed notification must not undo or hide it
+      this.audit.error({
+        action: 'order.auto_cancel_stale_bill.notify',
+        outcome: 'failure',
+        resourceType: 'order',
+        resourceId: updated.id,
+        reason: 'Failed to notify parties of the stale-bill auto-cancel',
+        err,
+      });
+    }
+    return true;
+  }
+
   private assertCancellable(status: OrderStatus, isStaff: boolean): void {
     if (canCancelOrderStatus(status, isStaff)) return;
     const paidStage = REFUND_OBLIGATION_ORDER_STATUSES.includes(status);
