@@ -3,7 +3,6 @@ import { Cron } from '@nestjs/schedule';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { DataSource } from 'typeorm';
 import { NotificationType } from '../../../common/constants/notification-type';
-import { OrderStatus } from '../../../common/constants/order-status';
 import { SETTLEMENT_IANA_TZ } from '../../commission/settlement-time';
 import {
   OrderProofFile,
