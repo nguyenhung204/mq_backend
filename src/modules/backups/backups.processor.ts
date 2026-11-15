@@ -13,7 +13,7 @@ import { execFile } from 'child_process';
 import { RedisKeys } from '../../common/constants/redis-keys';
 import { RedisService } from '../../infra/redis/redis.service';
 import { StorageService } from '../../infra/storage/storage.service';
-import { DB_BACKUP_QUEUE, BackupsService } from './backups.service';
+import { DB_BACKUP_QUEUE, BackupNotActiveError, BackupsService } from './backups.service';
 import { buildPgEnv } from './pg-env';
 
 const execFileAsync = promisify(execFile);
@@ -159,13 +159,25 @@ export class BackupsProcessor extends WorkerHost {
         body.destroy(); // never leave the fd to the GC when the upload rejects
       }
 
-      await this.backups.markSuccess(backupId, {
+      const recorded = await this.backups.markSuccess(backupId, {
         storageKey,
         fileName: `backup-${backupId}.zip`,
         fileSize: String(archiveStat.size),
         checksum,
       });
+      if (!recorded) {
+        // the row was closed meanwhile (stuck-timeout): do not leave an orphan object behind
+        this.logger.warn(`Backup ${backupId} row was closed; deleting the uploaded object ${storageKey}`);
+        await this.storage.deleteObject(storageKey).catch((delErr: unknown) => {
+          this.logger.error(`Could not delete the orphaned backup object ${storageKey}: ${String(delErr)}`);
+        });
+      }
     } catch (err) {
+      if (err instanceof BackupNotActiveError) {
+        // reaped as stuck: another backup may be running now, so do nothing (no retry, no overwrite)
+        this.logger.warn(`Backup ${backupId} row is no longer active; worker stops`);
+        return;
+      }
       const safe =
         err instanceof BackupTooLargeError
           ? err

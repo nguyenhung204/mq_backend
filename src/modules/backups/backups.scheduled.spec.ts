@@ -2,7 +2,9 @@ import 'reflect-metadata';
 import { SCHEDULE_CRON_OPTIONS } from '@nestjs/schedule/dist/schedule.constants';
 import { Backup, BackupStatus, BackupType } from './entities/backup.entity';
 import {
+  BackupNotActiveError,
   backupRunningTimeoutMs,
+  resetBackupTimeoutWarning,
   BackupsService,
   isDailyBackupEnabled,
   SCHEDULED_BACKUPS_KEPT,
@@ -39,16 +41,44 @@ function setup(seed: Row[] = []) {
       }
       return v;
     }),
-    update: jest.fn(),
+    // conditional write: only while the row's status is in the criteria's In(...) list
+    update: jest.fn(async (crit: { id: string; status?: { value: BackupStatus[] } }, vals: Partial<Backup>) => {
+      const row = rows.find((r) => r.id === crit.id);
+      const ok = !!row && (!crit.status || crit.status.value.includes(row.status as BackupStatus));
+      if (ok) Object.assign(row, vals);
+      return { affected: ok ? 1 : 0 };
+    }),
     createQueryBuilder: jest.fn(() => {
-      const q: { p: { dayStart?: Date }; where: jest.Mock; andWhere: jest.Mock; getCount: jest.Mock } = {
-        p: {},
-        where: jest.fn(() => q),
-        andWhere: jest.fn((_s: string, p: { dayStart: Date }) => ((q.p = p), q)),
-        getCount: jest.fn(async () =>
-          rows.filter((r) => r.scheduled && (r.createdAt as Date).getTime() >= (q.p.dayStart as Date).getTime()).length,
-        ),
-      };
+      const q: {
+        p: { dayStart?: Date };
+        upd: { id?: string; active?: BackupStatus[]; cutoff?: Date; set?: Partial<Backup> };
+        [k: string]: unknown;
+      } = { p: {}, upd: {} };
+      q.update = jest.fn(() => q);
+      q.set = jest.fn((v: Partial<Backup>) => ((q.upd.set = v), q));
+      q.where = jest.fn((_s: string, p?: { id?: string }) => ((q.upd.id = p?.id), q));
+      q.andWhere = jest.fn((_s: string, p: { dayStart?: Date; active?: BackupStatus[]; cutoff?: Date }) => {
+        if (p.dayStart) q.p = p as { dayStart: Date };
+        if (p.active) q.upd.active = p.active;
+        if (p.cutoff) q.upd.cutoff = p.cutoff;
+        return q;
+      });
+      q.getCount = jest.fn(async () =>
+        rows.filter((r) => r.scheduled && (r.createdAt as Date).getTime() >= (q.p.dayStart as Date).getTime()).length,
+      );
+      // atomic conditional UPDATE of the stuck-row reaper: still active AND still stale at write time
+      q.execute = jest.fn(async () => {
+        const row = rows.find((r) => r.id === q.upd.id);
+        const since = row ? (row.startedAt ?? row.createdAt) : undefined;
+        const ok =
+          row &&
+          q.upd.active?.includes(row.status as BackupStatus) &&
+          since &&
+          q.upd.cutoff &&
+          since.getTime() < q.upd.cutoff.getTime();
+        if (ok) Object.assign(row, q.upd.set);
+        return { affected: ok ? 1 : 0 };
+      });
       return q;
     }),
     manager: {
@@ -147,6 +177,55 @@ describe('R6 scheduled backup', () => {
         },
       );
 
+      it('F11/B4: a backup that finishes between the reaper read and its write is NOT overwritten with FAILED', async () => {
+        const row = { id: 'late', status: BackupStatus.RUNNING, scheduled: false, createdAt: new Date(NOW.getTime() - 9 * H), startedAt: new Date(NOW.getTime() - 7 * H) };
+        const s = setup([row]);
+        // markSuccess lands right after the reaper's findOne
+        const realFindOne = s.repo.findOne.getMockImplementation()!;
+        s.repo.findOne.mockImplementationOnce(async (...a: unknown[]) => {
+          const found = await (realFindOne as (...x: unknown[]) => Promise<Backup | null>)(...a);
+          await s.service.markSuccess('late', { storageKey: 'backups/late.zip', fileName: 'l.zip', fileSize: '1', checksum: 'c' } as never);
+          return found && { ...found, status: BackupStatus.RUNNING } as Backup;
+        });
+        await s.service.createScheduled(NOW);
+        const final = s.rows.find((r) => r.id === 'late')!;
+        expect(final.status).toBe(BackupStatus.SUCCESS);
+        expect(final.storageKey).toBe('backups/late.zip');
+        expect(final.error ?? null).toBeNull();
+        expect(s.audit.warn).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'admin.backup.stale_marked_failed' }));
+      });
+
+      it('F12/B5: a reaped (FAILED) row is never revived by markRunning, and a late markSuccess/markFailed/updateProgress change nothing', async () => {
+        const s = setup([{ id: 'dead', status: BackupStatus.RUNNING, scheduled: false, createdAt: new Date(NOW.getTime() - 9 * H), startedAt: new Date(NOW.getTime() - 7 * H) }]);
+        await s.service.createScheduled(NOW); // reaps 'dead', queues a new one
+        const dead = () => s.rows.find((r) => r.id === 'dead')!;
+        expect(dead().status).toBe(BackupStatus.FAILED);
+        await expect(s.service.markRunning('dead', '16')).rejects.toBeInstanceOf(BackupNotActiveError);
+        await expect(
+          s.service.markSuccess('dead', { storageKey: 'k', fileName: 'f', fileSize: '1', checksum: 'c' } as never),
+        ).resolves.toBe(false);
+        await s.service.markFailed('dead', new Error('late failure'));
+        await s.service.updateProgress('dead', 90, BackupStatus.RUNNING);
+        expect(dead()).toMatchObject({ status: BackupStatus.FAILED, finishedAt: NOW });
+        expect(dead().error).toMatch(/Marked failed: stuck/);
+        expect(dead().storageKey ?? null).toBeNull();
+        expect(s.audit.warn).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin.backup.late_result_ignored', resourceId: 'dead' }));
+        // exactly one active row (the new backup)
+        expect(s.rows.filter((r) => r.status === BackupStatus.QUEUED || r.status === BackupStatus.RUNNING)).toHaveLength(1);
+      });
+
+      it('markRunning / markSuccess / markFailed still work on an active row and move QUEUED -> RUNNING -> SUCCESS', async () => {
+        const s = setup([{ id: 'ok', status: BackupStatus.QUEUED, scheduled: false, createdAt: NOW, createdBy: 'u1' }]);
+        await s.service.markRunning('ok', '16.2');
+        expect(s.rows[0]).toMatchObject({ status: BackupStatus.RUNNING, progress: 10, postgresVersion: '16.2' });
+        await s.service.updateProgress('ok', 50);
+        expect(s.rows[0].progress).toBe(50);
+        await expect(s.service.markSuccess('ok', { storageKey: 'k', fileName: 'f', fileSize: '1', checksum: 'c' } as never)).resolves.toBe(true);
+        expect(s.rows[0]).toMatchObject({ status: BackupStatus.SUCCESS, progress: 100, storageKey: 'k' });
+        await s.service.markFailed('ok', new Error('too late')); // a finished row stays SUCCESS
+        expect(s.rows[0].status).toBe(BackupStatus.SUCCESS);
+      });
+
       it('exactly 6 h is still active (skipped); 1 ms more is stale', async () => {
         const row = { id: 'edge', status: BackupStatus.RUNNING, scheduled: false, createdAt: new Date(NOW.getTime() - 9 * H) };
         const keep = setup([{ ...row, startedAt: new Date(NOW.getTime() - 6 * H) }]);
@@ -169,10 +248,19 @@ describe('R6 scheduled backup', () => {
       });
 
       it('BACKUP_RUNNING_TIMEOUT_HOURS configures the timeout; junk falls back to 6 h', () => {
-        expect(backupRunningTimeoutMs(undefined)).toBe(6 * H);
-        expect(backupRunningTimeoutMs('2')).toBe(2 * H);
-        expect(backupRunningTimeoutMs('0.5')).toBe(H / 2);
-        for (const junk of ['', 'abc', '0', '-3', 'NaN']) expect(backupRunningTimeoutMs(junk)).toBe(6 * H);
+        const warn = jest.fn();
+        resetBackupTimeoutWarning();
+        expect(backupRunningTimeoutMs(undefined, warn)).toBe(6 * H);
+        expect(backupRunningTimeoutMs('', warn)).toBe(6 * H);
+        expect(backupRunningTimeoutMs('2', warn)).toBe(2 * H);
+        expect(backupRunningTimeoutMs('1', warn)).toBe(H); // the floor itself is fine
+        expect(warn).not.toHaveBeenCalled();
+        // below 1 h or not a number: 6 h, one warning (not one per call)
+        for (const junk of ['0.5', '1e-9', '0', '-3', 'abc', 'NaN', 'Infinity', '2h']) {
+          expect(backupRunningTimeoutMs(junk, warn)).toBe(6 * H);
+        }
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toMatch(/not a number >= 1/);
       });
     });
 
@@ -331,7 +419,7 @@ describe('R6 scheduled backup', () => {
       f.repo.find.mockRejectedValueOnce(new Error('db hiccup'));
       await expect(
         f.service.markSuccess('new', { storageKey: 'k', fileName: 'n.zip', fileSize: '1', checksum: 'c' } as never),
-      ).resolves.toBeUndefined();
+      ).resolves.toBe(true);
       expect(f.audit.error).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin.backup.prune_failed' }));
     });
   });

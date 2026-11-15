@@ -10,7 +10,7 @@ const URL = process.env.TEST_DB_URL;
 (URL ? describe : describe.skip)('scheduled backups on real Postgres (R6)', () => {
   jest.setTimeout(120000);
   let ds: DataSource;
-  const audit = { info: jest.fn(), error: jest.fn() };
+  const audit = { info: jest.fn(), error: jest.fn(), warn: jest.fn() };
   const queue = { add: jest.fn() };
   const storage = { deleteObject: jest.fn() };
   let service: BackupsService;
@@ -23,6 +23,8 @@ const URL = process.env.TEST_DB_URL;
     await new BackupScheduled1724730000000().up(qr);
     await qr.release();
     service = new BackupsService(ds.getRepository(Backup), queue as never, storage as never, audit as never);
+    // own advisory key: another jest process on the same database must not make this spec skip (F14)
+    service.scheduledLockKey = 7_000_000 + Math.floor(Math.random() * 1_000_000);
   });
   afterAll(async () => {
     if (saved === undefined) delete process.env.BACKUP_DAILY_ENABLED;
@@ -31,7 +33,7 @@ const URL = process.env.TEST_DB_URL;
   });
   beforeEach(async () => {
     process.env.BACKUP_DAILY_ENABLED = 'true';
-    for (const m of [audit.info, audit.error, queue.add, storage.deleteObject]) m.mockReset();
+    for (const m of [audit.info, audit.error, audit.warn, queue.add, storage.deleteObject]) m.mockReset();
     queue.add.mockResolvedValue(undefined);
     storage.deleteObject.mockResolvedValue(undefined);
     await ds.query('DELETE FROM backups');
@@ -75,5 +77,64 @@ const URL = process.env.TEST_DB_URL;
     expect(rows.filter((r: { pruned_at: Date | null }) => r.pruned_at).length).toBe(2);
     expect(rows.find((r: { storage_key: string | null }) => r.storage_key === 'm-old.zip').pruned_at).toBeNull();
     await expect(service.pruneScheduledBackups()).resolves.toEqual({ pruned: 0, failed: 0 });
+  });
+
+  describe('conditional writes and the stuck-row reaper (real SQL)', () => {
+    const NOW = new Date('2026-11-15T15:00:00Z');
+    const H = 3_600_000;
+    const row = async (over: Partial<Backup>) => {
+      const r = await ds.getRepository(Backup).save(
+        ds.getRepository(Backup).create({
+          backupType: BackupType.FULL, status: BackupStatus.RUNNING, progress: 10,
+          createdBy: '00000000-0000-4000-8000-000000000001', scheduled: false, ...over,
+        } as never) as never,
+      );
+      return (r as unknown as Backup).id;
+    };
+    const get = async (id: string) => (await ds.query('SELECT status, error, storage_key, finished_at FROM backups WHERE id = $1', [id]))[0];
+
+    it('reaps a RUNNING row stuck > 6 h by started_at (or QUEUED by created_at) and queues the new backup; younger rows still block', async () => {
+      const dead = await row({ startedAt: new Date(NOW.getTime() - 6 * H - 1000), createdAt: new Date(NOW.getTime() - 9 * H) });
+      await expect(service.createScheduled(NOW)).resolves.toMatchObject({ status: 'QUEUED' });
+      expect(await get(dead)).toMatchObject({ status: 'FAILED', storage_key: null });
+      expect((await get(dead)).error).toMatch(/stuck in RUNNING/);
+      await ds.query('DELETE FROM backups');
+      await row({ startedAt: new Date(NOW.getTime() - 6 * H + 1000) });
+      await expect(service.createScheduled(NOW)).resolves.toEqual({ status: 'SKIPPED_ACTIVE' });
+    });
+
+    it('the reaper UPDATE is atomic: a row that is no longer active, or no longer stale, is left alone', async () => {
+      const done = await row({ status: BackupStatus.SUCCESS, startedAt: new Date(NOW.getTime() - 9 * H), storageKey: 'k.zip' });
+      const restarted = await row({ startedAt: NOW, createdAt: new Date(NOW.getTime() - 9 * H) }); // restarted just now
+      const res = await ds.getRepository(Backup).createQueryBuilder().update(Backup)
+        .set({ status: BackupStatus.FAILED, error: 'x', finishedAt: NOW })
+        .where('id IN (:...ids)', { ids: [done, restarted] })
+        .andWhere('status IN (:...active)', { active: [BackupStatus.QUEUED, BackupStatus.RUNNING] })
+        .andWhere('COALESCE(started_at, created_at) < :cutoff', { cutoff: new Date(NOW.getTime() - 6 * H) })
+        .execute();
+      expect(res.affected).toBe(0);
+      expect((await get(done)).status).toBe('SUCCESS');
+      expect((await get(restarted)).status).toBe('RUNNING');
+    });
+
+    it('a reaped row is never revived or overwritten by its late worker (markRunning/markSuccess/markFailed/updateProgress)', async () => {
+      const dead = await row({ startedAt: new Date(NOW.getTime() - 7 * H), createdAt: new Date(NOW.getTime() - 8 * H) });
+      await service.createScheduled(NOW);
+      await expect(service.markRunning(dead, '16')).rejects.toThrow(/no longer active/);
+      await expect(service.markSuccess(dead, { storageKey: 'late.zip', fileName: 'f', fileSize: '1', checksum: 'c' } as never)).resolves.toBe(false);
+      await service.markFailed(dead, new Error('late'));
+      await service.updateProgress(dead, 90, BackupStatus.RUNNING);
+      expect(await get(dead)).toMatchObject({ status: 'FAILED', storage_key: null });
+      expect(await ds.query(`SELECT 1 FROM backups WHERE status IN ('QUEUED','RUNNING')`)).toHaveLength(1);
+    });
+
+    it('active rows move normally: QUEUED -> RUNNING -> SUCCESS, and a finished row ignores markFailed', async () => {
+      const id = await row({ status: BackupStatus.QUEUED, progress: 0 });
+      await service.markRunning(id, '16.2');
+      await service.updateProgress(id, 50);
+      await expect(service.markSuccess(id, { storageKey: 'ok.zip', fileName: 'f', fileSize: '5', checksum: 'c' } as never)).resolves.toBe(true);
+      await service.markFailed(id, new Error('too late'));
+      expect(await get(id)).toMatchObject({ status: 'SUCCESS', storage_key: 'ok.zip', error: null });
+    });
   });
 });

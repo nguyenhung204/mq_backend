@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
-import { EntityManager, IsNull, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import {
   BackupAlreadyInProgressException,
   BackupNotFoundException,
@@ -34,10 +34,44 @@ export function isDailyBackupEnabled(raw = process.env.BACKUP_DAILY_ENABLED): bo
 /** A QUEUED/RUNNING backup older than this is treated as dead (worker crash) and no longer blocks new ones. */
 export const DEFAULT_BACKUP_RUNNING_TIMEOUT_HOURS = 6;
 
-/** BACKUP_RUNNING_TIMEOUT_HOURS (positive number, default 6) in milliseconds. */
-export function backupRunningTimeoutMs(raw = process.env.BACKUP_RUNNING_TIMEOUT_HOURS): number {
-  const n = Number((raw ?? '').trim());
-  return (Number.isFinite(n) && n > 0 ? n : DEFAULT_BACKUP_RUNNING_TIMEOUT_HOURS) * 3_600_000;
+let warnedTimeout = false;
+
+/**
+ * BACKUP_RUNNING_TIMEOUT_HOURS in milliseconds. Must be a number >= 1 (a smaller or
+ * non-numeric value would reap healthy backups): anything else falls back to 6 h and is
+ * reported once through `warn`.
+ */
+export function backupRunningTimeoutMs(
+  raw = process.env.BACKUP_RUNNING_TIMEOUT_HOURS,
+  warn: (msg: string) => void = (m) => console.warn(m),
+): number {
+  const text = (raw ?? '').trim();
+  if (text === '') return DEFAULT_BACKUP_RUNNING_TIMEOUT_HOURS * 3_600_000;
+  const n = Number(text);
+  if (Number.isFinite(n) && n >= 1) return n * 3_600_000;
+  if (!warnedTimeout) {
+    warnedTimeout = true;
+    warn(
+      `BACKUP_RUNNING_TIMEOUT_HOURS=${JSON.stringify(text)} is not a number >= 1; using ${DEFAULT_BACKUP_RUNNING_TIMEOUT_HOURS} h`,
+    );
+  }
+  return DEFAULT_BACKUP_RUNNING_TIMEOUT_HOURS * 3_600_000;
+}
+
+/** Test hook: forget that the invalid-timeout warning was already printed. */
+export function resetBackupTimeoutWarning(): void {
+  warnedTimeout = false;
+}
+
+/** The statuses in which a backup row may still be written by its worker. */
+const ACTIVE_STATUSES = [BackupStatus.QUEUED, BackupStatus.RUNNING];
+
+/** The backup row is no longer QUEUED/RUNNING (reaped as stuck, or finished): its worker must stop. */
+export class BackupNotActiveError extends Error {
+  constructor(id: string) {
+    super(`Backup ${id} is no longer active`);
+    this.name = 'BackupNotActiveError';
+  }
 }
 
 export type ScheduledBackupResult =
@@ -47,6 +81,9 @@ export type ScheduledBackupResult =
 
 @Injectable()
 export class BackupsService {
+  /** Advisory-lock key of the scheduled run (a test seam: concurrent test processes on one database use their own). */
+  scheduledLockKey = SCHEDULED_BACKUP_LOCK_KEY;
+
   constructor(
     @InjectRepository(Backup)
     private readonly backups: Repository<Backup>,
@@ -107,28 +144,40 @@ export class BackupsService {
    */
   private async activeBackup(repo: Repository<Backup>, now = new Date()): Promise<Backup | null> {
     const timeout = backupRunningTimeoutMs();
+    const cutoff = new Date(now.getTime() - timeout);
+    let last: Backup | null = null;
     for (let i = 0; i < 20; i += 1) {
       const active = await repo.findOne({
         where: [{ status: BackupStatus.QUEUED }, { status: BackupStatus.RUNNING }],
         order: { createdAt: 'DESC' },
       });
       if (!active) return null;
+      last = active;
       const since = (active.startedAt ?? active.createdAt).getTime();
       if (now.getTime() - since <= timeout) return active;
       const previous = active.status;
-      active.status = BackupStatus.FAILED;
-      active.error = `Marked failed: stuck in ${previous} for more than ${timeout / 3_600_000} h (worker presumed dead)`;
-      active.finishedAt = now;
-      await repo.save(active);
-      this.audit.warn({
-        action: 'admin.backup.stale_marked_failed',
-        resourceType: 'backup',
-        resourceId: active.id,
-        reason: active.error,
-        meta: { previousStatus: previous },
-      });
+      const error = `Marked failed: stuck in ${previous} for more than ${timeout / 3_600_000} h (worker presumed dead)`;
+      // atomic: only while the row is STILL active and STILL stale at write time, so a backup that
+      // finished (SUCCESS) or restarted between the read and this write is never overwritten
+      const res = await repo
+        .createQueryBuilder()
+        .update(Backup)
+        .set({ status: BackupStatus.FAILED, error, finishedAt: now })
+        .where('id = :id', { id: active.id })
+        .andWhere('status IN (:...active)', { active: ACTIVE_STATUSES })
+        .andWhere('COALESCE(started_at, created_at) < :cutoff', { cutoff })
+        .execute();
+      if ((res.affected ?? 0) > 0) {
+        this.audit.warn({
+          action: 'admin.backup.stale_marked_failed',
+          resourceType: 'backup',
+          resourceId: active.id,
+          reason: error,
+          meta: { previousStatus: previous },
+        });
+      }
     }
-    return null;
+    return last;
   }
 
   /**
@@ -144,7 +193,7 @@ export class BackupsService {
       async (manager: EntityManager) => {
         const [lock] = (await manager.query(
           'SELECT pg_try_advisory_xact_lock($1) AS locked',
-          [SCHEDULED_BACKUP_LOCK_KEY],
+          [this.scheduledLockKey],
         )) as Array<{ locked: boolean }>;
         if (!lock?.locked) return { status: 'SKIPPED_ACTIVE' as const };
 
@@ -276,25 +325,35 @@ export class BackupsService {
     return { backup, stream };
   }
 
+  /** Progress only moves while the row is still active; a FAILED/SUCCESS row is never touched. */
   async updateProgress(
     id: string,
     progress: number,
     status?: BackupStatus,
   ): Promise<void> {
-    await this.backups.update(id, {
-      progress,
-      ...(status ? { status } : {}),
-    });
+    await this.backups.update(
+      { id, status: In(ACTIVE_STATUSES) },
+      { progress, ...(status ? { status } : {}) },
+    );
   }
 
+  /**
+   * QUEUED/RUNNING -> RUNNING. Throws BackupNotActiveError when the row is no longer active
+   * (for example reaped as stuck): a FAILED row is never revived and its worker must stop.
+   */
   async markRunning(id: string, postgresVersion: string | null): Promise<Backup> {
+    const res = await this.backups.update(
+      { id, status: In(ACTIVE_STATUSES) },
+      {
+        status: BackupStatus.RUNNING,
+        progress: 10,
+        startedAt: new Date(),
+        postgresVersion,
+        error: null,
+      },
+    );
+    if (!res || (res.affected ?? 0) === 0) throw new BackupNotActiveError(id);
     const backup = await this.get(id);
-    backup.status = BackupStatus.RUNNING;
-    backup.progress = 10;
-    backup.startedAt = new Date();
-    backup.postgresVersion = postgresVersion;
-    backup.error = null;
-    await this.backups.save(backup);
     this.audit.info({
       action: 'admin.backup.started',
       actorId: this.actorOf(backup),
@@ -304,18 +363,29 @@ export class BackupsService {
     return backup;
   }
 
+  /**
+   * RUNNING -> SUCCESS, only while the row is still active. Returns false (and writes
+   * nothing) when it was reaped or already finished: the caller must then delete the
+   * object it uploaded.
+   */
   async markSuccess(
     id: string,
     values: Pick<Backup, 'storageKey' | 'fileName' | 'fileSize' | 'checksum'>,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const res = await this.backups.update(
+      { id, status: In(ACTIVE_STATUSES) },
+      { ...values, status: BackupStatus.SUCCESS, progress: 100, finishedAt: new Date(), error: null },
+    );
+    if (!res || (res.affected ?? 0) === 0) {
+      this.audit.warn({
+        action: 'admin.backup.late_result_ignored',
+        resourceType: 'backup',
+        resourceId: id,
+        reason: 'Backup finished after its row was already closed (stuck-timeout); result discarded',
+      });
+      return false;
+    }
     const backup = await this.get(id);
-    Object.assign(backup, values, {
-      status: BackupStatus.SUCCESS,
-      progress: 100,
-      finishedAt: new Date(),
-      error: null,
-    });
-    await this.backups.save(backup);
     this.audit.info({
       action: 'admin.backup.completed',
       actorId: this.actorOf(backup),
@@ -336,20 +406,24 @@ export class BackupsService {
         });
       }
     }
+    return true;
   }
 
+  /** QUEUED/RUNNING -> FAILED only; a closed row keeps its state. */
   async markFailed(id: string, err: unknown): Promise<void> {
+    const error = this.errorMessage(err);
+    const res = await this.backups.update(
+      { id, status: In(ACTIVE_STATUSES) },
+      { status: BackupStatus.FAILED, finishedAt: new Date(), error },
+    );
+    if (!res || (res.affected ?? 0) === 0) return;
     const backup = await this.get(id);
-    backup.status = BackupStatus.FAILED;
-    backup.finishedAt = new Date();
-    backup.error = this.errorMessage(err);
-    await this.backups.save(backup);
     this.audit.error({
       action: 'admin.backup.failed',
       actorId: this.actorOf(backup),
       resourceType: 'backup',
       resourceId: backup.id,
-      reason: backup.error,
+      reason: error,
       err,
     });
   }
