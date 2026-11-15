@@ -27,4 +27,20 @@ const URL = process.env.TEST_DB_URL;
     await dropScratchDb(ds);
     await dropScratchDb(pre);
   });
+
+  it('takes and releases its advisory lock on ONE session: nothing lingers, 8 parallel opens work', async () => {
+    const dss = await Promise.all(Array.from({ length: 8 }, () => openScratchDb('t_scratch_par')));
+    const probe = dss[0];
+    const held = await probe.query(
+      `SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = 7770001`,
+    );
+    expect(held).toEqual([{ n: 0 }]);
+    await Promise.all(dss.map((d) => dropScratchDb(d)));
+  });
+
+  it('keeps pools small so parallel DB specs cannot exhaust max_connections', async () => {
+    const ds = await openScratchDb('t_scratch_pool');
+    expect((ds.options as { extra?: { max?: number } }).extra?.max).toBeLessThanOrEqual(4);
+    await dropScratchDb(ds);
+  });
 });

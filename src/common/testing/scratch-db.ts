@@ -14,29 +14,37 @@ export async function openScratchDb(
   // unique per run and worker: two suites on one database cannot collide
   const schema = `${base}_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
   const url = process.env.TEST_DB_URL as string;
-  const admin = new DataSource({ type: 'postgres', url });
+  // one connection for the whole admin sequence: an advisory lock belongs to the session that took
+  // it, so lock, create and unlock must run on the same client (a pool may hand out another one)
+  const admin = new DataSource({ type: 'postgres', url, extra: { max: 1 } });
   await admin.initialize();
-  // TypeORM runs CREATE EXTENSION IF NOT EXISTS "uuid-ossp" on every synchronize; on a fresh
-  // database several suites doing that at once can collide on pg_extension. Create it once,
-  // serialised by an advisory lock (best effort: a role without the privilege just skips).
+  const qr = admin.createQueryRunner();
   try {
-    await admin.query('SELECT pg_advisory_lock(7770001)');
-    await admin.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp" SCHEMA public');
-  } catch {
-    /* synchronize will report a real problem */
+    // TypeORM runs CREATE EXTENSION IF NOT EXISTS "uuid-ossp" on every synchronize; on a fresh
+    // database several suites doing that at once can collide on pg_extension. Create it once,
+    // serialised by an advisory lock (best effort: a role without the privilege just skips).
+    await qr.query('SELECT pg_advisory_lock(7770001)');
+    try {
+      await qr.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp" SCHEMA public');
+    } catch {
+      /* synchronize will report a real problem */
+    } finally {
+      await qr.query('SELECT pg_advisory_unlock(7770001)').catch(() => undefined);
+    }
+    await qr.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    await qr.query(`CREATE SCHEMA "${schema}"`);
   } finally {
-    await admin.query('SELECT pg_advisory_unlock(7770001)').catch(() => undefined);
+    await qr.release();
+    await admin.destroy();
   }
-  await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-  await admin.query(`CREATE SCHEMA "${schema}"`);
-  await admin.destroy();
   const ds = new DataSource({
     type: 'postgres',
     url,
     schema,
     // public stays on the path so an extension installed there (uuid-ossp)
     // is still found
-    extra: { options: `-c search_path=${schema},public` },
+    // small pool: many DB specs run in parallel workers against one server (max_connections)
+    extra: { max: 4, options: `-c search_path=${schema},public` },
     ...extra,
   } as DataSourceOptions);
   await ds.initialize();
