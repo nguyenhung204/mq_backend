@@ -1,20 +1,40 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
-import { Repository } from 'typeorm';
+import { EntityManager, IsNull, Repository } from 'typeorm';
 import {
   BackupAlreadyInProgressException,
   BackupNotFoundException,
   BackupPartialUnsupportedException,
 } from '../../common/errors/domain.exceptions';
+import { taipeiDayStart } from '../../common/taipei-date';
 import { AuditLogger } from '../../infra/logging/audit-logger';
+import { SETTLEMENT_IANA_TZ } from '../commission/settlement-time';
 import { StorageService } from '../../infra/storage/storage.service';
 import { CreateBackupDto } from './dto/create-backup.dto';
 import { Backup, BackupStatus, BackupType } from './entities/backup.entity';
 
 export const DB_BACKUP_QUEUE = 'db-backup';
 export const DB_BACKUP_JOB = 'full-backup';
+
+/** createdBy of backups made by the scheduler (no real user; there is no FK on created_by). */
+export const SYSTEM_BACKUP_ACTOR_ID = '00000000-0000-0000-0000-000000000000';
+/** R6: how many successful scheduled backups are kept. */
+export const SCHEDULED_BACKUPS_KEPT = 7;
+/** Advisory-lock key serialising the scheduled run across app instances. */
+const SCHEDULED_BACKUP_LOCK_KEY = 5_432_023;
+
+/** BACKUP_DAILY_ENABLED: only an explicit true/1/on/yes turns the schedule on (default off). */
+export function isDailyBackupEnabled(raw = process.env.BACKUP_DAILY_ENABLED): boolean {
+  return ['true', '1', 'on', 'yes'].includes((raw ?? '').trim().toLowerCase());
+}
+
+export type ScheduledBackupResult =
+  | { status: 'DISABLED' }
+  | { status: 'SKIPPED_ACTIVE' | 'SKIPPED_ALREADY_TODAY' }
+  | { status: 'QUEUED'; backupId: string };
 
 @Injectable()
 export class BackupsService {
@@ -68,6 +88,132 @@ export class BackupsService {
     return backup;
   }
 
+  /** 23:00 Asia/Taipei every day (R6). Does nothing unless BACKUP_DAILY_ENABLED is on. */
+  @Cron('0 23 * * *', { timeZone: SETTLEMENT_IANA_TZ })
+  async runScheduledBackup(): Promise<void> {
+    await this.createScheduled(new Date());
+  }
+
+  /**
+   * Queue the daily backup with the system actor. Skips when a backup is already
+   * queued/running, or when a scheduled backup was already created on this Taipei
+   * day (a second app instance or a re-run cannot add another). The decision is
+   * taken under an advisory transaction lock so two instances cannot both enqueue.
+   */
+  async createScheduled(now: Date): Promise<ScheduledBackupResult> {
+    if (!isDailyBackupEnabled()) return { status: 'DISABLED' };
+
+    const outcome = await this.backups.manager.transaction(
+      async (manager: EntityManager) => {
+        const [lock] = (await manager.query(
+          'SELECT pg_try_advisory_xact_lock($1) AS locked',
+          [SCHEDULED_BACKUP_LOCK_KEY],
+        )) as Array<{ locked: boolean }>;
+        if (!lock?.locked) return { status: 'SKIPPED_ACTIVE' as const };
+
+        const repo = manager.getRepository(Backup);
+        const active = await repo.findOne({
+          where: [{ status: BackupStatus.QUEUED }, { status: BackupStatus.RUNNING }],
+        });
+        if (active) return { status: 'SKIPPED_ACTIVE' as const, activeId: active.id };
+
+        const today = await repo
+          .createQueryBuilder('b')
+          .where('b.scheduled = true')
+          .andWhere('b.created_at >= :dayStart', { dayStart: taipeiDayStart(now) })
+          .getCount();
+        if (today > 0) return { status: 'SKIPPED_ALREADY_TODAY' as const };
+
+        const backup = await repo.save(
+          repo.create({
+            backupType: BackupType.FULL,
+            status: BackupStatus.QUEUED,
+            progress: 0,
+            createdBy: SYSTEM_BACKUP_ACTOR_ID,
+            scheduled: true,
+          }),
+        );
+        return { status: 'QUEUED' as const, backup };
+      },
+    );
+
+    if (outcome.status !== 'QUEUED') {
+      this.audit.info({
+        action: 'admin.backup.scheduled_skipped',
+        resourceType: 'backup',
+        reason: outcome.status,
+        meta: 'activeId' in outcome ? { activeId: outcome.activeId } : undefined,
+      });
+      return { status: outcome.status };
+    }
+
+    const backup = outcome.backup;
+    try {
+      await this.queue.add(DB_BACKUP_JOB, { backupId: backup.id });
+    } catch (err) {
+      backup.status = BackupStatus.FAILED;
+      backup.error = this.errorMessage(err);
+      backup.finishedAt = new Date();
+      await this.backups.save(backup);
+      this.audit.error({
+        action: 'admin.backup.failed',
+        resourceType: 'backup',
+        resourceId: backup.id,
+        reason: backup.error,
+        err,
+      });
+      return { status: 'QUEUED', backupId: backup.id };
+    }
+    this.audit.info({
+      action: 'admin.backup.created',
+      resourceType: 'backup',
+      resourceId: backup.id,
+      meta: { backupType: backup.backupType, scheduled: true },
+    });
+    return { status: 'QUEUED', backupId: backup.id };
+  }
+
+  /**
+   * Keep the newest SCHEDULED_BACKUPS_KEPT successful scheduled backups (whose file
+   * is still stored) and delete the stored file of every older one; the row stays as
+   * history with prunedAt set. Manual backups (scheduled = false) are never touched.
+   * A file that cannot be deleted keeps its row unpruned so the next run retries it.
+   */
+  async pruneScheduledBackups(now = new Date()): Promise<{ pruned: number; failed: number }> {
+    const live = await this.backups.find({
+      where: { scheduled: true, status: BackupStatus.SUCCESS, prunedAt: IsNull() },
+      order: { createdAt: 'DESC' },
+    });
+    let pruned = 0;
+    let failed = 0;
+    for (const old of live.slice(SCHEDULED_BACKUPS_KEPT)) {
+      try {
+        if (old.storageKey) await this.storage.deleteObject(old.storageKey);
+        const key = old.storageKey;
+        old.storageKey = null;
+        old.prunedAt = now;
+        await this.backups.save(old);
+        pruned += 1;
+        this.audit.info({
+          action: 'admin.backup.pruned',
+          resourceType: 'backup',
+          resourceId: old.id,
+          meta: { storageKey: key },
+        });
+      } catch (err) {
+        failed += 1;
+        this.audit.error({
+          action: 'admin.backup.prune_failed',
+          resourceType: 'backup',
+          resourceId: old.id,
+          reason: 'Failed to delete the stored file of an old scheduled backup; will retry',
+          err,
+        });
+      }
+    }
+    return { pruned, failed };
+  }
+
   async list(): Promise<Backup[]> {
     return this.backups.find({ order: { createdAt: 'DESC' } });
   }
@@ -116,7 +262,7 @@ export class BackupsService {
     await this.backups.save(backup);
     this.audit.info({
       action: 'admin.backup.started',
-      actorId: backup.createdBy,
+      actorId: this.actorOf(backup),
       resourceType: 'backup',
       resourceId: backup.id,
     });
@@ -137,11 +283,24 @@ export class BackupsService {
     await this.backups.save(backup);
     this.audit.info({
       action: 'admin.backup.completed',
-      actorId: backup.createdBy,
+      actorId: this.actorOf(backup),
       resourceType: 'backup',
       resourceId: backup.id,
       meta: { fileSize: backup.fileSize, checksum: backup.checksum },
     });
+    if (backup.scheduled) {
+      // a failed prune must never turn a good backup into a failure
+      try {
+        await this.pruneScheduledBackups();
+      } catch (err) {
+        this.audit.error({
+          action: 'admin.backup.prune_failed',
+          resourceType: 'backup',
+          reason: 'Pruning old scheduled backups failed',
+          err,
+        });
+      }
+    }
   }
 
   async markFailed(id: string, err: unknown): Promise<void> {
@@ -152,12 +311,17 @@ export class BackupsService {
     await this.backups.save(backup);
     this.audit.error({
       action: 'admin.backup.failed',
-      actorId: backup.createdBy,
+      actorId: this.actorOf(backup),
       resourceType: 'backup',
       resourceId: backup.id,
       reason: backup.error,
       err,
     });
+  }
+
+  /** Real user for manual backups; none for the scheduler (audit shows no actor). */
+  private actorOf(backup: Backup): string | undefined {
+    return backup.scheduled ? undefined : backup.createdBy;
   }
 
   private errorMessage(err: unknown): string {

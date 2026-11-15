@@ -34,4 +34,11 @@ describe('CronJobsService', () => {
       timezone: SETTLEMENT_IANA_TZ,
     });
   });
+
+  it('registers the daily backup at 23:00 GMT+8', () => {
+    expect(jobs.find((j) => j.id === 'backup-daily')).toMatchObject({
+      cronExpression: '0 23 * * *',
+      timezone: SETTLEMENT_IANA_TZ,
+    });
+  });
 });

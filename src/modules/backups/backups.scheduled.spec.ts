@@ -1,0 +1,290 @@
+import 'reflect-metadata';
+import { SCHEDULE_CRON_OPTIONS } from '@nestjs/schedule/dist/schedule.constants';
+import { Backup, BackupStatus, BackupType } from './entities/backup.entity';
+import {
+  BackupsService,
+  isDailyBackupEnabled,
+  SCHEDULED_BACKUPS_KEPT,
+  SYSTEM_BACKUP_ACTOR_ID,
+} from './backups.service';
+
+/** R6: daily 23:00 Asia/Taipei backup with a system actor, keep 7 scheduled, never prune manual ones. */
+const ENV_KEY = 'BACKUP_DAILY_ENABLED';
+const savedEnv = process.env[ENV_KEY];
+
+type Row = Partial<Backup> & { id: string };
+
+function setup(seed: Row[] = []) {
+  const rows: Row[] = seed.map((r) => ({ ...r }));
+  const state = { lockGranted: true, seq: 0, deleted: [] as string[], deleteFails: new Set<string>() };
+  const repo = {
+    find: jest.fn(async (opts: { where: { scheduled: boolean; status: BackupStatus }; order: unknown }) =>
+      rows
+        .filter((r) => r.scheduled === opts.where.scheduled && r.status === opts.where.status && !r.prunedAt)
+        .sort((a, b) => (b.createdAt as Date).getTime() - (a.createdAt as Date).getTime()),
+    ),
+    findOne: jest.fn(async () => rows.find((r) => r.status === BackupStatus.QUEUED || r.status === BackupStatus.RUNNING) ?? null),
+    findOneBy: jest.fn(async ({ id }: { id: string }) => rows.find((r) => r.id === id) ?? null),
+    create: jest.fn((v: Partial<Backup>) => ({ ...v })),
+    save: jest.fn(async (v: Row) => {
+      if (!v.id) {
+        state.seq += 1;
+        v.id = `new-${state.seq}`;
+        v.createdAt = v.createdAt ?? new Date(Date.now());
+        rows.push(v);
+      } else {
+        const i = rows.findIndex((r) => r.id === v.id);
+        if (i >= 0) rows[i] = v;
+      }
+      return v;
+    }),
+    update: jest.fn(),
+    createQueryBuilder: jest.fn(() => {
+      const q: { p: { dayStart?: Date }; where: jest.Mock; andWhere: jest.Mock; getCount: jest.Mock } = {
+        p: {},
+        where: jest.fn(() => q),
+        andWhere: jest.fn((_s: string, p: { dayStart: Date }) => ((q.p = p), q)),
+        getCount: jest.fn(async () =>
+          rows.filter((r) => r.scheduled && (r.createdAt as Date).getTime() >= (q.p.dayStart as Date).getTime()).length,
+        ),
+      };
+      return q;
+    }),
+    manager: {
+      transaction: jest.fn(async (fn: (m: unknown) => unknown) =>
+        fn({
+          query: jest.fn(async () => [{ locked: state.lockGranted }]),
+          getRepository: () => repo,
+        }),
+      ),
+    },
+  };
+  const queue = { add: jest.fn() };
+  const storage = { deleteObject: jest.fn() };
+  const audit = { info: jest.fn(), error: jest.fn() };
+  const service = new BackupsService(repo as never, queue as never, storage as never, audit as never);
+  return { rows, repo, queue, storage, audit, service, state };
+}
+
+const at = (iso: string) => new Date(iso);
+
+describe('R6 scheduled backup', () => {
+  beforeEach(() => {
+    delete process.env[ENV_KEY];
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    if (savedEnv === undefined) delete process.env[ENV_KEY];
+    else process.env[ENV_KEY] = savedEnv;
+  });
+
+  describe('switch (INV9)', () => {
+    it.each([
+      [undefined, false], ['', false], ['false', false], ['0', false], ['off', false], ['no', false], ['  ', false], ['2', false],
+      ['true', true], ['TRUE', true], ['1', true], ['on', true], ['yes', true], [' true ', true],
+    ])('BACKUP_DAILY_ENABLED=%p -> %p', (raw, expected) => {
+      expect(isDailyBackupEnabled(raw)).toBe(expected);
+    });
+
+    it('is off by default: nothing is read, written or queued', async () => {
+      const s = setup();
+      await expect(s.service.createScheduled(at('2026-11-15T15:00:00Z'))).resolves.toEqual({ status: 'DISABLED' });
+      expect(s.repo.manager.transaction).not.toHaveBeenCalled();
+      expect(s.queue.add).not.toHaveBeenCalled();
+      expect(s.audit.info).not.toHaveBeenCalled();
+    });
+  });
+
+  it('is scheduled at 23:00 Asia/Taipei every day', () => {
+    const opts = Reflect.getMetadata(SCHEDULE_CRON_OPTIONS, BackupsService.prototype.runScheduledBackup) as {
+      cronTime: string;
+      timeZone: string;
+    };
+    expect(opts.cronTime).toBe('0 23 * * *');
+    expect(opts.timeZone).toBe('Asia/Taipei');
+  });
+
+  describe('createScheduled', () => {
+    beforeEach(() => {
+      process.env[ENV_KEY] = 'true';
+    });
+
+    it('queues a FULL backup flagged scheduled with the system actor and audits it without a user actor', async () => {
+      const s = setup();
+      const res = await s.service.createScheduled(at('2026-11-15T15:00:00Z'));
+      expect(res).toMatchObject({ status: 'QUEUED' });
+      expect(s.rows).toHaveLength(1);
+      expect(s.rows[0]).toMatchObject({
+        backupType: BackupType.FULL,
+        status: BackupStatus.QUEUED,
+        createdBy: SYSTEM_BACKUP_ACTOR_ID,
+        scheduled: true,
+        progress: 0,
+      });
+      expect(s.queue.add).toHaveBeenCalledWith('full-backup', { backupId: s.rows[0].id });
+      const created = s.audit.info.mock.calls.map((c) => c[0]).find((a) => a.action === 'admin.backup.created');
+      expect(created).toMatchObject({ meta: { scheduled: true } });
+      expect(created.actorId).toBeUndefined();
+    });
+
+    it.each([BackupStatus.QUEUED, BackupStatus.RUNNING])('skips when a backup is already %s (manual or scheduled)', async (status) => {
+      const s = setup([{ id: 'busy', status, scheduled: false, createdAt: at('2026-11-15T14:00:00Z') }]);
+      await expect(s.service.createScheduled(at('2026-11-15T15:00:00Z'))).resolves.toEqual({ status: 'SKIPPED_ACTIVE' });
+      expect(s.queue.add).not.toHaveBeenCalled();
+      expect(s.rows).toHaveLength(1);
+      expect(s.audit.info).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'admin.backup.scheduled_skipped', reason: 'SKIPPED_ACTIVE', meta: { activeId: 'busy' } }),
+      );
+    });
+
+    it('skips when another instance holds the advisory lock', async () => {
+      const s = setup();
+      s.state.lockGranted = false;
+      await expect(s.service.createScheduled(at('2026-11-15T15:00:00Z'))).resolves.toEqual({ status: 'SKIPPED_ACTIVE' });
+      expect(s.rows).toHaveLength(0);
+      expect(s.queue.add).not.toHaveBeenCalled();
+    });
+
+    it('creates at most one scheduled backup per Taipei day, and again the next day', async () => {
+      const s = setup();
+      jest.setSystemTime(at('2026-11-15T15:00:00Z')); // 23:00 Taipei, 15 Nov
+      await s.service.runScheduledBackup();
+      expect(s.rows).toHaveLength(1);
+      s.rows[0].status = BackupStatus.SUCCESS;
+
+      // 23:59 Taipei, same Taipei day (UTC still 15 Nov)
+      jest.setSystemTime(at('2026-11-15T15:59:00Z'));
+      await s.service.runScheduledBackup();
+      expect(s.rows).toHaveLength(1);
+
+      // the same instant is already 16 Nov UTC+0? no: 00:30 Taipei 16 Nov = 16:30Z 15 Nov -> new day
+      jest.setSystemTime(at('2026-11-15T16:30:00Z'));
+      await s.service.runScheduledBackup();
+      expect(s.rows).toHaveLength(2);
+      expect(s.queue.add).toHaveBeenCalledTimes(2);
+    });
+
+    it('a manual backup earlier the same day does not count as the daily one', async () => {
+      const s = setup([{ id: 'm', status: BackupStatus.SUCCESS, scheduled: false, createdAt: at('2026-11-15T10:00:00Z') }]);
+      await expect(s.service.createScheduled(at('2026-11-15T15:00:00Z'))).resolves.toMatchObject({ status: 'QUEUED' });
+    });
+
+    it('a failed scheduled run the same day is not retried (next day tries again)', async () => {
+      const s = setup([{ id: 'f', status: BackupStatus.FAILED, scheduled: true, createdAt: at('2026-11-15T15:00:00Z') }]);
+      await expect(s.service.createScheduled(at('2026-11-15T15:30:00Z'))).resolves.toEqual({ status: 'SKIPPED_ALREADY_TODAY' });
+    });
+
+    it('marks the row FAILED and audits when enqueueing fails; does not throw out of the cron', async () => {
+      const s = setup();
+      s.queue.add.mockRejectedValue(new Error('redis down'));
+      await expect(s.service.createScheduled(at('2026-11-15T15:00:00Z'))).resolves.toMatchObject({ status: 'QUEUED' });
+      expect(s.rows[0]).toMatchObject({ status: BackupStatus.FAILED, error: 'redis down' });
+      expect(s.audit.error).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin.backup.failed' }));
+    });
+  });
+
+  describe('prune (keep the newest 7 successful scheduled backups)', () => {
+    const day = (n: number) => at(`2026-11-${String(n).padStart(2, '0')}T15:00:00Z`);
+    const scheduled = (n: number, over: Partial<Backup> = {}): Row => ({
+      id: `s${n}`, scheduled: true, status: BackupStatus.SUCCESS, storageKey: `backups/s${n}.zip`,
+      createdAt: day(n), prunedAt: null, ...over,
+    });
+
+    it('keeps 7, prunes the older ones: deletes the object, clears the key, stamps prunedAt, keeps the row', async () => {
+      const s = setup(Array.from({ length: 10 }, (_v, i) => scheduled(i + 1)));
+      const res = await s.service.pruneScheduledBackups(at('2026-11-20T00:00:00Z'));
+      expect(SCHEDULED_BACKUPS_KEPT).toBe(7);
+      expect(res).toEqual({ pruned: 3, failed: 0 });
+      expect(s.storage.deleteObject.mock.calls.map((c) => c[0]).sort()).toEqual([
+        'backups/s1.zip', 'backups/s2.zip', 'backups/s3.zip',
+      ]);
+      for (const id of ['s1', 's2', 's3']) {
+        expect(s.rows.find((r) => r.id === id)).toMatchObject({ storageKey: null, prunedAt: at('2026-11-20T00:00:00Z') });
+      }
+      for (const id of ['s4', 's5', 's6', 's7', 's8', 's9', 's10']) {
+        expect(s.rows.find((r) => r.id === id)).toMatchObject({ storageKey: `backups/${id}.zip`, prunedAt: null });
+      }
+      expect(s.rows).toHaveLength(10);
+    });
+
+    it('is idempotent: a second run prunes nothing', async () => {
+      const s = setup(Array.from({ length: 9 }, (_v, i) => scheduled(i + 1)));
+      await s.service.pruneScheduledBackups();
+      s.storage.deleteObject.mockClear();
+      await expect(s.service.pruneScheduledBackups()).resolves.toEqual({ pruned: 0, failed: 0 });
+      expect(s.storage.deleteObject).not.toHaveBeenCalled();
+    });
+
+    it('exactly 7 or fewer: nothing is pruned', async () => {
+      const s = setup(Array.from({ length: 7 }, (_v, i) => scheduled(i + 1)));
+      await expect(s.service.pruneScheduledBackups()).resolves.toEqual({ pruned: 0, failed: 0 });
+    });
+
+    it('never prunes manual backups, however many or old', async () => {
+      const manual = Array.from({ length: 12 }, (_v, i) => ({
+        id: `m${i}`, scheduled: false, status: BackupStatus.SUCCESS, storageKey: `backups/m${i}.zip`,
+        createdAt: at(`2025-01-${String(i + 1).padStart(2, '0')}T00:00:00Z`), prunedAt: null,
+      }));
+      const s = setup([...manual, ...Array.from({ length: 8 }, (_v, i) => scheduled(i + 1))]);
+      await s.service.pruneScheduledBackups();
+      const deleted = s.storage.deleteObject.mock.calls.map((c) => c[0] as string);
+      expect(deleted).toEqual(['backups/s1.zip']);
+      expect(deleted.some((k) => k.includes('/m'))).toBe(false);
+      expect(s.rows.filter((r) => !r.scheduled).every((r) => r.storageKey && !r.prunedAt)).toBe(true);
+      // the query itself only asks for scheduled successful rows
+      expect(s.repo.find).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ scheduled: true, status: BackupStatus.SUCCESS }) }),
+      );
+    });
+
+    it('failed and running scheduled backups do not count towards the 7', async () => {
+      const s = setup([
+        ...Array.from({ length: 7 }, (_v, i) => scheduled(i + 1)),
+        scheduled(8, { status: BackupStatus.FAILED, storageKey: null }),
+        scheduled(9, { status: BackupStatus.RUNNING, storageKey: null }),
+      ]);
+      await expect(s.service.pruneScheduledBackups()).resolves.toEqual({ pruned: 0, failed: 0 });
+    });
+
+    it('a storage failure keeps that row unpruned (retry next time) and does not stop the others', async () => {
+      const s = setup(Array.from({ length: 10 }, (_v, i) => scheduled(i + 1)));
+      s.storage.deleteObject.mockImplementation(async (k: string) => {
+        if (k === 'backups/s2.zip') throw new Error('s3 down');
+      });
+      const res = await s.service.pruneScheduledBackups();
+      expect(res).toEqual({ pruned: 2, failed: 1 });
+      expect(s.rows.find((r) => r.id === 's2')).toMatchObject({ storageKey: 'backups/s2.zip', prunedAt: null });
+      expect(s.audit.error).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin.backup.prune_failed', resourceId: 's2' }));
+      s.storage.deleteObject.mockReset();
+      await expect(s.service.pruneScheduledBackups()).resolves.toEqual({ pruned: 1, failed: 0 });
+    });
+
+    it('runs after a scheduled backup succeeds, never after a manual one, and a prune failure cannot fail markSuccess', async () => {
+      const s = setup([
+        ...Array.from({ length: 8 }, (_v, i) => scheduled(i + 1)),
+        { id: 'new', scheduled: true, status: BackupStatus.RUNNING, createdBy: SYSTEM_BACKUP_ACTOR_ID, createdAt: day(9) },
+      ]);
+      await s.service.markSuccess('new', { storageKey: 'backups/new.zip', fileName: 'n.zip', fileSize: '1', checksum: 'c' } as never);
+      expect(s.rows.find((r) => r.id === 'new')).toMatchObject({ status: BackupStatus.SUCCESS });
+      expect(s.rows.filter((r) => r.prunedAt).map((r) => r.id).sort()).toEqual(['s1', 's2']);
+      const completed = s.audit.info.mock.calls.map((c) => c[0]).find((a) => a.action === 'admin.backup.completed');
+      expect(completed.actorId).toBeUndefined();
+
+      const m = setup([
+        ...Array.from({ length: 8 }, (_v, i) => scheduled(i + 1)),
+        { id: 'man', scheduled: false, status: BackupStatus.RUNNING, createdBy: 'admin-1', createdAt: day(9) },
+      ]);
+      await m.service.markSuccess('man', { storageKey: 'backups/man.zip', fileName: 'm.zip', fileSize: '1', checksum: 'c' } as never);
+      expect(m.storage.deleteObject).not.toHaveBeenCalled();
+      expect(m.audit.info.mock.calls.map((c) => c[0]).find((a) => a.action === 'admin.backup.completed').actorId).toBe('admin-1');
+
+      const f = setup([{ id: 'new', scheduled: true, status: BackupStatus.RUNNING, createdBy: SYSTEM_BACKUP_ACTOR_ID, createdAt: day(9) }]);
+      f.repo.find.mockRejectedValueOnce(new Error('db hiccup'));
+      await expect(
+        f.service.markSuccess('new', { storageKey: 'k', fileName: 'n.zip', fileSize: '1', checksum: 'c' } as never),
+      ).resolves.toBeUndefined();
+      expect(f.audit.error).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin.backup.prune_failed' }));
+    });
+  });
+});

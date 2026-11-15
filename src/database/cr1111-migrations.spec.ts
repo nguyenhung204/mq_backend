@@ -1,6 +1,7 @@
 import { SystemSettings1724700000000 } from './migrations/1724700000000-SystemSettings';
 import { ProofRetentionAnniversary1724710000000 } from './migrations/1724710000000-ProofRetentionAnniversary';
 import { StaleBillReminder1724720000000 } from './migrations/1724720000000-StaleBillReminder';
+import { BackupScheduled1724730000000 } from './migrations/1724730000000-BackupScheduled';
 
 const run = async (
   m: { up: (q: never) => Promise<void>; down: (q: never) => Promise<void> },
@@ -16,6 +17,7 @@ describe('CR 11/11 phase A migrations are additive and idempotent', () => {
     new SystemSettings1724700000000(),
     new ProofRetentionAnniversary1724710000000(),
     new StaleBillReminder1724720000000(),
+    new BackupScheduled1724730000000(),
   ];
 
   it('are named with a timestamp after the last phase 3 migration', () => {
@@ -64,5 +66,16 @@ describe('CR 11/11 phase A migrations are additive and idempotent', () => {
     expect(up).toMatch(/ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "stale_bill_reminded_on" date NULL/);
     expect(up).not.toMatch(/NOT NULL|DEFAULT/i);
     expect(await run(m, 'down')).toMatch(/DROP COLUMN IF EXISTS "stale_bill_reminded_on"/);
+  });
+
+  it('BackupScheduled adds a boolean with a constant default and a nullable timestamp; down drops only them', async () => {
+    const m = all[3];
+    const up = await run(m, 'up');
+    expect(up).toMatch(/ADD COLUMN IF NOT EXISTS "scheduled" boolean NOT NULL DEFAULT false/);
+    expect(up).toMatch(/ADD COLUMN IF NOT EXISTS "pruned_at" TIMESTAMPTZ NULL/);
+    const down = await run(m, 'down');
+    expect(down).toMatch(/DROP COLUMN IF EXISTS "pruned_at"/);
+    expect(down).toMatch(/DROP COLUMN IF EXISTS "scheduled"/);
+    expect(down).not.toMatch(/DROP TABLE/);
   });
 });

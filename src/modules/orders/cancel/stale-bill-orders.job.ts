@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { NotificationType } from '../../../common/constants/notification-type';
 import { ORDER_BILL_SELLER_REVIEW_HOURS } from '../../../common/constants/order.constants';
+import { taipeiDateString } from '../../../common/taipei-date';
 import { SETTLEMENT_IANA_TZ } from '../../commission/settlement-time';
 import { OffPlatformPaymentService } from '../payment/off-platform-payment.service';
 import { OrderNotifyService } from '../shared/order-notify.service';
@@ -14,14 +15,6 @@ const MS_DAY = 24 * 3600_000;
 const PAGE = 100;
 /** Hard stop per run per stage so a bad row can never keep the job looping. */
 const MAX_PAGES = 50;
-/** Taipei has no DST: a fixed +8 h shift gives the local calendar date. */
-const TAIPEI_OFFSET_MS = 8 * 3600_000;
-
-/** YYYY-MM-DD of `now` on the Asia/Taipei calendar. */
-export function taipeiDateString(now: Date): string {
-  return new Date(now.getTime() + TAIPEI_OFFSET_MS).toISOString().slice(0, 10);
-}
-
 /**
  * R5: PENDING orders whose bill (payment proof) the seller has not handled.
  * Daily, Asia/Taipei:

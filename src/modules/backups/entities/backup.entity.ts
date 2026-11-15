@@ -57,6 +57,14 @@ export class Backup {
   @Column({ name: 'created_by', type: 'uuid' })
   createdBy: string;
 
+  /** R6: created by the daily 23:00 (Asia/Taipei) job; only these are ever pruned. */
+  @Column({ type: 'boolean', default: false })
+  scheduled: boolean;
+
+  /** R6: the stored file of an old scheduled backup was deleted at this time. */
+  @Column({ name: 'pruned_at', type: 'timestamptz', nullable: true })
+  prunedAt: Date | null;
+
   @Column({ type: 'text', nullable: true })
   error: string | null;
 

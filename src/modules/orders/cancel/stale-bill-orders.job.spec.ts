@@ -1,5 +1,5 @@
 import { NotificationType } from '../../../common/constants/notification-type';
-import { StaleBillOrdersJob, taipeiDateString } from './stale-bill-orders.job';
+import { StaleBillOrdersJob } from './stale-bill-orders.job';
 
 const NOW = new Date('2026-11-15T01:00:00Z'); // 09:00 Taipei on 2026-11-15
 const DAY = 24 * 3600_000;
@@ -55,12 +55,6 @@ describe('StaleBillOrdersJob (R5)', () => {
     cancelService.cancelStaleBill.mockResolvedValue(true);
     payment.escalateStaleProof.mockImplementation(async (o: O) => ({ ...o, paymentEscalatedAt: NOW }));
     notify.toShopOwner.mockResolvedValue(undefined);
-  });
-
-  it('taipeiDateString follows the Taipei calendar, not UTC', () => {
-    expect(taipeiDateString(new Date('2026-11-15T15:59:59Z'))).toBe('2026-11-15');
-    expect(taipeiDateString(new Date('2026-11-15T16:00:00Z'))).toBe('2026-11-16');
-    expect(taipeiDateString(new Date('2026-12-31T16:00:00Z'))).toBe('2027-01-01');
   });
 
   describe('reminders (default: auto-cancel disabled)', () => {

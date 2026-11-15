@@ -84,6 +84,17 @@ const CRON_JOBS_REGISTRY: CronJobRegistryEntry[] = [
     timezoneLabel: SETTLEMENT_TIMEZONE,
   },
   {
+    id: 'backup-daily',
+    name: 'Daily database backup',
+    description:
+      'Daily 23:00 GMT+8 (only when BACKUP_DAILY_ENABLED is on): queue a full backup with the system actor; keep the newest 7 successful scheduled backups and delete the stored file of older ones. Manual backups are never deleted.',
+    category: 'compliance',
+    cronExpression: '0 23 * * *',
+    schedule: `Every day at 23:00 ${SETTLEMENT_TIMEZONE}`,
+    timezone: CRON_TZ,
+    timezoneLabel: SETTLEMENT_TIMEZONE,
+  },
+  {
     id: 'order-sales-eligible',
     name: 'Mark orders ready for sales totals',
     description:
