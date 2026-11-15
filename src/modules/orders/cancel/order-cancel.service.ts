@@ -22,6 +22,7 @@ import { OrderItemRepository } from '../shared/order-item.repository';
 import { OrderNotifyService } from '../shared/order-notify.service';
 import { OrderStatusHistoryRepository } from '../shared/order-status-history.repository';
 import { OrderStockService } from '../shared/order-stock.service';
+import { formatPayable } from '../shared/payable-amount';
 import { OrderRepository } from '../shared/order.repository';
 import { OrdersService } from '../orders.service';
 
@@ -264,7 +265,7 @@ export class OrderCancelService {
     },
   ): Promise<void> {
     const refundNote = opts?.refundOwed
-      ? ` The seller owes the buyer a refund of ${order.total} ${order.currency}.`
+      ? ` The seller owes the buyer a refund of ${formatPayable(order)}.`
       : '';
     await this.orderNotify.dispatch({
       type: NotificationType.ORDER_CANCELLED,

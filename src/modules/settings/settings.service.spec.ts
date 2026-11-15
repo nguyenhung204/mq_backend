@@ -239,7 +239,8 @@ describe('SettingsService', () => {
     await h.svc.set(actor, 'maxTotalSlots', 2, 'b');
     const items = await h.svc.history('maxTotalSlots', 9999);
     expect(items.map((i) => i.newValue)).toEqual([2, 1]);
-    const repo = h.dataSource.getRepository.mock.results.at(-1)?.value as { find: jest.Mock };
+    const results = h.dataSource.getRepository.mock.results;
+    const repo = results[results.length - 1].value as { find: jest.Mock };
     expect(repo.find).toHaveBeenCalledWith(expect.objectContaining({ take: 200, order: { at: 'DESC' } }));
   });
 });
