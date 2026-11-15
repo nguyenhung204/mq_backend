@@ -68,7 +68,13 @@ export class AdminRmaController {
     @Param('rmaId', ParseUUIDPipe) rmaId: string,
     @Body() dto: ApproveRmaDto,
   ) {
-    return this.rmaService.approve(user.id, user.roles, rmaId, dto.note);
+    return this.rmaService.approve(
+      user.id,
+      user.roles,
+      rmaId,
+      dto.note,
+      dto.refundAmount,
+    );
   }
 
   @Post(':rmaId/reject')

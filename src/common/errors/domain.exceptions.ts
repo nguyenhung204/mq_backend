@@ -622,6 +622,12 @@ export class RmaNotPendingException extends DomainException {
   }
 }
 
+export class RmaRefundAmountInvalidException extends DomainException {
+  constructor(message: string, details?: unknown) {
+    super(ErrorCode.RMA_REFUND_AMOUNT_INVALID, message, HttpStatus.BAD_REQUEST, details);
+  }
+}
+
 export class InvalidRmaEvidenceException extends DomainException {
   constructor(message = 'Invalid RMA evidence image') {
     super(ErrorCode.INVALID_RMA_EVIDENCE, message, HttpStatus.BAD_REQUEST);
