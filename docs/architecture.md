@@ -137,7 +137,7 @@ graph TD
 | `OrdersModule` | Checkout, shipping flow, cancel, RMA, settlement | `Order`, `OrderItem`, `OrderStatusHistory`, `RmaRequest`, `SellerSettlement` |
 | `FinanceModule` | Config phí, payout seller, báo cáo | `FinanceConfig`, `SellerPayout`, `SellerPayoutItem` |
 | `MlmModule` | Cây MLM (closure table), rank config, promotion | `MlmClosure`, `MlmRankConfig`, `MlmRankPromotionRule` |
-| `CommissionModule` | Tính hoa hồng referral/team/global/loyalty | `CommissionLedger`, `MonthlyVolumeSnapshot` |
+| `CommissionModule` | Tính hoa hồng referral/team/global | `CommissionLedger`, `MonthlyVolumeSnapshot` |
 | `WalletModule` | Ví nội bộ, giao dịch, rút tiền | `Wallet`, `WalletTransaction`, `PayoutRequest` |
 | `MarketingModule` | Banner, promotion, marketing assets | `Promotion`, `Banner`, `MarketingFolder`, `MarketingAsset` |
 | `ReviewsModule` | Đánh giá sản phẩm, trả lời | `ProductReview`, `ProductReviewReply` |

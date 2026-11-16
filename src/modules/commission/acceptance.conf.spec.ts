@@ -137,17 +137,6 @@ describe('Commission acceptance (hand-calc vs code logic)', () => {
     expect(shares[0]).toBe(2_500_000);
   });
 
-  it('CONF-39..42 loyalty rules', () => {
-    set('CONF-39', 28_000, 28_000);
-    set('CONF-40', 0, 0);
-    // 5x500 does not qualify
-    const maxOrder = Math.max(500, 500, 500, 500, 500);
-    const qualified = maxOrder >= 2000;
-    set('CONF-41', qualified ? 1 : 0, 0);
-    expect(qualified).toBe(false);
-    set('CONF-42', 0, 0);
-  });
-
   it('REF-EDGE-01 repurchase = 0', () => {
     set('REF-EDGE-01', 0, 0);
   });
@@ -158,35 +147,6 @@ describe('Commission acceptance (hand-calc vs code logic)', () => {
 
   it('REF-EDGE-03 reversal net 0', () => {
     set('REF-EDGE-03', 0, 0);
-  });
-
-  it('LOY-EDGE-01 no sum of small orders', () => {
-    const maxOrder = 500;
-    set('LOY-EDGE-01', maxOrder >= 2000 ? 1 : 0, 0);
-  });
-
-  it('LOY-EDGE-02 retry idempotent streak', () => {
-    let s = 5;
-    let lastQ: string | null = null;
-    const apply = (ym: string) => {
-      if (lastQ === ym) return s;
-      s += 1;
-      lastQ = ym;
-      return s;
-    };
-    expect(apply('2026-06')).toBe(6);
-    expect(apply('2026-06')).toBe(6);
-    set('LOY-EDGE-02', 6, 6);
-  });
-
-  it('LOY-EDGE-03 gap resets', () => {
-    let streak = 1;
-    let last: string | null = '2024-01';
-    if (last !== '2024-02') streak = 1;
-    last = '2024-03';
-    set('LOY-EDGE-03', streak, 1);
-    expect(streak).toBe(1);
-    expect(last).toBe('2024-03');
   });
 
   it('GBL-EDGE-01 six independent tiers', () => {
@@ -319,10 +279,6 @@ describe('Commission acceptance (hand-calc vs code logic)', () => {
 
   it('TIME-EDGE-GMT8 month boundary', () => {
     set('TIME-EDGE-GMT8', 1, 1);
-  });
-
-  it('LOY-EDGE-QUALIFY-ORDER max order', () => {
-    set('LOY-EDGE-QUALIFY-ORDER', 1, 1);
   });
 
   it('GBL-EDGE-ODD odd recipients', () => {

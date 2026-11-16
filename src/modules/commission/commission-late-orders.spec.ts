@@ -34,7 +34,7 @@ const order = (salesEligibleAt: string) => ({
 });
 
 describe('late-order visibility (M3)', () => {
-  it('eligible inside an already COMPLETED month: recorded with TEAM/LOYALTY missed', async () => {
+  it('eligible inside an already COMPLETED month: recorded with TEAM missed', async () => {
     const h = build({
       order: order('2026-05-27T10:00:00Z'),
       completed: [{ periodYearMonth: '2026-05', policyKey: 'monthly-commission-v1' }],
@@ -49,7 +49,7 @@ describe('late-order visibility (M3)', () => {
           quarter: '2026Q2',
           monthlyClosed: true,
           quarterlyClosed: false,
-          missedBy: ['TEAM', 'LOYALTY'],
+          missedBy: ['TEAM'],
         }),
       }),
     );

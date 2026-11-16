@@ -1,8 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
   IsIn,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   MinLength,
 } from 'class-validator';
@@ -13,6 +15,27 @@ export class ApproveRmaDto {
   @IsString()
   @MaxLength(500)
   note?: string;
+}
+
+/**
+ * Staff (ADMIN / SUPER_ADMIN) approve on `/admin/rma/:id/approve`: may also set a partial
+ * refund. The seller route uses ApproveRmaDto, which has no such field.
+ */
+export class StaffApproveRmaDto extends ApproveRmaDto {
+  @ApiPropertyOptional({
+    example: '250.00',
+    description:
+      'TWD amount to refund, > 0 and at most what is left of the order total (2 decimals). Omitted = the whole remaining amount (full refund). A smaller amount is a partial refund: the order stays DELIVERED and commissions are not reversed.',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'number' && Number.isFinite(value) ? String(value) : value,
+  )
+  @IsString()
+  @Matches(/^\d{1,12}(\.\d{1,2})?$/, {
+    message: 'refundAmount must be a positive amount with at most 2 decimals',
+  })
+  refundAmount?: string;
 }
 
 export class RejectRmaDto {

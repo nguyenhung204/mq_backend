@@ -161,7 +161,7 @@ describe('Order money integrity (totals → settle → fee → commission PTS)',
       );
     });
 
-    it('loyalty bonus 28000 TWD converts to PTS for wallet credit', () => {
+    it('a 28000 TWD commission converts to PTS for wallet credit', () => {
       expect(convertCommissionTwdToPoints(28000, FX)).toBe(868.01);
     });
   });

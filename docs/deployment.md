@@ -204,7 +204,7 @@ Production deploy uses `mq-seed` container:
 
 | Job | Schedule | Module | Mô tả |
 |-----|----------|--------|--------|
-| Monthly Commission | 1st of month, 00:00 | CommissionModule | Tính team/global/loyalty commission |
+| Monthly Commission | 1st of month, 00:00 | CommissionModule | Tính team commission (全勤獎/loyalty đã bỏ, CR 11/11 R1) |
 | Rank Reconcile | Daily 02:00 | MlmModule | Kiểm tra & cập nhật rank |
 | Expired Promotions | Daily 00:00 | MarketingModule | Chuyển promotion hết hạn → EXPIRED |
 
@@ -348,3 +348,56 @@ Since Phase 3 use `POST /admin/wallet/payouts/:payoutId/resolve` (SUPER_ADMIN on
 - **Maintenance flag**: if a backup is killed, writes resume by themselves within 120 s (previously the key stayed forever).
 - **Backups (X-06)**: `pg_dump` receives no DB URL in argv; the worker parses `DATABASE_URL` into `PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE/PGSSLMODE/PGSSLROOTCERT/...` for the child (plus `PATH`, nothing else inherited). Supported URL parameters: `sslmode`, `ssl=true` (-> `require`), `sslrootcert`, `sslcert`, `sslkey`, `connect_timeout`, `host`, `port`, `user`, `password`, `dbname`; IPv6 hosts and `postgres://u:p@/db?host=/socket` are handled. Any other parameter, an unparsable URL or a non-postgres scheme fails the backup with a generic error that never contains the URL. The zip is hashed and uploaded from a temp file as a stream with its length (never held in RAM). Size cap `BACKUP_MAX_BYTES` (positive integer, default 20 GiB; an invalid value logs a warning and uses the default): the dump file is measured every 2 s while `pg_dump` runs and the child is killed when it passes the cap (overshoot is at most 2 s of write throughput), and the finished dump and archive are checked again. The temp dir is created with `mkdtemp` under the OS temp dir (mode 0700, owner and mode verified), removed in `finally`, and the upload read stream is destroyed even when the upload rejects (the AWS SDK cannot retry a consumed stream: a failed upload fails the job and must be re-queued). `backups.error` (visible to admins) holds only a generic stage message such as "pg_dump failed (details are in the server log)"; the real error (host, user from `pg_dump` stderr) stays in the server log. The maintenance flag keeps its 120 s TTL and 30 s heartbeat. The worker needs temp space of roughly dump + zip.
 - **CI**: the workflow starts a `postgres:16-alpine` service and sets `TEST_DB_URL`, so the DB-gated specs run on every push (see testing.md).
+
+## 15. CR 11/11 phase A deploy notes
+
+### R1: 全勤獎 (LOYALTY) removed
+Code, API (`GET /admin/mlm/commissions/loyalty-history/:userId` is gone; the `loyalty` block is gone from `GET /admin/mlm/commissions/report` and `credited.loyalty*` / `pending.loyalty*` from the monthly overview), notification type `COMMISSION_LOYALTY_CREDITED` and the monthly job step are removed. **No data was deleted and no column was dropped.** Historical `commission_ledger` rows with `type = 'LOYALTY'` and `wallet_transactions` rows with `reason = 'LOYALTY'` stay readable; a historical PENDING LOYALTY row can still be flushed when the payout hold is released (it is credited with reason `LOYALTY` and a generic commission notification).
+
+Optional cleanup SQL (NOT run by any migration; run by hand only after taking a backup, and only if the owner confirms the LOYALTY rows are test data):
+
+```sql
+-- inspect first
+SELECT status, count(*), sum(payout_amount) FROM commission_ledger WHERE type = 'LOYALTY' GROUP BY status;
+-- reset the unused streak columns (harmless, optional)
+UPDATE users SET consecutive_qualifying_months = 0, last_loyalty_qualified_month = NULL
+ WHERE consecutive_qualifying_months <> 0 OR last_loyalty_qualified_month IS NOT NULL;
+-- destructive (irreversible): only for test databases
+-- DELETE FROM commission_ledger WHERE type = 'LOYALTY' AND status <> 'CREDITED';
+```
+
+### R2a / R4 / R5 / R6 / R7 deploy notes
+
+- **Migrations (additive, idempotent, auto-run, `down()` provided)**: `1724700000000-SystemSettings` (tables `system_settings`, `system_settings_history`, function `system_settings_history_append_only()` + trigger), `1724710000000-ProofRetentionAnniversary` (`order_proof_files.notice_before_30d_at`, `notice_before_15d_at`), `1724720000000-StaleBillReminder` (`orders.stale_bill_reminded_on date NULL`, metadata-only), `1724730000000-BackupScheduled` (`backups.scheduled boolean NOT NULL DEFAULT false`, `backups.pruned_at`). **`deploy/initdb` must be updated by hand to match** (not done by this job).
+- **New env var**: `BACKUP_DAILY_ENABLED` (default false; true/1/on/yes enable). Listed in `.env.example`, also the already existing `BACKUP_MAX_BYTES`.
+- **Settings defaults**: nothing is seeded. Until an admin writes them: `proofStaleAutoCancelDays` null (no auto-cancel), `dividendEditWindowDays` null (read as 0), slot caps null (no cap).
+- **Cron jobs added**: `stale-bill-orders` 09:00 Asia/Taipei (reminders always on; auto-cancel only if the setting is set), `backup-daily` 23:00 Asia/Taipei (only if `BACKUP_DAILY_ENABLED`). `order-proof-retention` (03:00) now purges payment bills 1 year after completion.
+- **Storage cost of daily backups**: up to 7 scheduled full backups plus all manual ones are stored in object storage (about 7 x the zipped dump size), and each run needs temp space of about dump + zip under `/tmp` (the worker also freezes writes with the maintenance flag while the dump runs, 23:00 Taipei is the low-traffic slot). Size `BACKUP_MAX_BYTES` and the bucket accordingly; manual backups are not pruned and must be cleaned by hand.
+- **Proof retention behaviour change**: payment bills of orders that are not DELIVERED are no longer deleted at all, and delivered orders keep them 1 year. Bills that the old 60-day rule already deleted are gone for good.
+- **LOYALTY cleanup SQL**: see section 15 above (not run).
+
+### R2b-e / R3 (phase A2) deploy notes
+
+- **Migrations (additive, idempotent, auto-run, `down()` provided)**: `1724740000000-DividendRates` (`dividend_rates` + guard trigger), `1724750000000-DividendSlots` (`dividend_slot_entries` + append-only trigger). **`deploy/initdb` must be updated by hand to match** (not done by this job).
+- Migration `1724760000000-AppendOnlyTruncateGuard` (statement-level BEFORE TRUNCATE triggers on `system_settings_history`, `dividend_rates`, `dividend_slot_entries`; function `append_only_truncate_guard()`); `deploy/initdb` needs the same.
+- Migration `1724770000000-PaymentReuploadedAt` (`orders.payment_reuploaded_at timestamptz NULL`, metadata-only); `deploy/initdb` needs the column.
+  - **Run it in a quiet moment.** `ALTER TABLE orders ADD COLUMN` needs a brief ACCESS EXCLUSIVE lock; it is metadata-only (no rewrite) but it waits behind open transactions on `orders` (long-running reads or an idle-in-transaction session), and every other query on `orders` queues behind it while it waits. Check `pg_stat_activity` for old transactions first.
+  - **Backfill BEFORE enabling `proofStaleAutoCancelDays`** (F20). Orders whose bill was rejected by staff (admin/CS) and re-uploaded by the buyer BEFORE this migration have `payment_reuploaded_at = NULL` and `payment_reject_count = 0`, so their stale-bill clock is still the first proof and a re-uploaded bill could be auto-cancelled at once. Run once (idempotent, touches only PENDING orders with a bill that carries a history of rejection and no marker):
+    ```sql
+    UPDATE orders
+       SET payment_reuploaded_at = payment_proof_uploaded_at
+     WHERE status = 'PENDING'
+       AND payment_reuploaded_at IS NULL
+       AND payment_proof_uploaded_at IS NOT NULL
+       AND payment_first_proof_at IS NOT NULL
+       AND payment_proof_uploaded_at > payment_first_proof_at
+       AND payment_reject_count = 0
+       AND EXISTS (
+         SELECT 1 FROM jsonb_array_elements(payment_proof_history) e
+          WHERE COALESCE(e->>'rejectedReason', '') <> ''
+       );
+    ```
+    (`payment_proof_history` holds the replaced bills with their `rejectedReason`. Inspect with a `SELECT count(*)` first. Orders rejected by the seller are already covered by the `payment_reject_count > 0` fallback.)- New optional env var `BACKUP_RUNNING_TIMEOUT_HOURS` (number >= 1, default 6; anything else logs one warning and uses 6): a QUEUED/RUNNING backup older than this is marked FAILED by an atomic conditional UPDATE (a backup that finished meanwhile is never overwritten; a reaped worker cannot revive its row and deletes the object it uploaded) (audit `admin.backup.stale_marked_failed`, warn) and stops blocking new backups.
+- No other new env var. Nothing seeded: the default rate (10%) is implicit; slots start empty, so every quarter report shows fund 0 until an admin allocates slots.
+- Nothing pays out: the dividend module only previews. No cron.
+- Order of use: set `dividendEditWindowDays` (and the slot caps if any) in `/admin/settings`, allocate slots, then read `/admin/dividend/quarters/:quarter/report`.

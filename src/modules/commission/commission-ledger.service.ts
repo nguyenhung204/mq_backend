@@ -685,6 +685,7 @@ export class CommissionLedgerService {
       case CommissionType.GLOBAL:
         return WalletTxReason.GLOBAL;
       case CommissionType.LOYALTY:
+        // Legacy (R1): only a historical PENDING row can reach here.
         return WalletTxReason.LOYALTY;
       default:
         return WalletTxReason.REFERRAL;
@@ -699,8 +700,6 @@ export class CommissionLedgerService {
         return 'Team Commission Earned';
       case CommissionType.GLOBAL:
         return 'Global Fund Bonus Earned';
-      case CommissionType.LOYALTY:
-        return 'Loyalty Bonus Earned';
       default:
         return 'Commission Credited';
     }
@@ -725,8 +724,6 @@ export class CommissionLedgerService {
         return `You earned ${display} in team commission for the ${saved.periodYearMonth ?? ''} period.`;
       case CommissionType.GLOBAL:
         return `You earned ${display} from the global profit-sharing fund for the ${saved.periodYearMonth ?? ''} period.`;
-      case CommissionType.LOYALTY:
-        return `Congratulations! You completed 12 consecutive qualifying months and earned a ${display} loyalty bonus.`;
       default:
         return `You earned ${display}.`;
     }
@@ -786,7 +783,8 @@ export class CommissionLedgerService {
       case CommissionType.GLOBAL:
         return NotificationType.COMMISSION_GLOBAL_CREDITED;
       case CommissionType.LOYALTY:
-        return NotificationType.COMMISSION_LOYALTY_CREDITED;
+        // Legacy (R1): the dedicated notification type was removed.
+        return NotificationType.COMMISSION_TEAM_CREDITED;
     }
   }
 

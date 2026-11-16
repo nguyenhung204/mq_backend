@@ -50,7 +50,16 @@ export const ORDER_PAYMENT_MAX_SELLER_REJECTS = 2;
 /** Escalate paid orders that have not moved into fulfillment after this. */
 export const ORDER_PAID_NO_SHIP_HOURS = 72;
 
-/** Elapsed days from upload until S3 proof files are deleted. */
+/**
+ * R7: payment proofs (bills) are kept for 1 year from order completion
+ * (DELIVERED, `delivered_at`, Asia/Taipei calendar date) and may be deleted only
+ * from the day AFTER that anniversary. Notices go out this many days before the
+ * deletion day. Orders that are not completed are never purged.
+ * RMA evidence / refund proofs still use the legacy upload-based constants below.
+ */
+export const PAYMENT_PROOF_NOTICE_DAYS_BEFORE = [30, 15] as const;
+
+/** Legacy (RMA evidence and refund proofs only): days from upload until deletion. */
 export const PROOF_RETENTION_DAYS = 60;
 /** First in-app reminder: 30 days after upload (30 days remaining). */
 export const PROOF_NOTICE_DAY = 30;

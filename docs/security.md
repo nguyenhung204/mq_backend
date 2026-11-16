@@ -362,3 +362,17 @@ app.enableCors({
 | 11 | Set strong `MINIO_ROOT_PASSWORD` | Required |
 | 12 | Restrict Postgres to internal network | Required |
 | 13 | Set `TRUST_PROXY=<hops>` (e.g. `1`) when the API sits behind a reverse proxy; default `false`. Never `true` (client-spoofable). Without it the login throttler shares one bucket for all clients and audit IPs are the proxy's | Required behind proxy |
+
+## 10d. CR 11/11 phase A
+
+- **Settings store**: `GET /admin/settings`, `GET /admin/settings/:key/history` need `CONFIG_SYS` (ADMIN has the APPROVE scope, which is enough for reads; SUPER_ADMIN). `PUT /admin/settings/:key` needs `CONFIG_SYS` and is not an `@ApprovalAction`, so an APPROVE-scope role is refused on the mutating route: **only SUPER_ADMIN can write** (same pattern as `PUT /admin/fx/rates`). BUYER and SELLER get 403 (route-authz test). Each change needs a reason, is persisted to `audit_logs` (`admin.settings.update`, before/after) and appended to the DB-immutable `system_settings_history`.
+- **Auto-cancel of stale bills** is a system action: audit `order.auto_cancel_stale_bill` is in the money families (365 days), actor null.
+- **Scheduled backup** actor is the all-zero UUID (no real user); its audit rows carry no actor. Backup files of scheduled runs older than the 7 newest are deleted from object storage.
+- **Proof retention**: payment bills are kept 1 year from completion (business-rules CR-R7); the money audit retention (365 days) is unchanged.
+
+## 10e. CR 11/11 phase A2 (dividend, partial refund)
+
+- `/admin/dividend/*` reads need `VIEW_MLM_COMSN` (ACCOUNTANT, ADMIN, SUPER_ADMIN); writes need `CONFIG_MLM` without `@ApprovalAction`: only SUPER_ADMIN (an ADMIN with the APPROVE scope is refused on the mutating routes). BUYER/SELLER/WAREHOUSE/CS get 403 (route-authz truth rows). Writes carry `@Idempotent()`, a mandatory reason, and are audited (`admin.dividend.rate.create`, `admin.dividend.slots.set`, `admin.dividend.slots.transfer`: persisted and kept 365 days as money actions).
+- Rate and slot history are immutable at the database level (triggers); a rate cannot be dated in the past; a locked quarter rejects edits and never reopens even if the edit window setting is raised.
+- The report runs in a read-only database transaction and the module has no import of wallet/ledger/commission/order code (static test), so it cannot move money.
+- RMA `refundAmount` is validated in cents (<= remaining order total); a partial refund triggers no commission reversal.

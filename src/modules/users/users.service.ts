@@ -93,16 +93,6 @@ export class UsersService {
     await this.usersRepository.updateConsecutiveQualifyingMonths(userId, months);
   }
 
-  async updateLoyaltyProgress(
-    userId: string,
-    data: {
-      consecutiveQualifyingMonths: number;
-      lastLoyaltyQualifiedMonth: string | null | undefined;
-    },
-  ): Promise<void> {
-    await this.usersRepository.updateLoyaltyProgress(userId, data);
-  }
-
   async findActiveByEmail(email: string): Promise<User | null> {
     return this.usersRepository.findByEmailAndStatus(
       email,

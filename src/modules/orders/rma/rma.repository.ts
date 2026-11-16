@@ -57,6 +57,26 @@ export class RmaRepository {
     });
   }
 
+  /**
+   * R3: cents already refunded to the buyer of this order by COMPLETED RMAs
+   * (other than `excludeRmaId`). Closed / rejected RMAs refunded nothing.
+   */
+  async sumCompletedRefundCents(
+    orderId: string,
+    excludeRmaId: string,
+    manager?: EntityManager,
+  ): Promise<number> {
+    const repo = manager ? manager.getRepository(RmaRequest) : this.orm;
+    const row = await repo
+      .createQueryBuilder('r')
+      .select('COALESCE(SUM(ROUND(r.refund_amount * 100)), 0)', 'cents')
+      .where('r.order_id = :orderId', { orderId })
+      .andWhere('r.status = :status', { status: RmaStatus.COMPLETED })
+      .andWhere('r.id <> :excludeRmaId', { excludeRmaId })
+      .getRawOne<{ cents: string }>();
+    return Number(row?.cents ?? 0);
+  }
+
   async findLatestByOrderId(orderId: string): Promise<RmaRequest | null> {
     return this.orm.findOne({
       where: { orderId },

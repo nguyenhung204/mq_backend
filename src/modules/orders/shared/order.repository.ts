@@ -1,3 +1,4 @@
+import { STALE_BILL_SINCE_SQL } from './stale-bill-clock';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
@@ -153,6 +154,58 @@ export class OrderRepository {
       order: { createdAt: 'ASC' },
       take: limit,
     });
+  }
+
+  /**
+   * R5: PENDING orders whose bill is waiting for the seller: a live bill, a bill clock
+   * (see stale-bill-clock.ts) at or before `firstProofBefore`, not retention-purged, and no seller rejection
+   * on record (a rejected bill is back with the buyer, not unhandled). Keyset-paged by id.
+   */
+  async findStaleBillCandidates(opts: {
+    firstProofBefore: Date;
+    afterId?: string | null;
+    limit?: number;
+  }): Promise<Order[]> {
+    const qb = this.orm
+      .createQueryBuilder('o')
+      .where('o.status = :status', { status: OrderStatus.PENDING })
+      .andWhere('o.paymentProofUrl IS NOT NULL')
+      .andWhere(`${STALE_BILL_SINCE_SQL} IS NOT NULL`)
+      .andWhere(`${STALE_BILL_SINCE_SQL} <= :before`, { before: opts.firstProofBefore })
+      .andWhere('o.paymentProofPurgedAt IS NULL')
+      .andWhere('o.paymentRejectedReason IS NULL');
+    if (opts.afterId) qb.andWhere('o.id > :afterId', { afterId: opts.afterId });
+    return qb.orderBy('o.id', 'ASC').take(opts.limit ?? 100).getMany();
+  }
+
+  /**
+   * R5: claim the reminder of `today` (Asia/Taipei date) for one order. True only for the
+   * caller that moved the stamp forward, so two instances / two runs cannot both send.
+   */
+  async claimStaleBillReminder(orderId: string, today: string): Promise<boolean> {
+    const res = await this.orm
+      .createQueryBuilder()
+      .update(Order)
+      .set({ staleBillRemindedOn: today })
+      .where('id = :id', { id: orderId })
+      .andWhere('status = :status', { status: OrderStatus.PENDING })
+      .andWhere('(stale_bill_reminded_on IS NULL OR stale_bill_reminded_on < :today)', { today })
+      .execute();
+    return (res.affected ?? 0) > 0;
+  }
+
+  /**
+   * Undo a claim of `today` after the reminder could not be sent, so the next run can try
+   * again. Only touches the row while it still carries exactly today's claim.
+   */
+  async releaseStaleBillReminder(orderId: string, today: string, previous: string | null): Promise<void> {
+    await this.orm
+      .createQueryBuilder()
+      .update(Order)
+      .set({ staleBillRemindedOn: previous })
+      .where('id = :id', { id: orderId })
+      .andWhere('stale_bill_reminded_on = :today', { today })
+      .execute();
   }
 
   /**

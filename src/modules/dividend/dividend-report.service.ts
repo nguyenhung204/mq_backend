@@ -1,0 +1,164 @@
+import { Injectable } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { isQuarterPeriodKey, quarterRangeSettlement } from '../commission/settlement-time';
+import { assignSalesToIntervals, buildRateIntervals, calculateDividend, RateRow } from './dividend-calc';
+import { DividendLockService } from './dividend-lock.service';
+import { currentQuarter } from './dividend-quarter';
+import { holdingsAt } from './dividend-slots';
+import { DividendRatesService, taipeiToday, toRateRow } from './dividend-rates.service';
+import { DividendSlotsService, loadEntryLites } from './dividend-slots.service';
+import { dividendInvalid } from './dividend.errors';
+
+export const REMAINDER_LABEL = 'khoản thu từ tính toán chênh lệch';
+
+export const formatCents = (cents: number): string =>
+  `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, '0')}`;
+
+const num = (v: string | null | undefined): number => {
+  const n = Number(v ?? 0);
+  if (!Number.isSafeInteger(n)) throw new RangeError('amount outside the safe integer range');
+  return n;
+};
+
+/**
+ * R2e: READ-ONLY quarter preview/report. The whole read runs in a
+ * `SET TRANSACTION READ ONLY` snapshot transaction, so the database itself
+ * refuses any write (INV2: nothing is written to wallet, ledger or orders).
+ *
+ * Sales base per order (cents) = total - shipping - completed (partial) refunds,
+ * never below 0. Orders counted: status DELIVERED with sales_eligible_at inside
+ * the quarter (reward date, Asia/Taipei). CANCELLED / REFUNDED never qualify;
+ * REFUND_APPROVED (refund pending) is left out and only counted in `excluded`.
+ */
+@Injectable()
+export class DividendReportService {
+  /** Test seam. */
+  now: () => Date = () => new Date();
+
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly locks: DividendLockService,
+    private readonly slots: DividendSlotsService,
+    private readonly rates: DividendRatesService,
+  ) {}
+
+  async report(quarter: string) {
+    if (!isQuarterPeriodKey(quarter)) throw dividendInvalid('quarter must look like 2026Q4', { field: 'quarter' });
+    const now = this.now();
+    const { start, end } = quarterRangeSettlement(quarter);
+    const firstDay = taipeiToday(start);
+    const lastDay = taipeiToday(new Date(end.getTime() - 1));
+
+    // R8 for the report: once the quarter is locked its figures must not move, so only
+    // refunds COMPLETED up to the lock instant are subtracted; later ones are shown apart.
+    const lock = await this.locks.state(quarter, now);
+    const cutoff = lock.locked ? lock.lockAt : null;
+
+    const data = await this.dataSource.transaction('REPEATABLE READ', async (manager) => {
+      await manager.query('SET TRANSACTION READ ONLY');
+      const rateRows: RateRow[] = (
+        await manager.query(
+          `SELECT id, seq::text AS seq, rate_bps, effective_date::text AS effective_date, reason, created_by, created_at
+             FROM dividend_rates`,
+        )
+      ).map(toRateRow);
+      const daily: Array<{ d: string; orders: string; base_cents: string; late_cents: string; late_orders: string }> = await manager.query(
+        `SELECT to_char((o.sales_eligible_at AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS d,
+                COUNT(*)::text AS orders,
+                SUM(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0))::text AS base_cents,
+                SUM(COALESCE(r.late, 0))::text AS late_cents,
+                COUNT(*) FILTER (WHERE COALESCE(r.late, 0) > 0)::text AS late_orders
+           FROM orders o
+           LEFT JOIN LATERAL (
+             SELECT SUM(ROUND(x.refund_amount * 100)) FILTER (WHERE $3::timestamptz IS NULL OR x.status_changed_at <= $3::timestamptz) AS cents,
+                    SUM(ROUND(x.refund_amount * 100)) FILTER (WHERE $3::timestamptz IS NOT NULL AND x.status_changed_at > $3::timestamptz) AS late
+               FROM rma_requests x
+              WHERE x.order_id = o.id AND x.status = 'COMPLETED'
+           ) r ON TRUE
+          WHERE o.sales_eligible_at >= $1 AND o.sales_eligible_at < $2 AND o.status = 'DELIVERED'
+          GROUP BY 1 ORDER BY 1`,
+        [start, end, cutoff],
+      );
+      const pending: Array<{ n: string }> = await manager.query(
+        `SELECT COUNT(*)::text AS n FROM orders
+          WHERE sales_eligible_at >= $1 AND sales_eligible_at < $2 AND status = 'REFUND_APPROVED'`,
+        [start, end],
+      );
+      const entries = await loadEntryLites(manager, quarter);
+      return { rateRows, daily, pendingRefundOrders: num(pending[0]?.n), entries };
+    });
+
+    const intervals = assignSalesToIntervals(
+      data.daily.map((r) => ({ date: r.d, salesBaseCents: num(r.base_cents), orderCount: num(r.orders) })),
+      buildRateIntervals(firstDay, lastDay, data.rateRows),
+    );
+    const holdings = [...holdingsAt(data.entries, quarter).values()].filter((h) => h.slots > 0);
+    const calc = calculateDividend({
+      intervals: intervals.map((i) => ({ rateBps: i.rateBps, salesBaseCents: i.salesBaseCents })),
+      accounts: holdings.map((h) => ({ userId: h.userId, slots: h.slots })),
+    });
+    const users = await this.slots.userInfo(calc.shares.map((s) => s.userId));
+    const closed = now.getTime() >= end.getTime();
+    const salesBaseCents = intervals.reduce((a, i) => a + i.salesBaseCents, 0);
+
+    return {
+      quarter,
+      range: { start: start.toISOString(), end: end.toISOString(), firstDay, lastDay },
+      /** quarter has ended; false = projection with the slots/rates known today */
+      closed,
+      /** R8: slot edits of this quarter are rejected */
+      locked: lock.locked,
+      lockAt: lock.lockAt.toISOString(),
+      editWindowDays: lock.editWindowDays,
+      currentQuarter: currentQuarter(now),
+      rewardDateSource: 'orders.sales_eligible_at',
+      byRateInterval: intervals.map((iv, i) => ({
+        from: iv.from,
+        to: iv.to,
+        rateBps: iv.rateBps,
+        ratePercent: iv.rateBps / 100,
+        rateId: iv.rateId,
+        isDefaultRate: iv.rateId === null,
+        orderCount: iv.orderCount,
+        salesBaseCents: iv.salesBaseCents,
+        poolCents: calc.intervalPoolCents[i],
+      })),
+      totals: {
+        orderCount: intervals.reduce((a, i) => a + i.orderCount, 0),
+        salesBaseCents,
+        salesBase: formatCents(salesBaseCents),
+        /** sum of the interval pools */
+        rawPoolCents: calc.rawPoolCents,
+        /** fund distributed: 0 when nobody holds a valid slot */
+        poolCents: calc.poolCents,
+        pool: formatCents(calc.poolCents),
+        totalSlots: calc.totalSlots,
+        distributedNtd: calc.shares.reduce((a, s) => a + s.shareNtd, 0),
+      },
+      byAccount: calc.shares
+        .sort((a, b) => b.shareNtd - a.shareNtd || a.userId.localeCompare(b.userId))
+        .map((s) => ({
+          userId: s.userId,
+          email: users.get(s.userId)?.email ?? null,
+          fullName: users.get(s.userId)?.fullName ?? null,
+          slots: s.slots,
+          shareNtd: s.shareNtd,
+        })),
+      /** what flooring to whole NTD leaves: its own line, never silently dropped */
+      remainder: {
+        label: REMAINDER_LABEL,
+        cents: calc.remainderCents,
+        amount: formatCents(calc.remainderCents),
+      },
+      excluded: { pendingRefundOrders: data.pendingRefundOrders },
+      /** Informational only, NOT applied to the pool: partial refunds completed after the quarter locked. */
+      refundsAfterLock: {
+        refundCents: data.daily.reduce((a, r) => a + num(r.late_cents), 0),
+        refund: formatCents(data.daily.reduce((a, r) => a + num(r.late_cents), 0)),
+        orderCount: data.daily.reduce((a, r) => a + num(r.late_orders), 0),
+        appliedToPool: false,
+      },
+    };
+  }
+}

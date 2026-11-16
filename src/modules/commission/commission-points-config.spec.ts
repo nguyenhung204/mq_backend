@@ -8,7 +8,7 @@ import { convertCommissionTwdToPoints, convertPointsToTwd } from './points-conve
 const FX_USD = 0.031;
 const REFERRAL_TWD = 180;
 const TEAM_TWD = 1000;
-const LOYALTY_TWD = 28_000;
+const BIG_TWD = 28_000;
 
 describe('Commission payout vs finance-config pointUsdValue', () => {
   const ledgerRepo = {
@@ -136,7 +136,7 @@ describe('Commission payout vs finance-config pointUsdValue', () => {
     );
   });
 
-  it('credits team 1000 TWD and loyalty 28000 TWD at default peg', async () => {
+  it('credits team 1000 TWD and a 28000 TWD global share at default peg', async () => {
     process.env.COMMISSION_PAYOUT_HOLD = 'false';
     mockImmediateCredit();
 
@@ -157,13 +157,13 @@ describe('Commission payout vs finance-config pointUsdValue', () => {
     );
 
     await svc.creditIdempotent({
-      type: CommissionType.LOYALTY,
+      type: CommissionType.GLOBAL,
       beneficiaryUserId: 'u1',
       beneficiaryRank: 5,
-      payoutAmount: LOYALTY_TWD,
-      baseAmount: LOYALTY_TWD,
+      payoutAmount: BIG_TWD,
+      baseAmount: BIG_TWD,
       ratePercent: 100,
-      idempotencyKey: 'LOYALTY:peg-default',
+      idempotencyKey: 'GLOBAL:peg-default',
     });
     expect(walletLedger.credit).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -279,7 +279,7 @@ describe('Commission payout vs finance-config pointUsdValue', () => {
     expect(convertPointsToTwd(5.58, FX_USD, 2, 0.99999)).toBeCloseTo(180, 0);
     expect(convertPointsToTwd(11.16, FX_USD, 2, 0.5)).toBeCloseTo(180, 0);
     expect(convertPointsToTwd(868.01, FX_USD, 2, 0.99999)).toBeCloseTo(
-      LOYALTY_TWD,
+      BIG_TWD,
       0,
     );
   });

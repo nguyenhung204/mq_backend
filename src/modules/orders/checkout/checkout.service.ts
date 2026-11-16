@@ -37,6 +37,7 @@ import { OrderPaymentService } from '../shared/order-payment.service';
 import { OrderStatusHistoryRepository } from '../shared/order-status-history.repository';
 import { OrderStockService } from '../shared/order-stock.service';
 import { toOrderView } from '../shared/order.mapper';
+import { formatPayable, resolvePayable } from '../shared/payable-amount';
 import { OrderRepository } from '../shared/order.repository';
 import {
   generateOrderCode,
@@ -339,8 +340,8 @@ export class CheckoutService {
       ? 'Order created — payment needed'
       : 'Order created for you';
     const body = needsPayment
-      ? `Support created order ${order.code}. Please open the app to review and complete payment (total ${order.total} ${order.currency}).`
-      : `Support created order ${order.code} for you (total ${order.total} ${order.currency}, status ${order.status}).`;
+      ? `Support created order ${order.code}. Please open the app to review and complete payment (amount to pay ${formatPayable(order)}).`
+      : `Support created order ${order.code} for you (amount ${formatPayable(order)}, status ${order.status}).`;
 
     await this.orderNotify.toUser(
       order.buyerId,
@@ -363,8 +364,8 @@ export class CheckoutService {
           message: needsPayment
             ? 'Please open the app to review this order and complete payment.'
             : 'Your order is already marked paid in the system. Open the app to track shipping.',
-          total: String(order.total),
-          currency: order.currency,
+          total: String(resolvePayable(order).payableAmount.toFixed(2)),
+          currency: resolvePayable(order).payableCurrency,
           status: order.status,
         },
       });
@@ -386,7 +387,7 @@ export class CheckoutService {
     await this.orderNotify.toShopOwner(
       order.shopId,
       'New order',
-      `Order ${order.code} placed (total ${order.total} ${order.currency}, status ${order.status}).`,
+      `Order ${order.code} placed (amount ${formatPayable(order)}, status ${order.status}).`,
       NotificationType.ORDER_NEW,
       { orderId: order.id, shopId: order.shopId },
       { skipUserId: order.buyerId },

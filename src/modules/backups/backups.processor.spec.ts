@@ -2,6 +2,7 @@ import { RedisKeys } from '../../common/constants/redis-keys';
 import { until } from '../../common/testing/until';
 import {
   BackupsProcessor,
+  MAINTENANCE_SET_SCRIPT,
   MAINTENANCE_FLAG_TTL_SECONDS,
   MAINTENANCE_HEARTBEAT_MS,
 } from './backups.processor';
@@ -67,21 +68,38 @@ beforeEach(() => {
   delete process.env.BACKUP_MAX_BYTES;
 });
 
+/**
+ * The processor talks to Redis through two owner-aware scripts. These suites assert the
+ * intent (flag set with a TTL, refreshed, deleted) through the old spies; the scripts'
+ * owner logic itself is tested in the 'owner-aware maintenance flag' suite below.
+ */
+function adaptRedis(r: { raw: { set: jest.Mock; eval: jest.Mock }; del: jest.Mock }): void {
+  r.raw.eval.mockReset().mockImplementation(async (script: string, _n: number, key: string, id: string, ttl?: string) => {
+    if (script === MAINTENANCE_SET_SCRIPT) {
+      await r.raw.set(key, id, 'EX', Number(ttl));
+      return 1;
+    }
+    await r.del(key);
+    return 1;
+  });
+}
+
 describe('BackupsProcessor maintenance flag (S2)', () => {
-  const redis = { raw: { set: jest.fn() }, del: jest.fn() };
+  const redis = { raw: { set: jest.fn(), eval: jest.fn() }, del: jest.fn() };
   const backups = {
     markRunning: jest.fn(),
     markFailed: jest.fn(),
     updateProgress: jest.fn(),
   };
   const config = { getOrThrow: () => 'postgres://x' };
-  const storage = { uploadObjectStream: jest.fn(), uploadObject: jest.fn() };
+  const storage = { uploadObjectStream: jest.fn(), uploadObject: jest.fn(), deleteObject: jest.fn() };
   let processor: BackupsProcessor;
 
   beforeEach(() => {
     jest.useFakeTimers();
     redis.raw.set.mockReset().mockResolvedValue('OK');
     redis.del.mockReset().mockResolvedValue(1);
+    adaptRedis(redis);
     backups.markRunning.mockReset().mockResolvedValue(undefined);
     backups.markFailed.mockReset().mockResolvedValue(undefined);
     dumpCb = undefined;
@@ -156,14 +174,14 @@ describe('BackupsProcessor maintenance flag (S2)', () => {
 });
 
 describe('BackupsProcessor dump and upload (X-06)', () => {
-  const redis = { raw: { set: jest.fn() }, del: jest.fn() };
+  const redis = { raw: { set: jest.fn(), eval: jest.fn() }, del: jest.fn() };
   const backups = {
     markRunning: jest.fn(),
     markFailed: jest.fn(),
     markSuccess: jest.fn(),
     updateProgress: jest.fn(),
   };
-  const storage = { uploadObjectStream: jest.fn(), uploadObject: jest.fn() };
+  const storage = { uploadObjectStream: jest.fn(), uploadObject: jest.fn(), deleteObject: jest.fn() };
   const URL_WITH_PW = 'postgres://dbuser:s3cr%40t-pw@db.internal:6543/mqdb?sslmode=require';
   const config = { getOrThrow: () => URL_WITH_PW };
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -181,8 +199,11 @@ describe('BackupsProcessor dump and upload (X-06)', () => {
     spawned.length = 0;
     redis.raw.set.mockReset().mockResolvedValue('OK');
     redis.del.mockReset().mockResolvedValue(1);
+    adaptRedis(redis);
     for (const f of Object.values(backups)) f.mockReset().mockResolvedValue(undefined);
+    backups.markSuccess.mockResolvedValue(true);
     storage.uploadObjectStream.mockReset().mockResolvedValue(undefined);
+    storage.deleteObject.mockReset().mockResolvedValue(undefined);
     storage.uploadObject.mockReset();
     fsp.rm.mockReset().mockResolvedValue(undefined);
     fsp.stat.mockReset().mockResolvedValue({ size: 1234 });
@@ -290,9 +311,9 @@ describe('backup hardening (round 4)', () => {
   const fs = require('fs') as { createReadStream: jest.Mock };
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { Readable } = require('stream') as typeof import('stream');
-  const redis = { raw: { set: jest.fn() }, del: jest.fn() };
-  const backups = { markRunning: jest.fn(), markFailed: jest.fn(), markSuccess: jest.fn(), updateProgress: jest.fn() };
-  const storage = { uploadObjectStream: jest.fn() };
+  const redis = { raw: { set: jest.fn(), eval: jest.fn() }, del: jest.fn() };
+  const backups = { markRunning: jest.fn(), markFailed: jest.fn(), markSuccess: jest.fn(), updateProgress: jest.fn(), get: jest.fn() };
+  const storage = { uploadObjectStream: jest.fn(), deleteObject: jest.fn() };
   const URL_PW = 'postgres://dbuser:s3cr%40t@db.internal:5432/mqdb';
   let processor: BackupsProcessor;
 
@@ -303,8 +324,11 @@ describe('backup hardening (round 4)', () => {
     spawned.length = 0;
     redis.raw.set.mockReset().mockResolvedValue('OK');
     redis.del.mockReset().mockResolvedValue(1);
+    adaptRedis(redis);
     for (const f of Object.values(backups)) f.mockReset().mockResolvedValue(undefined);
+    backups.markSuccess.mockResolvedValue(true);
     storage.uploadObjectStream.mockReset().mockResolvedValue(undefined);
+    storage.deleteObject.mockReset().mockResolvedValue(undefined);
     fsp.rm.mockReset().mockResolvedValue(undefined);
     fsp.mkdtemp.mockClear();
     fsp.stat.mockReset().mockResolvedValue({ size: 100 });
@@ -320,6 +344,63 @@ describe('backup hardening (round 4)', () => {
   afterEach(() => {
     delete process.env.BACKUP_MAX_BYTES;
     jest.useRealTimers();
+  });
+
+  it('B5: a worker whose row was reaped (markRunning throws BackupNotActiveError) stops: no dump, no markFailed, no throw', async () => {
+    const { BackupNotActiveError } = jest.requireActual('./backups.service') as typeof import('./backups.service');
+    backups.markRunning.mockRejectedValue(new BackupNotActiveError('b20'));
+    await expect(processor.process({ data: { backupId: 'b20' } } as never)).resolves.toBeUndefined();
+    expect(spawned.filter((c) => !c.args.includes('--version'))).toHaveLength(0); // no pg_dump
+    expect(backups.markFailed).not.toHaveBeenCalled();
+    expect(backups.markSuccess).not.toHaveBeenCalled();
+    expect(storage.uploadObjectStream).not.toHaveBeenCalled();
+  });
+
+  it('B4: a worker that finishes after its row was closed (FAILED/reaped) deletes its own uploaded object and overwrites nothing', async () => {
+    backups.markSuccess.mockResolvedValue(false);
+    backups.get.mockResolvedValue({ id: 'b21', status: 'FAILED', storageKey: null });
+    await processor.process({ data: { backupId: 'b21' } } as never);
+    const key = (backups.markSuccess.mock.calls[0][1] as { storageKey: string }).storageKey;
+    expect(storage.deleteObject).toHaveBeenCalledWith(key);
+    expect(backups.markFailed).not.toHaveBeenCalled();
+  });
+
+  it('F18: duplicate-run overlap: the row is already SUCCESS with the SAME key -> the object is kept', async () => {
+    backups.markSuccess.mockResolvedValue(false);
+    backups.get.mockImplementation(async () => ({
+      id: 'b23',
+      status: 'SUCCESS',
+      storageKey: (backups.markSuccess.mock.calls[0][1] as { storageKey: string }).storageKey,
+    }));
+    await processor.process({ data: { backupId: 'b23' } } as never);
+    expect(storage.deleteObject).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['SUCCESS with another key', { status: 'SUCCESS', storageKey: 'backups/2020/01/other.zip' }],
+    ['SUCCESS without a key', { status: 'SUCCESS', storageKey: null }],
+    ['FAILED with the same key', { status: 'FAILED', storageKey: 'SAME' }],
+  ])('F18: row %s -> the uploaded object is deleted', async (_label, row) => {
+    backups.markSuccess.mockResolvedValue(false);
+    backups.get.mockImplementation(async () => ({
+      id: 'b24',
+      ...row,
+      storageKey: row.storageKey === 'SAME' ? (backups.markSuccess.mock.calls[0][1] as { storageKey: string }).storageKey : row.storageKey,
+    }));
+    await processor.process({ data: { backupId: 'b24' } } as never);
+    expect(storage.deleteObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('F18: the row cannot be re-read (deleted) -> the uploaded object is deleted', async () => {
+    backups.markSuccess.mockResolvedValue(false);
+    backups.get.mockRejectedValue(new Error('not found'));
+    await processor.process({ data: { backupId: 'b25' } } as never);
+    expect(storage.deleteObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('a recorded success keeps the uploaded object', async () => {
+    await processor.process({ data: { backupId: 'b22' } } as never);
+    expect(storage.deleteObject).not.toHaveBeenCalled();
   });
 
   it('N03/N04: the temp dir comes from mkdtemp under the OS temp dir (no shared fixed parent)', async () => {
@@ -493,5 +574,78 @@ describe('buildPgEnv', () => {
       expect(dump).not.toContain('bk:');
       expect((err as Error & { input?: unknown }).input).toBeUndefined();
     }
+  });
+});
+
+
+describe('owner-aware maintenance flag (F19)', () => {
+  // in-memory Redis interpreting the two scripts' documented semantics
+  const store = new Map<string, string>();
+  const redis = {
+    raw: {
+      eval: jest.fn(async (script: string, _n: number, key: string, id: string) => {
+        const cur = store.get(key);
+        if (script === MAINTENANCE_SET_SCRIPT) {
+          if (cur === undefined || cur === id) {
+            store.set(key, id);
+            return 1;
+          }
+          return 0;
+        }
+        if (cur === id) {
+          store.delete(key);
+          return 1;
+        }
+        return 0;
+      }),
+    },
+  };
+  const backups = { markRunning: jest.fn(), markFailed: jest.fn(), markSuccess: jest.fn(), updateProgress: jest.fn() };
+  const storage = { uploadObjectStream: jest.fn(), deleteObject: jest.fn() };
+  let processor: BackupsProcessor;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    store.clear();
+    redis.raw.eval.mockClear();
+    for (const f of Object.values(backups)) f.mockReset().mockResolvedValue(undefined);
+    dumpCb = undefined;
+    spawned.length = 0;
+    autoDump = false;
+    lastChild = { kill: jest.fn() };
+    processor = new BackupsProcessor(backups as never, redis as never, storage as never, { getOrThrow: () => 'postgres://x' } as never);
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('a reaped worker (markRunning -> BackupNotActiveError) leaves a NEWER backup\'s flag alone', async () => {
+    const { BackupNotActiveError } = jest.requireActual('./backups.service') as typeof import('./backups.service');
+    store.set(RedisKeys.maintenanceWrites, 'newer');
+    backups.markRunning.mockRejectedValue(new BackupNotActiveError('old'));
+    await expect(processor.process({ data: { backupId: 'old' } } as never)).resolves.toBeUndefined();
+    expect(store.get(RedisKeys.maintenanceWrites)).toBe('newer'); // not overwritten, not deleted
+  });
+
+  it('it does not take over a flag held by another backup, and its heartbeat does not clobber it either', async () => {
+    store.set(RedisKeys.maintenanceWrites, 'other');
+    const warn = jest.spyOn((processor as unknown as { logger: { warn: (m: string) => void } }).logger, 'warn').mockImplementation(() => undefined);
+    const run = processor.process({ data: { backupId: 'mine' } } as never);
+    await until(() => dumpCb !== undefined, 'pg_dump started (mine)');
+    await jest.advanceTimersByTimeAsync(MAINTENANCE_HEARTBEAT_MS * 3);
+    expect(store.get(RedisKeys.maintenanceWrites)).toBe('other');
+    dumpCb!(new Error('stop'));
+    await expect(run).rejects.toThrow('stop');
+    expect(store.get(RedisKeys.maintenanceWrites)).toBe('other'); // finally does not delete someone else's flag
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/held by another backup/));
+  });
+
+  it('it sets, refreshes and deletes its own flag (absent -> own -> gone)', async () => {
+    const run = processor.process({ data: { backupId: 'mine' } } as never);
+    await until(() => dumpCb !== undefined, 'pg_dump started (mine2)');
+    expect(store.get(RedisKeys.maintenanceWrites)).toBe('mine');
+    await jest.advanceTimersByTimeAsync(MAINTENANCE_HEARTBEAT_MS * 2);
+    expect(store.get(RedisKeys.maintenanceWrites)).toBe('mine');
+    dumpCb!(new Error('stop'));
+    await expect(run).rejects.toThrow('stop');
+    expect(store.has(RedisKeys.maintenanceWrites)).toBe(false);
   });
 });

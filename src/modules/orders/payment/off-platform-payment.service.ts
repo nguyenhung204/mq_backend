@@ -85,6 +85,8 @@ export class OffPlatformPaymentService {
         if (!locked.paymentFirstProofAt) {
           locked.paymentFirstProofAt = now;
         }
+        // a re-upload of a rejected bill (rejected by the seller or by staff) restarts the stale-bill clock
+        if (locked.paymentRejectedReason) locked.paymentReuploadedAt = now;
         locked.paymentRejectedReason = null;
         const saved = await manager.save(Order, locked);
         return { saved, previousUrl };

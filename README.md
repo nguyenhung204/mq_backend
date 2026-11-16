@@ -26,7 +26,7 @@ REST API server cho nền tảng thương mại điện tử **MQ Shopping** —
 | Orders | Checkout, shipping flow, cancel, RMA, settlement |
 | Finance | Phí sàn, seller payout |
 | MLM | Cây MLM (closure table), rank, promotion |
-| Commission | Hoa hồng referral / team / global / loyalty |
+| Commission | Hoa hồng referral / team / global |
 | Wallet | Ví nội bộ, P2P transfer, rút tiền |
 | Marketing | Banner, promotions, assets |
 | Reviews | Đánh giá sản phẩm |

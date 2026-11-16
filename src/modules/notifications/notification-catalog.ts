@@ -349,6 +349,14 @@ export const NOTIFICATION_CATALOG: Record<
     'An order payment needs review.',
     { requiredMeta: ['orderId'] },
   ),
+  [NotificationType.ORDER_STALE_BILL_REMINDER]: sys(
+    'order',
+    'orders',
+    [OWNER],
+    'Payment proof waiting for you',
+    'An order has a payment proof that still needs your review.',
+    { requiredMeta: ['orderId', 'shopId'] },
+  ),
   [NotificationType.ORDER_PAYMENT_DISPUTED]: sys(
     'order',
     'orders',
@@ -724,13 +732,6 @@ export const NOTIFICATION_CATALOG: Record<
     [USER],
     'Global fund credited',
     'Global fund commission was credited to your wallet.',
-  ),
-  [NotificationType.COMMISSION_LOYALTY_CREDITED]: sys(
-    'commission',
-    'commission',
-    [USER],
-    'Loyalty commission credited',
-    'Loyalty commission was credited to your wallet.',
   ),
   [NotificationType.COMMISSION_REFERRAL_TRIGGERED]: sys(
     'commission',

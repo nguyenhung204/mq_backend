@@ -27,6 +27,7 @@ import {
   RmaNotAllowedException,
   RmaNotFoundException,
   RmaNotPendingException,
+  RmaRefundAmountInvalidException,
   RmaWindowExpiredException,
 } from '../../../common/errors/domain.exceptions';
 import { PaginationInput, toPaginatedData } from '../../../common/pagination';
@@ -42,6 +43,7 @@ import { OrderSalesEligibilityService } from '../shared/order-sales-eligibility.
 import { OrderStatusHistoryRepository } from '../shared/order-status-history.repository';
 import { OrderRepository } from '../shared/order.repository';
 import { RmaEvidenceImageService } from './rma-evidence-image.service';
+import { centsToMoney, decideRefundCents, isFullRefund, moneyToCents } from './refund-amount';
 import { toRmaView } from './rma.mapper';
 import { RmaRepository } from './rma.repository';
 import { OrderProofKind } from '../entities/order-proof-file.entity';
@@ -334,7 +336,18 @@ export class RmaService {
     actorRoles: UserRole[],
     rmaId: string,
     note?: string,
+    refundAmount?: string,
   ) {
+    // A partial refund avoids REFUNDED and the commission reversal, so only
+    // platform staff may choose it; the seller approves the full remaining amount.
+    if (
+      refundAmount !== undefined &&
+      !actorRoles.some((r) => r === UserRole.ADMIN || r === UserRole.SUPER_ADMIN)
+    ) {
+      throw new RmaRefundAmountInvalidException(
+        'Only platform staff (ADMIN, SUPER_ADMIN) can set a partial refundAmount',
+      );
+    }
     const existing = await this.rmaRepo.findById(rmaId);
     if (!existing) throw new RmaNotFoundException();
     if (!isRmaOpenRequest(existing.status)) {
@@ -342,7 +355,7 @@ export class RmaService {
     }
     await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
 
-    const { rma, order } = await this.dataSource.transaction(async (manager) => {
+    const { rma, order, partial } = await this.dataSource.transaction(async (manager) => {
       const rma = await manager.findOne(RmaRequest, {
         where: { id: rmaId },
         lock: { mode: 'pessimistic_write' },
@@ -361,6 +374,25 @@ export class RmaService {
         throw new RmaNotAllowedException();
       }
 
+      // R3: refundAmount <= what is left of the order total (default: all of it).
+      // Compared in cents; earlier COMPLETED partial refunds of the order count.
+      const priorCents = await this.rmaRepo.sumCompletedRefundCents(
+        order.id,
+        rma.id,
+        manager,
+      );
+      const decision = decideRefundCents(order.total, priorCents, refundAmount);
+      if (!decision) {
+        throw new RmaRefundAmountInvalidException(
+          'refundAmount must be greater than 0 and at most the amount still refundable on the order',
+          {
+            orderTotal: order.total,
+            alreadyRefunded: centsToMoney(priorCents),
+            requested: refundAmount ?? null,
+          },
+        );
+      }
+
       const fromStatus = order.status;
       order.status = OrderStatus.REFUND_APPROVED;
       await this.orderRepo.save(order, manager);
@@ -377,14 +409,21 @@ export class RmaService {
       );
 
       this.applyStatus(rma, RmaStatus.APPROVED);
-      // S3: record what is owed (whole order total); no wallet movement.
-      rma.refundAmount = order.total;
+      // S3/R3: record what is owed (default the whole remaining total); no wallet movement.
+      rma.refundAmount =
+        refundAmount === undefined && priorCents === 0
+          ? order.total
+          : centsToMoney(decision.refundCents);
       rma.refundCurrency = order.currency;
       rma.reviewerId = actorId;
       rma.reviewNote = note ?? null;
       rma.decidedAt = new Date();
       const savedRma = await this.rmaRepo.save(rma, manager);
-      return { rma: savedRma, order };
+      return {
+        rma: savedRma,
+        order,
+        partial: !isFullRefund(decision.totalCents, priorCents, decision.refundCents),
+      };
     });
 
     await this.notifyBuyerDecision(rma, order, true);
@@ -396,7 +435,12 @@ export class RmaService {
       actorId,
       resourceType: 'rma',
       resourceId: rma.id,
-      meta: { orderId: order.id },
+      meta: {
+        orderId: order.id,
+        refundAmount: rma.refundAmount,
+        refundCurrency: rma.refundCurrency,
+        partial,
+      },
     });
 
     return {
@@ -1328,7 +1372,7 @@ export class RmaService {
       );
     }
 
-    const { rma, order } = await this.completeRefundPath(
+    const { rma, order, partial } = await this.completeRefundPath(
       actorId,
       rmaId,
       note ?? 'Buyer confirmed refund received',
@@ -1340,6 +1384,7 @@ export class RmaService {
       actorId,
       resourceType: 'rma',
       resourceId: rma.id,
+      meta: { partial, refundAmount: rma.refundAmount },
     });
 
     return {
@@ -1371,7 +1416,7 @@ export class RmaService {
       );
     }
 
-    const { rma, order } = await this.completeRefundPath(
+    const { rma, order, partial } = await this.completeRefundPath(
       actorId,
       rmaId,
       note ?? 'Admin force-completed refund',
@@ -1384,6 +1429,7 @@ export class RmaService {
       actorId,
       resourceType: 'rma',
       resourceId: rma.id,
+      meta: { partial, refundAmount: rma.refundAmount },
     });
 
     return {
@@ -1615,10 +1661,10 @@ export class RmaService {
       allowFrom?: RmaStatus[];
       setRefundPendingOrder?: boolean;
     },
-  ): Promise<{ rma: RmaRequest; order: Order }> {
+  ): Promise<{ rma: RmaRequest; order: Order; partial: boolean }> {
     const allowFrom = opts?.allowFrom ?? [RmaStatus.REFUND_SENT];
 
-    return this.dataSource.transaction(async (manager) => {
+    const result = await this.dataSource.transaction(async (manager) => {
       const rma = await manager.findOne(RmaRequest, {
         where: { id: rmaId },
         lock: { mode: 'pessimistic_write' },
@@ -1650,23 +1696,59 @@ export class RmaService {
         }
       }
 
-      if (order.status !== OrderStatus.REFUNDED) {
-        const fromStatus = order.status;
-        order.status = OrderStatus.REFUNDED;
-        await this.orderRepo.save(order, manager);
-        await this.historyRepo.insert(
-          {
-            orderId: order.id,
-            fromStatus,
-            toStatus: OrderStatus.REFUNDED,
-            actorId,
-            note,
-          },
+      // R3: a refund below what is left of the order total is PARTIAL. The order
+      // goes back to DELIVERED (same pattern as a closed RMA), keeps its sales
+      // eligibility and is NOT reversed: no REFUNDED status, no clearOnRefund,
+      // no ORDER_REFUNDED_EVENT. Legacy rows without an amount stay full.
+      let partial = false;
+      if (rma.refundAmount != null && order.total != null) {
+        const priorCents = await this.rmaRepo.sumCompletedRefundCents(
+          order.id,
+          rma.id,
           manager,
+        );
+        partial = !isFullRefund(
+          moneyToCents(order.total),
+          priorCents,
+          moneyToCents(rma.refundAmount),
         );
       }
 
-      await this.salesEligibility.clearOnRefund(order.id, manager);
+      if (partial) {
+        if (order.status === OrderStatus.REFUND_APPROVED) {
+          const fromStatus = order.status;
+          order.status = OrderStatus.DELIVERED;
+          await this.orderRepo.save(order, manager);
+          await this.historyRepo.insert(
+            {
+              orderId: order.id,
+              fromStatus,
+              toStatus: OrderStatus.DELIVERED,
+              actorId,
+              note: `Partial refund ${rma.refundAmount} completed — order stays DELIVERED`,
+            },
+            manager,
+          );
+        }
+      } else {
+        if (order.status !== OrderStatus.REFUNDED) {
+          const fromStatus = order.status;
+          order.status = OrderStatus.REFUNDED;
+          await this.orderRepo.save(order, manager);
+          await this.historyRepo.insert(
+            {
+              orderId: order.id,
+              fromStatus,
+              toStatus: OrderStatus.REFUNDED,
+              actorId,
+              note,
+            },
+            manager,
+          );
+        }
+
+        await this.salesEligibility.clearOnRefund(order.id, manager);
+      }
 
       if (rma.refundAmount == null && order.total != null) {
         // Legacy rows approved before S3 and closed without refund-sent.
@@ -1678,11 +1760,13 @@ export class RmaService {
       rma.decidedAt = new Date();
       const savedRma = await this.rmaRepo.save(rma, manager);
 
-      this.events.emit(ORDER_REFUNDED_EVENT, {
-        orderId: order.id,
-        buyerId: order.buyerId,
-        shopId: order.shopId,
-      } satisfies OrderRefundedPayload);
+      if (!partial) {
+        this.events.emit(ORDER_REFUNDED_EVENT, {
+          orderId: order.id,
+          buyerId: order.buyerId,
+          shopId: order.shopId,
+        } satisfies OrderRefundedPayload);
+      }
 
       // Buyer confirming their own refund already gets a success toast — skip echo.
       if (order.buyerId !== actorId) {
@@ -1695,8 +1779,12 @@ export class RmaService {
         );
       }
 
-      return { rma: savedRma, order };
+      return { rma: savedRma, order, partial };
     });
+
+    // A partial completion never touches orders.sales_eligible_at (markEligibleIfReady
+    // would backdate it); the regular eligibility job decides later, as for any DELIVERED order.
+    return result;
   }
 
   private async listEnriched(
@@ -1873,7 +1961,7 @@ export class RmaService {
       context: {
         skipUserId,
         title: 'RMA approved — external refund',
-        body: `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${maskAccountNumber(rma.bankInfo.accountNumber)}`,
+        body: `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${maskAccountNumber(rma.bankInfo.accountNumber)} (amount ${rma.refundAmount ?? order.total} ${rma.refundCurrency ?? order.currency})`,
       },
     });
   }

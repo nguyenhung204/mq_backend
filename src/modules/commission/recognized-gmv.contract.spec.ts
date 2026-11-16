@@ -232,7 +232,7 @@ describe('Recognized GMV contract — dashboard = commission = settlement', () =
     });
   });
 
-  it('TEAM/LOYALTY snapshot PV loads the same recognized-month orders', async () => {
+  it('TEAM snapshot PV loads the same recognized-month orders', async () => {
     const qb = chainQb();
     const job = new MonthlyCommissionJob(
       { createQueryBuilder: () => qb } as never,
@@ -243,7 +243,6 @@ describe('Recognized GMV contract — dashboard = commission = settlement', () =
         save: jest.fn(),
         create: jest.fn((x: unknown) => x),
       } as never,
-      unused(),
       unused(),
       unused(),
       unused(),

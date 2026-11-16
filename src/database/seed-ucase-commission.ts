@@ -14,7 +14,6 @@ import {
   CommissionLedgerStatus,
   CommissionType,
   isCommissionPayoutHeld,
-  LOYALTY_BONUS_TWD,
   REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
 } from '../common/constants/commission.constants';
 import { RMA_WINDOW_DAYS } from '../common/constants/order.constants';
@@ -352,9 +351,7 @@ async function creditCommissionIdempotent(
       ? WalletTxReason.REFERRAL
       : input.type === CommissionType.TEAM
         ? WalletTxReason.TEAM
-        : input.type === CommissionType.GLOBAL
-          ? WalletTxReason.GLOBAL
-          : WalletTxReason.LOYALTY;
+        : WalletTxReason.GLOBAL;
 
   const tx = await deps.txs.save(
     deps.txs.create({
@@ -658,20 +655,6 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
     },
   });
 
-  // F39 — loyalty after 12 months
-  work.consecutiveQualifyingMonths = 12;
-  await users.save(work);
-  await creditCommissionIdempotent(creditDeps, {
-    type: CommissionType.LOYALTY,
-    beneficiary: work,
-    payout: LOYALTY_BONUS_TWD,
-    base: LOYALTY_BONUS_TWD,
-    ratePercent: 0,
-    idempotencyKey: 'UCASE:F39:LOYALTY',
-    periodYearMonth: period,
-    meta: { excelCase: 39, note: '12 consecutive months ≥2000' },
-  });
-
   // Clean stale ORD-UCASE duplicates pattern already handled by upsert
 
   const vipWallet = await ensureWallet(wallets, vip12.id);
@@ -698,7 +681,6 @@ Excel → seeded (volume scale ÷${UCASE_SCALE}, UCASE_VOLUME=${UCASE_VOLUME}):
   B1/B13/B16         TEAM on ucase-b**-me@example.com
   C25                TEAM compress me=4% / B=0 / C=6%
   E35                GLOBAL scaled share → vip12
-  F39                LOYALTY +${LOYALTY_BONUS_TWD} → work (months=12)
 
 Check:
   GET /mlm/commissions  (login vip12 / work)

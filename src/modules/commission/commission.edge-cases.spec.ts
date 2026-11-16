@@ -8,7 +8,6 @@ import {
   CommissionLedgerStatus,
   CommissionType,
   isCommissionPayoutHeld,
-  LOYALTY_MONTHLY_THRESHOLD_TWD,
   REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
 } from '../../common/constants/commission.constants';
 import { CommissionLedgerService } from './commission-ledger.service';
@@ -118,19 +117,6 @@ describe('Commission extra edge cases', () => {
     it('1999.99 no referral; 2000 yes', () => {
       expect(1999.99 >= REFERRAL_MIN_ORDER_SUBTOTAL_TWD).toBe(false);
       expect(2000 >= REFERRAL_MIN_ORDER_SUBTOTAL_TWD).toBe(true);
-    });
-  });
-
-  describe('LOY-EDGE-QUALIFY-ORDER — đơn lẻ không SUM', () => {
-    it('max order decides qualify', () => {
-      const orders = [500, 500, 500, 500, 500];
-      const maxOrder = Math.max(...orders);
-      const sum = orders.reduce((a, b) => a + b, 0);
-      expect(sum).toBe(2500);
-      expect(maxOrder >= LOYALTY_MONTHLY_THRESHOLD_TWD).toBe(false);
-
-      const orders2 = [500, 2000];
-      expect(Math.max(...orders2) >= LOYALTY_MONTHLY_THRESHOLD_TWD).toBe(true);
     });
   });
 

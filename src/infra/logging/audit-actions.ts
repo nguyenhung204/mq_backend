@@ -34,9 +34,13 @@ export const MONEY_ACTION_PREFIXES = [
   'admin.mlm.commissions.',
   'admin.mlm.referral_rate.',
   'admin.mlm.rank',
+  // R2b/R2c: dividend rate and slot changes decide who is paid how much
+  'admin.dividend.',
   'mlm.rank.',
   'rma.',
   'order.payment.',
+  // R5: system cancel of a PENDING order whose bill the seller left unhandled
+  'order.auto_cancel_stale_bill',
   'order.sales_eligible',
   'shop.bank_info.',
   'shop.payment_qr.',
@@ -64,6 +68,8 @@ const MUTATING_PREFIXES = [
   'admin.finance.',
   'admin.rbac.',
   'admin.notification.',
+  'admin.settings.',
+  'admin.dividend.',
   'admin.order.',
   'product.',
   'user.',

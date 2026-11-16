@@ -3,7 +3,7 @@ import {
   BackupNotFoundException,
   BackupPartialUnsupportedException,
 } from '../../common/errors/domain.exceptions';
-import { BackupsService } from './backups.service';
+import { BackupNotActiveError, BackupsService } from './backups.service';
 import { Backup, BackupStatus, BackupType } from './entities/backup.entity';
 
 type Repo = {
@@ -26,7 +26,7 @@ function setup() {
   };
   const queue = { add: jest.fn().mockResolvedValue(undefined) };
   const storage = { getObjectStream: jest.fn().mockResolvedValue('STREAM') };
-  const audit = { info: jest.fn(), error: jest.fn() };
+  const audit = { info: jest.fn(), error: jest.fn(), warn: jest.fn() };
   const service = new BackupsService(
     repo as never,
     queue as never,
@@ -47,7 +47,7 @@ describe('BackupsService', () => {
 
   it('rejects when a backup is already queued or running', async () => {
     const { service, repo, queue } = setup();
-    repo.findOne.mockResolvedValue({ id: 'old', status: BackupStatus.RUNNING });
+    repo.findOne.mockResolvedValue({ id: 'old', status: BackupStatus.RUNNING, createdAt: new Date() });
     await expect(
       service.create('u1', { backupType: BackupType.FULL } as never),
     ).rejects.toBeInstanceOf(BackupAlreadyInProgressException);
@@ -147,53 +147,53 @@ describe('BackupsService', () => {
     );
   });
 
-  it('markRunning / markSuccess / markFailed move the state machine and record details', async () => {
+  it('markRunning / markSuccess / markFailed write conditionally (only while QUEUED/RUNNING) and record details', async () => {
     const { service, repo, audit } = setup();
     const row: Partial<Backup> = { id: 'b', createdBy: 'u1', error: 'old' };
     repo.findOneBy.mockResolvedValue(row);
+    repo.update.mockResolvedValue({ affected: 1 });
+    const active = { id: 'b', status: expect.objectContaining({ value: [BackupStatus.QUEUED, BackupStatus.RUNNING] }) };
 
     await service.markRunning('b', '16.2');
-    expect(row).toMatchObject({
-      status: BackupStatus.RUNNING,
-      progress: 10,
-      postgresVersion: '16.2',
-      error: null,
-    });
+    expect(repo.update).toHaveBeenLastCalledWith(
+      active,
+      expect.objectContaining({ status: BackupStatus.RUNNING, progress: 10, postgresVersion: '16.2', error: null }),
+    );
 
-    await service.markSuccess('b', {
-      storageKey: 'k',
-      fileName: 'f.sql',
-      fileSize: 5,
-      checksum: 'abc',
-    } as never);
-    expect(row).toMatchObject({
-      status: BackupStatus.SUCCESS,
-      progress: 100,
-      storageKey: 'k',
-      error: null,
-    });
+    await expect(
+      service.markSuccess('b', { storageKey: 'k', fileName: 'f.sql', fileSize: 5, checksum: 'abc' } as never),
+    ).resolves.toBe(true);
+    expect(repo.update).toHaveBeenLastCalledWith(
+      active,
+      expect.objectContaining({ status: BackupStatus.SUCCESS, progress: 100, storageKey: 'k', error: null }),
+    );
 
     await service.markFailed('b', 'plain string error');
-    expect(row).toMatchObject({
-      status: BackupStatus.FAILED,
-      error: 'plain string error',
-    });
+    expect(repo.update).toHaveBeenLastCalledWith(
+      active,
+      expect.objectContaining({ status: BackupStatus.FAILED, error: 'plain string error' }),
+    );
     expect(audit.error).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: 'admin.backup.failed',
-        reason: 'plain string error',
-      }),
+      expect.objectContaining({ action: 'admin.backup.failed', reason: 'plain string error' }),
     );
   });
 
-  it('updateProgress only sets status when provided', async () => {
+  it('a write that matches no active row (affected 0) is refused: markRunning throws, markSuccess returns false, markFailed is silent', async () => {
+    const { service, repo, audit } = setup();
+    repo.update.mockResolvedValue({ affected: 0 });
+    await expect(service.markRunning('b', null)).rejects.toBeInstanceOf(BackupNotActiveError);
+    await expect(service.markSuccess('b', { storageKey: 'k' } as never)).resolves.toBe(false);
+    await service.markFailed('b', new Error('x'));
+    expect(audit.error).not.toHaveBeenCalled();
+    expect(audit.info).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'admin.backup.completed' }));
+  });
+
+  it('updateProgress only moves an active row and only sets status when provided', async () => {
     const { service, repo } = setup();
+    const crit = { id: 'b', status: expect.objectContaining({ value: [BackupStatus.QUEUED, BackupStatus.RUNNING] }) };
     await service.updateProgress('b', 50);
-    expect(repo.update).toHaveBeenLastCalledWith('b', { progress: 50 });
+    expect(repo.update).toHaveBeenLastCalledWith(crit, { progress: 50 });
     await service.updateProgress('b', 60, BackupStatus.RUNNING);
-    expect(repo.update).toHaveBeenLastCalledWith('b', {
-      progress: 60,
-      status: BackupStatus.RUNNING,
-    });
+    expect(repo.update).toHaveBeenLastCalledWith(crit, { progress: 60, status: BackupStatus.RUNNING });
   });
 });

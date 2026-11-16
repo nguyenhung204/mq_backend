@@ -140,7 +140,7 @@ describe('AuthService', () => {
 | M-05 | Team commission differential engine | High |
 | M-06 | Order cancel → void pending commission | High |
 | M-07 | Rank promotion criteria met → rank up | Medium |
-| M-08 | Loyalty bonus after 12 consecutive months | Medium |
+| M-08 | ~~Loyalty bonus after 12 consecutive months~~ (removed, CR 11/11 R1) | - |
 | M-09 | Global fund distribution | Low |
 
 ### 4.5 Inventory Module

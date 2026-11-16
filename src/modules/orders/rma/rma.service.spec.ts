@@ -18,6 +18,7 @@ describe('RmaService (seller-first)', () => {
   const rmaRepo = {
     findById: jest.fn(),
     findActiveByOrderId: jest.fn(),
+    sumCompletedRefundCents: jest.fn().mockResolvedValue(0),
     insert: jest.fn(),
     save: jest.fn(async (r: unknown) => r),
     list: jest.fn(),
@@ -89,6 +90,7 @@ describe('RmaService (seller-first)', () => {
     shopId: 'shop-1',
     status: OrderStatus.DELIVERED,
     deliveredAt: new Date(),
+    total: '100.00',
   };
 
   const baseRma = {
@@ -138,6 +140,7 @@ describe('RmaService (seller-first)', () => {
     // tests install so test order cannot matter
     access.assertResourceAccess.mockResolvedValue(undefined);
     rmaRepo.findActiveByOrderId.mockResolvedValue(null);
+    rmaRepo.sumCompletedRefundCents.mockResolvedValue(0);
     rmaRepo.insert.mockResolvedValue({ ...baseRma });
     orderRepo.findById.mockResolvedValue({ ...deliveredOrder });
     dataSource.transaction.mockImplementation(

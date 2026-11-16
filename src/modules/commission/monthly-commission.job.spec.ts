@@ -1,50 +1,39 @@
+import { CommissionType } from '../../common/constants/commission.constants';
 import { MonthlyCommissionJob } from './monthly-commission.job';
 
 describe('MonthlyCommissionJob', () => {
-  const orders = {
-    createQueryBuilder: jest.fn(),
-    find: jest.fn(),
-  };
-  const users = {
-    find: jest.fn(),
-  };
-  const closure = {
-    find: jest.fn(),
-  };
-  const snapshots = {
-    find: jest.fn(),
-    save: jest.fn(),
-    create: jest.fn((data: unknown) => data),
-  };
-  const ledger = {
-    createQueryBuilder: jest.fn(),
-    find: jest.fn(),
-  };
-  const batches = {
-    findOne: jest.fn(),
-    save: jest.fn(async (x: unknown) => x),
-    create: jest.fn((data: unknown) => data),
-  };
-  const usersService = {
-    findById: jest.fn(),
-    updateConsecutiveQualifyingMonths: jest.fn(),
-    updateLoyaltyProgress: jest.fn(),
-  };
-  const commissions = {
-    creditIdempotent: jest.fn(),
-  };
-  const rankConfig = {
-    getRateTable: jest.fn().mockResolvedValue(new Map()),
-    list: jest.fn().mockResolvedValue([]),
-    getGlobalFundTiers: jest.fn().mockResolvedValue([5, 6, 7, 8, 9, 10]),
-  };
+  const orders = { createQueryBuilder: jest.fn(), find: jest.fn() };
+  const users = { find: jest.fn(), update: jest.fn() };
+  const closure = { find: jest.fn() };
+  const snapshots = { find: jest.fn(), save: jest.fn(), create: jest.fn() };
+  const ledger = { createQueryBuilder: jest.fn(), find: jest.fn() };
+  const batches = { findOne: jest.fn(), save: jest.fn(), create: jest.fn() };
+  const commissions = { creditIdempotent: jest.fn() };
+  const rankConfig = { getRateTable: jest.fn() };
   const audit = { info: jest.fn(), error: jest.fn() };
   const notify = { toUser: jest.fn(), toPayoutStaff: jest.fn() };
 
   let job: MonthlyCommissionJob;
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    for (const group of [
+      orders,
+      users,
+      closure,
+      snapshots,
+      ledger,
+      batches,
+      commissions,
+      rankConfig,
+      audit,
+      notify,
+    ]) {
+      for (const fn of Object.values(group)) (fn as jest.Mock).mockReset();
+    }
+    snapshots.create.mockImplementation((data: unknown) => data);
+    batches.create.mockImplementation((data: unknown) => data);
+    batches.save.mockImplementation(async (x: unknown) => x);
+    rankConfig.getRateTable.mockResolvedValue(new Map());
     job = new MonthlyCommissionJob(
       orders as never,
       users as never,
@@ -52,7 +41,6 @@ describe('MonthlyCommissionJob', () => {
       snapshots as never,
       ledger as never,
       batches as never,
-      usersService as never,
       commissions as never,
       rankConfig as never,
       audit as never,
@@ -60,56 +48,38 @@ describe('MonthlyCommissionJob', () => {
     );
   });
 
-  describe('payLoyalty', () => {
-    it('requires single order >= threshold not SUM', async () => {
-      snapshots.find.mockResolvedValue([
-        { userId: 'u1', yearMonth: '2026-06', personalPv: '2500.00', downlinePv: '0.00' },
-      ]);
-      usersService.findById.mockResolvedValue({
-        id: 'u1',
-        mlmRank: 3,
-        consecutiveQualifyingMonths: 0,
-        lastLoyaltyQualifiedMonth: null,
-      });
+  describe('R1: 全勤獎 (LOYALTY) removed', () => {
+    it('has no payLoyalty step any more', () => {
+      expect((job as unknown as Record<string, unknown>).payLoyalty).toBeUndefined();
+    });
+
+    it('a month with a 2,500 TWD single order completes and credits no LOYALTY and does not touch user streak columns', async () => {
+      batches.findOne.mockResolvedValue(null);
       const qb = {
         where: jest.fn().mockReturnThis(),
         andWhere: jest.fn().mockReturnThis(),
-        getMany: jest.fn().mockResolvedValue([
-          { id: 'o1', subtotal: '500' },
-          { id: 'o2', subtotal: '500' },
-          { id: 'o3', subtotal: '500' },
-          { id: 'o4', subtotal: '500' },
-          { id: 'o5', subtotal: '500' },
-        ]),
+        getMany: jest
+          .fn()
+          .mockResolvedValue([{ id: 'o1', buyerId: 'u1', subtotal: '2500.00' }]),
       };
-      orders.createQueryBuilder.mockReturnValue({
-        where: qb.where,
-        andWhere: qb.andWhere,
-        getMany: qb.getMany,
-      });
-
-      await job.payLoyalty('2026-06');
-
-      expect(commissions.creditIdempotent).not.toHaveBeenCalled();
-      expect(usersService.updateLoyaltyProgress).toHaveBeenCalledWith(
-        'u1',
-        expect.objectContaining({ consecutiveQualifyingMonths: 0 }),
-      );
-    });
-
-    it('is idempotent for same yearMonth', async () => {
-      snapshots.find.mockResolvedValue([
-        { userId: 'u1', yearMonth: '2026-06', personalPv: '3000.00', downlinePv: '0.00' },
+      orders.createQueryBuilder.mockReturnValue(qb);
+      users.find.mockResolvedValue([
+        { id: 'u1', mlmRank: 3, referrerId: null, consecutiveQualifyingMonths: 11 },
       ]);
-      usersService.findById.mockResolvedValue({
-        id: 'u1',
-        mlmRank: 3,
-        consecutiveQualifyingMonths: 5,
-        lastLoyaltyQualifiedMonth: '2026-06',
-      });
+      closure.find.mockResolvedValue([]);
+      snapshots.find.mockResolvedValue([
+        { userId: 'u1', yearMonth: '2026-06', personalPv: '2500.00' },
+      ]);
 
-      await job.payLoyalty('2026-06');
-      expect(usersService.updateLoyaltyProgress).not.toHaveBeenCalled();
+      const res = await job.runForMonth('2026-06');
+
+      expect(res.status).toBe('COMPLETED');
+      const types = commissions.creditIdempotent.mock.calls.map(
+        (c) => (c[0] as { type: CommissionType }).type,
+      );
+      expect(types).not.toContain(CommissionType.LOYALTY);
+      expect(users.update).not.toHaveBeenCalled();
+      expect(snapshots.save).toHaveBeenCalledTimes(1);
     });
   });
 });

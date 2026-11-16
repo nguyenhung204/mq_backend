@@ -131,7 +131,6 @@ describe('commission reversal (M1, R1)', () => {
       CommissionType.REFERRAL,
       CommissionType.TEAM,
       CommissionType.GLOBAL,
-      CommissionType.LOYALTY,
     ])('%s: 1000 TWD @0.031 credits 31 PTS and reversal debits 31, not 1000', async (type) => {
       process.env.COMMISSION_PAYOUT_HOLD = 'false';
       const h = makeHarness({ available: 0 });

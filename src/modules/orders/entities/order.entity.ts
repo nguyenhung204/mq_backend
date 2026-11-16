@@ -123,6 +123,18 @@ export class Order {
   @Column({ name: 'payment_escalated_at', type: 'timestamptz', nullable: true })
   paymentEscalatedAt: Date | null;
 
+  /** Set when the buyer re-uploads a bill that had been rejected (by the seller OR staff): restarts the stale-bill clock. */
+  @Column({ name: 'payment_reuploaded_at', type: 'timestamptz', nullable: true })
+  paymentReuploadedAt: Date | null;
+
+  /**
+   * R5: Asia/Taipei calendar date (YYYY-MM-DD) on which the seller was last sent
+   * the daily "payment proof still waiting" reminder. Claimed atomically so the
+   * reminder goes out at most once per order per day.
+   */
+  @Column({ name: 'stale_bill_reminded_on', type: 'date', nullable: true })
+  staleBillRemindedOn: string | null;
+
   /** Set when paid fulfillment is escalated for no shipment progress. */
   @Column({
     name: 'fulfillment_escalated_at',
