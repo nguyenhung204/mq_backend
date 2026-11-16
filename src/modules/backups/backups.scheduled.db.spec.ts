@@ -103,18 +103,27 @@ const URL = process.env.TEST_DB_URL;
       await expect(service.createScheduled(NOW)).resolves.toEqual({ status: 'SKIPPED_ACTIVE' });
     });
 
-    it('the reaper UPDATE is atomic: a row that is no longer active, or no longer stale, is left alone', async () => {
+    it('the reaper (the real service method) is atomic: a row that finished or restarted after its read is left alone', async () => {
       const done = await row({ status: BackupStatus.SUCCESS, startedAt: new Date(NOW.getTime() - 9 * H), storageKey: 'k.zip' });
       const restarted = await row({ startedAt: NOW, createdAt: new Date(NOW.getTime() - 9 * H) }); // restarted just now
-      const res = await ds.getRepository(Backup).createQueryBuilder().update(Backup)
-        .set({ status: BackupStatus.FAILED, error: 'x', finishedAt: NOW })
-        .where('id IN (:...ids)', { ids: [done, restarted] })
-        .andWhere('status IN (:...active)', { active: [BackupStatus.QUEUED, BackupStatus.RUNNING] })
-        .andWhere('COALESCE(started_at, created_at) < :cutoff', { cutoff: new Date(NOW.getTime() - 6 * H) })
-        .execute();
-      expect(res.affected).toBe(0);
+      const repo = ds.getRepository(Backup);
+      const stale = async (id: string) => ({ ...(await repo.findOneByOrFail({ id })), status: BackupStatus.RUNNING, startedAt: new Date(NOW.getTime() - 9 * H) }) as Backup;
+      const activeBackup = (service as unknown as { activeBackup: (r: typeof repo, n: Date) => Promise<Backup | null> }).activeBackup.bind(service);
+
+      // the reaper READ a stale picture of the finished row; its conditional UPDATE must not touch it
+      const spy = jest.spyOn(repo, 'findOne').mockResolvedValueOnce(await stale(done));
+      const found = await activeBackup(repo, NOW); // then re-reads for real: the restarted row is active and fresh
+      expect(found?.id).toBe(restarted);
       expect((await get(done)).status).toBe('SUCCESS');
+      expect((await get(done)).storage_key).toBe('k.zip');
       expect((await get(restarted)).status).toBe('RUNNING');
+
+      // same for a row that restarted (fresh started_at) after the stale read
+      spy.mockResolvedValueOnce(await stale(restarted));
+      await activeBackup(repo, NOW);
+      expect((await get(restarted)).status).toBe('RUNNING');
+      expect(audit.warn).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'admin.backup.stale_marked_failed' }));
+      spy.mockRestore();
     });
 
     it('a reaped row is never revived or overwritten by its late worker (markRunning/markSuccess/markFailed/updateProgress)', async () => {
