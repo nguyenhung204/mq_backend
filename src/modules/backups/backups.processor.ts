@@ -14,6 +14,7 @@ import { RedisKeys } from '../../common/constants/redis-keys';
 import { RedisService } from '../../infra/redis/redis.service';
 import { StorageService } from '../../infra/storage/storage.service';
 import { DB_BACKUP_QUEUE, BackupNotActiveError, BackupsService } from './backups.service';
+import { BackupStatus } from './entities/backup.entity';
 import { buildPgEnv } from './pg-env';
 
 const execFileAsync = promisify(execFile);
@@ -178,11 +179,18 @@ export class BackupsProcessor extends WorkerHost {
         checksum,
       });
       if (!recorded) {
-        // the row was closed meanwhile (stuck-timeout): do not leave an orphan object behind
-        this.logger.warn(`Backup ${backupId} row was closed; deleting the uploaded object ${storageKey}`);
-        await this.storage.deleteObject(storageKey).catch((delErr: unknown) => {
-          this.logger.error(`Could not delete the orphaned backup object ${storageKey}: ${String(delErr)}`);
-        });
+        // The row was closed meanwhile. The object key is derived from the backup id, so an
+        // overlapping duplicate run of the SAME backup may have recorded this very key: re-read
+        // the row and delete only an object that is not the recorded one.
+        const current = await this.backups.get(backupId).catch(() => null);
+        if (current?.status === BackupStatus.SUCCESS && current.storageKey === storageKey) {
+          this.logger.warn(`Backup ${backupId} was already recorded with ${storageKey}; keeping the object`);
+        } else {
+          this.logger.warn(`Backup ${backupId} row was closed; deleting the uploaded object ${storageKey}`);
+          await this.storage.deleteObject(storageKey).catch((delErr: unknown) => {
+            this.logger.error(`Could not delete the orphaned backup object ${storageKey}: ${String(delErr)}`);
+          });
+        }
       }
     } catch (err) {
       if (err instanceof BackupNotActiveError) {

@@ -312,7 +312,7 @@ describe('backup hardening (round 4)', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { Readable } = require('stream') as typeof import('stream');
   const redis = { raw: { set: jest.fn(), eval: jest.fn() }, del: jest.fn() };
-  const backups = { markRunning: jest.fn(), markFailed: jest.fn(), markSuccess: jest.fn(), updateProgress: jest.fn() };
+  const backups = { markRunning: jest.fn(), markFailed: jest.fn(), markSuccess: jest.fn(), updateProgress: jest.fn(), get: jest.fn() };
   const storage = { uploadObjectStream: jest.fn(), deleteObject: jest.fn() };
   const URL_PW = 'postgres://dbuser:s3cr%40t@db.internal:5432/mqdb';
   let processor: BackupsProcessor;
@@ -356,12 +356,46 @@ describe('backup hardening (round 4)', () => {
     expect(storage.uploadObjectStream).not.toHaveBeenCalled();
   });
 
-  it('B4: a worker that finishes after its row was closed deletes its own uploaded object and overwrites nothing', async () => {
+  it('B4: a worker that finishes after its row was closed (FAILED/reaped) deletes its own uploaded object and overwrites nothing', async () => {
     backups.markSuccess.mockResolvedValue(false);
+    backups.get.mockResolvedValue({ id: 'b21', status: 'FAILED', storageKey: null });
     await processor.process({ data: { backupId: 'b21' } } as never);
     const key = (backups.markSuccess.mock.calls[0][1] as { storageKey: string }).storageKey;
     expect(storage.deleteObject).toHaveBeenCalledWith(key);
     expect(backups.markFailed).not.toHaveBeenCalled();
+  });
+
+  it('F18: duplicate-run overlap: the row is already SUCCESS with the SAME key -> the object is kept', async () => {
+    backups.markSuccess.mockResolvedValue(false);
+    backups.get.mockImplementation(async () => ({
+      id: 'b23',
+      status: 'SUCCESS',
+      storageKey: (backups.markSuccess.mock.calls[0][1] as { storageKey: string }).storageKey,
+    }));
+    await processor.process({ data: { backupId: 'b23' } } as never);
+    expect(storage.deleteObject).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['SUCCESS with another key', { status: 'SUCCESS', storageKey: 'backups/2020/01/other.zip' }],
+    ['SUCCESS without a key', { status: 'SUCCESS', storageKey: null }],
+    ['FAILED with the same key', { status: 'FAILED', storageKey: 'SAME' }],
+  ])('F18: row %s -> the uploaded object is deleted', async (_label, row) => {
+    backups.markSuccess.mockResolvedValue(false);
+    backups.get.mockImplementation(async () => ({
+      id: 'b24',
+      ...row,
+      storageKey: row.storageKey === 'SAME' ? (backups.markSuccess.mock.calls[0][1] as { storageKey: string }).storageKey : row.storageKey,
+    }));
+    await processor.process({ data: { backupId: 'b24' } } as never);
+    expect(storage.deleteObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('F18: the row cannot be re-read (deleted) -> the uploaded object is deleted', async () => {
+    backups.markSuccess.mockResolvedValue(false);
+    backups.get.mockRejectedValue(new Error('not found'));
+    await processor.process({ data: { backupId: 'b25' } } as never);
+    expect(storage.deleteObject).toHaveBeenCalledTimes(1);
   });
 
   it('a recorded success keeps the uploaded object', async () => {
