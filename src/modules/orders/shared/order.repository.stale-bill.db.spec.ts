@@ -75,6 +75,28 @@ const URL = process.env.TEST_DB_URL;
     expect(await ids(16)).toEqual([plain, esc, old].sort());
   });
 
+  it('F20: the documented backfill SQL (docs/deployment.md) stamps only staff-rejected + re-uploaded PENDING bills, once', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const doc = (require('fs') as typeof import('fs')).readFileSync(require('path').join(__dirname, '../../../../docs/deployment.md'), 'utf8');
+    const sql = /```sql\n\s*(UPDATE orders\n\s+SET payment_reuploaded_at[\s\S]*?);\s*\n\s*```/.exec(doc)?.[1];
+    expect(sql).toBeDefined();
+    const D = (n: number) => new Date(Date.UTC(2026, 10, 1 + n, 2, 0, 0));
+    const rejected = [{ url: 'u1', uploadedAt: D(0).toISOString(), rejectedReason: 'wrong amount' }];
+    const plainHist = [{ url: 'u1', uploadedAt: D(0).toISOString(), rejectedReason: null }];
+    const target = await seed(60, { paymentFirstProofAt: D(0), paymentProofUploadedAt: D(9), paymentRejectCount: 0, paymentProofHistory: rejected });
+    await seed(61, { paymentFirstProofAt: D(0), paymentProofUploadedAt: D(9), paymentRejectCount: 0, paymentProofHistory: plainHist }); // plain replacement
+    await seed(62, { paymentFirstProofAt: D(0), paymentProofUploadedAt: D(9), paymentRejectCount: 0, paymentProofHistory: [] });
+    await seed(63, { status: 'PAID', paymentFirstProofAt: D(0), paymentProofUploadedAt: D(9), paymentRejectCount: 0, paymentProofHistory: rejected });
+    await seed(64, { paymentFirstProofAt: D(0), paymentProofUploadedAt: D(9), paymentRejectCount: 0, paymentProofHistory: rejected, paymentReuploadedAt: D(5) });
+    await ds.query(sql as string);
+    await ds.query(sql as string); // idempotent
+    const rows = await ds.query(`SELECT id, payment_reuploaded_at AS at FROM orders WHERE code LIKE 'T6%' ORDER BY code`);
+    const stamped = rows.filter((r: { at: Date | null }) => r.at !== null).map((r: { id: string }) => r.id).sort();
+    expect(stamped).toEqual([target, U(64)].sort());
+    expect(new Date(rows.find((r: { id: string }) => r.id === target).at).toISOString()).toBe(D(9).toISOString());
+    expect(new Date(rows.find((r: { id: string }) => r.id === U(64)).at).toISOString()).toBe(D(5).toISOString()); // untouched
+  });
+
   it('a released claim can be claimed again the same day, but only while it still holds that day', async () => {
     const id = await seed(40);
     expect(await repo.claimStaleBillReminder(id, '2026-11-15')).toBe(true);

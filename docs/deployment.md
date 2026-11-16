@@ -381,7 +381,23 @@ UPDATE users SET consecutive_qualifying_months = 0, last_loyalty_qualified_month
 - **Migrations (additive, idempotent, auto-run, `down()` provided)**: `1724740000000-DividendRates` (`dividend_rates` + guard trigger), `1724750000000-DividendSlots` (`dividend_slot_entries` + append-only trigger). **`deploy/initdb` must be updated by hand to match** (not done by this job).
 - Migration `1724760000000-AppendOnlyTruncateGuard` (statement-level BEFORE TRUNCATE triggers on `system_settings_history`, `dividend_rates`, `dividend_slot_entries`; function `append_only_truncate_guard()`); `deploy/initdb` needs the same.
 - Migration `1724770000000-PaymentReuploadedAt` (`orders.payment_reuploaded_at timestamptz NULL`, metadata-only); `deploy/initdb` needs the column.
-- New optional env var `BACKUP_RUNNING_TIMEOUT_HOURS` (number >= 1, default 6; anything else logs one warning and uses 6): a QUEUED/RUNNING backup older than this is marked FAILED by an atomic conditional UPDATE (a backup that finished meanwhile is never overwritten; a reaped worker cannot revive its row and deletes the object it uploaded) (audit `admin.backup.stale_marked_failed`, warn) and stops blocking new backups.
+  - **Run it in a quiet moment.** `ALTER TABLE orders ADD COLUMN` needs a brief ACCESS EXCLUSIVE lock; it is metadata-only (no rewrite) but it waits behind open transactions on `orders` (long-running reads or an idle-in-transaction session), and every other query on `orders` queues behind it while it waits. Check `pg_stat_activity` for old transactions first.
+  - **Backfill BEFORE enabling `proofStaleAutoCancelDays`** (F20). Orders whose bill was rejected by staff (admin/CS) and re-uploaded by the buyer BEFORE this migration have `payment_reuploaded_at = NULL` and `payment_reject_count = 0`, so their stale-bill clock is still the first proof and a re-uploaded bill could be auto-cancelled at once. Run once (idempotent, touches only PENDING orders with a bill that carries a history of rejection and no marker):
+    ```sql
+    UPDATE orders
+       SET payment_reuploaded_at = payment_proof_uploaded_at
+     WHERE status = 'PENDING'
+       AND payment_reuploaded_at IS NULL
+       AND payment_proof_uploaded_at IS NOT NULL
+       AND payment_first_proof_at IS NOT NULL
+       AND payment_proof_uploaded_at > payment_first_proof_at
+       AND payment_reject_count = 0
+       AND EXISTS (
+         SELECT 1 FROM jsonb_array_elements(payment_proof_history) e
+          WHERE COALESCE(e->>'rejectedReason', '') <> ''
+       );
+    ```
+    (`payment_proof_history` holds the replaced bills with their `rejectedReason`. Inspect with a `SELECT count(*)` first. Orders rejected by the seller are already covered by the `payment_reject_count > 0` fallback.)- New optional env var `BACKUP_RUNNING_TIMEOUT_HOURS` (number >= 1, default 6; anything else logs one warning and uses 6): a QUEUED/RUNNING backup older than this is marked FAILED by an atomic conditional UPDATE (a backup that finished meanwhile is never overwritten; a reaped worker cannot revive its row and deletes the object it uploaded) (audit `admin.backup.stale_marked_failed`, warn) and stops blocking new backups.
 - No other new env var. Nothing seeded: the default rate (10%) is implicit; slots start empty, so every quarter report shows fund 0 until an admin allocates slots.
 - Nothing pays out: the dividend module only previews. No cron.
 - Order of use: set `dividendEditWindowDays` (and the slot caps if any) in `/admin/settings`, allocate slots, then read `/admin/dividend/quarters/:quarter/report`.
