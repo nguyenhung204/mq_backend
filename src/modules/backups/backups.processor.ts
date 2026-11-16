@@ -86,6 +86,16 @@ export function assertPrivateDir(st: { mode?: number; uid?: number }): void {
   }
 }
 
+/**
+ * Maintenance flag = Redis key holding the id of the backup that froze writes. Both scripts
+ * are owner-aware so a worker never clobbers or deletes the flag of another (newer) backup:
+ * SET only when the key is absent or already holds this backup's id; DEL only when it holds it.
+ */
+export const MAINTENANCE_SET_SCRIPT =
+  "local v = redis.call('GET', KEYS[1]); if v == false or v == ARGV[1] then redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[2])); return 1 end; return 0";
+export const MAINTENANCE_DEL_SCRIPT =
+  "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end; return 0";
+
 @Processor(DB_BACKUP_QUEUE, { concurrency: 1 })
 export class BackupsProcessor extends WorkerHost {
   private readonly logger = new Logger(BackupsProcessor.name);
@@ -109,7 +119,9 @@ export class BackupsProcessor extends WorkerHost {
     if (warning) this.logger.warn(warning);
 
     try {
-      await this.setMaintenanceFlag(backupId);
+      if (!(await this.setMaintenanceFlag(backupId))) {
+        this.logger.warn(`Maintenance flag is held by another backup; backup ${backupId} does not take it over`);
+      }
       heartbeat = setInterval(() => {
         lastBeat = this.setMaintenanceFlag(backupId).catch(() => undefined);
       }, MAINTENANCE_HEARTBEAT_MS);
@@ -192,7 +204,8 @@ export class BackupsProcessor extends WorkerHost {
         // a refresh already in flight must land before the delete, or it
         // would re-arm the flag for a full TTL after the backup ended
         await lastBeat;
-        await this.redis.del(RedisKeys.maintenanceWrites);
+        // only if it still holds OUR id: a newer backup's flag is never deleted
+        await this.redis.raw.eval(MAINTENANCE_DEL_SCRIPT, 1, RedisKeys.maintenanceWrites, backupId);
       } finally {
         if (tempDir) await rm(tempDir, { recursive: true, force: true });
       }
@@ -234,13 +247,16 @@ export class BackupsProcessor extends WorkerHost {
     });
   }
 
-  private async setMaintenanceFlag(backupId: string): Promise<void> {
-    await this.redis.raw.set(
+  /** True when the flag now holds this backup's id (absent or already ours), false when another backup holds it. */
+  private async setMaintenanceFlag(backupId: string): Promise<boolean> {
+    const res = await this.redis.raw.eval(
+      MAINTENANCE_SET_SCRIPT,
+      1,
       RedisKeys.maintenanceWrites,
       backupId,
-      'EX',
-      MAINTENANCE_FLAG_TTL_SECONDS,
+      String(MAINTENANCE_FLAG_TTL_SECONDS),
     );
+    return Number(res) === 1;
   }
 
   private assertWithinCap(size: number, what: string, cap: number): void {
