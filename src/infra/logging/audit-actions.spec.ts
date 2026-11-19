@@ -97,6 +97,8 @@ describe('isMutatingAction', () => {
         'fx.',
         'settlement.',
         'order.refund_obligation.',
+        'order.refund_case.',
+        'admin.export.',
         'admin.mlm.commissions.',
         'admin.mlm.referral_rate.',
         'admin.mlm.rank',
@@ -110,6 +112,16 @@ describe('isMutatingAction', () => {
         'shop.payment_qr.',
       ].sort(),
     );
+  });
+
+  it('C2: refund case transitions and accounting exports are persisted AND kept as money evidence', () => {
+    for (const a of [
+      'order.refund_case.open', 'order.refund_case.seller_mark_paid', 'order.refund_case.buyer_confirm',
+      'order.refund_case.buyer_dispute', 'order.refund_case.auto_close', 'order.refund_case.admin_override', 'order.refund_case.rma_sync',
+      'admin.export.refund_cases', 'admin.export.commission_ledger', 'admin.export.wallet_transactions.completed',
+    ]) {
+      expect({ a, mutating: isMutatingAction(a), money: isMoneyAction(a) }).toEqual({ a, mutating: true, money: true });
+    }
   });
 
   it('non-money mutating actions stay generic', () => {

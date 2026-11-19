@@ -1,7 +1,7 @@
 import { maskAccountNumber } from '../../../common/crypto/bank-info-cipher';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import {
   RMA_EVIDENCE_MAX_COUNT,
   RMA_WINDOW_DAYS,
@@ -49,6 +49,7 @@ import { toRmaView } from './rma.mapper';
 import { RmaRepository } from './rma.repository';
 import { OrderProofKind } from '../entities/order-proof-file.entity';
 import { OrderProofFileRepository } from '../proof-retention/order-proof-file.repository';
+import { RefundCaseChange, RefundCaseRecorder } from '../refund-cases/refund-case.recorder';
 
 const FORCE_COMPLETE_FROM: RmaStatus[] = [
   RmaStatus.REFUND_SENT,
@@ -72,6 +73,7 @@ export class RmaService {
     private readonly shopsRepository: ShopsRepository,
     private readonly events: EventEmitter2,
     private readonly salesEligibility: OrderSalesEligibilityService,
+    private readonly refundCases: RefundCaseRecorder,
   ) {}
 
   async create(
@@ -636,6 +638,7 @@ export class RmaService {
       );
     }
 
+    const caseChanges: RefundCaseChange[] = [];
     const rma = await this.dataSource.transaction(async (manager) => {
       const locked = await manager.findOne(RmaRequest, {
         where: { id: rmaId },
@@ -649,8 +652,12 @@ export class RmaService {
       }
       this.applyStatus(locked, RmaStatus.REFUND_PENDING);
       if (note?.trim()) locked.inspectionNote = note.trim();
-      return this.rmaRepo.save(locked, manager);
+      const saved = await this.rmaRepo.save(locked, manager);
+      // C2-1: the refund is owed from here on: open its tracking case in the same transaction
+      caseChanges.push(...(await this.openRefundCase(manager, saved, actorId)));
+      return saved;
     });
+    await this.refundCases.publish(caseChanges);
 
     await this.notifyBuyerStatus(
       rma,
@@ -892,6 +899,7 @@ export class RmaService {
         ? RmaStatus.REFUND_PENDING
         : RmaStatus.GOODS_RETURN_PENDING;
 
+    const caseChanges: RefundCaseChange[] = [];
     const rma = await this.dataSource.transaction(async (manager) => {
       const locked = await manager.findOne(RmaRequest, {
         where: { id: rmaId },
@@ -905,8 +913,13 @@ export class RmaService {
       locked.reviewerId = actorId;
       if (note?.trim()) locked.reviewNote = note.trim();
       locked.decidedAt = new Date();
-      return this.rmaRepo.save(locked, manager);
+      const saved = await this.rmaRepo.save(locked, manager);
+      if (next === RmaStatus.REFUND_PENDING) {
+        caseChanges.push(...(await this.openRefundCase(manager, saved, actorId)));
+      }
+      return saved;
     });
+    await this.refundCases.publish(caseChanges);
 
     const order = await this.orderRepo.findById(rma.orderId);
     if (order) {
@@ -1303,6 +1316,7 @@ export class RmaService {
       );
     }
 
+    const caseChanges: RefundCaseChange[] = [];
     const rma = await this.dataSource.transaction(async (manager) => {
       const locked = await manager.findOne(RmaRequest, {
         where: { id: rmaId },
@@ -1331,8 +1345,23 @@ export class RmaService {
       }
       this.applyStatus(locked, RmaStatus.REFUND_SENT);
       if (note?.trim()) locked.reviewNote = note.trim();
-      return this.rmaRepo.save(locked, manager);
+      const saved = await this.rmaRepo.save(locked, manager);
+      // C2-1: mirror "seller says it transferred the refund" into the case, same transaction
+      caseChanges.push(
+        ...(await this.refundCases.syncRmaSent(
+          manager,
+          saved,
+          {
+            id: actorId,
+            roles: actorRoles,
+            isShopOwner: await this.refundCases.isShopOwner(manager, saved.shopId, actorId),
+          },
+          note?.trim() || null,
+        )),
+      );
+      return saved;
     });
+    await this.refundCases.publish(caseChanges);
 
     await this.notifyBuyerStatus(
       rma,
@@ -1376,6 +1405,7 @@ export class RmaService {
 
     const { rma, order, partial } = await this.completeRefundPath(
       actorId,
+      actorRoles,
       rmaId,
       note ?? 'Buyer confirmed refund received',
     );
@@ -1420,6 +1450,7 @@ export class RmaService {
 
     const { rma, order, partial } = await this.completeRefundPath(
       actorId,
+      actorRoles,
       rmaId,
       note ?? 'Admin force-completed refund',
       { allowFrom: FORCE_COMPLETE_FROM, setRefundPendingOrder: true },
@@ -1657,6 +1688,7 @@ export class RmaService {
 
   private async completeRefundPath(
     actorId: string,
+    actorRoles: UserRole[],
     rmaId: string,
     note: string,
     opts?: {
@@ -1665,6 +1697,7 @@ export class RmaService {
     },
   ): Promise<{ rma: RmaRequest; order: Order; partial: boolean }> {
     const allowFrom = opts?.allowFrom ?? [RmaStatus.REFUND_SENT];
+    const caseChanges: RefundCaseChange[] = [];
 
     const result = await this.dataSource.transaction(async (manager) => {
       const rma = await manager.findOne(RmaRequest, {
@@ -1763,6 +1796,11 @@ export class RmaService {
       rma.decidedAt = new Date();
       const savedRma = await this.rmaRepo.save(rma, manager);
 
+      // C2-1: the case confirms and closes in the same transaction as the RMA completion
+      caseChanges.push(
+        ...(await this.refundCases.syncRmaCompleted(manager, savedRma, order, { id: actorId, roles: actorRoles }, note)),
+      );
+
       // Buyer confirming their own refund already gets a success toast — skip echo.
       if (order.buyerId !== actorId) {
         await this.orderNotify.toUser(
@@ -1779,6 +1817,8 @@ export class RmaService {
       return { rma: savedRma, order, partial };
     });
 
+    await this.refundCases.publish(caseChanges);
+
     // C1-1: after commit (the reversal reads the committed refund sum), for a
     // full AND a partial refund. A lost event is caught by the hourly sweep
     // (CommissionLedgerService.retryPendingReversals).
@@ -1792,6 +1832,16 @@ export class RmaService {
     // A partial completion never touches orders.sales_eligible_at (markEligibleIfReady
     // would backdate it); the regular eligibility job decides later, as for any DELIVERED order.
     return result;
+  }
+
+  /** C2-1: open the tracking case of an RMA whose refund is now owed (idempotent on the RMA id). */
+  private async openRefundCase(
+    manager: EntityManager,
+    rma: RmaRequest,
+    actorId: string | null,
+  ): Promise<RefundCaseChange[]> {
+    const order = await manager.findOne(Order, { where: { id: rma.orderId } });
+    return order ? this.refundCases.ensureForRma(manager, rma, order, actorId) : [];
   }
 
   private async listEnriched(

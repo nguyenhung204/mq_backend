@@ -134,6 +134,11 @@ export const ROLE_PERMISSION_MATRIX: Record<Permission, RoleScopeMap> = {
   [Permission.REPLY_REVIEW]: row(N, N, H, N, N, N, A, A),
   [Permission.MODERATE_REVIEW]: row(N, N, N, N, N, N, A, A),
   [Permission.SEND_NOTIFICATION]: row(N, N, N, N, N, N, A, A),
+  // C2 refund cases: own routes (BUYER SELF / SELLER SHOP), staff read, override and accounting export
+  [Permission.RESPOND_REFUND_CASE]: row(N, S, H, N, N, N, N, N),
+  [Permission.VIEW_REFUND_CASES]: row(N, N, N, N, A, A, A, A),
+  [Permission.OVERRIDE_REFUND_CASE]: row(N, N, N, N, N, N, A, A),
+  [Permission.EXPORT_ACCOUNTING]: row(N, N, N, N, N, A, A, A),
 };
 
 const SCOPE_RANK: Record<PermissionScope, number> = {

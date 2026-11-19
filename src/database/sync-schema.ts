@@ -24,6 +24,8 @@ import { OrderStatusHistory } from '../modules/orders/entities/order-status-hist
 import { Order } from '../modules/orders/entities/order.entity';
 import { OrderProofFile } from '../modules/orders/entities/order-proof-file.entity';
 import { OrderRefundObligation } from '../modules/orders/entities/order-refund-obligation.entity';
+import { RefundCase } from '../modules/orders/refund-cases/entities/refund-case.entity';
+import { RefundCaseEvent } from '../modules/orders/refund-cases/entities/refund-case-event.entity';
 import { SystemSettingHistory } from '../modules/settings/entities/system-setting-history.entity';
 import { SystemSetting } from '../modules/settings/entities/system-setting.entity';
 import { DividendRate } from '../modules/dividend/entities/dividend-rate.entity';
@@ -108,6 +110,8 @@ async function main(): Promise<void> {
       Order,
       OrderProofFile,
       OrderRefundObligation,
+      RefundCase,
+      RefundCaseEvent,
       WashTradingFlag,
       SystemSetting,
       SystemSettingHistory,

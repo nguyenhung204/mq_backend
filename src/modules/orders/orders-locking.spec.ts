@@ -1,4 +1,5 @@
 import { OrderStatus } from '../../common/constants/order-status';
+import { refundCaseRecorderStub } from '../../common/testing/refund-case-recorder.stub';
 import { PaymentMethod } from '../../common/constants/payment-method';
 import { UserRole } from '../../common/constants/user-role';
 import {
@@ -62,6 +63,7 @@ function cancelSetup(over: Record<string, unknown> = {}) {
     orderNotify as never,
     mail as never,
     audit as never,
+    refundCaseRecorderStub() as never,
   );
   return { db, service, stock, orderNotify, audit };
 }

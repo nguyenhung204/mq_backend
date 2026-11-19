@@ -1,4 +1,5 @@
 import { OrderStatus } from '../../../common/constants/order-status';
+import { refundCaseRecorderStub } from '../../../common/testing/refund-case-recorder.stub';
 import { PaymentMethod } from '../../../common/constants/payment-method';
 import { FakeLockDb } from '../../../common/testing/fake-lock-db';
 import { Order } from '../entities/order.entity';
@@ -48,6 +49,7 @@ function setup(over: Record<string, unknown> = {}) {
     { dispatch } as never,
     mail as never,
     audit as never,
+    refundCaseRecorderStub() as never,
   );
   return { db, service, stock, dispatch, mail, audit, history };
 }

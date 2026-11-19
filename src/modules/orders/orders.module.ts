@@ -57,6 +57,12 @@ import { SellerSettlementService } from './settlements/seller-settlement.service
 import { SettlementsController } from './settlements/settlements.controller';
 import { ShippingQuoteService } from './checkout/shipping-quote.service';
 import { FxModule } from '../fx/fx.module';
+import { RefundCase } from './refund-cases/entities/refund-case.entity';
+import { RefundCaseEvent } from './refund-cases/entities/refund-case-event.entity';
+import { AdminRefundCasesController } from './refund-cases/admin-refund-cases.controller';
+import { RefundCaseRecorder } from './refund-cases/refund-case.recorder';
+import { RefundCasesController } from './refund-cases/refund-cases.controller';
+import { RefundCasesService } from './refund-cases/refund-cases.service';
 
 @Module({
   imports: [
@@ -69,6 +75,8 @@ import { FxModule } from '../fx/fx.module';
       RmaRequest,
       SellerSettlement,
       OrderRefundObligation,
+      RefundCase,
+      RefundCaseEvent,
       WashTradingFlag,
     ]),
     InventoryModule,
@@ -91,6 +99,8 @@ import { FxModule } from '../fx/fx.module';
     AdminSettlementsController,
     AdminWashTradingController,
     AdminOrderPaidAtController,
+    RefundCasesController,
+    AdminRefundCasesController,
   ],
   providers: [
     OrderRepository,
@@ -123,6 +133,8 @@ import { FxModule } from '../fx/fx.module';
     OrderProofFileRepository,
     OrderProofRetentionJob,
     OrderPaidAtService,
+    RefundCaseRecorder,
+    RefundCasesService,
   ],
   exports: [
     OrderRepository,

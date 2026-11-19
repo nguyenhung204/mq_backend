@@ -1,4 +1,5 @@
 import { OrderStatus } from '../../../common/constants/order-status';
+import { refundCaseRecorderStub } from '../../../common/testing/refund-case-recorder.stub';
 import { ORDER_REFUNDED_EVENT } from '../../../common/constants/order-events';
 import { RmaStatus } from '../../../common/constants/rma-status';
 import { UserRole } from '../../../common/constants/user-role';
@@ -81,6 +82,7 @@ describe('RmaService (seller-first)', () => {
     shopsRepository as never,
     events as never,
     salesEligibility as never,
+    refundCaseRecorderStub() as never,
   );
 
   const deliveredOrder = {

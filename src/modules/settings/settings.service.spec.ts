@@ -69,7 +69,7 @@ describe('settings registry', () => {
 
   it('declares exactly the phase-A keys plus the C1-8 tax keys', () => {
     expect([...SETTING_KEYS].sort()).toEqual(
-      ['dividendEditWindowDays', 'maxSlotsPerAccount', 'maxTotalSlots', 'proofStaleAutoCancelDays', 'taxEnabled', 'taxRatePercent'],
+      ['dividendEditWindowDays', 'maxSlotsPerAccount', 'maxTotalSlots', 'proofStaleAutoCancelDays', 'refundOverdueDays', 'taxEnabled', 'taxRatePercent'],
     );
     expect(isSettingKey('toString')).toBe(false);
     expect(isSettingKey('__proto__')).toBe(false);

@@ -1,0 +1,253 @@
+import { MigrationInterface, QueryRunner } from 'typeorm';
+
+/**
+ * CR C2 (client Q20/Q25): one tracking record per refund owed to a buyer (a cancelled paid order or an
+ * approved RMA) plus an append-only event history. The platform moves no money: the seller transfers
+ * outside the system and the case records who said what and when.
+ *
+ * Additive and idempotent (new tables, functions and triggers only; nothing existing is altered).
+ *  - refund_cases: mutable status row. Identity and amount columns are immutable (trigger), rows cannot be
+ *    deleted or truncated, and a deferred constraint trigger rejects a commit in which the status has no
+ *    matching event (INV-R1: every state change has an event row).
+ *  - refund_case_events: append-only (row trigger UPDATE/DELETE + statement trigger TRUNCATE), `at` is
+ *    clock_timestamp() so events of one case sort in commit order.
+ */
+export class RefundCases1724800000000 implements MigrationInterface {
+  name = 'RefundCases1724800000000';
+
+  public async up(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`
+      CREATE TABLE IF NOT EXISTS "refund_cases" (
+        "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+        "order_id" uuid NOT NULL,
+        "source_type" varchar(8) NOT NULL,
+        "source_id" uuid NOT NULL,
+        "shop_id" uuid NOT NULL,
+        "buyer_id" uuid NOT NULL,
+        "amount_cents" bigint NOT NULL,
+        "currency" varchar(8) NOT NULL,
+        "display_currency" varchar(3) NULL,
+        "display_amount_cents" bigint NULL,
+        "fx_rate" numeric(18,8) NULL,
+        "is_partial" boolean NOT NULL DEFAULT false,
+        "status" varchar(24) NOT NULL DEFAULT 'OPEN',
+        "event_seq" integer NOT NULL DEFAULT 1,
+        "seller_marked_at" TIMESTAMPTZ NULL,
+        "seller_reference" varchar(120) NULL,
+        "buyer_confirmed_at" TIMESTAMPTZ NULL,
+        "disputed_at" TIMESTAMPTZ NULL,
+        "closed_at" TIMESTAMPTZ NULL,
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        CONSTRAINT "pk_refund_cases" PRIMARY KEY ("id")
+      )
+    `);
+    // CHECK constraints are added separately so a table that TypeORM synchronize created first still gets them
+    await this.addCheck(
+      queryRunner,
+      'refund_cases',
+      'ck_refund_cases_status',
+      `"status" IN ('OPEN','SELLER_MARKED_PAID','BUYER_CONFIRMED','BUYER_DISPUTED','CLOSED')`,
+    );
+    await this.addCheck(
+      queryRunner,
+      'refund_cases',
+      'ck_refund_cases_source',
+      `"source_type" IN ('CANCEL','RMA')`,
+    );
+    await this.addCheck(
+      queryRunner,
+      'refund_cases',
+      'ck_refund_cases_amount',
+      `"amount_cents" > 0`,
+    );
+    await queryRunner.query(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "uq_refund_cases_source" ON "refund_cases" ("source_type", "source_id")`,
+    );
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "idx_refund_cases_status_created" ON "refund_cases" ("status", "created_at")`,
+    );
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "idx_refund_cases_shop" ON "refund_cases" ("shop_id", "created_at")`,
+    );
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "idx_refund_cases_buyer" ON "refund_cases" ("buyer_id", "created_at")`,
+    );
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "idx_refund_cases_order" ON "refund_cases" ("order_id")`,
+    );
+
+    await queryRunner.query(`
+      CREATE TABLE IF NOT EXISTS "refund_case_events" (
+        "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+        "case_id" uuid NOT NULL,
+        "seq" integer NOT NULL,
+        "at" TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+        "kind" varchar(24) NOT NULL,
+        "actor_id" uuid NULL,
+        "actor_role" varchar(16) NOT NULL,
+        "on_behalf_of" varchar(8) NULL,
+        "from_status" varchar(24) NULL,
+        "to_status" varchar(24) NOT NULL,
+        "amount_cents" bigint NOT NULL,
+        "note" text NULL,
+        "reference" varchar(120) NULL,
+        CONSTRAINT "pk_refund_case_events" PRIMARY KEY ("id"),
+        CONSTRAINT "fk_refund_case_events_case" FOREIGN KEY ("case_id") REFERENCES "refund_cases" ("id") ON DELETE RESTRICT
+      )
+    `);
+    await this.addCheck(
+      queryRunner,
+      'refund_case_events',
+      'ck_refund_case_events_kind',
+      `"kind" IN ('CREATED','SELLER_MARK_PAID','BUYER_CONFIRM','BUYER_DISPUTE','AUTO_CLOSE','ADMIN_OVERRIDE','RMA_SYNC')`,
+    );
+    await this.addCheck(
+      queryRunner,
+      'refund_case_events',
+      'ck_refund_case_events_role',
+      `"actor_role" IN ('BUYER','SELLER','ADMIN','SUPER_ADMIN','STAFF','SYSTEM')`,
+    );
+    await queryRunner.query(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "uq_refund_case_events_seq" ON "refund_case_events" ("case_id", "seq")`,
+    );
+
+    await queryRunner.query(`
+      CREATE OR REPLACE FUNCTION refund_case_events_append_only() RETURNS trigger AS $$
+      BEGIN
+        RAISE EXCEPTION 'refund_case_events is append-only';
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    await queryRunner.query(
+      `DROP TRIGGER IF EXISTS "trg_refund_case_events_append_only" ON "refund_case_events"`,
+    );
+    await queryRunner.query(`
+      CREATE TRIGGER "trg_refund_case_events_append_only"
+      BEFORE UPDATE OR DELETE ON "refund_case_events"
+      FOR EACH ROW EXECUTE FUNCTION refund_case_events_append_only()
+    `);
+    await queryRunner.query(`
+      CREATE OR REPLACE FUNCTION append_only_truncate_guard() RETURNS trigger AS $$
+      BEGIN
+        RAISE EXCEPTION '% is append-only: TRUNCATE is not allowed', TG_TABLE_NAME;
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    await queryRunner.query(
+      `DROP TRIGGER IF EXISTS "trg_refund_case_events_no_truncate" ON "refund_case_events"`,
+    );
+    await queryRunner.query(`
+      CREATE TRIGGER "trg_refund_case_events_no_truncate"
+      BEFORE TRUNCATE ON "refund_case_events"
+      FOR EACH STATEMENT EXECUTE FUNCTION append_only_truncate_guard()
+    `);
+
+    await queryRunner.query(`
+      CREATE OR REPLACE FUNCTION refund_cases_guard() RETURNS trigger AS $$
+      BEGIN
+        IF TG_OP = 'DELETE' THEN
+          RAISE EXCEPTION 'refund_cases rows cannot be deleted';
+        END IF;
+        IF NEW.order_id IS DISTINCT FROM OLD.order_id
+          OR NEW.source_type IS DISTINCT FROM OLD.source_type
+          OR NEW.source_id IS DISTINCT FROM OLD.source_id
+          OR NEW.shop_id IS DISTINCT FROM OLD.shop_id
+          OR NEW.buyer_id IS DISTINCT FROM OLD.buyer_id
+          OR NEW.amount_cents IS DISTINCT FROM OLD.amount_cents
+          OR NEW.currency IS DISTINCT FROM OLD.currency
+          OR NEW.display_currency IS DISTINCT FROM OLD.display_currency
+          OR NEW.display_amount_cents IS DISTINCT FROM OLD.display_amount_cents
+          OR NEW.fx_rate IS DISTINCT FROM OLD.fx_rate
+          OR NEW.is_partial IS DISTINCT FROM OLD.is_partial
+          OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+          RAISE EXCEPTION 'refund_cases identity and amount columns are immutable';
+        END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    await queryRunner.query(
+      `DROP TRIGGER IF EXISTS "trg_refund_cases_guard" ON "refund_cases"`,
+    );
+    await queryRunner.query(`
+      CREATE TRIGGER "trg_refund_cases_guard"
+      BEFORE UPDATE OR DELETE ON "refund_cases"
+      FOR EACH ROW EXECUTE FUNCTION refund_cases_guard()
+    `);
+    await queryRunner.query(
+      `DROP TRIGGER IF EXISTS "trg_refund_cases_no_truncate" ON "refund_cases"`,
+    );
+    await queryRunner.query(`
+      CREATE TRIGGER "trg_refund_cases_no_truncate"
+      BEFORE TRUNCATE ON "refund_cases"
+      FOR EACH STATEMENT EXECUTE FUNCTION append_only_truncate_guard()
+    `);
+
+    // INV-R1 at the database: at commit, the case status must equal the to_status of its event number event_seq
+    await queryRunner.query(`
+      CREATE OR REPLACE FUNCTION refund_cases_event_check() RETURNS trigger AS $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM refund_case_events e
+          WHERE e.case_id = NEW.id AND e.seq = NEW.event_seq AND e.to_status = NEW.status
+        ) THEN
+          RAISE EXCEPTION 'refund case % status % has no matching event (seq %)', NEW.id, NEW.status, NEW.event_seq;
+        END IF;
+        RETURN NULL;
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    await queryRunner.query(
+      `DROP TRIGGER IF EXISTS "trg_refund_cases_event_check" ON "refund_cases"`,
+    );
+    await queryRunner.query(`
+      CREATE CONSTRAINT TRIGGER "trg_refund_cases_event_check"
+      AFTER INSERT OR UPDATE ON "refund_cases"
+      DEFERRABLE INITIALLY DEFERRED
+      FOR EACH ROW EXECUTE FUNCTION refund_cases_event_check()
+    `);
+  }
+
+  private async addCheck(
+    q: QueryRunner,
+    table: string,
+    name: string,
+    expr: string,
+  ): Promise<void> {
+    await q.query(`
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '${name}' AND conrelid = to_regclass('${table}')) THEN
+          ALTER TABLE "${table}" ADD CONSTRAINT "${name}" CHECK (${expr});
+        END IF;
+      END $$
+    `);
+  }
+
+  public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(
+      `DROP TRIGGER IF EXISTS "trg_refund_cases_event_check" ON "refund_cases"`,
+    );
+    await queryRunner.query(
+      `DROP TRIGGER IF EXISTS "trg_refund_cases_no_truncate" ON "refund_cases"`,
+    );
+    await queryRunner.query(
+      `DROP TRIGGER IF EXISTS "trg_refund_cases_guard" ON "refund_cases"`,
+    );
+    await queryRunner.query(
+      `DROP TRIGGER IF EXISTS "trg_refund_case_events_no_truncate" ON "refund_case_events"`,
+    );
+    await queryRunner.query(
+      `DROP TRIGGER IF EXISTS "trg_refund_case_events_append_only" ON "refund_case_events"`,
+    );
+    await queryRunner.query(`DROP TABLE IF EXISTS "refund_case_events"`);
+    await queryRunner.query(`DROP TABLE IF EXISTS "refund_cases"`);
+    await queryRunner.query(
+      `DROP FUNCTION IF EXISTS refund_cases_event_check()`,
+    );
+    await queryRunner.query(`DROP FUNCTION IF EXISTS refund_cases_guard()`);
+    await queryRunner.query(
+      `DROP FUNCTION IF EXISTS refund_case_events_append_only()`,
+    );
+  }
+}

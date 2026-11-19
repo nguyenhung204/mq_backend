@@ -76,6 +76,14 @@ export enum Permission {
   REPLY_REVIEW = 'REPLY_REVIEW',
   MODERATE_REVIEW = 'MODERATE_REVIEW',
   SEND_NOTIFICATION = 'SEND_NOTIFICATION',
+  /** C2: buyer (SELF) / seller (SHOP) respond to their own refund cases (mark paid / confirm / dispute). */
+  RESPOND_REFUND_CASE = 'RESPOND_REFUND_CASE',
+  /** C2: staff tracking screen for refund cases (read). */
+  VIEW_REFUND_CASES = 'VIEW_REFUND_CASES',
+  /** C2: ADMIN / SUPER_ADMIN force a refund case transition on behalf of buyer or seller (reason required). */
+  OVERRIDE_REFUND_CASE = 'OVERRIDE_REFUND_CASE',
+  /** C2: accounting CSV exports and reconciliation summaries. */
+  EXPORT_ACCOUNTING = 'EXPORT_ACCOUNTING',
 }
 
 export enum PermissionScope {
@@ -155,4 +163,10 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   [Permission.MODERATE_REVIEW]: 'Hide / unhide product reviews',
   [Permission.SEND_NOTIFICATION]:
     'Compose and send in-app notifications (USER / ROLE / ALL)',
+  [Permission.RESPOND_REFUND_CASE]:
+    'Respond to own refund cases (seller marks paid, buyer confirms / disputes)',
+  [Permission.VIEW_REFUND_CASES]: 'View refund tracking (staff)',
+  [Permission.OVERRIDE_REFUND_CASE]:
+    'Override a refund case on behalf of buyer or seller (reason required)',
+  [Permission.EXPORT_ACCOUNTING]: 'Export accounting CSV (refund cases, commission ledger, wallet)',
 };

@@ -1,4 +1,5 @@
 import { ORDER_REFUNDED_EVENT } from '../../../common/constants/order-events';
+import { refundCaseRecorderStub } from '../../../common/testing/refund-case-recorder.stub';
 import { OrderStatus } from '../../../common/constants/order-status';
 import { RmaStatus } from '../../../common/constants/rma-status';
 import { UserRole } from '../../../common/constants/user-role';
@@ -42,6 +43,7 @@ describe('RmaService partial refund (R3)', () => {
     noop,
     events as never,
     salesEligibility as never,
+    refundCaseRecorderStub() as never,
   );
 
   const ELIGIBLE = new Date('2026-11-01T00:00:00Z');

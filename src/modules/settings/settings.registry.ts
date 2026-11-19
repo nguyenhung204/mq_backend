@@ -85,6 +85,16 @@ export const SETTING_DEFS = {
     description: 'Maximum dividend slots across all accounts.',
     nullMeaning: 'No cap.',
   },
+  refundOverdueDays: {
+    kind: 'int',
+    min: 1,
+    max: 3650,
+    nullable: true,
+    default: null,
+    description:
+      'C2-2: a refund case that is not CLOSED after this many days (counted from when it was opened) is flagged overdue in the refund tracking screen and its summary.',
+    nullMeaning: 'No case is flagged overdue (aging days are still shown).',
+  },
   taxEnabled: {
     kind: 'bool',
     nullable: false,

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { staleBillSince } from '../shared/stale-bill-clock';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
@@ -18,6 +19,7 @@ import { MailService } from '../../../infra/mail/mail.service';
 import { UsersService } from '../../users/users.service';
 import { Order } from '../entities/order.entity';
 import { OrderRefundObligation } from '../entities/order-refund-obligation.entity';
+import { RefundCaseChange, RefundCaseRecorder } from '../refund-cases/refund-case.recorder';
 import { OrderAccessService } from '../shared/order-access.service';
 import { OrderItemRepository } from '../shared/order-item.repository';
 import { OrderNotifyService } from '../shared/order-notify.service';
@@ -41,6 +43,7 @@ export class OrderCancelService {
     private readonly orderNotify: OrderNotifyService,
     private readonly mailService: MailService,
     private readonly audit: AuditLogger,
+    private readonly refundCases: RefundCaseRecorder,
   ) {}
 
   async cancelAsActor(
@@ -134,6 +137,7 @@ export class OrderCancelService {
       this.access.hasReviewScope(actorRoles, Permission.CANCEL_ORDER);
     this.assertCancellable(existing.status, isStaff);
 
+    const caseChanges: RefundCaseChange[] = [];
     const { updated, refundObligation } = await this.dataSource.transaction(
       async (manager) => {
         const order = await manager.findOne(Order, {
@@ -148,6 +152,7 @@ export class OrderCancelService {
           trimmedReason,
           actorId,
           manager,
+          caseChanges,
         );
         return {
           updated: saved,
@@ -157,6 +162,9 @@ export class OrderCancelService {
         };
       },
     );
+
+    // C2: audit row + owner notice of the refund case opened in the transaction above (soft-fail)
+    await this.refundCases.publish(caseChanges);
 
     // Buyer self-cancel: skip the buyer target. Seller/Admin cancel: email buyer.
     const emailBuyer = opts.adminPath || actorId !== updated.buyerId;
@@ -279,6 +287,7 @@ export class OrderCancelService {
     reason: string,
     actorId: string | null,
     manager: EntityManager,
+    caseChanges?: RefundCaseChange[],
   ): Promise<Order> {
     const fromStatus = order.status;
     const items = await this.itemRepo.findByOrderId(order.id);
@@ -298,13 +307,19 @@ export class OrderCancelService {
     // M9: the buyer already paid the seller off-platform. Record the refund
     // owed (one row per order, unique on order_id) in the same transaction.
     if (REFUND_OBLIGATION_ORDER_STATUSES.includes(fromStatus)) {
+      const obligationId = randomUUID();
       await manager.insert(OrderRefundObligation, {
+        id: obligationId,
         orderId: saved.id,
         amount: saved.total,
         currency: saved.currency,
         reason,
         createdBy: actorId,
       });
+      // C2-1: the tracking case for this obligation, in the same transaction (no case for MOCK orders)
+      caseChanges?.push(
+        ...(await this.refundCases.ensureForCancel(manager, saved, obligationId, actorId)),
+      );
     }
 
     await this.historyRepo.insert(

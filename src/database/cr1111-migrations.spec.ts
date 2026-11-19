@@ -8,6 +8,7 @@ import { AppendOnlyTruncateGuard1724760000000 } from './migrations/1724760000000
 import { PaymentReuploadedAt1724770000000 } from './migrations/1724770000000-PaymentReuploadedAt';
 import { OrderPaidAtHistory1724780000000 } from './migrations/1724780000000-OrderPaidAtHistory';
 import { OrderRefundCommissionState1724790000000 } from './migrations/1724790000000-OrderRefundCommissionState';
+import { RefundCases1724800000000 } from './migrations/1724800000000-RefundCases';
 
 const run = async (
   m: { up: (q: never) => Promise<void>; down: (q: never) => Promise<void> },
@@ -30,6 +31,7 @@ describe('CR 11/11 phase A migrations are additive and idempotent', () => {
     new PaymentReuploadedAt1724770000000(),
     new OrderPaidAtHistory1724780000000(),
     new OrderRefundCommissionState1724790000000(),
+    new RefundCases1724800000000(),
   ];
 
   it('are named with a timestamp after the last phase 3 migration', () => {
