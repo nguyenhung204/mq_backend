@@ -664,7 +664,8 @@ export class CommissionLedgerService {
   }
 
   /**
-   * Ids of the active TEAM / GLOBAL rows that may include the order. Rows of a period run that COUNTED the order are
+   * Ids of the active rows that may include the order: the order's own source-order rows (REFERRAL) plus the TEAM / GLOBAL rows below.
+   * (The source-order branch matters for the re-look after the marker write: a REFERRAL credited meanwhile must be seen.) Rows of a period run that COUNTED the order are
    * found through the inclusion snapshot (commission_base_orders -> meta.baseRunId, index
    * idx_commission_ledger_base_run); rows without a run id (legacy / base not stored) fall back to the buyer's month
    * (TEAM) and the quarter (GLOBAL) of the order. Two UNION branches so each one uses its own index.
@@ -687,7 +688,10 @@ export class CommissionLedgerService {
         WHERE c.status IN ('CREDITED', 'PENDING') AND c.source_order_id IS DISTINCT FROM $1::uuid
           AND c.meta->>'baseRunId' IS NULL
           AND ((c.type = 'TEAM' AND c.branch_root_user_id = $2 AND c.period_year_month = $3::text)
-            OR (c.type = 'GLOBAL' AND c.period_year_month = $4::text))`,
+            OR (c.type = 'GLOBAL' AND c.period_year_month = $4::text))
+       UNION
+       SELECT c.id AS id FROM commission_ledger c
+        WHERE c.status IN ('CREDITED', 'PENDING') AND c.source_order_id = $1::uuid`,
       [ctx.orderId, ctx.buyerId, month, quarter],
     )) as Array<{ id?: string }>;
     return ids.map((r) => r.id).filter((id): id is string => typeof id === 'string');
@@ -700,7 +704,9 @@ export class CommissionLedgerService {
       where: active.map((status) => ({ sourceOrderId: ctx.orderId, status })) as never,
     });
     const wanted = await this.candidateIds(ctx);
-    if (wanted.length) rows.push(...(await this.ledger.find({ where: { id: In(wanted) } })));
+    const have = new Set(rows.map((r) => r.id));
+    const more = wanted.filter((id) => !have.has(id));
+    if (more.length) rows.push(...(await this.ledger.find({ where: { id: In(more) } })));
     return rows;
   }
 

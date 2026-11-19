@@ -199,6 +199,26 @@ const URL = process.env.TEST_DB_URL;
     expect(await debited(u)).toBe(oraclePts(await credited(u), 1n, 1n, 40000n, 100000n));
   });
 
+  it('N9/K20: a REFERRAL credited between the candidate read and the marker write of a partial refund (no hook) is still reduced', async () => {
+    const u = randomUUID();
+    const o = await mkOrder(randomUUID(), '1000.00');
+    await complete(o, '400.00');
+    const orig = (svc as any).candidateRows.bind(svc);
+    let injected = false;
+    jest.spyOn(svc as any, 'candidateRows').mockImplementation(async (ctx: unknown) => {
+      const rows = await orig(ctx);
+      if (!injected) {
+        injected = true;
+        await referral(u, o); // credited right now, after the candidate read (its inline re-queue is swallowed by the marker write)
+      }
+      return rows;
+    });
+    await svc.reconcileRefundForOrder(o);
+    jest.restoreAllMocks();
+    for (let i = 0; i < 3; i++) await svc.retryPendingReversals();
+    expect(await debited(u)).toBe(oraclePts(await credited(u), 1n, 1n, 40000n, 100000n));
+  });
+
   it('F3: a TEAM row created between the candidate read and the marker write is not lost', async () => {
     const buyer = randomUUID();
     const [u0, u] = [randomUUID(), randomUUID()];
