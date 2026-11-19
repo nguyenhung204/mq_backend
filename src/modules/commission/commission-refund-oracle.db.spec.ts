@@ -111,8 +111,14 @@ const URL = process.env.TEST_DB_URL;
       .filter((t) => (t.meta as any)?.reversal === true)
       .reduce((a, t) => a + cents(t.amount), 0n);
   const balance = async (u: string) => Number((await ds.getRepository(Wallet).findOneOrFail({ where: { userId: u } })).availableBalance);
+  // the ORIGINAL row (reverse rows are VOID audit rows of the same user and type)
   const rowOf = (user: string, type: CommissionType) =>
-    ds.getRepository(CommissionLedger).findOneOrFail({ where: { beneficiaryUserId: user, type } });
+    ds
+      .getRepository(CommissionLedger)
+      .createQueryBuilder('c')
+      .where('c.beneficiary_user_id = :user AND c.type = :type', { user, type })
+      .andWhere(`c.idempotency_key NOT LIKE 'REVERSE:%'`)
+      .getOneOrFail();
 
   /** independent oracle: cumulative points (hundredths) clawed back from a pooled row */
   const oraclePts = (p: bigint, subtotal: bigint, den: bigint, c: bigint, total: bigint) => {

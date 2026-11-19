@@ -106,8 +106,14 @@ const URL = process.env.TEST_DB_URL;
         (t) => !(t.meta as any)?.reversal,
       )!.amount,
     );
+  // the ORIGINAL row (reverse rows are VOID audit rows with the same order and type)
   const rowOf = (orderId: string, type = CommissionType.REFERRAL) =>
-    ds.getRepository(CommissionLedger).findOneOrFail({ where: { sourceOrderId: orderId, type } });
+    ds
+      .getRepository(CommissionLedger)
+      .createQueryBuilder('c')
+      .where('c.source_order_id = :orderId AND c.type = :type', { orderId, type })
+      .andWhere(`c.idempotency_key NOT LIKE 'REVERSE:%'`)
+      .getOneOrFail();
 
   it('full refund: debits exactly the credited points, row VOID + reverse row, replay is a no-op (INV-A)', async () => {
     const o = await mkOrder('1000.00');
