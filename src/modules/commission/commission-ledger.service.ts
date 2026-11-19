@@ -9,6 +9,8 @@ import {
   isCommissionPayoutHeld,
 } from '../../common/constants/commission.constants';
 import { NotificationType } from '../../common/constants/notification-type';
+import { OrderStatus } from '../../common/constants/order-status';
+import { RmaStatus } from '../../common/constants/rma-status';
 import { WalletTxReason } from '../../common/constants/wallet.constants';
 import {
   CommissionAlreadyCreditedException,
@@ -16,11 +18,13 @@ import {
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { FxService } from '../fx/fx.service';
+import { Order } from '../orders/entities/order.entity';
 import { WalletTransaction } from '../wallet/entities/wallet-transaction.entity';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
+import { cumulativeShare, fromCents, toCents } from './refund-reversal-math';
 import {
   convertCommissionTwdToPoints,
   resolvePointUsdValue,
@@ -58,6 +62,29 @@ interface ReversalShortfall {
   attempts: number;
   /** First time parked, or parked for a different reason than before. */
   changed: boolean;
+}
+
+/** Cumulative refund of an order: refundedCents of totalCents (C1-1). */
+export interface RefundTarget {
+  refundedCents: bigint;
+  totalCents: bigint;
+  /** Triggering RMA, for audit only (the target itself is state based). */
+  rmaId?: string;
+}
+
+const FULL_REFUND: RefundTarget = { refundedCents: 1n, totalCents: 1n };
+
+interface ReversalStep {
+  ledgerId: string;
+  sourceOrderId: string | null;
+  type: CommissionType;
+  rmaId?: string;
+  refundedCents: number;
+  totalCents: number;
+  pointsReversed: number;
+  twdReduced: number;
+  wasPending: boolean;
+  full: boolean;
 }
 
 @Injectable()
@@ -345,19 +372,9 @@ export class CommissionLedgerService {
   }
 
   /**
-   * Idempotent reversal for a credited/pending commission tied to an order (REF-002).
-   * PENDING -> VOID (no wallet). CREDITED -> VOID + reverse row + wallet debit of
-   * EXACTLY the points that were credited (M1; works for every commission type).
-   *
-   * Each row is re-read under a pessimistic_write lock inside a transaction
-   * (R1), so a reversal can neither VOID a row that a concurrent flush just
-   * CREDITED nor leave a credit behind a voided row.
-   *
-   * Shortfall policy: if the beneficiary's available balance is below the
-   * credited points the reversal FAILS CLOSED (no partial debit, no negative
-   * balance): the row stays CREDITED with meta.reversalPending=true, a
-   * `commission.reversal.failed` audit row is written and admins are notified.
-   * The next reversal trigger for the same order retries it.
+   * Full reversal of every active commission of `type` tied to an order
+   * (REF-002 legacy entry point; kept for callers that mean "100%").
+   * Same machinery as the proportional path: reconcile to C = T.
    */
   async reverseBySourceOrderIdempotent(
     sourceOrderId: string,
@@ -375,9 +392,8 @@ export class CommissionLedgerService {
 
     let last: CommissionLedger | null = null;
     for (const original of active) {
-      const reverseKey = `REVERSE:${original.idempotencyKey}`;
       const outcome = await this.ledger.manager.transaction((em) =>
-        this.reverseLocked(em, original.id, reverseKey),
+        this.reconcileLocked(em, original.id, FULL_REFUND),
       );
       if (outcome.shortfall) {
         await this.reportReversalFailure(outcome.shortfall, sourceOrderId);
@@ -389,25 +405,114 @@ export class CommissionLedgerService {
   }
 
   /**
-   * M1 retry: ORDER_REFUNDED fires once per order, so reversals parked with
-   * meta.reversalPending (balance shortfall) are retried here. Hourly; also
-   * callable by hand. Admins were already notified on the first failure, so
-   * retries only audit.
+   * C1-1: bring every active commission row of an order in line with what has
+   * been refunded so far. State based and idempotent: the target is read from the
+   * database (order total, completed RMA amounts, or REFUNDED = 100%), so a
+   * duplicate or late trigger only ever finds nothing left to do. Called after a
+   * refund completes (full or partial), after a commission is credited to an
+   * already (partly) refunded order, and by the hourly sweep.
+   *
+   * Each row is reconciled in its own transaction under a pessimistic lock (see
+   * reconcileLocked). A wallet shortfall FAILS CLOSED for that row only (parked,
+   * retried by the sweep); other rows continue.
+   *
+   * Only rows with a source order are reached. TEAM / GLOBAL rows are period
+   * aggregates without an order link: see pushback.md (no attribution rule yet).
+   */
+  async reconcileRefundForOrder(
+    sourceOrderId: string,
+    rmaId?: string,
+  ): Promise<{ rows: number; reversed: number; parked: number }> {
+    const target = await this.refundTargetFor(sourceOrderId);
+    if (!target) return { rows: 0, reversed: 0, parked: 0 };
+    const rows = await this.ledger.find({
+      where: [
+        { sourceOrderId, status: CommissionLedgerStatus.CREDITED },
+        { sourceOrderId, status: CommissionLedgerStatus.PENDING },
+      ],
+    });
+    let reversed = 0;
+    let parked = 0;
+    for (const row of rows) {
+      const outcome = await this.ledger.manager.transaction((em) =>
+        this.reconcileLocked(em, row.id, { ...target, rmaId }),
+      );
+      if (outcome.shortfall) {
+        parked += 1;
+        await this.reportReversalFailure(outcome.shortfall, sourceOrderId);
+      } else if (outcome.step) {
+        reversed += 1;
+        this.auditReversalStep(outcome.step);
+      }
+    }
+    return { rows: rows.length, reversed, parked };
+  }
+
+  /** Cumulative refunded cents / order total cents as stored right now; null = nothing refunded. */
+  private async refundTargetFor(orderId: string): Promise<RefundTarget | null> {
+    const manager = this.ledger.manager;
+    const order = await manager
+      .getRepository(Order)
+      .findOne({ where: { id: orderId }, select: ['id', 'status', 'total'] });
+    if (!order || order.total == null) return null;
+    const total = toCents(order.total);
+    if (total <= 0n) return order.status === OrderStatus.REFUNDED ? FULL_REFUND : null;
+    if (order.status === OrderStatus.REFUNDED) {
+      return { refundedCents: total, totalCents: total };
+    }
+    const sum = (await manager.query(
+      `SELECT COALESCE(SUM(ROUND(refund_amount * 100)), 0)::text AS cents
+         FROM rma_requests WHERE order_id = $1 AND status = $2`,
+      [orderId, RmaStatus.COMPLETED],
+    )) as Array<{ cents: string }>;
+    let refunded = BigInt(sum[0]?.cents ?? '0');
+    if (refunded <= 0n) return null;
+    if (refunded > total) refunded = total;
+    return { refundedCents: refunded, totalCents: total };
+  }
+
+  /**
+   * Hourly sweep: any active row whose order has refunds not yet applied to it.
+   * Covers wallet shortfalls (parked rows), lost events and commissions that were
+   * credited after the refund. Rows are marked meta.refundAppliedCents when
+   * reconciled, so a fully applied row never shows up here again.
+   * Admins were already notified on the first failure, so retries only audit.
    */
   @Cron('17 * * * *')
   async retryPendingReversals(limit = 200): Promise<{ retried: number; reversed: number }> {
-    const rows = await this.ledger
-      .createQueryBuilder('c')
-      .where('c.status = :status', { status: CommissionLedgerStatus.CREDITED })
-      .andWhere("c.meta->>'reversalPending' = 'true'")
-      .orderBy('c.created_at', 'ASC')
-      .take(Math.min(Math.max(limit, 1), 1000))
-      .getMany();
+    const cap = Math.min(Math.max(limit, 1), 1000);
+    const candidates = (await this.ledger.query(
+      `SELECT c.id AS id, c.source_order_id AS "sourceOrderId"
+         FROM commission_ledger c
+         JOIN orders o ON o.id = c.source_order_id
+        WHERE c.status IN ($1, $2)
+          AND COALESCE((c.meta->>'refundAppliedCents')::bigint, 0) <
+              CASE WHEN o.status = $3 THEN ROUND(o.total * 100)
+                   ELSE COALESCE((SELECT SUM(ROUND(r.refund_amount * 100))
+                                    FROM rma_requests r
+                                   WHERE r.order_id = o.id AND r.status = $4), 0)
+              END
+        ORDER BY c.created_at ASC
+        LIMIT $5`,
+      [
+        CommissionLedgerStatus.CREDITED,
+        CommissionLedgerStatus.PENDING,
+        OrderStatus.REFUNDED,
+        RmaStatus.COMPLETED,
+        cap,
+      ],
+    )) as Array<{ id: string; sourceOrderId: string }>;
+    const targets = new Map<string, RefundTarget | null>();
     let reversed = 0;
-    for (const row of rows) {
+    for (const row of candidates) {
       try {
+        if (!targets.has(row.sourceOrderId)) {
+          targets.set(row.sourceOrderId, await this.refundTargetFor(row.sourceOrderId));
+        }
+        const target = targets.get(row.sourceOrderId);
+        if (!target) continue;
         const outcome = await this.ledger.manager.transaction((em) =>
-          this.reverseLocked(em, row.id, `REVERSE:${row.idempotencyKey}`),
+          this.reconcileLocked(em, row.id, target),
         );
         if (outcome.shortfall) {
           // Audit rows are exempt from retention, so an hourly retry of a row
@@ -421,14 +526,15 @@ export class CommissionLedgerService {
             reason: outcome.shortfall.reason,
             meta: {
               sourceOrderId: row.sourceOrderId,
-              beneficiaryUserId: row.beneficiaryUserId,
+              beneficiaryUserId: outcome.shortfall.beneficiaryUserId,
               points: outcome.shortfall.points,
               attempts: outcome.shortfall.attempts,
               retry: true,
             },
           });
-        } else if (outcome.row) {
+        } else if (outcome.step) {
           reversed += 1;
+          this.auditReversalStep(outcome.step, true);
         }
       } catch (err) {
         const reason = normalizeErrorText(err);
@@ -448,8 +554,7 @@ export class CommissionLedgerService {
             // a concurrent reversal may have finished (VOID) since the failure
             if (
               !locked ||
-              locked.status !== CommissionLedgerStatus.CREDITED ||
-              !locked.meta?.reversalPending
+              locked.status === CommissionLedgerStatus.VOID
             ) {
               return false;
             }
@@ -472,15 +577,50 @@ export class CommissionLedgerService {
         });
       }
     }
-    return { retried: rows.length, reversed };
+    return { retried: candidates.length, reversed };
   }
 
-  private async reverseLocked(
+  private auditReversalStep(step: ReversalStep, retry = false): void {
+    this.audit.info({
+      action: 'commission.reversal',
+      outcome: 'success',
+      resourceType: 'commission_ledger',
+      resourceId: step.ledgerId,
+      meta: {
+        sourceOrderId: step.sourceOrderId,
+        type: step.type,
+        rmaId: step.rmaId ?? null,
+        refundedCents: step.refundedCents,
+        totalCents: step.totalCents,
+        pointsReversed: step.pointsReversed,
+        twdReduced: step.twdReduced,
+        pending: step.wasPending,
+        full: step.full,
+        ...(retry ? { retry: true } : {}),
+      },
+    });
+  }
+
+  /**
+   * Reconcile ONE row to the cumulative refund target, under a pessimistic lock
+   * on the row. The row keeps its identity: a partial step reduces the TWD
+   * amount (and, once credited, debits points) and records what was applied in
+   * meta; the 100% step voids it and writes the reverse row, as before.
+   *
+   * Amounts: cumulative target = floor(gross x C / T) computed once per step
+   * (BigInt); step = target - already applied, never a sum of floors, so the
+   * total reversed over any sequence of partials is <= gross (INV-A/INV-B).
+   * Points are debited as EXACT stored credited points (wallet tx amount), never
+   * recomputed from TWD or the current rate. Replays find nothing to do
+   * (refundAppliedCents >= C) or hit the unique step key.
+   */
+  private async reconcileLocked(
     em: EntityManager,
     originalId: string,
-    reverseKey: string,
+    target: RefundTarget,
   ): Promise<{
     row: CommissionLedger | null;
+    step?: ReversalStep;
     shortfall?: ReversalShortfall;
   }> {
     const repo = em.getRepository(CommissionLedger);
@@ -488,10 +628,14 @@ export class CommissionLedgerService {
       where: { id: originalId },
       lock: { mode: 'pessimistic_write' },
     });
-    const existingRev = await repo.findOne({
-      where: { idempotencyKey: reverseKey },
-    });
-    if (existingRev) return { row: existingRev };
+    const total = target.totalCents;
+    const refunded = target.refundedCents > total ? total : target.refundedCents;
+    const full = refunded >= total;
+    const baseKey = locked?.idempotencyKey ?? '';
+    if (locked && full) {
+      const legacy = await repo.findOne({ where: { idempotencyKey: `REVERSE:${baseKey}` } });
+      if (legacy) return { row: legacy };
+    }
     if (
       !locked ||
       (locked.status !== CommissionLedgerStatus.CREDITED &&
@@ -499,30 +643,73 @@ export class CommissionLedgerService {
     ) {
       return { row: null };
     }
+    const m = (locked.meta ?? {}) as Record<string, unknown>;
+    const applied = BigInt(Math.trunc(Number(m.refundAppliedCents ?? 0)));
+    if (refunded <= applied && !m.reversalPending) return { row: null };
+    if (refunded <= 0n) return { row: null };
+
+    const grossTwd = BigInt(
+      Math.trunc(Number(m.refundGrossTwdCents ?? Number(toCents(locked.payoutAmount)))),
+    );
+    const reducedTwd = BigInt(Math.trunc(Number(m.refundReducedTwdCents ?? 0)));
+    const targetReducedTwd = cumulativeShare(grossTwd, refunded, total);
+    const baseMeta: Record<string, unknown> = {
+      ...m,
+      refundGrossTwdCents: Number(grossTwd),
+      refundTotalCents: Number(total),
+    };
 
     if (locked.status === CommissionLedgerStatus.PENDING) {
-      locked.status = CommissionLedgerStatus.VOID;
+      // Held row: nothing in the wallet yet, so cancel / reduce the TWD amount;
+      // a later flush credits the reduced amount.
+      const newReduced = targetReducedTwd > reducedTwd ? targetReducedTwd : reducedTwd;
+      const remaining = grossTwd - newReduced;
+      const voided = full || remaining <= 0n;
       locked.meta = {
-        ...(locked.meta ?? {}),
-        voidReason: 'order_refunded',
-        reversedAt: new Date().toISOString(),
+        ...baseMeta,
+        refundReducedTwdCents: Number(voided ? grossTwd : newReduced),
+        refundAppliedCents: Number(refunded),
+        ...(voided
+          ? { voidReason: 'order_refunded', reversedAt: new Date().toISOString() }
+          : {}),
       };
-      return { row: await repo.save(locked) };
+      locked.payoutAmount = fromCents(voided ? grossTwd : remaining);
+      if (voided) locked.status = CommissionLedgerStatus.VOID;
+      const saved = await repo.save(locked);
+      return {
+        row: saved,
+        step: this.stepOf(saved, target, refunded, 0n, newReduced - reducedTwd, true, voided),
+      };
     }
 
-    // CREDITED: debit exactly what was credited, then void + reverse row.
+    // CREDITED: debit exactly the credited points, in proportion.
     const points = await this.creditedPoints(em, locked);
-    const reverseId = randomUUID();
-    let debitTxId: string | null = null;
     if (points == null) {
       return this.markReversalPending(repo, locked, 'credited_points_unknown', null);
     }
-    if (points > 0 && locked.walletTxId) {
+    const pCents = toCents(points.toFixed(2));
+    const debited = BigInt(Math.trunc(Number(m.refundDebitedPtsCents ?? 0)));
+    // TWD already cut while the row was still held (before it was credited).
+    const reducedAtCredit =
+      m.refundDebitedPtsCents === undefined && m.refundReducedAtCreditCents === undefined
+        ? reducedTwd
+        : BigInt(Math.trunc(Number(m.refundReducedAtCreditCents ?? 0)));
+    const basis = grossTwd - reducedAtCredit;
+    const extraTwd = targetReducedTwd > reducedAtCredit ? targetReducedTwd - reducedAtCredit : 0n;
+    const targetDebit =
+      full || basis <= 0n || extraTwd >= basis
+        ? pCents
+        : cumulativeShare(pCents, extraTwd, basis);
+    const delta = targetDebit > debited ? targetDebit - debited : 0n;
+
+    const reverseId = randomUUID();
+    let debitTxId: string | null = null;
+    if (delta > 0n && locked.walletTxId) {
       try {
         const tx = await this.walletLedger.debitAvailable(
           {
             userId: locked.beneficiaryUserId,
-            amount: points.toFixed(2),
+            amount: fromCents(delta),
             reason: this.walletReasonFor(locked.type),
             refType: 'commission_ledger_reverse',
             refId: reverseId,
@@ -531,7 +718,10 @@ export class CommissionLedgerService {
               sourceOrderId: locked.sourceOrderId,
               reversal: true,
               currency: 'PTS',
-              points,
+              points: Number(delta) / 100,
+              refundedCents: Number(refunded),
+              totalCents: Number(total),
+              ...(target.rmaId ? { rmaId: target.rmaId } : {}),
             },
           },
           em,
@@ -543,51 +733,94 @@ export class CommissionLedgerService {
           repo,
           locked,
           'insufficient_available_balance',
-          points,
+          Number(delta) / 100,
         );
       }
     }
 
-    const keptMeta: Record<string, unknown> = { ...(locked.meta ?? {}) };
+    const keptMeta: Record<string, unknown> = { ...baseMeta };
     delete keptMeta.reversalPending;
     delete keptMeta.reversalPendingReason;
     delete keptMeta.reversalPendingAt;
     delete keptMeta.reversalRetryError;
-    locked.status = CommissionLedgerStatus.VOID;
+    const newReduced = targetReducedTwd > reducedTwd ? targetReducedTwd : reducedTwd;
     locked.meta = {
       ...keptMeta,
-      voidReason: 'order_refunded',
-      reversedAt: new Date().toISOString(),
+      refundReducedTwdCents: Number(full ? grossTwd : newReduced),
+      refundReducedAtCreditCents: Number(reducedAtCredit),
+      refundDebitedPtsCents: Number(debited + delta),
+      refundAppliedCents: Number(refunded),
+      ...(full
+        ? { voidReason: 'order_refunded', reversedAt: new Date().toISOString() }
+        : {}),
     };
+    // Reports sum CREDITED payouts: keep the row at the not yet refunded TWD amount.
+    locked.payoutAmount = fromCents(full ? grossTwd : grossTwd - newReduced);
+    if (full) locked.status = CommissionLedgerStatus.VOID;
     await repo.save(locked);
 
-    const reverseRow = await repo.save(
-      repo.create({
-        id: reverseId,
-        type: locked.type,
-        beneficiaryUserId: locked.beneficiaryUserId,
-        beneficiaryRank: locked.beneficiaryRank,
-        sourceOrderId: locked.sourceOrderId,
-        sourceBuyerId: locked.sourceBuyerId,
-        branchRootUserId: locked.branchRootUserId,
-        periodYearMonth: locked.periodYearMonth,
-        baseAmount: locked.baseAmount,
-        ratePercent: locked.ratePercent,
-        payoutAmount: locked.payoutAmount,
-        status: CommissionLedgerStatus.VOID,
-        walletTxId: debitTxId,
-        idempotencyKey: reverseKey,
-        meta: {
-          originalLedgerId: locked.id,
-          reversal: true,
-          voidReason: 'order_refunded',
-          points,
-          ...(debitTxId ? { walletDebited: true } : {}),
-        },
-        creditedAt: null,
-      }),
-    );
-    return { row: reverseRow };
+    let reverseRow: CommissionLedger | null = null;
+    // Partial steps with nothing to debit leave no reverse row (nothing moved).
+    if (full || delta > 0n) {
+      const key =
+        full && debited === 0n ? `REVERSE:${baseKey}` : `REVERSE:${baseKey}:C${refunded}`;
+      reverseRow = await repo.save(
+        repo.create({
+          id: reverseId,
+          type: locked.type,
+          beneficiaryUserId: locked.beneficiaryUserId,
+          beneficiaryRank: locked.beneficiaryRank,
+          sourceOrderId: locked.sourceOrderId,
+          sourceBuyerId: locked.sourceBuyerId,
+          branchRootUserId: locked.branchRootUserId,
+          periodYearMonth: locked.periodYearMonth,
+          baseAmount: locked.baseAmount,
+          ratePercent: locked.ratePercent,
+          payoutAmount: full && debited === 0n ? fromCents(grossTwd) : fromCents(newReduced - reducedTwd),
+          status: CommissionLedgerStatus.VOID,
+          walletTxId: debitTxId,
+          idempotencyKey: key,
+          meta: {
+            originalLedgerId: locked.id,
+            reversal: true,
+            voidReason: full ? 'order_refunded' : 'order_partially_refunded',
+            points: Number(delta) / 100,
+            refundedCents: Number(refunded),
+            totalCents: Number(total),
+            ...(target.rmaId ? { rmaId: target.rmaId } : {}),
+            ...(debitTxId ? { walletDebited: true } : {}),
+          },
+          creditedAt: null,
+        }),
+      );
+    }
+    return {
+      row: reverseRow ?? locked,
+      step: this.stepOf(locked, target, refunded, delta, newReduced - reducedTwd, false, full),
+    };
+  }
+
+  private stepOf(
+    row: CommissionLedger,
+    target: RefundTarget,
+    refunded: bigint,
+    pointsCents: bigint,
+    twdCents: bigint,
+    wasPending: boolean,
+    full: boolean,
+  ): ReversalStep {
+    return {
+      ledgerId: row.id,
+      sourceOrderId: row.sourceOrderId,
+      type: row.type,
+      rmaId: target.rmaId,
+      refundedCents: Number(refunded),
+      totalCents: Number(target.totalCents),
+      pointsReversed: Number(pointsCents) / 100,
+      twdReduced: Number(twdCents) / 100,
+      wasPending,
+      full,
+    };
   }
 
   /**

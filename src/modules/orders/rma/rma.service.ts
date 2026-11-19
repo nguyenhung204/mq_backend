@@ -1697,9 +1697,10 @@ export class RmaService {
       }
 
       // R3: a refund below what is left of the order total is PARTIAL. The order
-      // goes back to DELIVERED (same pattern as a closed RMA), keeps its sales
-      // eligibility and is NOT reversed: no REFUNDED status, no clearOnRefund,
-      // no ORDER_REFUNDED_EVENT. Legacy rows without an amount stay full.
+      // goes back to DELIVERED (same pattern as a closed RMA) and keeps its sales
+      // eligibility: no REFUNDED status, no clearOnRefund. Its commissions are
+      // reversed in proportion (C1-1, ORDER_REFUNDED_EVENT after commit).
+      // Legacy rows without an amount stay full.
       let partial = false;
       if (rma.refundAmount != null && order.total != null) {
         const priorCents = await this.rmaRepo.sumCompletedRefundCents(
@@ -1760,14 +1761,6 @@ export class RmaService {
       rma.decidedAt = new Date();
       const savedRma = await this.rmaRepo.save(rma, manager);
 
-      if (!partial) {
-        this.events.emit(ORDER_REFUNDED_EVENT, {
-          orderId: order.id,
-          buyerId: order.buyerId,
-          shopId: order.shopId,
-        } satisfies OrderRefundedPayload);
-      }
-
       // Buyer confirming their own refund already gets a success toast — skip echo.
       if (order.buyerId !== actorId) {
         await this.orderNotify.toUser(
@@ -1781,6 +1774,16 @@ export class RmaService {
 
       return { rma: savedRma, order, partial };
     });
+
+    // C1-1: after commit (the reversal reads the committed refund sum), for a
+    // full AND a partial refund. A lost event is caught by the hourly sweep
+    // (CommissionLedgerService.retryPendingReversals).
+    this.events.emit(ORDER_REFUNDED_EVENT, {
+      orderId: result.order.id,
+      buyerId: result.order.buyerId,
+      shopId: result.order.shopId,
+      rmaId: result.rma.id,
+    } satisfies OrderRefundedPayload);
 
     // A partial completion never touches orders.sales_eligible_at (markEligibleIfReady
     // would backdate it); the regular eligibility job decides later, as for any DELIVERED order.

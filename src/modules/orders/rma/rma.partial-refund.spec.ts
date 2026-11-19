@@ -177,7 +177,7 @@ describe('RmaService partial refund (R3)', () => {
     const sent = { ...rmaBase, status: RmaStatus.REFUND_SENT, refundAmount: '250.00', refundCurrency: 'TWD' };
     const approvedOrder = { ...orderBase, status: OrderStatus.REFUND_APPROVED };
 
-    it('partial: order goes back to DELIVERED, no REFUNDED, no reversal event, eligibility re-checked', async () => {
+    it('partial: order goes back to DELIVERED, no REFUNDED, proportional reversal event (C1-1), eligibility untouched', async () => {
       rmaRepo.findById.mockResolvedValue({ ...sent });
       withManagerRows(sent, approvedOrder);
       const r = await service.confirmCompleted('buyer-1', [UserRole.BUYER], 'rma-1');
@@ -191,7 +191,12 @@ describe('RmaService partial refund (R3)', () => {
         expect.objectContaining({ fromStatus: OrderStatus.REFUND_APPROVED, toStatus: OrderStatus.DELIVERED }),
         expect.anything(),
       );
-      expect(events.emit).not.toHaveBeenCalledWith(ORDER_REFUNDED_EVENT, expect.anything());
+      // C1-1 (deliberately inverted from Phase A, which emitted nothing on a partial):
+      // the event now fires for a partial too so commissions are reduced in proportion.
+      expect(events.emit).toHaveBeenCalledWith(
+        ORDER_REFUNDED_EVENT,
+        expect.objectContaining({ orderId: 'order-1', rmaId: 'rma-1' }),
+      );
       expect(salesEligibility.clearOnRefund).not.toHaveBeenCalled();
       // sales_eligible_at is never touched on the partial path: the order object keeps its value
       // and no eligibility call (which could backdate it) is made
@@ -226,7 +231,8 @@ describe('RmaService partial refund (R3)', () => {
       withManagerRows(sent, approvedOrder);
       const r = await service.confirmCompleted('buyer-1', [UserRole.BUYER], 'rma-1');
       expect(r.data.orderStatus).toBe(OrderStatus.DELIVERED);
-      expect(events.emit).not.toHaveBeenCalled();
+      // C1-1: partial completions also fire the event (proportional reversal)
+      expect(events.emit).toHaveBeenCalledTimes(1);
     });
 
     it('legacy row without a stored amount is still a full refund', async () => {
@@ -238,13 +244,13 @@ describe('RmaService partial refund (R3)', () => {
       expect(r.data.refundAmount).toBe('1000.00');
     });
 
-    it('forceComplete of a partial RMA from a DELIVERED order leaves it DELIVERED without an event', async () => {
+    it('forceComplete of a partial RMA from a DELIVERED order leaves it DELIVERED (event fires for the proportional reversal, C1-1)', async () => {
       const pending = { ...sent, status: RmaStatus.REFUND_PENDING, escalatedAt: new Date() as never };
       rmaRepo.findById.mockResolvedValue({ ...pending });
       withManagerRows(pending, { ...orderBase });
       const r = await service.forceComplete('admin', [UserRole.ADMIN], 'rma-1', 'stuck');
       expect(r.data.orderStatus).toBe(OrderStatus.DELIVERED);
-      expect(events.emit).not.toHaveBeenCalled();
+      expect(events.emit).toHaveBeenCalledTimes(1);
       expect(salesEligibility.clearOnRefund).not.toHaveBeenCalled();
     });
 

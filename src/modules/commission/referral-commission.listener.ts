@@ -148,6 +148,21 @@ export class ReferralCommissionListener {
         policyVersion: COMMISSION_POLICY_VERSION,
       },
     });
+
+    // C1-1: an order refunded (fully or partly) before it became eligible has
+    // nothing to reverse yet; reduce the fresh row to what is still owed. A failure
+    // here is picked up by the hourly sweep, it never fails the credit.
+    try {
+      await this.commissions.reconcileRefundForOrder(order.id);
+    } catch (err) {
+      this.audit.error({
+        action: 'commission.refund.reconcile',
+        outcome: 'failure',
+        resourceType: 'order',
+        resourceId: order.id,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   /** Returns true if this order is (or becomes) the buyer's joining order. */

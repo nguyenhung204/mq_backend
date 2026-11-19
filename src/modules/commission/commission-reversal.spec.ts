@@ -47,6 +47,18 @@ function makeHarness(opts: { available: number; hold?: boolean }) {
       return x;
     }),
     manager: {} as any,
+    // C1-1 sweep candidates: active rows whose order refund (REFUNDED = 100,000
+    // cents here) is not yet applied. Like the SQL it returns a SNAPSHOT.
+    query: jest.fn(async () =>
+      ledgerRows
+        .filter(
+          (r) =>
+            (r.status === 'CREDITED' || r.status === 'PENDING') &&
+            r.sourceOrderId &&
+            Number(r.meta?.refundAppliedCents ?? 0) < 100000,
+        )
+        .map((r) => ({ id: r.id, sourceOrderId: r.sourceOrderId })),
+    ),
   };
   const em = {
     getRepository: (entity: unknown) => {
@@ -66,7 +78,14 @@ function makeHarness(opts: { available: number; hold?: boolean }) {
       };
     },
   };
-  ledgerRepo.manager = { transaction: jest.fn(async (fn: any) => fn(em)) };
+  ledgerRepo.manager = {
+    transaction: jest.fn(async (fn: any) => fn(em)),
+    // C1-1: the refund target is read from the order (REFUNDED = 100%).
+    getRepository: () => ({
+      findOne: async () => ({ id: 'ord-1', status: 'REFUNDED', total: '1000.00' }),
+    }),
+    query: jest.fn(async () => [{ cents: '0' }]),
+  };
 
   const walletLedger = {
     credit: jest.fn(async (input: Row) => {
@@ -263,22 +282,8 @@ describe('commission reversal (M1, R1)', () => {
   });
 
   describe('M1 retry sweep (ORDER_REFUNDED fires once)', () => {
-    const withSweepQb = (h: ReturnType<typeof makeHarness>) => {
-      (h.ledgerRepo as any).createQueryBuilder = () => {
-        const qb: any = {
-          where: () => qb,
-          andWhere: () => qb,
-          orderBy: () => qb,
-          take: () => qb,
-          // the sweep gets a SNAPSHOT (like a DB read), not the live rows
-          getMany: async () =>
-            h.ledgerRows
-              .filter((r) => r.status === 'CREDITED' && r.meta?.reversalPending === true)
-              .map((r) => ({ ...r, meta: { ...r.meta } })),
-        };
-        return qb;
-      };
-    };
+    // the sweep reads its candidates through ledger.query (served by the harness)
+    const withSweepQb = (_h: ReturnType<typeof makeHarness>) => undefined;
 
     const failedAudits = (h: ReturnType<typeof makeHarness>) =>
       h.audit.error.mock.calls
