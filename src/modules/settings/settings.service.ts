@@ -76,11 +76,34 @@ export class SettingsService {
     return (await this.get<number | null>('dividendEditWindowDays')) ?? 0;
   }
 
-  /** C1-8: tax rate in basis points to take out of the dividend base; 0 while taxEnabled is off. */
-  async getDividendTaxRateBps(): Promise<number> {
-    const enabled = (await this.get<boolean>('taxEnabled')) === true;
-    const percent = Number((await this.get<number>('taxRatePercent')) ?? 0);
-    return taxRateBps(enabled, percent);
+  /**
+   * Value of `key` at the instant `at`, read from the append-only history (never the cache): the
+   * newest change at or before `at`, or, when the first change came later, the value it replaced
+   * (the registry default). A key that never changed has its current value.
+   */
+  async getAsOf(key: SettingKey, at: Date): Promise<SettingValue> {
+    const rows: Array<{ old_value: unknown; new_value: unknown; at: Date }> = await this.dataSource.query(
+      `SELECT old_value, new_value, at FROM system_settings_history WHERE key = $1 ORDER BY at, id`,
+      [key],
+    );
+    if (rows.length === 0) return this.get(key);
+    let value = rows[0].old_value as SettingValue;
+    for (const r of rows) {
+      if (new Date(r.at).getTime() <= at.getTime()) value = r.new_value as SettingValue;
+      else break;
+    }
+    return value;
+  }
+
+  /**
+   * C1-8: tax rate in basis points to take out of the dividend base; 0 while taxEnabled is off.
+   * With `asOf` (a locked quarter: its lock instant) the settings are read as they were then, so a
+   * later toggle never rewrites a closed quarter.
+   */
+  async getDividendTaxRateBps(asOf?: Date): Promise<number> {
+    const enabledRaw = asOf ? await this.getAsOf('taxEnabled', asOf) : await this.get<boolean>('taxEnabled');
+    const percentRaw = asOf ? await this.getAsOf('taxRatePercent', asOf) : await this.get<number>('taxRatePercent');
+    return taxRateBps(enabledRaw === true, Number(percentRaw ?? 0));
   }
 
   async list(): Promise<SettingView[]> {

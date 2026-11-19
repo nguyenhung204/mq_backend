@@ -28,9 +28,10 @@ const URL = process.env.TEST_DB_URL;
 
   let caps: Record<string, number | null> = {};
   let taxBps = 0;
+  let taxBpsAtLock = 0; // what the settings history says for the lock instant (stub of getAsOf)
   const settings = {
     get: async (k: string) => caps[k] ?? null,
-    getDividendTaxRateBps: async () => taxBps,
+    getDividendTaxRateBps: async (asOf?: Date) => (asOf ? taxBpsAtLock : taxBps),
   } as unknown as SettingsService;
   let locks: DividendLockService;
 
@@ -523,6 +524,7 @@ const URL = process.env.TEST_DB_URL;
     describe('C1-8 tax excluded from the sales base (tax-inclusive prices)', () => {
       afterEach(() => {
         taxBps = 0;
+        taxBpsAtLock = 0;
       });
 
       it('off (default): the base is exactly what it was, report says tax not applied', async () => {
@@ -535,7 +537,7 @@ const URL = process.env.TEST_DB_URL;
       });
 
       it('on at 5%: base = floor(base x 10000 / 10500) per order, after shipping and partial refunds', async () => {
-        taxBps = 500;
+        taxBps = taxBpsAtLock = 500;
         await user(1);
         await slotRow(U(1), 1);
         await order(1, { total: '1050.00', shipping: '0.00', eligibleAt: '2099-04-10T00:00:00Z' }); // 1000.00 exactly
@@ -554,6 +556,24 @@ const URL = process.env.TEST_DB_URL;
         expect(r.byRateInterval[0].poolCents).toBe(Math.floor((expected * 1000) / 10_000));
       });
 
+      it('a LOCKED quarter keeps the tax it had at its lock instant: toggling tax later does not rewrite it', async () => {
+        await user(1);
+        await slotRow(U(1), 1);
+        await order(1, { total: '1050.00', shipping: '0.00', eligibleAt: '2099-04-10T00:00:00Z' });
+        taxBps = 500; // switched on AFTER the quarter locked ...
+        taxBpsAtLock = 0; // ... the history says it was off at the lock instant
+        const locked = await report.report(Q);
+        expect(locked.locked).toBe(true);
+        expect(locked.totals.salesBaseCents).toBe(105_000);
+        expect(locked.tax.applied).toBe(false);
+        // an open (not yet locked) quarter follows the live setting
+        report.now = () => new Date('2099-05-05T00:00:00Z');
+        const open = await report.report(Q);
+        expect(open.locked).toBe(false);
+        expect(open.totals.salesBaseCents).toBe(100_000);
+        expect(open.tax.applied).toBe(true);
+      });
+
       it('SQL and the pure function agree on awkward rates and amounts (no float drift)', async () => {
         await user(1);
         await slotRow(U(1), 1);
@@ -561,7 +581,7 @@ const URL = process.env.TEST_DB_URL;
         for (const [i, bps] of [525, 1, 9999, 10_000, 333].entries()) {
           await ds.query('DELETE FROM rma_requests');
           await ds.query('DELETE FROM orders');
-          taxBps = bps;
+          taxBps = taxBpsAtLock = bps;
           for (const [j, a] of amounts.entries()) {
             await order(100 + j, { total: a, shipping: '0.00', eligibleAt: '2099-04-10T00:00:00Z' });
           }

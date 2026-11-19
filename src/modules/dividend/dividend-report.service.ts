@@ -58,7 +58,8 @@ export class DividendReportService {
     const lock = await this.locks.state(quarter, now);
     const cutoff = lock.locked ? lock.lockAt : null;
     // C1-8: read once so the whole report uses one rate (0 while taxEnabled is off)
-    const taxBps = await this.settings.getDividendTaxRateBps();
+    // a LOCKED quarter keeps the tax settings it had at its lock instant (like refunds, see cutoff)
+    const taxBps = await this.settings.getDividendTaxRateBps(lock.locked ? lock.lockAt : undefined);
 
     const data = await this.dataSource.transaction('REPEATABLE READ', async (manager) => {
       await manager.query('SET TRANSACTION READ ONLY');
