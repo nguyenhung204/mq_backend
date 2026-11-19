@@ -13,6 +13,7 @@ import {
   SETTING_KEYS,
   SettingKey,
   SettingValue,
+  taxRateBps,
   validateSettingValue,
 } from './settings.registry';
 
@@ -25,8 +26,10 @@ export interface SettingView {
   default: SettingValue;
   /** True while no row is stored (value comes from the registry default). */
   isDefault: boolean;
-  min: number;
-  max: number;
+  kind: 'int' | 'bool' | 'decimal';
+  /** Bounds; null for an on/off setting. */
+  min: number | null;
+  max: number | null;
   nullable: boolean;
   description: string;
   nullMeaning: string | null;
@@ -71,6 +74,13 @@ export class SettingsService {
    */
   async getDividendEditWindowDays(): Promise<number> {
     return (await this.get<number | null>('dividendEditWindowDays')) ?? 0;
+  }
+
+  /** C1-8: tax rate in basis points to take out of the dividend base; 0 while taxEnabled is off. */
+  async getDividendTaxRateBps(): Promise<number> {
+    const enabled = (await this.get<boolean>('taxEnabled')) === true;
+    const percent = Number((await this.get<number>('taxRatePercent')) ?? 0);
+    return taxRateBps(enabled, percent);
   }
 
   async list(): Promise<SettingView[]> {
@@ -175,8 +185,9 @@ export class SettingsService {
       value: row ? (row.value as SettingValue) : def.default,
       default: def.default,
       isDefault: !row,
-      min: def.min,
-      max: def.max,
+      kind: def.kind,
+      min: def.kind === 'bool' ? null : def.min,
+      max: def.kind === 'bool' ? null : def.max,
       nullable: def.nullable,
       description: def.description,
       nullMeaning: 'nullMeaning' in def ? def.nullMeaning : null,

@@ -20,8 +20,28 @@ export interface IntSettingDef {
   nullMeaning?: string;
 }
 
-export type SettingDef = IntSettingDef;
-export type SettingValue = number | null;
+/** C1-8: on/off switch. */
+export interface BoolSettingDef {
+  kind: 'bool';
+  nullable: false;
+  default: boolean;
+  description: string;
+}
+
+/** C1-8: a fixed-point number with at most `decimals` decimals (e.g. a percentage). Stored as a JSON number. */
+export interface DecimalSettingDef {
+  kind: 'decimal';
+  /** Inclusive bounds. */
+  min: number;
+  max: number;
+  decimals: number;
+  nullable: false;
+  default: number;
+  description: string;
+}
+
+export type SettingDef = IntSettingDef | BoolSettingDef | DecimalSettingDef;
+export type SettingValue = number | boolean | null;
 
 export const SETTING_DEFS = {
   dividendEditWindowDays: {
@@ -65,6 +85,23 @@ export const SETTING_DEFS = {
     description: 'Maximum dividend slots across all accounts.',
     nullMeaning: 'No cap.',
   },
+  taxEnabled: {
+    kind: 'bool',
+    nullable: false,
+    default: false,
+    description:
+      'C1-8 (client Q7): when on, the dividend sales base excludes tax, assuming order prices are tax-INCLUSIVE: base = floor(base_before_tax x 10000 / (10000 + rate bps)) per order. Off = unchanged (prices include tax, nothing is removed). Only the dividend report uses it; commission formulas are not affected.',
+  },
+  taxRatePercent: {
+    kind: 'decimal',
+    min: 0,
+    max: 100,
+    decimals: 2,
+    nullable: false,
+    default: 0,
+    description:
+      'C1-8: tax rate in percent (0..100, 2 decimals) used when taxEnabled is on, e.g. 5 or 5.25.',
+  },
 } as const satisfies Record<string, SettingDef>;
 
 export type SettingKey = keyof typeof SETTING_DEFS;
@@ -81,6 +118,22 @@ export function validateSettingValue(key: SettingKey, value: unknown): string | 
   if (value === null) {
     return def.nullable ? null : `${key} cannot be null`;
   }
+  if (def.kind === 'bool') {
+    return typeof value === 'boolean' ? null : `${key} must be true or false`;
+  }
+  if (def.kind === 'decimal') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return `${key} must be a number with at most ${def.decimals} decimals`;
+    }
+    // the shortest decimal text of the number must have <= `decimals` decimals (rejects 1e-7, 5.255)
+    if (!new RegExp(`^\\d+(\\.\\d{1,${def.decimals}})?$`).test(String(value))) {
+      return `${key} must be a number with at most ${def.decimals} decimals`;
+    }
+    if (value < def.min || value > def.max) {
+      return `${key} must be between ${def.min} and ${def.max}`;
+    }
+    return null;
+  }
   if (typeof value !== 'number' || !Number.isInteger(value)) {
     return `${key} must be an integer${def.nullable ? ' or null' : ''}`;
   }
@@ -88,4 +141,9 @@ export function validateSettingValue(key: SettingKey, value: unknown): string | 
     return `${key} must be between ${def.min} and ${def.max}`;
   }
   return null;
+}
+
+/** Tax rate in basis points (1% = 100) from the stored percent; 0 while tax is off. */
+export function taxRateBps(enabled: boolean, ratePercent: number): number {
+  return enabled ? Math.round(ratePercent * 100) : 0;
 }

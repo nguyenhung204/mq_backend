@@ -96,6 +96,21 @@ export function calculateDividend(input: DividendCalcInput): DividendCalcResult 
   };
 }
 
+/**
+ * C1-8: take tax out of a TAX-INCLUSIVE sales base:
+ *   base = floor(base_before_tax x 10000 / (10000 + tax rate bps)), per order, in cents.
+ * rate 0 returns the input unchanged. The report SQL applies the same formula per order.
+ */
+export function excludeTaxCents(baseBeforeTaxCents: number, taxRateBps: number): number {
+  assertSafeNonNegInt('baseBeforeTaxCents', baseBeforeTaxCents);
+  assertSafeNonNegInt('taxRateBps', taxRateBps);
+  if (taxRateBps > BPS_DENOMINATOR) throw new RangeError('taxRateBps cannot exceed 10000');
+  return toSafeNumber(
+    'taxExcludedBase',
+    (BigInt(baseBeforeTaxCents) * BigInt(BPS_DENOMINATOR)) / BigInt(BPS_DENOMINATOR + taxRateBps),
+  );
+}
+
 /* ---------- rate selection (R2b) ---------- */
 
 export interface RateRow {

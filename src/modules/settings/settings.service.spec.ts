@@ -62,13 +62,14 @@ describe('settings registry', () => {
   it('every default satisfies its own schema and null only appears where allowed', () => {
     for (const key of SETTING_KEYS) {
       expect({ key, err: validateSettingValue(key, SETTING_DEFS[key].default) }).toEqual({ key, err: null });
-      expect(SETTING_DEFS[key].min).toBeLessThanOrEqual(SETTING_DEFS[key].max);
+      const def = SETTING_DEFS[key];
+      if (def.kind !== 'bool') expect(def.min).toBeLessThanOrEqual(def.max);
     }
   });
 
-  it('declares exactly the four phase-A keys', () => {
+  it('declares exactly the phase-A keys plus the C1-8 tax keys', () => {
     expect([...SETTING_KEYS].sort()).toEqual(
-      ['dividendEditWindowDays', 'maxSlotsPerAccount', 'maxTotalSlots', 'proofStaleAutoCancelDays'],
+      ['dividendEditWindowDays', 'maxSlotsPerAccount', 'maxTotalSlots', 'proofStaleAutoCancelDays', 'taxEnabled', 'taxRatePercent'],
     );
     expect(isSettingKey('toString')).toBe(false);
     expect(isSettingKey('__proto__')).toBe(false);
@@ -93,6 +94,24 @@ describe('settings registry', () => {
     ['maxSlotsPerAccount', 1, null],
     ['maxTotalSlots', 0, 'between'],
     ['maxTotalSlots', null, null],
+    // C1-8 bool + decimal kinds
+    ['taxEnabled', true, null],
+    ['taxEnabled', false, null],
+    ['taxEnabled', 1, 'true or false'],
+    ['taxEnabled', 'true', 'true or false'],
+    ['taxEnabled', null, 'cannot be null'],
+    ['taxRatePercent', 0, null],
+    ['taxRatePercent', 5, null],
+    ['taxRatePercent', 5.25, null],
+    ['taxRatePercent', 100, null],
+    ['taxRatePercent', 100.01, 'between'],
+    ['taxRatePercent', -0.01, 'at most 2 decimals'],
+    ['taxRatePercent', 5.255, 'at most 2 decimals'],
+    ['taxRatePercent', 1e-7, 'at most 2 decimals'],
+    ['taxRatePercent', NaN, 'at most 2 decimals'],
+    ['taxRatePercent', Infinity, 'at most 2 decimals'],
+    ['taxRatePercent', '5', 'at most 2 decimals'],
+    ['taxRatePercent', null, 'cannot be null'],
   ] as const)('validate %s = %p', (key, value, expected) => {
     const err = validateSettingValue(key, value);
     if (expected === null) expect(err).toBeNull();
@@ -115,8 +134,12 @@ describe('SettingsService', () => {
     const list = await h.svc.list();
     expect(list.map((s) => s.key).sort()).toEqual([...SETTING_KEYS].sort());
     expect(list.every((s) => s.isDefault && s.value === SETTING_DEFS[s.key].default)).toBe(true);
-    // C1-6: only maxSlotsPerAccount has a non-null default (100); everything else stays null
-    expect(list.filter((s) => s.value !== null).map((s) => [s.key, s.value])).toEqual([['maxSlotsPerAccount', 100]]);
+    // C1-6: maxSlotsPerAccount defaults to 100; tax is off (C1-8); everything else stays null
+    expect(list.filter((s) => s.value !== null).map((s) => [s.key, s.value]).sort()).toEqual([
+      ['maxSlotsPerAccount', 100],
+      ['taxEnabled', false],
+      ['taxRatePercent', 0],
+    ]);
     expect(list.find((s) => s.key === 'proofStaleAutoCancelDays')?.nullMeaning).toMatch(/disabled/i);
   });
 
@@ -126,6 +149,25 @@ describe('SettingsService', () => {
     await expect(h.svc.get('maxTotalSlots')).resolves.toBeNull();
     await h.svc.set(actor, 'maxSlotsPerAccount', null, 'no cap');
     await expect(h.svc.get('maxSlotsPerAccount')).resolves.toBeNull();
+  });
+
+  it('C1-8: tax defaults to off / 0%, the bps helper is 0 while off, and a stored false is a stored value (not the default)', async () => {
+    const h = harness();
+    await expect(h.svc.get('taxEnabled')).resolves.toBe(false);
+    await expect(h.svc.get('taxRatePercent')).resolves.toBe(0);
+    await expect(h.svc.getDividendTaxRateBps()).resolves.toBe(0);
+    await h.svc.set(actor, 'taxRatePercent', 5.25, '5.25 percent');
+    await expect(h.svc.getDividendTaxRateBps()).resolves.toBe(0); // still off
+    await h.svc.set(actor, 'taxEnabled', true, 'client wants tax excluded');
+    await expect(h.svc.getDividendTaxRateBps()).resolves.toBe(525);
+    const view = (await h.svc.list()).find((s) => s.key === 'taxEnabled');
+    expect(view).toMatchObject({ kind: 'bool', min: null, max: null, value: true, isDefault: false });
+    const again = await h.svc.set(actor, 'taxEnabled', true, 'same value');
+    expect(again.changed).toBe(false);
+    const off = await h.svc.set(actor, 'taxEnabled', false, 'turn it off again');
+    expect(off.changed).toBe(true);
+    await expect(h.svc.getDividendTaxRateBps()).resolves.toBe(0);
+    await expect(h.svc.set(actor, 'taxEnabled', 'yes', 'bad type')).rejects.toMatchObject({ response: { error: { code: 'SETTING_INVALID' } } });
   });
 
   it('dividendEditWindowDays null is read as 0 days; a stored value is used as is', async () => {

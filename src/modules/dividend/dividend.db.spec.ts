@@ -13,6 +13,7 @@ import { SettingsService } from '../settings/settings.service';
 import { addDays } from './dividend-calc';
 import { DividendLockService } from './dividend-lock.service';
 import { DividendRatesService, taipeiToday } from './dividend-rates.service';
+import { excludeTaxCents } from './dividend-calc';
 import { DividendReportService, REMAINDER_LABEL } from './dividend-report.service';
 import { DividendSlotsService } from './dividend-slots.service';
 
@@ -26,8 +27,10 @@ const URL = process.env.TEST_DB_URL;
   const audit = { info: jest.fn(), error: jest.fn() };
 
   let caps: Record<string, number | null> = {};
+  let taxBps = 0;
   const settings = {
     get: async (k: string) => caps[k] ?? null,
+    getDividendTaxRateBps: async () => taxBps,
   } as unknown as SettingsService;
   let locks: DividendLockService;
 
@@ -51,7 +54,7 @@ const URL = process.env.TEST_DB_URL;
     rates = new DividendRatesService(ds, audit as never);
     locks = new DividendLockService(ds);
     slots = new DividendSlotsService(ds, settings, locks, audit as never);
-    report = new DividendReportService(ds, locks, slots, rates);
+    report = new DividendReportService(ds, locks, slots, rates, settings);
   });
   afterAll(async () => {
     await dropScratchDb(ds, 't_dividend');
@@ -515,6 +518,58 @@ const URL = process.env.TEST_DB_URL;
       expect(r.totals.salesBaseCents).toBe(95_000 + 39_475);
       expect(r.totals.orderCount).toBe(3);
       expect(r.excluded.pendingRefundOrders).toBe(1);
+    });
+
+    describe('C1-8 tax excluded from the sales base (tax-inclusive prices)', () => {
+      afterEach(() => {
+        taxBps = 0;
+      });
+
+      it('off (default): the base is exactly what it was, report says tax not applied', async () => {
+        await user(1);
+        await slotRow(U(1), 1);
+        await order(1, { total: '1050.00', shipping: '0.00', eligibleAt: '2099-04-10T00:00:00Z' });
+        const r = await report.report(Q);
+        expect(r.totals).toMatchObject({ salesBaseCents: 105_000, salesBaseBeforeTaxCents: 105_000, taxExcludedCents: 0 });
+        expect(r.tax).toEqual({ applied: false, rateBps: 0, ratePercent: 0 });
+      });
+
+      it('on at 5%: base = floor(base x 10000 / 10500) per order, after shipping and partial refunds', async () => {
+        taxBps = 500;
+        await user(1);
+        await slotRow(U(1), 1);
+        await order(1, { total: '1050.00', shipping: '0.00', eligibleAt: '2099-04-10T00:00:00Z' }); // 1000.00 exactly
+        const o2 = await order(2, { total: '100.00', shipping: '5.00', eligibleAt: '2099-04-10T00:00:00Z' }); // 95.00 - 0.03 refund = 94.97
+        await rma(o2, 'COMPLETED', '0.03');
+        await order(3, { total: '0.10', shipping: '0.00', eligibleAt: '2099-04-11T00:00:00Z' }); // 10 cents -> floor(10 x 10000 / 10500) = 9
+        const r = await report.report(Q);
+        const expected = excludeTaxCents(105_000, 500) + excludeTaxCents(9_497, 500) + excludeTaxCents(10, 500);
+        expect(excludeTaxCents(105_000, 500)).toBe(100_000);
+        expect(excludeTaxCents(10, 500)).toBe(9);
+        expect(r.totals.salesBaseCents).toBe(expected);
+        expect(r.totals.salesBaseBeforeTaxCents).toBe(105_000 + 9_497 + 10);
+        expect(r.totals.taxExcludedCents).toBe(105_000 + 9_497 + 10 - expected);
+        expect(r.tax).toEqual({ applied: true, rateBps: 500, ratePercent: 5 });
+        // the pool follows the taxed base (default 10% rate)
+        expect(r.byRateInterval[0].poolCents).toBe(Math.floor((expected * 1000) / 10_000));
+      });
+
+      it('SQL and the pure function agree on awkward rates and amounts (no float drift)', async () => {
+        await user(1);
+        await slotRow(U(1), 1);
+        const amounts = ['0.01', '0.99', '12.34', '99999.99', '1234567.89'];
+        for (const [i, bps] of [525, 1, 9999, 10_000, 333].entries()) {
+          await ds.query('DELETE FROM rma_requests');
+          await ds.query('DELETE FROM orders');
+          taxBps = bps;
+          for (const [j, a] of amounts.entries()) {
+            await order(100 + j, { total: a, shipping: '0.00', eligibleAt: '2099-04-10T00:00:00Z' });
+          }
+          const r = await report.report(Q);
+          const want = amounts.reduce((acc, a) => acc + excludeTaxCents(Math.round(Number(a) * 100), bps), 0);
+          expect({ i, bps, got: r.totals.salesBaseCents }).toEqual({ i, bps, got: want });
+        }
+      });
     });
 
     it('a LOCKED quarter is stable: refunds completed after the lock are shown apart and not applied; an unlocked one counts them', async () => {

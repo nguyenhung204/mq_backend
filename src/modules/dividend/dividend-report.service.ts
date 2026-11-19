@@ -6,6 +6,7 @@ import { assignSalesToIntervals, buildRateIntervals, calculateDividend, RateRow 
 import { DividendLockService } from './dividend-lock.service';
 import { currentQuarter } from './dividend-quarter';
 import { holdingsAt } from './dividend-slots';
+import { SettingsService } from '../settings/settings.service';
 import { DividendRatesService, taipeiToday, toRateRow } from './dividend-rates.service';
 import { DividendSlotsService, loadEntryLites } from './dividend-slots.service';
 import { dividendInvalid } from './dividend.errors';
@@ -27,7 +28,8 @@ const num = (v: string | null | undefined): number => {
  * refuses any write (INV2: nothing is written to wallet, ledger or orders).
  *
  * Sales base per order (cents) = total - shipping - completed (partial) refunds,
- * never below 0. Orders counted: status DELIVERED with sales_eligible_at inside
+ * never below 0; with setting taxEnabled (C1-8) the tax is taken out of it, assuming
+ * tax-inclusive prices: floor(base x 10000 / (10000 + tax bps)) per order. Orders counted: status DELIVERED with sales_eligible_at inside
  * the quarter (reward date, Asia/Taipei). CANCELLED / REFUNDED never qualify;
  * REFUND_APPROVED (refund pending) is left out and only counted in `excluded`.
  */
@@ -41,6 +43,7 @@ export class DividendReportService {
     private readonly locks: DividendLockService,
     private readonly slots: DividendSlotsService,
     private readonly rates: DividendRatesService,
+    private readonly settings: SettingsService,
   ) {}
 
   async report(quarter: string) {
@@ -54,6 +57,8 @@ export class DividendReportService {
     // refunds COMPLETED up to the lock instant are subtracted; later ones are shown apart.
     const lock = await this.locks.state(quarter, now);
     const cutoff = lock.locked ? lock.lockAt : null;
+    // C1-8: read once so the whole report uses one rate (0 while taxEnabled is off)
+    const taxBps = await this.settings.getDividendTaxRateBps();
 
     const data = await this.dataSource.transaction('REPEATABLE READ', async (manager) => {
       await manager.query('SET TRANSACTION READ ONLY');
@@ -63,10 +68,11 @@ export class DividendReportService {
              FROM dividend_rates`,
         )
       ).map(toRateRow);
-      const daily: Array<{ d: string; orders: string; base_cents: string; late_cents: string; late_orders: string }> = await manager.query(
+      const daily: Array<{ d: string; orders: string; base_cents: string; gross_cents: string; late_cents: string; late_orders: string }> = await manager.query(
         `SELECT to_char((o.sales_eligible_at AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS d,
                 COUNT(*)::text AS orders,
-                SUM(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0))::text AS base_cents,
+                SUM(FLOOR(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0) * 10000 / (10000 + $4::int)))::text AS base_cents,
+                SUM(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0))::text AS gross_cents,
                 SUM(COALESCE(r.late, 0))::text AS late_cents,
                 COUNT(*) FILTER (WHERE COALESCE(r.late, 0) > 0)::text AS late_orders
            FROM orders o
@@ -78,7 +84,7 @@ export class DividendReportService {
            ) r ON TRUE
           WHERE o.sales_eligible_at >= $1 AND o.sales_eligible_at < $2 AND o.status = 'DELIVERED'
           GROUP BY 1 ORDER BY 1`,
-        [start, end, cutoff],
+        [start, end, cutoff, taxBps],
       );
       const pending: Array<{ n: string }> = await manager.query(
         `SELECT COUNT(*)::text AS n FROM orders
@@ -101,6 +107,7 @@ export class DividendReportService {
     const users = await this.slots.userInfo(calc.shares.map((s) => s.userId));
     const closed = now.getTime() >= end.getTime();
     const salesBaseCents = intervals.reduce((a, i) => a + i.salesBaseCents, 0);
+    const salesBaseBeforeTaxCents = data.daily.reduce((a, r) => a + num(r.gross_cents), 0);
 
     return {
       quarter,
@@ -113,6 +120,8 @@ export class DividendReportService {
       editWindowDays: lock.editWindowDays,
       currentQuarter: currentQuarter(now),
       rewardDateSource: 'orders.sales_eligible_at',
+      /** C1-8: tax taken out of the sales base (settings taxEnabled / taxRatePercent); rateBps 0 = none */
+      tax: { applied: taxBps > 0, rateBps: taxBps, ratePercent: taxBps / 100 },
       byRateInterval: intervals.map((iv, i) => ({
         from: iv.from,
         to: iv.to,
@@ -128,6 +137,9 @@ export class DividendReportService {
         orderCount: intervals.reduce((a, i) => a + i.orderCount, 0),
         salesBaseCents,
         salesBase: formatCents(salesBaseCents),
+        /** C1-8: base before tax was taken out (equal to salesBaseCents while tax is off) and what was taken out */
+        salesBaseBeforeTaxCents,
+        taxExcludedCents: salesBaseBeforeTaxCents - salesBaseCents,
         /** sum of the interval pools */
         rawPoolCents: calc.rawPoolCents,
         /** fund distributed: 0 when nobody holds a valid slot */
