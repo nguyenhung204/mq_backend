@@ -59,4 +59,19 @@ describe('slot holdings per quarter (R2c)', () => {
     // no cap configured
     expect(capViolations(before, [...before, e(3, 'A', '2026Q4', 999)], q, { maxSlotsPerAccount: null, maxTotalSlots: null })).toEqual([]);
   });
+
+  it('C1-6: the 100-slot default cap binds new writes only; an existing larger allocation is untouched', () => {
+    const caps = { maxSlotsPerAccount: 100, maxTotalSlots: null };
+    const q = ['2026Q4'];
+    const small = [e(1, 'A', '2026Q4', 10)];
+    expect(capViolations(small, [...small, e(2, 'A', '2026Q4', 100)], q, caps)).toEqual([]);
+    expect(capViolations(small, [...small, e(2, 'A', '2026Q4', 101)], q, caps).map((v) => v.kind)).toEqual(['account']);
+    // an allocation made before the cap existed (150) is not violated by an unrelated write ...
+    const legacy = [e(1, 'A', '2026Q4', 150), e(2, 'B', '2026Q4', 5)];
+    expect(capViolations(legacy, [...legacy, e(3, 'B', '2026Q4', 6)], q, caps)).toEqual([]);
+    // ... nor by lowering or keeping it, but it cannot grow
+    expect(capViolations(legacy, [...legacy, e(3, 'A', '2026Q4', 120)], q, caps)).toEqual([]);
+    expect(capViolations(legacy, [...legacy, e(3, 'A', '2026Q4', 150)], q, caps)).toEqual([]);
+    expect(capViolations(legacy, [...legacy, e(3, 'A', '2026Q4', 151)], q, caps).map((v) => v.kind)).toEqual(['account']);
+  });
 });

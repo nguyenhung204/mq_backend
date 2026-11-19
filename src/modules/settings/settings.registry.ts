@@ -50,8 +50,10 @@ export const SETTING_DEFS = {
     min: 1,
     max: 1_000_000,
     nullable: true,
-    default: null,
-    description: 'Maximum dividend slots one root account may hold.',
+    // C1-6 (client D1): 100 slots per account unless a SUPER_ADMIN changes it. A stored
+    // null (set explicitly) still means no cap; the cap binds NEW writes only.
+    default: 100,
+    description: 'Maximum dividend slots one root account may hold (default 100).',
     nullMeaning: 'No cap.',
   },
   maxTotalSlots: {

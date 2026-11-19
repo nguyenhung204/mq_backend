@@ -109,13 +109,23 @@ describe('SettingsService', () => {
     jest.useRealTimers();
   });
 
-  it('returns the registry default (null) when nothing is stored, and the list marks isDefault', async () => {
+  it('returns the registry default when nothing is stored, and the list marks isDefault', async () => {
     const h = harness();
     await expect(h.svc.get('proofStaleAutoCancelDays')).resolves.toBeNull();
     const list = await h.svc.list();
     expect(list.map((s) => s.key).sort()).toEqual([...SETTING_KEYS].sort());
-    expect(list.every((s) => s.isDefault && s.value === null)).toBe(true);
+    expect(list.every((s) => s.isDefault && s.value === SETTING_DEFS[s.key].default)).toBe(true);
+    // C1-6: only maxSlotsPerAccount has a non-null default (100); everything else stays null
+    expect(list.filter((s) => s.value !== null).map((s) => [s.key, s.value])).toEqual([['maxSlotsPerAccount', 100]]);
     expect(list.find((s) => s.key === 'proofStaleAutoCancelDays')?.nullMeaning).toMatch(/disabled/i);
+  });
+
+  it('C1-6: maxSlotsPerAccount defaults to 100; an explicitly stored null still means no cap', async () => {
+    const h = harness();
+    await expect(h.svc.get('maxSlotsPerAccount')).resolves.toBe(100);
+    await expect(h.svc.get('maxTotalSlots')).resolves.toBeNull();
+    await h.svc.set(actor, 'maxSlotsPerAccount', null, 'no cap');
+    await expect(h.svc.get('maxSlotsPerAccount')).resolves.toBeNull();
   });
 
   it('dividendEditWindowDays null is read as 0 days; a stored value is used as is', async () => {
