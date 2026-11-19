@@ -8,6 +8,7 @@ import {
 import { WalletTxReason } from '../../common/constants/wallet.constants';
 import { dropScratchDb, openScratchDb } from '../../common/testing/scratch-db';
 import { Order } from '../orders/entities/order.entity';
+import { OrderStatusHistory } from '../orders/entities/order-status-history.entity';
 import { RmaRequest } from '../orders/entities/rma-request.entity';
 import { WalletTransaction } from '../wallet/entities/wallet-transaction.entity';
 import { Wallet } from '../wallet/entities/wallet.entity';
@@ -31,7 +32,7 @@ const URL = process.env.TEST_DB_URL;
 
   beforeAll(async () => {
     ds = await openScratchDb('t_refund_rev', {
-      entities: [CommissionLedger, Order, RmaRequest, Wallet, WalletTransaction],
+      entities: [CommissionLedger, Order, OrderStatusHistory, RmaRequest, Wallet, WalletTransaction],
       synchronize: true,
     });
     walletLedger = new WalletLedgerService(
@@ -55,7 +56,7 @@ const URL = process.env.TEST_DB_URL;
   beforeEach(async () => {
     jest.clearAllMocks();
     process.env.COMMISSION_PAYOUT_HOLD = 'false';
-    await ds.query('TRUNCATE commission_ledger, orders, rma_requests, wallets, wallet_transactions CASCADE');
+    await ds.query('TRUNCATE commission_ledger, orders, order_status_history, rma_requests, wallets, wallet_transactions CASCADE');
   });
 
   const mkOrder = async (total: string, status = 'DELIVERED') => {
@@ -266,7 +267,7 @@ const URL = process.env.TEST_DB_URL;
     expect(await balance(u)).toBeGreaterThanOrEqual(0);
     const row = await rowOf(o);
     expect(row.status).toBe(CommissionLedgerStatus.CREDITED);
-    expect(row.meta?.refundAppliedCents).toBe(30000);
+    expect((row.meta as any).refund.byOrder[o].applied).toBe(30000);
   });
 
   it('concurrent reconciles of the same order debit once (pessimistic row lock)', async () => {
@@ -290,7 +291,7 @@ const URL = process.env.TEST_DB_URL;
     await svc.reconcileRefundForOrder(o);
     // a stale target (only 100 refunded) arrives late: nothing happens
     const id = (await rowOf(o)).id;
-    await ds.transaction((em) => (svc as any).reconcileLocked(em, id, { refundedCents: 10000n, totalCents: 100000n }));
+    await ds.transaction((em) => (svc as any).reconcileLocked(em, id, { orderId: o, refundedCents: 10000n, totalCents: 100000n, shareNum: 1n, shareDen: 1n }));
     const sum = (await debitsOf(u)).reduce((a, b) => a + b, 0);
     expect(Math.round(sum * 100)).toBe(Math.floor((Math.round(pts * 100) * 60000) / 100000));
   });

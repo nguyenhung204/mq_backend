@@ -22,13 +22,19 @@ function makeHarness(opts: { available: number; hold?: boolean }) {
   const lockedIds: string[] = [];
 
   const ledgerRepo = {
-    find: jest.fn(async ({ where }: any) =>
-      ledgerRows
-        .filter(
-          (r) => r.sourceOrderId === where.sourceOrderId && r.type === where.type,
+    find: jest.fn(async ({ where }: any) => {
+      const clauses: any[] = Array.isArray(where) ? where : [where];
+      return ledgerRows
+        .filter((r) =>
+          clauses.some(
+            (c) =>
+              c.sourceOrderId === r.sourceOrderId &&
+              (c.type === undefined || c.type === r.type) &&
+              (c.status === undefined || c.status === r.status),
+          ),
         )
-        .map((r) => ({ ...r })),
-    ),
+        .map((r) => ({ ...r }));
+    }),
     findOne: jest.fn(async ({ where }: any) => {
       if (where.id)
         return ledgerRows.find((r) => r.id === where.id) ?? null;
@@ -47,17 +53,12 @@ function makeHarness(opts: { available: number; hold?: boolean }) {
       return x;
     }),
     manager: {} as any,
-    // C1-1 sweep candidates: active rows whose order refund (REFUNDED = 100,000
-    // cents here) is not yet applied. Like the SQL it returns a SNAPSHOT.
+    // C1-1 sweep candidates: orders (here only ord-1, REFUNDED = 100%) that still have an active row
+    // carrying a source order. Like the SQL it returns a SNAPSHOT.
     query: jest.fn(async () =>
-      ledgerRows
-        .filter(
-          (r) =>
-            (r.status === 'CREDITED' || r.status === 'PENDING') &&
-            r.sourceOrderId &&
-            Number(r.meta?.refundAppliedCents ?? 0) < 100000,
-        )
-        .map((r) => ({ id: r.id, sourceOrderId: r.sourceOrderId })),
+      ledgerRows.some((r) => (r.status === 'CREDITED' || r.status === 'PENDING') && r.sourceOrderId)
+        ? [{ id: 'ord-1' }]
+        : [],
     ),
   };
   const em = {
@@ -82,7 +83,10 @@ function makeHarness(opts: { available: number; hold?: boolean }) {
     transaction: jest.fn(async (fn: any) => fn(em)),
     // C1-1: the refund target is read from the order (REFUNDED = 100%).
     getRepository: () => ({
-      findOne: async () => ({ id: 'ord-1', status: 'REFUNDED', total: '1000.00' }),
+      findOne: async () => ({
+        id: 'ord-1', status: 'REFUNDED', total: '1000.00', subtotal: '1000.00', buyerId: 'buyer-1',
+        salesEligibleAt: null, salesEligibleBeforeRefundAt: null,
+      }),
     }),
     query: jest.fn(async () => [{ cents: '0' }]),
   };

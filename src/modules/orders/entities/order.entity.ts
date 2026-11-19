@@ -154,6 +154,14 @@ export class Order {
   @Column({ name: 'sales_eligible_at', type: 'timestamptz', nullable: true })
   salesEligibleAt: Date | null;
 
+  /** C1-1: sales_eligible_at as it was when a full refund cleared it (finds the commission period afterwards). */
+  @Column({ name: 'sales_eligible_before_refund_at', type: 'timestamptz', nullable: true })
+  salesEligibleBeforeRefundAt: Date | null;
+
+  /** C1-1: refunded cents whose commission reversal is fully applied (bigint arrives as a string). */
+  @Column({ name: 'commission_refund_applied_cents', type: 'bigint', default: 0 })
+  commissionRefundAppliedCents: string;
+
   /**
    * True when this order is the buyer's joining (first qualifying) order for Referral.
    * Set once in a transaction when eligibility is decided; never flipped back to true.
