@@ -532,6 +532,7 @@ stateDiagram-v2
 |---|---|
 | `order_paid_at_history` | (id, order_id, changed_by, changed_at, old_paid_at, new_paid_at, reason). Append-only: row trigger rejects UPDATE/DELETE, statement trigger rejects TRUNCATE (migration 1724780000000). |
 | `orders.sales_eligible_before_refund_at` | timestamptz NULL: copy of `sales_eligible_at` taken when a full refund clears it; finds the TEAM month / GLOBAL quarter of the order afterwards (migration 1724790000000). |
+| `orders.commission_refund_attempt_at` | timestamptz NULL: last sweep attempt (NULL = never / re-queued); the sweep orders by it, NULLS FIRST, so parked orders rotate. |
 | `orders.commission_refund_applied_cents` | bigint NOT NULL DEFAULT 0: refunded cents whose commission reversal is fully applied; the hourly sweep selects orders where refunded cents are above it. |
 | `commission_ledger.meta.refund` | `{ grossTwdCents, credited, racTotal, byOrder: { <orderId>: { applied, reducedTwd, rac, debitedPts } } }` per row; reverse rows (`REVERSE:<key>` for a 100% step, `REVERSE:S:<sha1>` otherwise) are VOID audit rows with the debit tx. |
 | `system_settings` | values may now be boolean / decimal (jsonb already); keys `taxEnabled`, `taxRatePercent`, `maxSlotsPerAccount` default 100. No schema change. |

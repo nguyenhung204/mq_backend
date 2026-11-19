@@ -1,23 +1,9 @@
 /**
  * C1-1: exact integer math for proportional commission reversal on refunds.
  *
- * Everything is BigInt cents (money) or BigInt hundredths of a point; nothing
- * here touches floats, so credited x refunded can never lose precision.
- *
- * The reversal is CUMULATIVE: for a refunded total C (cents) of an order total
- * T (cents) the amount reversed so far must equal floor(base x C / T), computed
- * once from the cumulative value. Steps are the difference between two
- * cumulative targets, never a sum of per-step floors, so any sequence of
- * partial refunds reverses at most `base` (INV-B) and the remainder is carried
- * implicitly by the next step.
+ * Money is BigInt cents (points: BigInt hundredths); nothing here touches floats. The reversal
+ * itself (cumulative single floor per (row, order)) lives in CommissionLedgerService.reconcileLocked.
  */
-
-/** floor(base * refunded / total); the whole base once the order is fully refunded. */
-export function cumulativeShare(base: bigint, refunded: bigint, total: bigint): bigint {
-  if (base <= 0n || refunded <= 0n || total <= 0n) return 0n;
-  if (refunded >= total) return base;
-  return (base * refunded) / total;
-}
 
 /** '12.34' / 12.34 / '12' -> 1234n (2 decimals, rounds half away from zero on a float input). */
 export function toCents(value: string | number): bigint {
