@@ -386,9 +386,17 @@ const URL = process.env.TEST_DB_URL;
     });
 
     it('rejects an oversize export with 422 before any byte, and audits request and completion with filters and row count', async () => {
+      const mine = U(6001);
+      await ds.query(
+        `INSERT INTO users (id, email, password_hash, full_name, roles) VALUES ($1,'cap@example.com','x','Cap','BUYER')`,
+        [mine],
+      );
+      for (const total of ['1.00', '2.00', '3.00']) {
+        await cancelled(total, { buyer: mine });
+      }
       process.env.ACCOUNTING_EXPORT_MAX_ROWS = '2';
       const plan = await svc.refundCasesPlan(
-        parseRefundCaseFilter({ buyerId: BUYER }),
+        parseRefundCaseFilter({ buyerId: mine }),
       );
       await expect(svc.open(plan, ACC)).rejects.toMatchObject({ status: 422 });
       expect(audit.warn).toHaveBeenCalledWith(
@@ -415,7 +423,7 @@ const URL = process.env.TEST_DB_URL;
       ]);
       expect(calls[0]).toMatchObject({
         actorId: ACC.id,
-        meta: { rowCount: dataRows(rows).length, filters: { buyerId: BUYER } },
+        meta: { rowCount: dataRows(rows).length, filters: { buyerId: mine } },
       });
       expect(calls[1].meta.rowCount).toBe(dataRows(rows).length);
     });
@@ -689,7 +697,7 @@ const URL = process.env.TEST_DB_URL;
       reason: string,
       amount: string,
       day = 3,
-      user = OWNER,
+      user = U(8801),
     ) {
       w += 1;
       await ds.query(
@@ -734,9 +742,9 @@ const URL = process.env.TEST_DB_URL;
       // just outside: 30 Sep 16:00Z is 1 Oct 00:00 Taipei
       await ds.query(
         `INSERT INTO wallet_transactions (wallet_id, user_id, direction, reason, amount, available_after, frozen_after, created_at) VALUES ($1,$2,'IN','ADJUST','777.00','0','0','2026-09-30T16:00:00.000Z')`,
-        [U(96000), OWNER],
+        [U(96000), U(8801)],
       );
-      const plan = svc.walletTransactionsPlan(RANGE, { userId: OWNER });
+      const plan = svc.walletTransactionsPlan(RANGE, { userId: U(8801) });
       svc.pageSize = 4;
       const { parts, rows } = await run(plan);
       expect(parts.length).toBeGreaterThanOrEqual(1 + Math.ceil(31 / 4)); // header + pages + totals
@@ -766,7 +774,7 @@ const URL = process.env.TEST_DB_URL;
         (
           await ds.query(
             `SELECT COALESCE(SUM(CASE WHEN direction='OUT' THEN -amount ELSE amount END) * 100, 0)::bigint::text AS s FROM wallet_transactions WHERE user_id = $1 AND created_at >= $2 AND created_at < $3`,
-            [OWNER, RANGE.from, RANGE.to],
+            [U(8801), RANGE.from, RANGE.to],
           )
         )[0].s,
       );
@@ -779,7 +787,11 @@ const URL = process.env.TEST_DB_URL;
     });
 
     it('the snapshot is stable: rows inserted while the export is being read do not appear and do not break it', async () => {
-      const plan = svc.walletTransactionsPlan(RANGE, { userId: OWNER });
+      const mine = U(8802);
+      for (let i = 0; i < 12; i += 1) {
+        await tx('IN', 'ADJUST', '1.00', 1 + i, mine);
+      }
+      const plan = svc.walletTransactionsPlan(RANGE, { userId: mine });
       svc.pageSize = 3;
       const { chunks } = await svc.open(plan, ACC);
       const parts: string[] = [];
@@ -787,13 +799,13 @@ const URL = process.env.TEST_DB_URL;
       for await (const c of chunks) {
         parts.push(c);
         if (!inserted && parts.length === 2) {
-          await tx('IN', 'ADJUST', '1.00', 10);
+          await tx('IN', 'ADJUST', '1.00', 10, mine);
           inserted = true;
         }
       }
       expect(inserted).toBe(true);
       const rows = parseCsv(parts.join(''));
-      expect(dataRows(rows)).toHaveLength(31); // the late row (32nd) is not part of this export
+      expect(dataRows(rows)).toHaveLength(12); // the late row (13th) is not part of this export
     });
   });
 });
