@@ -163,6 +163,24 @@ const URL = process.env.TEST_DB_URL;
     expect(t.every((r: any) => r.at !== null)).toBe(true); // limit 1 twice reached both orders
   });
 
+  it('F2c: a re-queue that lands DURING the attempt is not overwritten by a post-attempt stamp (stamp is before)', async () => {
+    const u = randomUUID();
+    const o = await mkOrder(randomUUID(), '1000.00');
+    await referral(u, o, 100);
+    await complete(o, '500.00'); // no reconcile yet: the sweep picks it up
+    const orig = svc.reconcileRefundForOrder.bind(svc);
+    jest.spyOn(svc, 'reconcileRefundForOrder').mockImplementation(async (id, rma, opts) => {
+      const r = await orig(id, rma, opts);
+      // a new commission row for this order is created mid-attempt: its re-queue clears the attempt stamp
+      await ds.query('UPDATE orders SET commission_refund_applied_cents = 0, commission_refund_attempt_at = NULL WHERE id = $1', [id]);
+      return r;
+    });
+    await svc.retryPendingReversals();
+    jest.restoreAllMocks();
+    const row = (await ds.query('SELECT commission_refund_attempt_at AS at FROM orders WHERE id = $1', [o]))[0];
+    expect(row.at).toBeNull(); // still first in line for the next sweep
+  });
+
   it('F3: a TEAM row created between the candidate read and the marker write is not lost', async () => {
     const buyer = randomUUID();
     const [u0, u] = [randomUUID(), randomUUID()];

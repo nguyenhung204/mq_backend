@@ -710,16 +710,17 @@ export class CommissionLedgerService {
     )) as Array<{ id: string }>;
     let reversed = 0;
     for (const c of candidates) {
+      // stamp BEFORE the attempt: an order that stays parked / failing goes to the back of the queue, and a
+      // re-queue (attempt cleared by recheckRefundsFor) that lands during the attempt is not overwritten
+      await this.ledger.manager
+        .query(`UPDATE orders SET commission_refund_attempt_at = clock_timestamp() WHERE id = $1`, [c.id])
+        .catch(() => undefined);
       try {
         const r = await this.reconcileRefundForOrder(c.id, undefined, { retry: true });
         reversed += r.reversed;
       } catch {
         // already audited per row
       }
-      // rotate: an order that stays parked / failing goes to the back of the queue
-      await this.ledger.manager
-        .query(`UPDATE orders SET commission_refund_attempt_at = clock_timestamp() WHERE id = $1`, [c.id])
-        .catch(() => undefined);
     }
     return { retried: candidates.length, reversed };
   }
