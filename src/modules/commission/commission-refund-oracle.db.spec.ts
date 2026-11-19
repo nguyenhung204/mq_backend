@@ -193,18 +193,18 @@ const URL = process.env.TEST_DB_URL;
   it('inconsistent data (orders of the buyer add up to more than the row base) still never claws back more than was credited', async () => {
     const buyer = randomUUID();
     const u = randomUUID();
-    const o1 = await mkOrder(buyer, '1000.00', '1000.00');
-    const o2 = await mkOrder(buyer, '1000.00', '1000.00');
-    await team(u, buyer, 1000, 50); // base says 1000 although two 1000 orders were refunded
+    const o1 = await mkOrder(buyer, '800.00', '800.00');
+    const o2 = await mkOrder(buyer, '800.00', '800.00');
+    await team(u, buyer, 1000, 50); // base says 1000 although two 800 orders were refunded
     const p = await credited(u);
     await walletLedger.credit({ userId: u, amount: money(p * 3n), reason: WalletTxReason.ADJUST }); // the wallet could pay more: only the cap stops it
     for (const o of [o1, o2]) {
-      await complete(o, '1000.00');
+      await complete(o, '800.00');
       await markRefunded(o, new Date(Date.now() + HOUR));
     }
     await svc.reconcileRefundForOrder(o1);
     await svc.reconcileRefundForOrder(o2);
-    expect(await debited(u)).toBe(p); // capped at the credited points
+    expect(await debited(u)).toBe(p); // 0.8p + the 0.2p the cap leaves; never 1.6p
     expect(await balance(u)).toBe(Number(money(p * 3n)));
   });
 
