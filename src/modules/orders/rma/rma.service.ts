@@ -338,16 +338,9 @@ export class RmaService {
     note?: string,
     refundAmount?: string,
   ) {
-    // A partial refund avoids REFUNDED and the commission reversal, so only
-    // platform staff may choose it; the seller approves the full remaining amount.
-    if (
-      refundAmount !== undefined &&
-      !actorRoles.some((r) => r === UserRole.ADMIN || r === UserRole.SUPER_ADMIN)
-    ) {
-      throw new RmaRefundAmountInvalidException(
-        'Only platform staff (ADMIN, SUPER_ADMIN) can set a partial refundAmount',
-      );
-    }
+    // C1-3: any actor allowed to approve may choose a partial refundAmount (the
+    // shop access check below limits a seller to their own shop); the commission
+    // reversal is proportional (C1-1), so a smaller amount no longer dodges it.
     const existing = await this.rmaRepo.findById(rmaId);
     if (!existing) throw new RmaNotFoundException();
     if (!isRmaOpenRequest(existing.status)) {

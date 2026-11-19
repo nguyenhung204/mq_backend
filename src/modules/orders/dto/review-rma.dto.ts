@@ -9,23 +9,22 @@ import {
   MinLength,
 } from 'class-validator';
 
+/**
+ * Approve on `/rma/:id/approve` (seller of the shop) and `/admin/rma/:id/approve` (staff).
+ * C1-3: the seller may also choose a partial refund; commissions are then reversed in
+ * proportion (C1-1), so a smaller amount no longer avoids the reversal.
+ */
 export class ApproveRmaDto {
   @ApiPropertyOptional({ maxLength: 500 })
   @IsOptional()
   @IsString()
   @MaxLength(500)
   note?: string;
-}
 
-/**
- * Staff (ADMIN / SUPER_ADMIN) approve on `/admin/rma/:id/approve`: may also set a partial
- * refund. The seller route uses ApproveRmaDto, which has no such field.
- */
-export class StaffApproveRmaDto extends ApproveRmaDto {
   @ApiPropertyOptional({
     example: '250.00',
     description:
-      'TWD amount to refund, > 0 and at most what is left of the order total (2 decimals). Omitted = the whole remaining amount (full refund). A smaller amount is a partial refund: the order stays DELIVERED and commissions are not reversed.',
+      'TWD amount to refund, > 0 and at most what is left of the order total (2 decimals). Omitted = the whole remaining amount (full refund). A smaller amount is a partial refund: the order stays DELIVERED and the order commissions are reversed in proportion.',
   })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
