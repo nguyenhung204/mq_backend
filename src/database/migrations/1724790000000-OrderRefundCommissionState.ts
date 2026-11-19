@@ -12,6 +12,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *  - commission_base_orders: the exact set of orders (with subtotal) the monthly TEAM job and the quarterly GLOBAL job counted
  *    in ONE base read (run_id, stored in meta.baseRunId of every row of that run). "Was order O counted in row R" is a lookup
  *    here, never an inference from clocks. Bookkeeping only: no commission formula reads it.
+ *    The table is append-only (row trigger on UPDATE/DELETE, statement trigger on TRUNCATE); idx_commission_ledger_base_run
+ *    serves the reversal's candidate lookup.
  * Nullable / constant default only (metadata-only in Postgres 11+), idempotent, no data is rewritten.
  */
 export class OrderRefundCommissionState1724790000000 implements MigrationInterface {
@@ -41,10 +43,46 @@ export class OrderRefundCommissionState1724790000000 implements MigrationInterfa
     await queryRunner.query(
       `CREATE INDEX IF NOT EXISTS "idx_commission_base_orders_order" ON "commission_base_orders" ("order_id")`,
     );
+    // append-only (like system_settings_history / dividend_rates / order_paid_at_history): the stored base of a
+    // period run is evidence and is never rewritten or removed
+    await queryRunner.query(`
+      CREATE OR REPLACE FUNCTION commission_base_orders_append_only() RETURNS trigger AS $$
+      BEGIN
+        RAISE EXCEPTION 'commission_base_orders is append-only';
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_commission_base_orders_append_only" ON "commission_base_orders"`);
+    await queryRunner.query(`
+      CREATE TRIGGER "trg_commission_base_orders_append_only"
+      BEFORE UPDATE OR DELETE ON "commission_base_orders"
+      FOR EACH ROW EXECUTE FUNCTION commission_base_orders_append_only()
+    `);
+    await queryRunner.query(`
+      CREATE OR REPLACE FUNCTION append_only_truncate_guard() RETURNS trigger AS $$
+      BEGIN
+        RAISE EXCEPTION '% is append-only: TRUNCATE is not allowed', TG_TABLE_NAME;
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_commission_base_orders_no_truncate" ON "commission_base_orders"`);
+    await queryRunner.query(`
+      CREATE TRIGGER "trg_commission_base_orders_no_truncate"
+      BEFORE TRUNCATE ON "commission_base_orders"
+      FOR EACH STATEMENT EXECUTE FUNCTION append_only_truncate_guard()
+    `);
+    // the candidate lookup of the reversal (rows of the runs that counted an order)
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "idx_commission_ledger_base_run" ON "commission_ledger" ((meta->>'baseRunId')) WHERE meta->>'baseRunId' IS NOT NULL`,
+    );
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`DROP INDEX IF EXISTS "idx_commission_ledger_base_run"`);
+    await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_commission_base_orders_no_truncate" ON "commission_base_orders"`);
+    await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_commission_base_orders_append_only" ON "commission_base_orders"`);
     await queryRunner.query(`DROP TABLE IF EXISTS "commission_base_orders"`);
+    await queryRunner.query(`DROP FUNCTION IF EXISTS commission_base_orders_append_only()`);
     await queryRunner.query(`ALTER TABLE "orders" DROP COLUMN IF EXISTS "commission_refund_attempt_at"`);
     await queryRunner.query(`ALTER TABLE "orders" DROP COLUMN IF EXISTS "commission_refund_applied_cents"`);
     await queryRunner.query(`ALTER TABLE "orders" DROP COLUMN IF EXISTS "sales_eligible_before_refund_at"`);

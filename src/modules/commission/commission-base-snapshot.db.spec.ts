@@ -113,6 +113,22 @@ const URL = process.env.TEST_DB_URL;
     expect(await recordBaseOrders({ query: async () => { throw new Error('down'); } } as never, 'MONTH', MONTH, [{ id: a, subtotal: '1.00' }])).toBeNull();
   });
 
+  it('recordBaseOrders is all-or-nothing: a failure in chunk 2 leaves no rows of chunk 1, reports the error, returns null', async () => {
+    const orders = Array.from({ length: 1500 }, () => ({ id: randomUUID(), subtotal: '1.00' }));
+    let calls = 0;
+    const flaky = {
+      query: (...a: any[]) => (ds.manager as any).query(...a),
+      transaction: (fn: any) =>
+        ds.transaction((em) =>
+          fn({ query: async (...a: any[]) => { if (++calls === 2) throw new Error('chunk 2 failed'); return (em.query as any)(...a); } }),
+        ),
+    };
+    const errors: unknown[] = [];
+    expect(await recordBaseOrders(flaky as never, 'MONTH', MONTH, orders, (e) => errors.push(e))).toBeNull();
+    expect(errors).toHaveLength(1);
+    expect(await ds.query('SELECT 1 FROM commission_base_orders')).toHaveLength(0);
+  });
+
   it('N1: an order that is NOT in the run\'s stored base is never clawed from that row, whatever the clocks say', async () => {
     const buyer = randomUUID();
     const u = randomUUID();

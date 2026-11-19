@@ -550,6 +550,9 @@ export class CommissionLedgerService {
     const ctx = await this.loadRefundContext(orderId);
     if (!ctx) return { rows: 0, reversed: 0, parked: 0, failed: 0 };
     const rows = await this.candidateRows(ctx);
+    // N6: the runs that counted this order are read AFTER the candidate rows: a run created in between was
+    // either seen by the candidate query (and is resolved here) or not (and its row is caught by the re-look below)
+    ctx.baseRuns = await this.loadBaseRuns(orderId);
     let reversed = 0;
     let parked = 0;
     let failed = 0;
@@ -588,7 +591,7 @@ export class CommissionLedgerService {
       // A row created between the candidate read and the marker write had its own re-queue
       // (recheckRefundsFor) swallowed by this write: look again AFTER it and re-queue if one appeared.
       const seen = new Set(rows.map((r) => r.id));
-      if ((await this.candidateRows(ctx)).some((r) => !seen.has(r.id))) {
+      if ((await this.candidateIds(ctx)).some((id) => !seen.has(id))) {
         await this.ledger.manager.query(
           `UPDATE orders SET commission_refund_applied_cents = 0, commission_refund_attempt_at = NULL WHERE id = $1`,
           [orderId],
@@ -632,19 +635,13 @@ export class CommissionLedgerService {
       refundedAt = h[0]?.at ? new Date(h[0].at) : null;
     }
     const attributionAt = order.salesEligibleAt ?? order.salesEligibleBeforeRefundAt ?? null;
-    const runs = (await manager.query(
-      `SELECT run_id::text AS run_id, subtotal_cents::text AS cents FROM commission_base_orders WHERE order_id = $1`,
-      [orderId],
-    )) as Array<{ run_id?: string; cents?: string }>;
-    const baseRuns = new Map<string, bigint>();
-    for (const r of runs) if (typeof r.run_id === 'string' && typeof r.cents === 'string') baseRuns.set(r.run_id, BigInt(r.cents));
     return {
       orderId,
       buyerId: order.buyerId,
       subtotalCents: toCents(order.subtotal),
       attributionAt: attributionAt ? new Date(attributionAt) : null,
       refundedAt,
-      baseRuns,
+      baseRuns: new Map<string, bigint>(),
       target: {
         orderId,
         refundedCents: refunded,
@@ -655,17 +652,24 @@ export class CommissionLedgerService {
     };
   }
 
+  /** Runs of the period jobs that counted the order: run id -> subtotal cents as counted. */
+  private async loadBaseRuns(orderId: string): Promise<Map<string, bigint>> {
+    const runs = (await this.ledger.manager.query(
+      `SELECT run_id::text AS run_id, subtotal_cents::text AS cents FROM commission_base_orders WHERE order_id = $1`,
+      [orderId],
+    )) as Array<{ run_id?: string; cents?: string }>;
+    const out = new Map<string, bigint>();
+    for (const r of runs) if (typeof r.run_id === 'string' && typeof r.cents === 'string') out.set(r.run_id, BigInt(r.cents));
+    return out;
+  }
+
   /**
-   * Active rows that may include the order. Rows of a period run that COUNTED the order are found through the
-   * inclusion snapshot (commission_base_orders -> meta.baseRunId), so an order never touches rows of runs that did
-   * not contain it; rows without a run id (legacy / base not stored) fall back to the buyer's month (TEAM) and the
-   * quarter (GLOBAL) of the order.
+   * Ids of the active TEAM / GLOBAL rows that may include the order. Rows of a period run that COUNTED the order are
+   * found through the inclusion snapshot (commission_base_orders -> meta.baseRunId, index
+   * idx_commission_ledger_base_run); rows without a run id (legacy / base not stored) fall back to the buyer's month
+   * (TEAM) and the quarter (GLOBAL) of the order. Two UNION branches so each one uses its own index.
    */
-  private async candidateRows(ctx: RefundContext): Promise<CommissionLedger[]> {
-    const active = [CommissionLedgerStatus.CREDITED, CommissionLedgerStatus.PENDING];
-    const rows = await this.ledger.find({
-      where: active.map((status) => ({ sourceOrderId: ctx.orderId, status })) as never,
-    });
+  private async candidateIds(ctx: RefundContext): Promise<string[]> {
     let month: string | null = null;
     let quarter: string | null = null;
     if (ctx.attributionAt) {
@@ -676,15 +680,26 @@ export class CommissionLedgerService {
     const ids = (await this.ledger.manager.query(
       `SELECT c.id AS id FROM commission_ledger c
         WHERE c.status IN ('CREDITED', 'PENDING') AND c.source_order_id IS DISTINCT FROM $1::uuid
-          AND ( (c.meta->>'baseRunId' IS NOT NULL
-                 AND c.meta->>'baseRunId' IN (SELECT run_id::text FROM commission_base_orders WHERE order_id = $1)
-                 AND (c.type <> 'TEAM' OR c.branch_root_user_id = $2))
-             OR (c.meta->>'baseRunId' IS NULL
-                 AND ((c.type = 'TEAM' AND c.branch_root_user_id = $2 AND c.period_year_month = $3::text)
-                   OR (c.type = 'GLOBAL' AND c.period_year_month = $4::text))) )`,
+          AND c.meta->>'baseRunId' IN (SELECT run_id::text FROM commission_base_orders WHERE order_id = $1)
+          AND (c.type <> 'TEAM' OR c.branch_root_user_id = $2)
+       UNION
+       SELECT c.id AS id FROM commission_ledger c
+        WHERE c.status IN ('CREDITED', 'PENDING') AND c.source_order_id IS DISTINCT FROM $1::uuid
+          AND c.meta->>'baseRunId' IS NULL
+          AND ((c.type = 'TEAM' AND c.branch_root_user_id = $2 AND c.period_year_month = $3::text)
+            OR (c.type = 'GLOBAL' AND c.period_year_month = $4::text))`,
       [ctx.orderId, ctx.buyerId, month, quarter],
     )) as Array<{ id?: string }>;
-    const wanted = ids.map((r) => r.id).filter((id): id is string => typeof id === 'string');
+    return ids.map((r) => r.id).filter((id): id is string => typeof id === 'string');
+  }
+
+  /** Active rows that may include the order: its own source-order rows plus the snapshot / fallback candidates. */
+  private async candidateRows(ctx: RefundContext): Promise<CommissionLedger[]> {
+    const active = [CommissionLedgerStatus.CREDITED, CommissionLedgerStatus.PENDING];
+    const rows = await this.ledger.find({
+      where: active.map((status) => ({ sourceOrderId: ctx.orderId, status })) as never,
+    });
+    const wanted = await this.candidateIds(ctx);
     if (wanted.length) rows.push(...(await this.ledger.find({ where: { id: In(wanted) } })));
     return rows;
   }

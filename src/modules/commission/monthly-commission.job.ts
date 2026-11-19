@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Logger, Injectable } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -379,6 +379,22 @@ export class MonthlyCommissionJob {
     }
   }
 
+  /** The base snapshot could not be stored: the rows of this month fall back to the clock comparison. Never silent. */
+  private baseSnapshotFailed(kind: string, periodKey: string, err: unknown): void {
+    const reason = err instanceof Error ? err.message : String(err);
+    new Logger(MonthlyCommissionJob.name).warn(
+      `base snapshot of ${periodKey} not stored, refund attribution falls back to clocks: ${reason}`,
+    );
+    this.audit.error({
+      action: 'commission.base_snapshot.failed',
+      outcome: 'failure',
+      resourceType: 'period',
+      resourceId: periodKey,
+      reason,
+      meta: { kind },
+    });
+  }
+
   /** Returns the id of the run whose order set was stored in commission_base_orders (null when it could not be stored). */
   async computeSnapshots(yearMonth: string): Promise<string | null> {
     const { start, end } = monthRangeSettlement(yearMonth);
@@ -398,6 +414,7 @@ export class MonthlyCommissionJob {
       'MONTH',
       yearMonth,
       delivered.map((o) => ({ id: o.id, subtotal: o.subtotal })),
+      (err) => this.baseSnapshotFailed('MONTH', yearMonth, err),
     );
 
     const personal = new Map<string, number>();

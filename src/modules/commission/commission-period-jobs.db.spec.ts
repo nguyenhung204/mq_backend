@@ -111,7 +111,19 @@ const URL = process.env.TEST_DB_URL;
     manager: {
       query: (...a: any[]) => (ds as any).query(...a),
       transaction: (iso: any, fn: any) =>
-        ds.transaction(iso, (em) => fn({ query: em.query.bind(em), getRepository: () => wrapRepo(em.getRepository(Order)) })),
+        ds.transaction(iso, (em) =>
+          fn({
+            // the GLOBAL base read is the first INSERT .. SELECT of the snapshot transaction
+            query: async (sql: string, ...a: any[]) => {
+              const isRead = /INSERT INTO commission_base_orders/.test(sql) && /QUARTER/.test(sql);
+              if (isRead) { const f = beforeRead; beforeRead = null; if (f) await f(); }
+              const r = await (em.query as any)(sql, ...a);
+              if (isRead) { const g = afterRead; afterRead = null; if (g) await g(); }
+              return r;
+            },
+            getRepository: () => wrapRepo(em.getRepository(Order)),
+          }),
+        ),
     },
   });
   function monthly(buyer: string, up: string) {
@@ -210,5 +222,87 @@ const URL = process.env.TEST_DB_URL;
     await b.job.payGlobalFunds(periodKeyForInstant(ELIGIBLE), b.lock);
     await svc.retryPendingReversals();
     expect(await debited(g2)).toBe(oraclePts(await credited(g2), 200000n, 300000n, 200000n, 200000n));
+  });
+
+  // ---- N6: a period job snapshots + inserts its row between loadRefundContext and candidateRows of a PARTIAL refund ----
+  const inject = (fn: () => Promise<unknown>, method = 'loadRefundContext') => {
+    const orig = (svc as any)[method].bind(svc);
+    let done = false;
+    (svc as any)[method] = async (...a: any[]) => {
+      const c = await orig(...a);
+      if (!done) { done = true; await fn(); }
+      return c;
+    };
+    return () => { (svc as any)[method] = orig; };
+  };
+
+  it.each([['loadRefundContext'], ['candidateRows'], ['loadBaseRuns']])(
+    'N6 TEAM: the monthly job runs right after %s of a partial refund: the reversal is not lost',
+    async (point) => {
+      const buyer = randomUUID(); const up = randomUUID();
+      const o1 = await mkOrder(buyer, '1000.00');
+      await mkOrder(buyer, '500.00');
+      await complete(o1, '400.00');
+      const restore = inject(() => monthly(buyer, up).runForMonth(MONTH), point);
+      await svc.reconcileRefundForOrder(o1);
+      restore();
+      for (let i = 0; i < 4; i++) await svc.retryPendingReversals();
+      expect(await debited(up)).toBe(oraclePts(await credited(up), 100000n, 150000n, 40000n, 100000n));
+    },
+  );
+
+  it('N6 GLOBAL: the quarterly job runs right after loadRefundContext of a partial refund: the reversal is not lost', async () => {
+    const g = randomUUID();
+    const o1 = await mkOrder(randomUUID(), '2000.00');
+    await mkOrder(randomUUID(), '1000.00');
+    await complete(o1, '1000.00');
+    const q = quarterly(g);
+    const restore = inject(() => q.job.payGlobalFunds(periodKeyForInstant(ELIGIBLE), q.lock));
+    await svc.reconcileRefundForOrder(o1);
+    restore();
+    for (let i = 0; i < 4; i++) await svc.retryPendingReversals();
+    expect(await debited(g)).toBe(oraclePts(await credited(g), 200000n, 300000n, 100000n, 200000n));
+  });
+
+  it('a job re-run keeps the rows of the first run (same run id, no duplicate rows, no second credit)', async () => {
+    const buyer = randomUUID(); const up = randomUUID();
+    await mkOrder(buyer, '1000.00');
+    await monthly(buyer, up).runForMonth(MONTH);
+    const first = await rowOf(up, CommissionType.TEAM);
+    await monthly(buyer, up).runForMonth(MONTH);
+    const rows = await ds.query(`SELECT id, meta->>'baseRunId' AS run FROM commission_ledger WHERE type = 'TEAM'`);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].run).toBe((first.meta as any).baseRunId);
+    expect(await ds.getRepository(WalletTransaction).count({ where: { userId: up } })).toBe(1);
+  });
+
+  it('the snapshot failing is never silent: warning + audit row with the period, the rows fall back to clocks (monthly and quarterly)', async () => {
+    const buyer = randomUUID(); const up = randomUUID(); const g = randomUUID();
+    await mkOrder(buyer, '1000.00');
+    const m = monthly(buyer, up);
+    (m as any).orders.manager = { query: async () => { throw new Error('snapshot table missing'); } };
+    await m.runForMonth(MONTH);
+    expect((await rowOf(up, CommissionType.TEAM)).meta).not.toHaveProperty('baseRunId');
+    expect(audit.error).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'commission.base_snapshot.failed', resourceId: MONTH, reason: 'snapshot table missing' }),
+    );
+    audit.error.mockClear();
+    const q = quarterly(g);
+    (q.job as any).orders.manager = { transaction: async () => { throw new Error('serialization failure'); } };
+    await q.job.payGlobalFunds(periodKeyForInstant(ELIGIBLE), q.lock);
+    expect((await rowOf(g, CommissionType.GLOBAL)).meta).not.toHaveProperty('baseRunId');
+    expect(audit.error).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'commission.base_snapshot.failed', resourceId: periodKeyForInstant(ELIGIBLE), meta: { kind: 'QUARTER' } }),
+    );
+  });
+
+  it('a re-run of a SETTLED quarter takes no snapshot (no unreferenced run)', async () => {
+    const g = randomUUID();
+    await mkOrder(randomUUID(), '1000.00');
+    const q = quarterly(g);
+    (q.job as any).globalSettlements = { findOne: async () => ({ id: 'done' }), create: (x: any) => x, save: async (x: any) => x };
+    await q.job.payGlobalFunds(periodKeyForInstant(ELIGIBLE), q.lock);
+    expect(await ds.query('SELECT 1 FROM commission_base_orders')).toHaveLength(0);
+    expect(await ds.getRepository(CommissionLedger).count()).toBe(0);
   });
 });

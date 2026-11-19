@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -542,15 +542,15 @@ export class QuarterlyGlobalFundJob {
         .andWhere('o.sales_eligible_at >= :start', { start })
         .andWhere('o.sales_eligible_at < :end', { end })
         .getRawOne<{ gmv: string }>();
-    // GMV and the inclusion snapshot are read in ONE REPEATABLE READ snapshot, so the stored set is
-    // exactly what the GMV counted
+    // GMV = the sum of the stored inclusion snapshot, taken in the same transaction: the stored set IS the base (one
+    // predicate, one place). The snapshot is only taken when some tier will still create rows, so a re-run of a settled
+    // quarter leaves no unreferenced run. Any failure is logged + audited and the quarter falls back to the plain query.
     let baseRunId: string | null = null;
     let row: { gmv: string } | undefined;
     const manager = this.orders.manager;
-    if (manager?.transaction) {
+    if (manager?.transaction && (await this.anyTierPending(periodKey))) {
       try {
         const out = await manager.transaction('REPEATABLE READ', async (em) => {
-          const r = await gmvQuery(em.getRepository(Order));
           const runId = randomUUID();
           await em.query(
             `INSERT INTO commission_base_orders (run_id, order_id, period_kind, period_key, subtotal_cents)
@@ -558,11 +558,16 @@ export class QuarterlyGlobalFundJob {
               WHERE o.sales_eligible_at IS NOT NULL AND o.status <> $3 AND o.sales_eligible_at >= $4 AND o.sales_eligible_at < $5`,
             [runId, periodKey, OrderStatus.REFUNDED, start, end],
           );
-          return { r, runId };
+          const r = (await em.query(
+            `SELECT (COALESCE(SUM(subtotal_cents), 0) / 100.0)::text AS gmv FROM commission_base_orders WHERE run_id = $1`,
+            [runId],
+          )) as Array<{ gmv: string }>;
+          return { gmv: r[0]?.gmv ?? '0', runId };
         });
-        row = out.r;
+        row = { gmv: out.gmv };
         baseRunId = out.runId;
-      } catch {
+      } catch (err) {
+        this.baseSnapshotFailed(periodKey, err);
         row = undefined;
       }
     }
@@ -657,6 +662,33 @@ export class QuarterlyGlobalFundJob {
       );
     }
     return true;
+  }
+
+  /** True when at least one tier of the quarter has no settlement yet (a row may still be created). */
+  private async anyTierPending(periodKey: string): Promise<boolean> {
+    const tiers = (await this.rankConfig.getGlobalFundTiers()) ?? FALLBACK_GLOBAL_FUND_TIERS;
+    if (tiers.length === 0) return false;
+    for (const tier of tiers) {
+      const existing = await this.globalSettlements.findOne({ where: { periodYearMonth: periodKey, tier } });
+      if (!existing) return true;
+    }
+    return false;
+  }
+
+  /** The base snapshot could not be stored: this quarter's rows fall back to the clock comparison. Never silent. */
+  private baseSnapshotFailed(periodKey: string, err: unknown): void {
+    const reason = err instanceof Error ? err.message : String(err);
+    new Logger(QuarterlyGlobalFundJob.name).warn(
+      `base snapshot of ${periodKey} not stored, refund attribution falls back to clocks: ${reason}`,
+    );
+    this.audit.error({
+      action: 'commission.base_snapshot.failed',
+      outcome: 'failure',
+      resourceType: 'period',
+      resourceId: periodKey,
+      reason,
+      meta: { kind: 'QUARTER' },
+    });
   }
 
   async hasMonthlyGlobalPaid(periodKey: string): Promise<boolean> {
