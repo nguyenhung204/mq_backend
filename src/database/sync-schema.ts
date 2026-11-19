@@ -18,6 +18,7 @@ import { Variant } from '../modules/inventory/entities/variant.entity';
 import { Warehouse } from '../modules/inventory/entities/warehouse.entity';
 import { WarehouseInventory } from '../modules/inventory/entities/warehouse-inventory.entity';
 import { OrderItem } from '../modules/orders/entities/order-item.entity';
+import { OrderPaidAtHistory } from '../modules/orders/entities/order-paid-at-history.entity';
 import { OrderStatusHistory } from '../modules/orders/entities/order-status-history.entity';
 import { Order } from '../modules/orders/entities/order.entity';
 import { OrderProofFile } from '../modules/orders/entities/order-proof-file.entity';
@@ -113,6 +114,7 @@ async function main(): Promise<void> {
       DividendSlotEntry,
       OrderItem,
       OrderStatusHistory,
+      OrderPaidAtHistory,
       OrderFulfillmentComplaint,
       RmaRequest,
       SellerSettlement,

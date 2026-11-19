@@ -57,6 +57,7 @@ import { DividendRate } from './modules/dividend/entities/dividend-rate.entity';
 import { DividendSlotEntry } from './modules/dividend/entities/dividend-slot-entry.entity';
 import { WashTradingFlag } from './modules/orders/wash-trading/wash-trading-flag.entity';
 import { OrderItem } from './modules/orders/entities/order-item.entity';
+import { OrderPaidAtHistory } from './modules/orders/entities/order-paid-at-history.entity';
 import { OrderStatusHistory } from './modules/orders/entities/order-status-history.entity';
 import { RmaRequest } from './modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from './modules/orders/entities/seller-settlement.entity';
@@ -152,6 +153,7 @@ import { FxModule } from './modules/fx/fx.module';
           DividendSlotEntry,
           OrderItem,
           OrderStatusHistory,
+          OrderPaidAtHistory,
           RmaRequest,
           SellerSettlement,
           AuditLog,

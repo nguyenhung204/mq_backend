@@ -27,6 +27,9 @@ import { OrderRefundObligation } from './entities/order-refund-obligation.entity
 import { OrderExpiryJob } from './cancel/order-expiry.job';
 import { StaleBillOrdersJob } from './cancel/stale-bill-orders.job';
 import { SettingsModule } from '../settings/settings.module';
+import { DividendModule } from '../dividend/dividend.module';
+import { AdminOrderPaidAtController } from './paid-at/admin-order-paid-at.controller';
+import { OrderPaidAtService } from './paid-at/order-paid-at.service';
 import { OrderProofFileRepository } from './proof-retention/order-proof-file.repository';
 import { OrderProofRetentionJob } from './proof-retention/order-proof-retention.job';
 import { OrderFulfillmentComplaintsService } from './fulfillment/order-fulfillment-complaints.service';
@@ -70,6 +73,7 @@ import { FxModule } from '../fx/fx.module';
     ]),
     InventoryModule,
     SettingsModule,
+    DividendModule,
     ProductsModule,
     ShopsModule,
     UsersModule,
@@ -86,6 +90,7 @@ import { FxModule } from '../fx/fx.module';
     SettlementsController,
     AdminSettlementsController,
     AdminWashTradingController,
+    AdminOrderPaidAtController,
   ],
   providers: [
     OrderRepository,
@@ -117,6 +122,7 @@ import { FxModule } from '../fx/fx.module';
     StaleBillOrdersJob,
     OrderProofFileRepository,
     OrderProofRetentionJob,
+    OrderPaidAtService,
   ],
   exports: [
     OrderRepository,
