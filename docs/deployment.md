@@ -410,3 +410,4 @@ UPDATE users SET consecutive_qualifying_months = 0, last_loyalty_qualified_month
 - Settings defaults: `maxSlotsPerAccount` is 100 from now on when nothing is stored (set an explicit null to remove the cap); `taxEnabled` false, `taxRatePercent` 0.
 - No new env vars. Stale-bill email uses the existing MailModule and `FRONTEND_URL`.
 - Restoring yesterday's backup (Q18) is unchanged: restore into a scratch database, verify, then follow section 13's runbook.
+- DEV databases only: migration 1724790000000 gained a third column (`orders.commission_refund_attempt_at`) after it was first written. A dev DB that already ran the earlier version must either revert and re-run it (`migration:revert`, then run again) or apply `ALTER TABLE orders ADD COLUMN IF NOT EXISTS commission_refund_attempt_at TIMESTAMPTZ NULL;` by hand. Nothing was deployed with the old version.
