@@ -380,6 +380,8 @@ export class MonthlyCommissionJob {
 
   async computeSnapshots(yearMonth: string): Promise<void> {
     const { start, end } = monthRangeSettlement(yearMonth);
+    // instant the base is read: stored on the snapshot and on every TEAM row (meta.baseAt, C1-1)
+    const now = new Date();
     const delivered = await this.orders
       .createQueryBuilder('o')
       .where('o.sales_eligible_at IS NOT NULL')
@@ -395,7 +397,6 @@ export class MonthlyCommissionJob {
     }
 
     const allUsers = await this.users.find();
-    const now = new Date();
     for (const u of allUsers) {
       const personalPv = personal.get(u.id) ?? 0;
       const downline = await this.closure.find({ where: { ancestorId: u.id } });
@@ -466,6 +467,7 @@ export class MonthlyCommissionJob {
             leafUserId: leaf.id,
             includeSelf: false,
             policy: 'A3_exclude_self_purchase',
+            baseAt: snapByUser.get(leaf.id)?.computedAt?.toISOString() ?? null,
           },
         });
       }

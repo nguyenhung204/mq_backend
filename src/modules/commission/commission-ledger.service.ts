@@ -82,10 +82,11 @@ export interface RefundTarget {
   rmaId?: string;
 }
 
+/** Legacy "100%" target for reverseBySourceOrderIdempotent (specs only, no production caller): 1.00 of 1.00. */
 const fullRefundTarget = (orderId: string): RefundTarget => ({
   orderId,
-  refundedCents: 1n,
-  totalCents: 1n,
+  refundedCents: 100n,
+  totalCents: 100n,
   shareNum: 1n,
   shareDen: 1n,
 });
@@ -313,28 +314,38 @@ export class CommissionLedgerService {
   }
 
   /**
-   * C1-1: a TEAM / GLOBAL row is created by the period job AFTER the orders it includes may
-   * already have been (partly) refunded: the refund-time reconcile found no row and advanced the
-   * order's applied marker. Put the marker of every refunded order this row covers back to 0 so
+   * C1-1: a commission row is created AFTER the orders it includes may already have been (partly)
+   * refunded (REFERRAL: eligibility after the 7-day window; TEAM / GLOBAL: the period job): the
+   * refund-time reconcile found no row and advanced the order's applied marker. Put the marker of every refunded order this row covers back to 0 so
    * the hourly sweep reconciles them against the new row (reconcile is idempotent per (row, order),
    * rows that do not include an order are skipped by shareOf). Best effort: a failure only delays
    * the clawback until the next trigger and is audited. The period jobs themselves are unchanged.
    */
   private async recheckRefundsFor(row: CommissionLedger): Promise<void> {
-    if (row.type !== CommissionType.TEAM && row.type !== CommissionType.GLOBAL) return;
     try {
+      const q = this.ledger.manager;
+      if (row.sourceOrderId) {
+        // any commission tied to an order (REFERRAL): the refund-time reconcile may have found no
+        // row yet and advanced the marker, so re-queue the order (the credit hook is only a fast path)
+        await q.query(
+          `UPDATE orders SET commission_refund_applied_cents = 0, commission_refund_attempt_at = NULL
+            WHERE id = $1 AND commission_refund_applied_cents > 0`,
+          [row.sourceOrderId],
+        );
+      }
+      if (row.type !== CommissionType.TEAM && row.type !== CommissionType.GLOBAL) return;
       const attr = `COALESCE(o.sales_eligible_at, o.sales_eligible_before_refund_at)`;
       if (row.type === CommissionType.TEAM && row.branchRootUserId && row.periodYearMonth) {
-        await this.ledger.manager.query(
-          `UPDATE orders o SET commission_refund_applied_cents = 0
+        await q.query(
+          `UPDATE orders o SET commission_refund_applied_cents = 0, commission_refund_attempt_at = NULL
             WHERE o.buyer_id = $1 AND o.commission_refund_applied_cents > 0
               AND to_char(timezone('Asia/Taipei', ${attr}), 'YYYY-MM') = $2`,
           [row.branchRootUserId, row.periodYearMonth],
         );
       } else if (row.type === CommissionType.GLOBAL && row.periodYearMonth && isQuarterPeriodKey(row.periodYearMonth)) {
         const { start, end } = quarterRangeSettlement(row.periodYearMonth);
-        await this.ledger.manager.query(
-          `UPDATE orders o SET commission_refund_applied_cents = 0
+        await q.query(
+          `UPDATE orders o SET commission_refund_applied_cents = 0, commission_refund_attempt_at = NULL
             WHERE o.commission_refund_applied_cents > 0 AND ${attr} >= $1 AND ${attr} < $2`,
           [start, end],
         );
@@ -467,7 +478,8 @@ export class CommissionLedgerService {
 
   /**
    * Full reversal of every active commission of `type` tied to an order
-   * (REF-002 legacy entry point; kept for callers that mean "100%").
+   * (REF-002 legacy entry point, no production caller: the order is not read, so use
+   * reconcileRefundForOrder for anything real).
    * Same machinery as the proportional path: reconcile to C = T.
    */
   async reverseBySourceOrderIdempotent(
@@ -553,6 +565,15 @@ export class CommissionLedgerService {
         `UPDATE orders SET commission_refund_applied_cents = GREATEST(commission_refund_applied_cents, $2::bigint) WHERE id = $1`,
         [orderId, ctx.target.refundedCents.toString()],
       );
+      // A row created between the candidate read and the marker write had its own re-queue
+      // (recheckRefundsFor) swallowed by this write: look again AFTER it and re-queue if one appeared.
+      const seen = new Set(rows.map((r) => r.id));
+      if ((await this.candidateRows(ctx)).some((r) => !seen.has(r.id))) {
+        await this.ledger.manager.query(
+          `UPDATE orders SET commission_refund_applied_cents = 0, commission_refund_attempt_at = NULL WHERE id = $1`,
+          [orderId],
+        );
+      }
     }
     if (firstError && !opts?.retry) throw firstError;
     return { rows: rows.length, reversed, parked, failed };
@@ -633,7 +654,7 @@ export class CommissionLedgerService {
 
   /**
    * The row's share of THIS order as a fraction num/den of the row, or null when the row did
-   * not include the order. A row created after the order was fully refunded (the period job
+   * not include the order. A row whose base was read (meta.baseAt, else created_at) after the order was fully refunded (the period job
    * skips REFUNDED orders) or before the order became eligible never included it. A partial
    * refund before the period job is NOT netted by the job, so those rows are included.
    * Orders without a known period (full refunds before the C1-1 migration) match no TEAM /
@@ -645,7 +666,10 @@ export class CommissionLedgerService {
   ): { shareNum: bigint; shareDen: bigint } | null {
     if (row.sourceOrderId === ctx.orderId) return { shareNum: 1n, shareDen: 1n };
     if (row.type !== CommissionType.TEAM && row.type !== CommissionType.GLOBAL) return null;
-    const created = row.createdAt.getTime();
+    // The row's base was READ by the period job at meta.baseAt (rows are inserted one by one
+    // long after); compare against that instant, the insert time only as a fallback.
+    const baseAtRaw = typeof row.meta?.baseAt === 'string' ? Date.parse(row.meta.baseAt) : NaN;
+    const created = Number.isFinite(baseAtRaw) ? baseAtRaw : row.createdAt.getTime();
     if (ctx.attributionAt && created < ctx.attributionAt.getTime()) return null;
     if (ctx.refundedAt && created > ctx.refundedAt.getTime()) return null;
     let den: bigint;
@@ -664,7 +688,8 @@ export class CommissionLedgerService {
 
   /**
    * Hourly sweep: orders whose refunded cents are above their applied marker (see
-   * reconcileRefundForOrder). Covers wallet shortfalls (parked rows), lost events and
+   * reconcileRefundForOrder), least recently tried first (NULL = never tried / re-queued) so
+   * permanently parked orders rotate to the back and cannot starve the rest. Covers wallet shortfalls (parked rows), lost events and
    * commissions credited after the refund. Retries only audit state changes.
    */
   @Cron('17 * * * *')
@@ -679,7 +704,7 @@ export class CommissionLedgerService {
                                     FROM rma_requests r
                                    WHERE r.order_id = o.id AND r.status = $2), 0)
               END
-        ORDER BY o.updated_at ASC
+        ORDER BY o.commission_refund_attempt_at ASC NULLS FIRST, o.id ASC
         LIMIT $3`,
       [OrderStatus.REFUNDED, RmaStatus.COMPLETED, cap],
     )) as Array<{ id: string }>;
@@ -691,6 +716,10 @@ export class CommissionLedgerService {
       } catch {
         // already audited per row
       }
+      // rotate: an order that stays parked / failing goes to the back of the queue
+      await this.ledger.manager
+        .query(`UPDATE orders SET commission_refund_attempt_at = clock_timestamp() WHERE id = $1`, [c.id])
+        .catch(() => undefined);
     }
     return { retried: candidates.length, reversed };
   }

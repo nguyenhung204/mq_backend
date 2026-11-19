@@ -531,6 +531,7 @@ export class QuarterlyGlobalFundJob {
     fxLock?: QuarterlyFxLock | null,
   ): Promise<boolean> {
     const { start, end } = quarterRangeSettlement(periodKey);
+    const baseAt = new Date(); // instant the GMV base is read (stored in every row's meta, C1-1)
     const row = await this.orders
       .createQueryBuilder('o')
       .select('COALESCE(SUM(o.subtotal),0)', 'gmv')
@@ -612,6 +613,7 @@ export class QuarterlyGlobalFundJob {
             rankSnapshot: snap.mlmRank,
             periodKey,
             fxAsOf: lock.asOf.toISOString(),
+            baseAt: baseAt.toISOString(),
           },
         });
       }

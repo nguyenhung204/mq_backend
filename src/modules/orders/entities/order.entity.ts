@@ -162,6 +162,10 @@ export class Order {
   @Column({ name: 'commission_refund_applied_cents', type: 'bigint', default: 0 })
   commissionRefundAppliedCents: string;
 
+  /** C1-1: when the hourly sweep last tried this order (NULL = never / re-queued). */
+  @Column({ name: 'commission_refund_attempt_at', type: 'timestamptz', nullable: true })
+  commissionRefundAttemptAt: Date | null;
+
   /**
    * True when this order is the buyer's joining (first qualifying) order for Referral.
    * Set once in a transaction when eligibility is decided; never flipped back to true.
