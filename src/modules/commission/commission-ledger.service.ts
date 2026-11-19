@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomUUID } from 'crypto';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import {
   CommissionLedgerStatus,
   CommissionType,
@@ -99,6 +99,8 @@ interface RefundContext {
   attributionAt: Date | null;
   /** When a FULL refund completed (null while only partly refunded). */
   refundedAt: Date | null;
+  /** Period-job runs that counted this order: run id -> subtotal cents as counted (commission_base_orders). */
+  baseRuns: Map<string, bigint>;
   target: RefundTarget;
 }
 
@@ -337,6 +339,18 @@ export class CommissionLedgerService {
         );
       }
       if (row.type !== CommissionType.TEAM && row.type !== CommissionType.GLOBAL) return;
+      const runId = typeof row.meta?.baseRunId === 'string' ? row.meta.baseRunId : null;
+      if (runId) {
+        // the orders this row's run counted (exact), refunded ones only
+        await q.query(
+          `UPDATE orders o SET commission_refund_applied_cents = 0, commission_refund_attempt_at = NULL
+            WHERE o.commission_refund_applied_cents > 0
+              AND o.id IN (SELECT b.order_id FROM commission_base_orders b WHERE b.run_id = $1::uuid)
+              AND ($2::uuid IS NULL OR o.buyer_id = $2::uuid)`,
+          [runId, row.type === CommissionType.TEAM ? row.branchRootUserId : null],
+        );
+        return;
+      }
       const attr = `COALESCE(o.sales_eligible_at, o.sales_eligible_before_refund_at)`;
       if (row.type === CommissionType.TEAM && row.branchRootUserId && row.periodYearMonth) {
         await q.query(
@@ -543,6 +557,9 @@ export class CommissionLedgerService {
     for (const row of rows) {
       const share = this.shareOf(row, ctx);
       if (!share) continue;
+      // already applied up to this refund (cumulative state only grows): no transaction, no lock
+      const done = (row.meta?.refund as RefundMeta | undefined)?.byOrder?.[orderId];
+      if (done && BigInt(done.applied) >= ctx.target.refundedCents && !row.meta?.reversalPending) continue;
       try {
         const outcome = await this.ledger.manager.transaction((em) =>
           this.reconcileLocked(em, row.id, { ...ctx.target, ...share, rmaId }),
@@ -615,12 +632,19 @@ export class CommissionLedgerService {
       refundedAt = h[0]?.at ? new Date(h[0].at) : null;
     }
     const attributionAt = order.salesEligibleAt ?? order.salesEligibleBeforeRefundAt ?? null;
+    const runs = (await manager.query(
+      `SELECT run_id::text AS run_id, subtotal_cents::text AS cents FROM commission_base_orders WHERE order_id = $1`,
+      [orderId],
+    )) as Array<{ run_id?: string; cents?: string }>;
+    const baseRuns = new Map<string, bigint>();
+    for (const r of runs) if (typeof r.run_id === 'string' && typeof r.cents === 'string') baseRuns.set(r.run_id, BigInt(r.cents));
     return {
       orderId,
       buyerId: order.buyerId,
       subtotalCents: toCents(order.subtotal),
       attributionAt: attributionAt ? new Date(attributionAt) : null,
       refundedAt,
+      baseRuns,
       target: {
         orderId,
         refundedCents: refunded,
@@ -631,28 +655,38 @@ export class CommissionLedgerService {
     };
   }
 
-  /** Active rows that may include the order (see reconcileRefundForOrder). */
+  /**
+   * Active rows that may include the order. Rows of a period run that COUNTED the order are found through the
+   * inclusion snapshot (commission_base_orders -> meta.baseRunId), so an order never touches rows of runs that did
+   * not contain it; rows without a run id (legacy / base not stored) fall back to the buyer's month (TEAM) and the
+   * quarter (GLOBAL) of the order.
+   */
   private async candidateRows(ctx: RefundContext): Promise<CommissionLedger[]> {
     const active = [CommissionLedgerStatus.CREDITED, CommissionLedgerStatus.PENDING];
-    const where: Array<Record<string, unknown>> = active.map((status) => ({
-      sourceOrderId: ctx.orderId,
-      status,
-    }));
+    const rows = await this.ledger.find({
+      where: active.map((status) => ({ sourceOrderId: ctx.orderId, status })) as never,
+    });
+    let month: string | null = null;
+    let quarter: string | null = null;
     if (ctx.attributionAt) {
       const { y, m } = wallClockSettlement(ctx.attributionAt);
-      const month = `${y}-${String(m).padStart(2, '0')}`;
-      const quarter = periodKeyForInstant(ctx.attributionAt);
-      for (const status of active) {
-        where.push({
-          type: CommissionType.TEAM,
-          branchRootUserId: ctx.buyerId,
-          periodYearMonth: month,
-          status,
-        });
-        where.push({ type: CommissionType.GLOBAL, periodYearMonth: quarter, status });
-      }
+      month = `${y}-${String(m).padStart(2, '0')}`;
+      quarter = periodKeyForInstant(ctx.attributionAt);
     }
-    return this.ledger.find({ where: where as never });
+    const ids = (await this.ledger.manager.query(
+      `SELECT c.id AS id FROM commission_ledger c
+        WHERE c.status IN ('CREDITED', 'PENDING') AND c.source_order_id IS DISTINCT FROM $1::uuid
+          AND ( (c.meta->>'baseRunId' IS NOT NULL
+                 AND c.meta->>'baseRunId' IN (SELECT run_id::text FROM commission_base_orders WHERE order_id = $1)
+                 AND (c.type <> 'TEAM' OR c.branch_root_user_id = $2))
+             OR (c.meta->>'baseRunId' IS NULL
+                 AND ((c.type = 'TEAM' AND c.branch_root_user_id = $2 AND c.period_year_month = $3::text)
+                   OR (c.type = 'GLOBAL' AND c.period_year_month = $4::text))) )`,
+      [ctx.orderId, ctx.buyerId, month, quarter],
+    )) as Array<{ id?: string }>;
+    const wanted = ids.map((r) => r.id).filter((id): id is string => typeof id === 'string');
+    if (wanted.length) rows.push(...(await this.ledger.find({ where: { id: In(wanted) } })));
+    return rows;
   }
 
   /**
@@ -669,12 +703,20 @@ export class CommissionLedgerService {
   ): { shareNum: bigint; shareDen: bigint } | null {
     if (row.sourceOrderId === ctx.orderId) return { shareNum: 1n, shareDen: 1n };
     if (row.type !== CommissionType.TEAM && row.type !== CommissionType.GLOBAL) return null;
-    // The row's base was READ by the period job at meta.baseAt (rows are inserted one by one
-    // long after); compare against that instant, the insert time only as a fallback.
-    const baseAtRaw = typeof row.meta?.baseAt === 'string' ? Date.parse(row.meta.baseAt) : NaN;
-    const created = Number.isFinite(baseAtRaw) ? baseAtRaw : row.createdAt.getTime();
-    if (ctx.attributionAt && created < ctx.attributionAt.getTime()) return null;
-    if (ctx.refundedAt && created > ctx.refundedAt.getTime()) return null;
+    const runId = typeof row.meta?.baseRunId === 'string' ? row.meta.baseRunId : null;
+    let counted: bigint | null = null; // subtotal cents the run counted for THIS order
+    if (runId) {
+      // exact: the order is in the run's stored base or it is not (no clocks involved)
+      counted = ctx.baseRuns.get(runId) ?? null;
+      if (counted === null) return null;
+    } else {
+      // no stored base: compare clocks (legacy rows). The row's base was READ by the period job at
+      // meta.baseAt (created_at only as a fallback).
+      const baseAtRaw = typeof row.meta?.baseAt === 'string' ? Date.parse(row.meta.baseAt) : NaN;
+      const created = Number.isFinite(baseAtRaw) ? baseAtRaw : row.createdAt.getTime();
+      if (ctx.attributionAt && created < ctx.attributionAt.getTime()) return null;
+      if (ctx.refundedAt && created > ctx.refundedAt.getTime()) return null;
+    }
     let den: bigint;
     if (row.type === CommissionType.TEAM) {
       den = toCents(row.baseAmount);
@@ -684,7 +726,8 @@ export class CommissionLedgerService {
       den = toCents(gmv.toFixed(2));
     }
     if (den <= 0n) return null;
-    const num = ctx.subtotalCents < den ? ctx.subtotalCents : den;
+    const own = counted ?? ctx.subtotalCents;
+    const num = own < den ? own : den;
     if (num <= 0n) return null;
     return { shareNum: num, shareDen: den };
   }

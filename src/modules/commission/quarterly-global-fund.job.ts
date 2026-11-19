@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -531,15 +532,41 @@ export class QuarterlyGlobalFundJob {
     fxLock?: QuarterlyFxLock | null,
   ): Promise<boolean> {
     const { start, end } = quarterRangeSettlement(periodKey);
-    const baseAt = new Date(); // instant the GMV base is read (stored in every row's meta, C1-1)
-    const row = await this.orders
-      .createQueryBuilder('o')
-      .select('COALESCE(SUM(o.subtotal),0)', 'gmv')
-      .where('o.sales_eligible_at IS NOT NULL')
-      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
-      .andWhere('o.sales_eligible_at >= :start', { start })
-      .andWhere('o.sales_eligible_at < :end', { end })
-      .getRawOne<{ gmv: string }>();
+    const baseAt = new Date(); // instant the GMV base is read (kept in meta for rows without a run id)
+    const gmvQuery = (orders: Repository<Order>) =>
+      orders
+        .createQueryBuilder('o')
+        .select('COALESCE(SUM(o.subtotal),0)', 'gmv')
+        .where('o.sales_eligible_at IS NOT NULL')
+        .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
+        .andWhere('o.sales_eligible_at >= :start', { start })
+        .andWhere('o.sales_eligible_at < :end', { end })
+        .getRawOne<{ gmv: string }>();
+    // GMV and the inclusion snapshot are read in ONE REPEATABLE READ snapshot, so the stored set is
+    // exactly what the GMV counted
+    let baseRunId: string | null = null;
+    let row: { gmv: string } | undefined;
+    const manager = this.orders.manager;
+    if (manager?.transaction) {
+      try {
+        const out = await manager.transaction('REPEATABLE READ', async (em) => {
+          const r = await gmvQuery(em.getRepository(Order));
+          const runId = randomUUID();
+          await em.query(
+            `INSERT INTO commission_base_orders (run_id, order_id, period_kind, period_key, subtotal_cents)
+             SELECT $1, o.id, 'QUARTER', $2, ROUND(o.subtotal * 100)::bigint FROM orders o
+              WHERE o.sales_eligible_at IS NOT NULL AND o.status <> $3 AND o.sales_eligible_at >= $4 AND o.sales_eligible_at < $5`,
+            [runId, periodKey, OrderStatus.REFUNDED, start, end],
+          );
+          return { r, runId };
+        });
+        row = out.r;
+        baseRunId = out.runId;
+      } catch {
+        row = undefined;
+      }
+    }
+    if (!row) row = await gmvQuery(this.orders);
     const gmv = Number(row?.gmv ?? 0);
     if (gmv <= 0) return false;
 
@@ -614,6 +641,7 @@ export class QuarterlyGlobalFundJob {
             periodKey,
             fxAsOf: lock.asOf.toISOString(),
             baseAt: baseAt.toISOString(),
+            ...(baseRunId ? { baseRunId } : {}),
           },
         });
       }

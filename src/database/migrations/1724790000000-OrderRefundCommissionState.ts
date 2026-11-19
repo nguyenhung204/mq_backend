@@ -9,6 +9,9 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *    has been fully applied; the hourly sweep picks up orders whose refunded cents are above it.
  *  - commission_refund_attempt_at: when the hourly sweep last tried the order (NULL = never / re-queued); the sweep
  *    takes the least recently tried orders first so permanently parked orders cannot starve the rest.
+ *  - commission_base_orders: the exact set of orders (with subtotal) the monthly TEAM job and the quarterly GLOBAL job counted
+ *    in ONE base read (run_id, stored in meta.baseRunId of every row of that run). "Was order O counted in row R" is a lookup
+ *    here, never an inference from clocks. Bookkeeping only: no commission formula reads it.
  * Nullable / constant default only (metadata-only in Postgres 11+), idempotent, no data is rewritten.
  */
 export class OrderRefundCommissionState1724790000000 implements MigrationInterface {
@@ -24,9 +27,24 @@ export class OrderRefundCommissionState1724790000000 implements MigrationInterfa
     await queryRunner.query(
       `ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "commission_refund_attempt_at" TIMESTAMPTZ NULL`,
     );
+    await queryRunner.query(`
+      CREATE TABLE IF NOT EXISTS "commission_base_orders" (
+        "run_id" uuid NOT NULL,
+        "order_id" uuid NOT NULL,
+        "period_kind" varchar(8) NOT NULL,
+        "period_key" varchar(8) NOT NULL,
+        "subtotal_cents" bigint NOT NULL,
+        "taken_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        CONSTRAINT "pk_commission_base_orders" PRIMARY KEY ("run_id", "order_id")
+      )
+    `);
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "idx_commission_base_orders_order" ON "commission_base_orders" ("order_id")`,
+    );
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`DROP TABLE IF EXISTS "commission_base_orders"`);
     await queryRunner.query(`ALTER TABLE "orders" DROP COLUMN IF EXISTS "commission_refund_attempt_at"`);
     await queryRunner.query(`ALTER TABLE "orders" DROP COLUMN IF EXISTS "commission_refund_applied_cents"`);
     await queryRunner.query(`ALTER TABLE "orders" DROP COLUMN IF EXISTS "sales_eligible_before_refund_at"`);

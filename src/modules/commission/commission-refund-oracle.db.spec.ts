@@ -14,6 +14,7 @@ import { WalletTransaction } from '../wallet/entities/wallet-transaction.entity'
 import { Wallet } from '../wallet/entities/wallet.entity';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { CommissionLedgerService } from './commission-ledger.service';
+import { CommissionBaseOrder } from './entities/commission-base-order.entity';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { periodKeyForInstant, wallClockSettlement } from './settlement-time';
 
@@ -42,7 +43,7 @@ const URL = process.env.TEST_DB_URL;
 
   beforeAll(async () => {
     ds = await openScratchDb('t_refund_oracle', {
-      entities: [CommissionLedger, Order, OrderStatusHistory, RmaRequest, Wallet, WalletTransaction],
+      entities: [CommissionBaseOrder, CommissionLedger, Order, OrderStatusHistory, RmaRequest, Wallet, WalletTransaction],
       synchronize: true,
     });
     walletLedger = new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction));
@@ -63,7 +64,7 @@ const URL = process.env.TEST_DB_URL;
   beforeEach(async () => {
     jest.clearAllMocks();
     process.env.COMMISSION_PAYOUT_HOLD = 'false';
-    await ds.query('TRUNCATE commission_ledger, orders, order_status_history, rma_requests, wallets, wallet_transactions CASCADE');
+    await ds.query('TRUNCATE commission_base_orders, commission_ledger, orders, order_status_history, rma_requests, wallets, wallet_transactions CASCADE');
   });
 
   // ---- fixtures -------------------------------------------------------------------------
