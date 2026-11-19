@@ -387,6 +387,25 @@ describe('route authorization enumeration', () => {
     ['POST /admin/orders/checkout', F, T, T, F, F, F, F], // admin-on-behalf checkout: staff only
     ['POST /admin/orders/shipping-quote', F, T, T, F, F, F, F],
     ['GET /admin/orders', T, T, T, T, T, T, F],
+    // C2 refund cases: buyer / seller own routes (RESPOND_REFUND_CASE = BUYER self, SELLER shop; the service then requires being a party)
+    ['GET /refund-cases/as-buyer', F, F, F, F, F, T, T],
+    ['GET /refund-cases/as-seller', F, F, F, F, F, T, T],
+    ['GET /refund-cases/:id', F, F, F, F, F, T, T],
+    ['POST /refund-cases/:id/mark-paid', F, F, F, F, F, T, T],
+    ['POST /refund-cases/:id/confirm', F, F, F, F, F, T, T],
+    ['POST /refund-cases/:id/dispute', F, F, F, F, F, T, T],
+    // C2-3 staff tracking: read = ADMIN, SUPER_ADMIN, ACCOUNTANT, CS; override = ADMIN, SUPER_ADMIN only
+    ['GET /admin/refund-cases', T, T, T, F, T, F, F],
+    ['GET /admin/refund-cases/summary', T, T, T, F, T, F, F],
+    ['GET /admin/refund-cases/:id', T, T, T, F, T, F, F],
+    ['POST /admin/refund-cases/:id/override', F, T, T, F, F, F, F],
+    // C2-4 accounting exports: ACCOUNTANT, ADMIN, SUPER_ADMIN
+    ['GET /admin/accounting-export/refund-cases', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/refund-cases/summary', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/commission-ledger', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/commission-ledger/summary', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/wallet-transactions', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/wallet-transactions/summary', T, T, T, F, F, F, F],
   ];
 
   it.each(TRUTH)('truth table: %s', (key, acc, adm, sup, wh, cs, sel, buy) => {
@@ -408,6 +427,36 @@ describe('route authorization enumeration', () => {
       SELLER: sel,
       BUYER: buy,
     });
+  });
+
+  it('C2: refund-case routes use the new permissions; own routes sit outside /admin, tracking static paths precede :id', () => {
+    const own = routes.filter((r) => r.path.startsWith('/refund-cases'));
+    expect(own.length).toBe(6);
+    for (const r of own) expect(r.permissions).toEqual([Permission.RESPOND_REFUND_CASE]);
+    const adm = routes.filter((r) => r.path.startsWith('/admin/refund-cases'));
+    expect(adm.map((r) => [r.key, r.permissions])).toEqual(
+      expect.arrayContaining([
+        ['GET /admin/refund-cases', [Permission.VIEW_REFUND_CASES]],
+        ['GET /admin/refund-cases/summary', [Permission.VIEW_REFUND_CASES]],
+        ['GET /admin/refund-cases/:id', [Permission.VIEW_REFUND_CASES]],
+        ['POST /admin/refund-cases/:id/override', [Permission.OVERRIDE_REFUND_CASE]],
+      ]),
+    );
+    expect(adm).toHaveLength(4);
+    // no refund-case route is an approval action: nobody holds APPROVE scope on these permissions
+    expect(adm.concat(own).some((r) => r.approval)).toBe(false);
+    for (const [ctrl, statics, param] of [
+      ['AdminRefundCasesController', ['list', 'summary'], 'get'],
+      ['RefundCasesController', ['asBuyer', 'asSeller'], 'get'],
+    ] as const) {
+      const cls = routes.find((r) => r.controller === ctrl)!.cls.prototype as Record<string, unknown>;
+      const names = Object.getOwnPropertyNames(cls);
+      for (const st of statics) expect(names.indexOf(st)).toBeLessThan(names.indexOf(param));
+    }
+    for (const r of routes.filter((x) => x.path.startsWith('/admin/accounting-export'))) {
+      expect(r.permissions).toEqual([Permission.EXPORT_ACCOUNTING]);
+      expect(r.method).toBe('GET');
+    }
   });
 
   it('payout-resolve is a direct action: PROCESS_PAYOUT, never an @ApprovalAction', () => {

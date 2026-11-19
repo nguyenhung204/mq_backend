@@ -49,9 +49,12 @@ import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
 import { Order } from './modules/orders/entities/order.entity';
 import { OrderProofFile } from './modules/orders/entities/order-proof-file.entity';
 import { OrderRefundObligation } from './modules/orders/entities/order-refund-obligation.entity';
+import { RefundCase } from './modules/orders/refund-cases/entities/refund-case.entity';
+import { RefundCaseEvent } from './modules/orders/refund-cases/entities/refund-case-event.entity';
 import { SystemSettingHistory } from './modules/settings/entities/system-setting-history.entity';
 import { SystemSetting } from './modules/settings/entities/system-setting.entity';
 import { SettingsModule } from './modules/settings/settings.module';
+import { AccountingExportModule } from './modules/accounting-export/accounting-export.module';
 import { DividendModule } from './modules/dividend/dividend.module';
 import { DividendRate } from './modules/dividend/entities/dividend-rate.entity';
 import { DividendSlotEntry } from './modules/dividend/entities/dividend-slot-entry.entity';
@@ -147,6 +150,8 @@ import { FxModule } from './modules/fx/fx.module';
           Order,
           OrderProofFile,
           OrderRefundObligation,
+          RefundCase,
+          RefundCaseEvent,
           WashTradingFlag,
           SystemSetting,
           SystemSettingHistory,
@@ -245,6 +250,7 @@ import { FxModule } from './modules/fx/fx.module';
     RbacAdminModule,
     FxModule,
     SettingsModule,
+    AccountingExportModule,
     DividendModule,
   ],
   controllers: [HealthController],
