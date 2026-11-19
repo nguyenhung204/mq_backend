@@ -17,7 +17,7 @@ export class OrderPaidAtHistory1724780000000 implements MigrationInterface {
         "id" uuid NOT NULL DEFAULT gen_random_uuid(),
         "order_id" uuid NOT NULL,
         "changed_by" uuid NOT NULL,
-        "changed_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "changed_at" TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
         "old_paid_at" TIMESTAMPTZ NOT NULL,
         "new_paid_at" TIMESTAMPTZ NOT NULL,
         "reason" text NOT NULL,

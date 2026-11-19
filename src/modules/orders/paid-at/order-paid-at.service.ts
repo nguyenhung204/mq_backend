@@ -74,6 +74,8 @@ export class OrderPaidAtService {
       await manager.insert(OrderPaidAtHistory, {
         orderId: order.id,
         changedBy: actor.id,
+        // statement time, not transaction start: a writer that waited on the row lock sorts after the one it waited for
+        changedAt: () => 'clock_timestamp()',
         oldPaidAt: old,
         newPaidAt: next,
         reason,

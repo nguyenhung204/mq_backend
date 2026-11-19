@@ -13,7 +13,7 @@ export class OrderPaidAtHistory {
   @Column({ name: 'changed_by', type: 'uuid' })
   changedBy: string;
 
-  @Column({ name: 'changed_at', type: 'timestamptz', default: () => 'now()' })
+  @Column({ name: 'changed_at', type: 'timestamptz', default: () => 'clock_timestamp()' })
   changedAt: Date;
 
   @Column({ name: 'old_paid_at', type: 'timestamptz' })
