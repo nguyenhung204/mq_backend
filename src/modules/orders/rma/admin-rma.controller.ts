@@ -17,6 +17,8 @@ import { RequirePermissions } from '../../../common/decorators/require-permissio
 import { ScopedAdminRoute } from '../../../common/decorators/approval-action.decorator';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
+import { UserRole } from '../../../common/constants/user-role';
+import { RmaRefundAmountInvalidException } from '../../../common/errors/domain.exceptions';
 import { normalizePagination } from '../../../common/pagination';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { ListRmaQueryDto } from '../dto/list-rma-query.dto';
@@ -63,11 +65,22 @@ export class AdminRmaController {
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.PROCESS_RMA)
   @ApiOperation({ summary: 'Admin override approve REQUESTED RMA; optional partial refundAmount (<= remaining)' })
-  approve(
+  async approve(
     @CurrentUser() user: AuthUser,
     @Param('rmaId', ParseUUIDPipe) rmaId: string,
     @Body() dto: ApproveRmaDto,
   ) {
+    // C1-3 (narrowed after review): the seller route may send refundAmount for the seller's own shop;
+    // on THIS route (ALL-scope roles incl. CS / WAREHOUSE, any shop) only ADMIN / SUPER_ADMIN may,
+    // because the amount decides how much commission of third parties is clawed back.
+    if (
+      dto.refundAmount !== undefined &&
+      !user.roles.some((r) => r === UserRole.ADMIN || r === UserRole.SUPER_ADMIN)
+    ) {
+      throw new RmaRefundAmountInvalidException(
+        'Only ADMIN / SUPER_ADMIN may set a partial refundAmount on the admin route',
+      );
+    }
     return this.rmaService.approve(
       user.id,
       user.roles,
