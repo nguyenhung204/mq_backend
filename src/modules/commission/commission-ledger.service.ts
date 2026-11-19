@@ -24,7 +24,12 @@ import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
-import { periodKeyForInstant, wallClockSettlement } from './settlement-time';
+import {
+  isQuarterPeriodKey,
+  periodKeyForInstant,
+  quarterRangeSettlement,
+  wallClockSettlement,
+} from './settlement-time';
 import { fromCents, toCents } from './refund-reversal-math';
 import {
   convertCommissionTwdToPoints,
@@ -226,6 +231,7 @@ export class CommissionLedgerService {
           idempotencyKey: pending.idempotencyKey,
         },
       });
+      await this.recheckRefundsFor(pending);
       return pending;
     }
 
@@ -302,7 +308,46 @@ export class CommissionLedgerService {
       { ledgerId: saved.id, amount: String(pointsMeta.points) },
     );
 
+    await this.recheckRefundsFor(saved);
     return saved;
+  }
+
+  /**
+   * C1-1: a TEAM / GLOBAL row is created by the period job AFTER the orders it includes may
+   * already have been (partly) refunded: the refund-time reconcile found no row and advanced the
+   * order's applied marker. Put the marker of every refunded order this row covers back to 0 so
+   * the hourly sweep reconciles them against the new row (reconcile is idempotent per (row, order),
+   * rows that do not include an order are skipped by shareOf). Best effort: a failure only delays
+   * the clawback until the next trigger and is audited. The period jobs themselves are unchanged.
+   */
+  private async recheckRefundsFor(row: CommissionLedger): Promise<void> {
+    if (row.type !== CommissionType.TEAM && row.type !== CommissionType.GLOBAL) return;
+    try {
+      const attr = `COALESCE(o.sales_eligible_at, o.sales_eligible_before_refund_at)`;
+      if (row.type === CommissionType.TEAM && row.branchRootUserId && row.periodYearMonth) {
+        await this.ledger.manager.query(
+          `UPDATE orders o SET commission_refund_applied_cents = 0
+            WHERE o.buyer_id = $1 AND o.commission_refund_applied_cents > 0
+              AND to_char(timezone('Asia/Taipei', ${attr}), 'YYYY-MM') = $2`,
+          [row.branchRootUserId, row.periodYearMonth],
+        );
+      } else if (row.type === CommissionType.GLOBAL && row.periodYearMonth && isQuarterPeriodKey(row.periodYearMonth)) {
+        const { start, end } = quarterRangeSettlement(row.periodYearMonth);
+        await this.ledger.manager.query(
+          `UPDATE orders o SET commission_refund_applied_cents = 0
+            WHERE o.commission_refund_applied_cents > 0 AND ${attr} >= $1 AND ${attr} < $2`,
+          [start, end],
+        );
+      }
+    } catch (err) {
+      this.audit.error({
+        action: 'commission.refund.recheck',
+        outcome: 'failure',
+        resourceType: 'commission_ledger',
+        resourceId: row.id,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   /**

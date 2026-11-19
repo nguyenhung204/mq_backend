@@ -229,6 +229,40 @@ const URL = process.env.TEST_DB_URL;
     expect(await debited(u2)).toBe(oraclePts(p, 100000n, 100000n, 40000n, 100000n));
   });
 
+  // The realistic order of events: the partial refund completes inside the 7-day window, BEFORE the
+  // order is eligible and before any TEAM / GLOBAL row exists; the period job creates the rows later.
+  it.each([['false'], ['true']])(
+    'partial refund first, period-job rows later (COMMISSION_PAYOUT_HOLD=%s): the sweep still claws the share back',
+    async (hold) => {
+      process.env.COMMISSION_PAYOUT_HOLD = hold;
+      const buyer = randomUUID();
+      const [ut, ug] = [randomUUID(), randomUUID()];
+      const o = await mkOrder(buyer, '1000.00', '1000.00', { eligible: null });
+      await complete(o, '400.00');
+      // refund-time trigger: no attribution, no rows yet
+      const early = await svc.reconcileRefundForOrder(o);
+      expect(early).toMatchObject({ rows: 0, reversed: 0 });
+      expect((await ds.query('SELECT commission_refund_applied_cents AS c FROM orders WHERE id=$1', [o]))[0].c).toBe('40000');
+      // the order becomes eligible, then the monthly / quarterly jobs create their rows
+      await ds.query('UPDATE orders SET sales_eligible_at = $2 WHERE id = $1', [o, ELIGIBLE]);
+      await team(ut, buyer, 3000, 150);
+      await global(ug, 1_000_000, 400);
+      const sweep = await svc.retryPendingReversals();
+      expect(sweep.reversed).toBe(2);
+      await svc.retryPendingReversals(); // nothing left, no double clawback
+      const t = await rowOf(ut, CommissionType.TEAM);
+      const g = await rowOf(ug, CommissionType.GLOBAL);
+      expect(cents(t.payoutAmount)).toBe(15000n - oracleTwd(15000n, 100000n, 300000n, 40000n, 100000n));
+      expect(cents(g.payoutAmount)).toBe(40000n - oracleTwd(40000n, 100000n, 100000000n, 40000n, 100000n));
+      if (hold === 'false') {
+        expect(await debited(ut)).toBe(oraclePts(await credited(ut), 100000n, 300000n, 40000n, 100000n));
+        expect(await debited(ug)).toBe(oraclePts(await credited(ug), 100000n, 100000000n, 40000n, 100000n));
+      } else {
+        expect(await ds.getRepository(Wallet).count()).toBe(0);
+      }
+    },
+  );
+
   it('PENDING (held) TEAM row: the TWD amount is reduced by the oracle, nothing touches the wallet', async () => {
     process.env.COMMISSION_PAYOUT_HOLD = 'true';
     const buyer = randomUUID();
