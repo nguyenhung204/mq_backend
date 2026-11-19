@@ -1,5 +1,6 @@
 import {
   PAYMENT_PROOF_NOTICE_DAYS_BEFORE,
+  PAYMENT_PROOF_RETENTION_YEARS,
   PROOF_NOTICE_DAY,
   PROOF_REMIND_DAY,
   PROOF_RETENTION_DAYS,
@@ -64,60 +65,70 @@ export function toProofRetentionView(input: {
   };
 }
 
-// ── R7: payment proofs, 1 year from order completion ─────────────────────────
+// ── R7 + C1-5: payment proofs, 2 years from completion / cancel / refund ─────
+
+/** Statuses whose bills are kept 2 years from the cancel / refund date instead of the delivery date. */
+export const CLOSED_PROOF_STATUSES = ['CANCELLED', 'REFUNDED', 'REFUND_APPROVED'] as const;
 
 /**
  * Midnight Asia/Taipei (as an instant) of the first day a payment proof may be
- * deleted: completion date + 1 year + 1 day, all on the Taipei calendar.
- * Completed 2026-11-15 -> deletable from 2027-11-16 00:00 Taipei.
- * A 29 February completion has its anniversary on 1 March of a common year
- * (the later reading, so a proof is never kept shorter than a year), hence
- * deletable from 2 March.
+ * deleted: start date + 2 years + 1 day, all on the Taipei calendar.
+ * Completed 2026-11-15 -> deletable from 2028-11-16 00:00 Taipei.
+ * A 29 February start has its anniversary on 1 March of a common year
+ * (the later reading, so a proof is never kept shorter than the period), hence
+ * deletable from 2 March (two years after a leap day is never a leap year).
  */
-export function proofDeletableFrom(completedAt: Date): Date {
-  const local = new Date(completedAt.getTime() + TAIPEI_OFFSET_MS);
+export function proofDeletableFrom(startAt: Date): Date {
+  const local = new Date(startAt.getTime() + TAIPEI_OFFSET_MS);
   // Date.UTC rolls 29 Feb of a common year over to 1 March, which is the rule above.
   const anniversary = Date.UTC(
-    local.getUTCFullYear() + 1,
+    local.getUTCFullYear() + PAYMENT_PROOF_RETENTION_YEARS,
     local.getUTCMonth(),
     local.getUTCDate(),
   );
   return new Date(anniversary + MS_DAY - TAIPEI_OFFSET_MS);
 }
 
-/** Instant (midnight Taipei) from which the notice `daysBefore` the deletion day is due. */
+/** Instant (midnight Taipei) from which the (single) notice `daysBefore` the deletion day is due. */
 export function proofNoticeDueFrom(
-  completedAt: Date,
+  startAt: Date,
   daysBefore: (typeof PAYMENT_PROOF_NOTICE_DAYS_BEFORE)[number],
 ): Date {
-  return new Date(proofDeletableFrom(completedAt).getTime() - daysBefore * MS_DAY);
+  return new Date(proofDeletableFrom(startAt).getTime() - daysBefore * MS_DAY);
 }
 
-/** True when the order counts as completed for retention purposes. */
-export function paymentProofCompletedAt(order: {
+type ProofOrder = {
   status: string;
   deliveredAt?: Date | string | null;
-}): Date | null {
-  if (order.status !== 'DELIVERED' || !order.deliveredAt) return null;
-  const d = new Date(order.deliveredAt);
+  /** Latest cancel / refund moment (status history), for a closed order. */
+  closedAt?: Date | string | null;
+};
+
+/**
+ * The date the retention period starts from: delivery for a completed order,
+ * cancel/refund date for a closed one, null while the order is in flight (kept).
+ */
+export function paymentProofRetentionStart(order: ProofOrder): Date | null {
+  let raw: Date | string | null | undefined = null;
+  if (order.status === 'DELIVERED') raw = order.deliveredAt;
+  else if ((CLOSED_PROOF_STATUSES as readonly string[]).includes(order.status)) raw = order.closedAt;
+  if (!raw) return null;
+  const d = new Date(raw);
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-/** Purge guard used by the job: only completed orders, only from the deletion day on. */
-export function isPaymentProofPurgeable(
-  order: { status: string; deliveredAt?: Date | string | null },
-  now: Date,
-): boolean {
-  const completedAt = paymentProofCompletedAt(order);
-  if (!completedAt) return false;
-  return now.getTime() >= proofDeletableFrom(completedAt).getTime();
+/** Purge guard used by the job: only orders with a retention start, only from the deletion day on. */
+export function isPaymentProofPurgeable(order: ProofOrder, now: Date): boolean {
+  const start = paymentProofRetentionStart(order);
+  if (!start) return false;
+  return now.getTime() >= proofDeletableFrom(start).getTime();
 }
 
 export function toPaymentProofRetentionView(input: {
   url?: string | null;
   uploadedAt?: Date | string | null;
   purgedAt?: Date | string | null;
-  order: { status: string; deliveredAt?: Date | string | null };
+  order: ProofOrder;
   now?: Date;
 }): ProofRetentionView {
   const now = input.now ?? new Date();
@@ -127,12 +138,13 @@ export function toPaymentProofRetentionView(input: {
   if (!input.url || !input.uploadedAt) {
     return { status: 'none', deleteAt: null, daysUntilDelete: null };
   }
-  const completedAt = paymentProofCompletedAt(input.order);
-  // Not completed: kept until it is; there is no deletion date yet.
-  if (!completedAt) {
+  const start = paymentProofRetentionStart(input.order);
+  // No start date known (in flight, or a closed order whose date the caller did not load):
+  // kept, and no deletion date is shown.
+  if (!start) {
     return { status: 'live', deleteAt: null, daysUntilDelete: null };
   }
-  const deleteAt = proofDeletableFrom(completedAt);
+  const deleteAt = proofDeletableFrom(start);
   const leftMs = deleteAt.getTime() - now.getTime();
   const daysUntilDelete = leftMs <= 0 ? 0 : Math.max(1, Math.ceil(leftMs / MS_DAY));
   const firstNotice = Math.max(...PAYMENT_PROOF_NOTICE_DAYS_BEFORE);
@@ -142,21 +154,3 @@ export function toPaymentProofRetentionView(input: {
     daysUntilDelete,
   };
 }
-
-/**
- * Payment proof of a CANCELLED / REFUNDED / REFUND_APPROVED order (including a DELIVERED
- * order that was refunded later): kept for the upload-based period only (same cutoff as the
- * RMA files), not for a year. In-flight and DELIVERED orders never match here.
- */
-export function isClosedOrderPaymentProofPurgeable(
-  order: { status: string },
-  file: { uploadedAt: Date },
-  now: Date,
-): boolean {
-  return (
-    (CLOSED_STATUS_VALUES as readonly string[]).includes(order.status) &&
-    file.uploadedAt.getTime() <= proofPurgeCutoffAt(now).getTime()
-  );
-}
-
-const CLOSED_STATUS_VALUES = ['CANCELLED', 'REFUNDED', 'REFUND_APPROVED'] as const;

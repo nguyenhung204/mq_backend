@@ -4,10 +4,10 @@ import {
   PROOF_RETENTION_DAYS,
 } from '../../../common/constants/order.constants';
 import {
-  isClosedOrderPaymentProofPurgeable,
   proofNoticeCutoffAt,
   proofPurgeCutoffAt,
   isPaymentProofPurgeable,
+  paymentProofRetentionStart,
   proofDeletableFrom,
   proofNoticeDueFrom,
   proofRemindCutoffAt,
@@ -68,64 +68,82 @@ describe('proof-retention cutoffs', () => {
   });
 });
 
-describe('R7 payment proof retention: 1 year from completion (Asia/Taipei dates)', () => {
+describe('R7 + C1-5 payment proof retention: 2 years from completion / cancel / refund (Asia/Taipei dates)', () => {
   const iso = (d: Date) => d.toISOString();
 
-  it('completed 2026-11-15 -> deletable from 2027-11-16 (Taipei midnight)', () => {
-    expect(iso(proofDeletableFrom(new Date('2026-11-15T04:00:00Z')))).toBe('2027-11-15T16:00:00.000Z');
+  it('completed 2026-11-15 -> deletable from 2028-11-16 (Taipei midnight)', () => {
+    expect(iso(proofDeletableFrom(new Date('2026-11-15T04:00:00Z')))).toBe('2028-11-15T16:00:00.000Z');
   });
 
   it('uses the Taipei calendar date: 2026-11-14T16:00Z is already 2026-11-15 in Taipei', () => {
-    // 15 Nov 00:00 Taipei and 15 Nov 23:59 Taipei give the same deletion day
-    expect(iso(proofDeletableFrom(new Date('2026-11-14T16:00:00Z')))).toBe('2027-11-15T16:00:00.000Z');
-    expect(iso(proofDeletableFrom(new Date('2026-11-15T15:59:59Z')))).toBe('2027-11-15T16:00:00.000Z');
-    // one second later it is 16 Nov in Taipei: a day later
-    expect(iso(proofDeletableFrom(new Date('2026-11-15T16:00:00Z')))).toBe('2027-11-16T16:00:00.000Z');
-    // 13:59Z the day before is still 14 Nov (UTC 15 Nov would be wrong the other way round)
-    expect(iso(proofDeletableFrom(new Date('2026-11-14T15:59:59Z')))).toBe('2027-11-14T16:00:00.000Z');
+    expect(iso(proofDeletableFrom(new Date('2026-11-14T16:00:00Z')))).toBe('2028-11-15T16:00:00.000Z');
+    expect(iso(proofDeletableFrom(new Date('2026-11-15T15:59:59Z')))).toBe('2028-11-15T16:00:00.000Z');
+    expect(iso(proofDeletableFrom(new Date('2026-11-15T16:00:00Z')))).toBe('2028-11-16T16:00:00.000Z');
+    expect(iso(proofDeletableFrom(new Date('2026-11-14T15:59:59Z')))).toBe('2028-11-14T16:00:00.000Z');
   });
 
-  it('leap day: completed 2024-02-29 -> anniversary 2025-03-01, deletable from 2025-03-02', () => {
-    expect(iso(proofDeletableFrom(new Date('2024-02-29T04:00:00Z')))).toBe('2025-03-01T16:00:00.000Z');
+  it('leap day: started 2024-02-29 -> anniversary 2026-03-01, deletable from 2026-03-02 (Taipei)', () => {
+    expect(iso(proofDeletableFrom(new Date('2024-02-29T04:00:00Z')))).toBe('2026-03-01T16:00:00.000Z');
   });
 
-  it('completed 2023-02-28 -> anniversary 2024-02-28 (a leap-year Feb 29 is not skipped), deletable from 2024-02-29', () => {
-    expect(iso(proofDeletableFrom(new Date('2023-02-28T04:00:00Z')))).toBe('2024-02-28T16:00:00.000Z');
+  it('started 2022-02-28 -> anniversary 2024-02-28 (a leap-year Feb 29 is not skipped), deletable from 2024-02-29', () => {
+    expect(iso(proofDeletableFrom(new Date('2022-02-28T04:00:00Z')))).toBe('2024-02-28T16:00:00.000Z');
   });
 
-  it('completed 2023-03-01 -> deletable from 2024-03-02', () => {
-    expect(iso(proofDeletableFrom(new Date('2023-03-01T04:00:00Z')))).toBe('2024-03-01T16:00:00.000Z');
+  it('year end: started 2025-12-31 -> deletable from 2028-01-01 (Taipei)', () => {
+    expect(iso(proofDeletableFrom(new Date('2025-12-31T04:00:00Z')))).toBe('2027-12-31T16:00:00.000Z');
   });
 
-  it('year end: completed 2025-12-31 -> deletable from 2027-01-01', () => {
-    expect(iso(proofDeletableFrom(new Date('2025-12-31T04:00:00Z')))).toBe('2026-12-31T16:00:00.000Z');
+  it('the one notice is due 30 days before the deletion day', () => {
+    const c = new Date('2026-11-15T04:00:00Z'); // deletion day 2028-11-16
+    expect(iso(proofNoticeDueFrom(c, 30))).toBe('2028-10-16T16:00:00.000Z'); // 2028-10-17 Taipei
   });
 
-  it('notices are due 30 and 15 days before the deletion day', () => {
-    const c = new Date('2026-11-15T04:00:00Z'); // deletion day 2027-11-16
-    expect(iso(proofNoticeDueFrom(c, 30))).toBe('2027-10-16T16:00:00.000Z'); // 2027-10-17 Taipei
-    expect(iso(proofNoticeDueFrom(c, 15))).toBe('2027-10-31T16:00:00.000Z'); // 2027-11-01 Taipei
+  describe('retention start', () => {
+    const d = new Date('2026-11-15T04:00:00Z');
+    const c = new Date('2026-03-01T04:00:00Z');
+    it('DELIVERED starts at delivered_at; CANCELLED / REFUNDED / REFUND_APPROVED at the cancel/refund moment; in flight never', () => {
+      expect(paymentProofRetentionStart({ status: 'DELIVERED', deliveredAt: d, closedAt: c })).toEqual(d);
+      for (const status of ['CANCELLED', 'REFUNDED', 'REFUND_APPROVED']) {
+        expect(paymentProofRetentionStart({ status, deliveredAt: d, closedAt: c })).toEqual(c);
+        expect(paymentProofRetentionStart({ status, deliveredAt: d, closedAt: null })).toBeNull();
+      }
+      for (const status of ['PENDING', 'PAID', 'CONFIRMED', 'PACKED', 'SHIPPED']) {
+        expect(paymentProofRetentionStart({ status, deliveredAt: d, closedAt: c })).toBeNull();
+      }
+    });
   });
 
   describe('purge guard', () => {
     const delivered = { status: 'DELIVERED', deliveredAt: new Date('2026-11-15T04:00:00Z') };
-    const from = new Date('2027-11-15T16:00:00Z');
+    const from = new Date('2028-11-15T16:00:00Z');
 
     it('purgeable exactly at the start of the deletion day, not one ms earlier', () => {
       expect(isPaymentProofPurgeable(delivered, from)).toBe(true);
       expect(isPaymentProofPurgeable(delivered, new Date(from.getTime() - 1))).toBe(false);
     });
 
-    it('the anniversary day itself (2027-11-15 Taipei, 23:59) is still protected', () => {
-      expect(isPaymentProofPurgeable(delivered, new Date('2027-11-15T15:59:59Z'))).toBe(false);
+    it('one year after completion (the old rule) is protected now', () => {
+      expect(isPaymentProofPurgeable(delivered, new Date('2027-11-16T00:00:00Z'))).toBe(false);
     });
 
-    it.each(['PENDING', 'PAID', 'CONFIRMED', 'PACKED', 'SHIPPED', 'CANCELLED', 'REFUND_APPROVED', 'REFUNDED'])(
-      '%s is never purgeable, however old',
+    it('the anniversary day itself (2028-11-15 Taipei, 23:59) is still protected', () => {
+      expect(isPaymentProofPurgeable(delivered, new Date('2028-11-15T15:59:59Z'))).toBe(false);
+    });
+
+    it.each(['CANCELLED', 'REFUND_APPROVED', 'REFUNDED'])(
+      '%s: 2 years from the cancel/refund date, not from delivery or upload',
       (status) => {
-        expect(isPaymentProofPurgeable({ ...delivered, status }, new Date('2099-01-01T00:00:00Z'))).toBe(false);
+        const o = { status, deliveredAt: delivered.deliveredAt, closedAt: new Date('2026-12-01T04:00:00Z') };
+        expect(isPaymentProofPurgeable(o, new Date('2028-12-01T15:59:59Z'))).toBe(false);
+        expect(isPaymentProofPurgeable(o, new Date('2028-12-01T16:00:00Z'))).toBe(true);
+        expect(isPaymentProofPurgeable({ ...o, closedAt: null }, new Date('2099-01-01T00:00:00Z'))).toBe(false);
       },
     );
+
+    it.each(['PENDING', 'PAID', 'CONFIRMED', 'PACKED', 'SHIPPED'])('%s is never purgeable, however old', (status) => {
+      expect(isPaymentProofPurgeable({ ...delivered, status }, new Date('2099-01-01T00:00:00Z'))).toBe(false);
+    });
 
     it('DELIVERED without delivered_at (or with garbage) is never purgeable', () => {
       expect(isPaymentProofPurgeable({ status: 'DELIVERED', deliveredAt: null }, new Date('2099-01-01'))).toBe(false);
@@ -138,18 +156,30 @@ describe('R7 payment proof retention: 1 year from completion (Asia/Taipei dates)
     const uploadedAt = new Date('2026-11-15T03:00:00Z');
     const delivered = { status: 'DELIVERED', deliveredAt: new Date('2026-11-15T04:00:00Z') };
 
-    it('not completed: live, no deletion date', () => {
+    it('in flight: live, no deletion date', () => {
       expect(
         toPaymentProofRetentionView({ url, uploadedAt, order: { status: 'PENDING', deliveredAt: null }, now: new Date('2030-01-01') }),
       ).toEqual({ status: 'live', deleteAt: null, daysUntilDelete: null });
     });
 
     it('completed: live until 30 days before, then notice; deleteAt is the deletion day', () => {
-      const live = toPaymentProofRetentionView({ url, uploadedAt, order: delivered, now: new Date('2027-10-16T15:59:59Z') });
+      const live = toPaymentProofRetentionView({ url, uploadedAt, order: delivered, now: new Date('2028-10-16T15:59:59Z') });
       expect(live.status).toBe('live');
-      expect(live.deleteAt).toBe('2027-11-15T16:00:00.000Z');
-      const notice = toPaymentProofRetentionView({ url, uploadedAt, order: delivered, now: new Date('2027-10-16T16:00:00Z') });
+      expect(live.deleteAt).toBe('2028-11-15T16:00:00.000Z');
+      const notice = toPaymentProofRetentionView({ url, uploadedAt, order: delivered, now: new Date('2028-10-16T16:00:00Z') });
       expect(notice).toMatchObject({ status: 'notice', daysUntilDelete: 30 });
+    });
+
+    it('closed order with a known cancel date gets a deletion date; without one it shows live', () => {
+      const closed = { status: 'CANCELLED', deliveredAt: null, closedAt: new Date('2026-12-01T04:00:00Z') };
+      expect(toPaymentProofRetentionView({ url, uploadedAt, order: closed, now: new Date('2027-01-01') }).deleteAt).toBe(
+        '2028-12-01T16:00:00.000Z',
+      );
+      expect(toPaymentProofRetentionView({ url, uploadedAt, order: { status: 'CANCELLED' }, now: new Date('2027-01-01') })).toEqual({
+        status: 'live',
+        deleteAt: null,
+        daysUntilDelete: null,
+      });
     });
 
     it('purged and none keep their meaning', () => {
@@ -158,19 +188,3 @@ describe('R7 payment proof retention: 1 year from completion (Asia/Taipei dates)
     });
   });
 });
-
-describe('isClosedOrderPaymentProofPurgeable (JS guard of the upload-based rule)', () => {
-  const now = new Date('2026-11-15T00:00:00Z');
-  const cutoff = proofPurgeCutoffAt(now);
-  it('purgeable exactly at the 60-day cutoff, kept 1 ms younger; only for closed statuses', () => {
-    for (const status of ['CANCELLED', 'REFUNDED', 'REFUND_APPROVED']) {
-      expect(isClosedOrderPaymentProofPurgeable({ status }, { uploadedAt: cutoff }, now)).toBe(true);
-      expect(isClosedOrderPaymentProofPurgeable({ status }, { uploadedAt: new Date(cutoff.getTime() + 1) }, now)).toBe(false);
-      expect(isClosedOrderPaymentProofPurgeable({ status }, { uploadedAt: new Date(cutoff.getTime() - 1) }, now)).toBe(true);
-    }
-    for (const status of ['PENDING', 'PAID', 'CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED']) {
-      expect(isClosedOrderPaymentProofPurgeable({ status }, { uploadedAt: new Date(0) }, now)).toBe(false);
-    }
-  });
-});
-

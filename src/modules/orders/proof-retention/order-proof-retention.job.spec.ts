@@ -10,6 +10,7 @@ describe('OrderProofRetentionJob', () => {
     findDueForNotice: jest.fn(),
     findPaymentDueForPurge: jest.fn(),
     findPaymentDueForNotice: jest.fn(),
+    findClosedAt: jest.fn(),
     stampPurge: jest.fn(),
     stampNotice45: jest.fn(),
     stampNotice30: jest.fn(),
@@ -36,14 +37,14 @@ describe('OrderProofRetentionJob', () => {
     logger as never,
   );
 
-  // completed 2025-11-15 (Taipei) -> deletable from 2026-11-16 00:00 Taipei = 2026-11-15T16:00Z
+  // completed 2024-11-15 (Taipei) -> + 2 years + 1 day = deletable from 2026-11-16 00:00 Taipei = 2026-11-15T16:00Z
   const deliveredOrder = {
     id: 'order-1',
     code: 'ORD-1',
     buyerId: 'buyer-1',
     shopId: 'shop-1',
     status: OrderStatus.DELIVERED,
-    deliveredAt: new Date('2025-11-15T04:00:00Z'),
+    deliveredAt: new Date('2024-11-15T04:00:00Z'),
     paymentProofUrl: 'https://cdn.example/p.webp',
     paymentProofHistory: [] as Array<{ url: string | null; uploadedAt: string }>,
   };
@@ -75,6 +76,7 @@ describe('OrderProofRetentionJob', () => {
     proofFiles.findDueForNotice.mockResolvedValue([]);
     proofFiles.findPaymentDueForPurge.mockResolvedValue([]);
     proofFiles.findPaymentDueForNotice.mockResolvedValue([]);
+    proofFiles.findClosedAt.mockResolvedValue(null);
     orderRepo.findById.mockResolvedValue({ ...deliveredOrder });
     rmaRepo.findByIds.mockResolvedValue([]);
     rmaRepo.save.mockImplementation(async (r: unknown) => r);
@@ -87,7 +89,7 @@ describe('OrderProofRetentionJob', () => {
     );
   });
 
-  describe('R7 payment-proof notices (30 and 15 days before the deletion day)', () => {
+  describe('C1-5 payment-proof notice (ONE, 30 days before the deletion day)', () => {
     it('sends the 30-day notice once and stamps it', async () => {
       proofFiles.findPaymentDueForNotice.mockResolvedValueOnce([{ ...file, id: 'n30' }]);
       await job.notifyPaymentNotice(30, DELETABLE);
@@ -105,18 +107,6 @@ describe('OrderProofRetentionJob', () => {
       expect(orderNotify.dispatch).toHaveBeenCalledTimes(1);
     });
 
-    it('sends the 15-day notice with daysLeft 15', async () => {
-      proofFiles.findPaymentDueForNotice.mockResolvedValueOnce([{ ...file, id: 'n15' }]);
-      await job.notifyPaymentNotice(15, DELETABLE);
-      expect(proofFiles.stampPaymentNotice).toHaveBeenCalledWith(15, ['n15'], DELETABLE);
-      expect(orderNotify.dispatch).toHaveBeenCalledWith(
-        expect.objectContaining({
-          meta: expect.objectContaining({ daysLeft: '15' }),
-          context: expect.objectContaining({ body: expect.stringContaining('in 15 days') }),
-        }),
-      );
-    });
-
     it('the legacy 30/45-day upload-based notices no longer apply to payment files (RMA only)', async () => {
       proofFiles.findDueForNotice.mockResolvedValueOnce([
         { ...file, id: 'rma-n30', kind: OrderProofKind.RMA_EVIDENCE, rmaId: 'rma-1' },
@@ -126,7 +116,7 @@ describe('OrderProofRetentionJob', () => {
       expect(proofFiles.stampPaymentNotice).not.toHaveBeenCalled();
     });
 
-    it('runDailyRetention runs the purge and all four notice stages with one clock reading', async () => {
+    it('runDailyRetention runs the purge and the notice stages with one clock reading, and no 15-day notice any more', async () => {
       jest.useFakeTimers();
       jest.setSystemTime(DELETABLE);
       try {
@@ -137,7 +127,7 @@ describe('OrderProofRetentionJob', () => {
       expect(proofFiles.findPaymentDueForPurge).toHaveBeenCalledWith(DELETABLE);
       expect(proofFiles.findDueForRemind).toHaveBeenCalledWith(DELETABLE);
       expect(proofFiles.findDueForNotice).toHaveBeenCalledWith(DELETABLE);
-      expect(proofFiles.findPaymentDueForNotice).toHaveBeenCalledWith(15, DELETABLE);
+      expect(proofFiles.findPaymentDueForNotice).toHaveBeenCalledTimes(1);
       expect(proofFiles.findPaymentDueForNotice).toHaveBeenCalledWith(30, DELETABLE);
     });
   });
@@ -182,43 +172,40 @@ describe('OrderProofRetentionJob', () => {
       expect(proofFiles.stampPurge).not.toHaveBeenCalled();
     });
 
-    describe('orders that closed without completion: upload-based 60 days, not a year', () => {
-      const NOW60 = new Date('2026-11-15T00:00:00Z');
-      const old = new Date('2026-09-01T00:00:00Z'); // > 60 days before NOW60
-      const recent = new Date('2026-10-20T00:00:00Z'); // < 60 days
+    describe('C1-5: orders that closed without completion: 2 years from the cancel / refund date', () => {
+      const closedAt = new Date('2024-12-01T04:00:00Z'); // deletable from 2026-12-02 00:00 Taipei
+      const FROM = new Date('2026-12-01T16:00:00Z');
       it.each([OrderStatus.CANCELLED, OrderStatus.REFUND_APPROVED, OrderStatus.REFUNDED])(
-        'a %s order: the bill and its history are purged once 60 days after upload have passed',
+        'a %s order: the bill and its history are purged from the 2-year deletion day of the cancel/refund date',
         async (status) => {
           orderRepo.findById.mockResolvedValue({ ...deliveredOrder, status });
-          proofFiles.findDueForPurge.mockResolvedValueOnce([
-            { ...file, uploadedAt: old },
-            { ...file, id: 'h1', kind: OrderProofKind.PAYMENT_HISTORY, url: 'https://cdn.example/old.webp', uploadedAt: old },
+          proofFiles.findClosedAt.mockResolvedValue(closedAt);
+          proofFiles.findPaymentDueForPurge.mockResolvedValueOnce([
+            { ...file },
+            { ...file, id: 'h1', kind: OrderProofKind.PAYMENT_HISTORY, url: 'https://cdn.example/old.webp' },
           ]);
-          await job.purgeDue(NOW60);
+          await job.purgeDue(FROM);
           expect(paymentImages.tryDeleteByUrl).toHaveBeenCalledTimes(2);
-          expect(proofFiles.stampPurge).toHaveBeenCalledWith(['file-1', 'h1'], NOW60);
+          expect(proofFiles.stampPurge).toHaveBeenCalledWith(['file-1', 'h1'], FROM);
         },
       );
 
-      it('a DELIVERED order later REFUNDED is no longer on the 1-year rule', async () => {
-        orderRepo.findById.mockResolvedValue({ ...deliveredOrder, status: OrderStatus.REFUNDED });
-        proofFiles.findDueForPurge.mockResolvedValueOnce([{ ...file, uploadedAt: old }]);
-        await job.purgeDue(NOW60);
-        expect(paymentImages.tryDeleteByUrl).toHaveBeenCalledTimes(1);
-      });
-
-      it('a closed order whose bill is younger than 60 days is kept', async () => {
+      it('kept one millisecond before that day, and kept when the cancel date is unknown', async () => {
         orderRepo.findById.mockResolvedValue({ ...deliveredOrder, status: OrderStatus.CANCELLED });
-        proofFiles.findDueForPurge.mockResolvedValueOnce([{ ...file, uploadedAt: recent }]);
-        await job.purgeDue(NOW60);
+        proofFiles.findClosedAt.mockResolvedValue(closedAt);
+        proofFiles.findPaymentDueForPurge.mockResolvedValueOnce([{ ...file }]);
+        await job.purgeDue(new Date(FROM.getTime() - 1));
+        proofFiles.findClosedAt.mockResolvedValue(null);
+        proofFiles.findPaymentDueForPurge.mockResolvedValueOnce([{ ...file }]);
+        await job.purgeDue(new Date('2099-01-01T00:00:00Z'));
         expect(paymentImages.tryDeleteByUrl).not.toHaveBeenCalled();
         expect(proofFiles.stampPurge).not.toHaveBeenCalled();
       });
 
-      it('a DELIVERED order is never purged through the upload-based path, however old the bill', async () => {
-        orderRepo.findById.mockResolvedValue({ ...deliveredOrder, deliveredAt: new Date('2026-06-01T00:00:00Z') });
-        proofFiles.findDueForPurge.mockResolvedValueOnce([{ ...file, uploadedAt: old }]);
-        await job.purgeDue(NOW60);
+      it('a DELIVERED order never asks for a cancel date and is not purged by an upload-based path', async () => {
+        proofFiles.findDueForPurge.mockResolvedValueOnce([{ ...file, uploadedAt: new Date('2020-01-01T00:00:00Z') }]);
+        await job.purgeDue(new Date('2026-11-01T00:00:00Z')); // before the deletion day
+        expect(proofFiles.findClosedAt).not.toHaveBeenCalled();
         expect(paymentImages.tryDeleteByUrl).not.toHaveBeenCalled();
       });
     });
