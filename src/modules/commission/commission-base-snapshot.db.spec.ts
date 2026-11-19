@@ -2,7 +2,6 @@ import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import { randomUUID } from 'crypto';
 import { CommissionType } from '../../common/constants/commission.constants';
-import { WalletTxReason } from '../../common/constants/wallet.constants';
 import { dropScratchDb, openScratchDb } from '../../common/testing/scratch-db';
 import { OrderStatusHistory } from '../orders/entities/order-status-history.entity';
 import { Order } from '../orders/entities/order.entity';
@@ -63,7 +62,6 @@ const URL = process.env.TEST_DB_URL;
   });
 
   const cents = (s: string) => BigInt(Math.round(Number(s) * 100));
-  const money = (c: bigint) => `${c / 100n}.${String(c % 100n).padStart(2, '0')}`;
   async function mkOrder(buyerId: string, subtotal: string, o: { status?: string; eligible?: Date | null; before?: Date | null } = {}) {
     const id = randomUUID();
     await ds.getRepository(Order).insert({
@@ -84,11 +82,6 @@ const URL = process.env.TEST_DB_URL;
     await ds.query(`UPDATE orders SET status='REFUNDED', sales_eligible_before_refund_at = sales_eligible_at, sales_eligible_at = NULL WHERE id=$1`, [orderId]);
     await ds.getRepository(OrderStatusHistory).insert({ orderId, fromStatus: 'DELIVERED', toStatus: 'REFUNDED', createdAt: at } as never);
   };
-  const referral = (user: string, orderId: string, payout = 1000) =>
-    svc.creditIdempotent({
-      type: CommissionType.REFERRAL, beneficiaryUserId: user, beneficiaryRank: 3, payoutAmount: payout, baseAmount: 10000,
-      ratePercent: 10, idempotencyKey: `REFERRAL:${orderId}`, sourceOrderId: orderId,
-    });
   const team = (user: string, buyer: string, pv: number, payout: number, meta: Record<string, unknown> = {}) =>
     svc.creditIdempotent({
       type: CommissionType.TEAM, beneficiaryUserId: user, beneficiaryRank: 3, payoutAmount: payout, baseAmount: pv,
