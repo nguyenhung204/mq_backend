@@ -401,3 +401,12 @@ UPDATE users SET consecutive_qualifying_months = 0, last_loyalty_qualified_month
 - No other new env var. Nothing seeded: the default rate (10%) is implicit; slots start empty, so every quarter report shows fund 0 until an admin allocates slots.
 - Nothing pays out: the dividend module only previews. No cron.
 - Order of use: set `dividendEditWindowDays` (and the slot caps if any) in `/admin/settings`, allocate slots, then read `/admin/dividend/quarters/:quarter/report`.
+
+## 16. CR C1 deploy notes
+
+- Migrations (additive, run automatically with the others): `1724780000000-OrderPaidAtHistory` (new table + triggers), `1724790000000-OrderRefundCommissionState` (two `orders` columns, metadata-only). `deploy/initdb` needs `order_paid_at_history`, `orders.sales_eligible_before_refund_at`, `orders.commission_refund_applied_cents`.
+- The first hourly sweep after deploy looks at every order whose completed refunds are above `commission_refund_applied_cents` (0 for all existing rows): fully refunded legacy orders have their REFERRAL rows already VOID and no remembered period (TEAM/GLOBAL untouched); a legacy PARTIAL refund (only exists if Phase A partial refunds were used in production) WOULD now be reversed in proportion on the first sweep. Check `SELECT count(*) FROM rma_requests r JOIN orders o ON o.id=r.order_id WHERE r.status='COMPLETED' AND o.status='DELIVERED'` before deploy; if it is not 0, decide first.
+- Payment-proof retention is now 2 years (C1-5): nothing is purged earlier than before, but bills of CANCELLED / REFUNDED / REFUND_APPROVED orders that used to go after 60 days now stay 2 years. The 15-day notice is no longer sent.
+- Settings defaults: `maxSlotsPerAccount` is 100 from now on when nothing is stored (set an explicit null to remove the cap); `taxEnabled` false, `taxRatePercent` 0.
+- No new env vars. Stale-bill email uses the existing MailModule and `FRONTEND_URL`.
+- Restoring yesterday's backup (Q18) is unchanged: restore into a scratch database, verify, then follow section 13's runbook.

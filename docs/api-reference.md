@@ -416,8 +416,8 @@ Response meta:
 | GET | `/admin/settings/:key/history?limit=` | Append-only change history, newest first (limit 1..200, default 50) | CONFIG_SYS |
 | PUT | `/admin/settings/:key` | Change one setting | CONFIG_SYS, SUPER_ADMIN only |
 
-`GET /admin/settings` -> `{ message, data: { items: [{ key, value, default, isDefault, min, max, nullable, description, nullMeaning, updatedBy, updatedAt }] } }` where `key` is one of `dividendEditWindowDays`, `proofStaleAutoCancelDays`, `maxSlotsPerAccount`, `maxTotalSlots`; `value` is an integer or null.
-`PUT /admin/settings/:key` body `{ "value": 15 | null, "reason": "3..500 chars" }` -> 200 `{ message: 'Setting updated' | 'Setting unchanged', data: { ...item, changed } }`. 400 `SETTING_INVALID` (not an integer, outside min/max, null where not allowed), 404 `SETTING_NOT_FOUND` (unknown key), 400 validation (reason missing/short, extra fields), 403 for other roles. History item: `{ id, key, oldValue, newValue, changedBy, reason, at }`.
+`GET /admin/settings` -> `{ message, data: { items: [{ key, value, default, isDefault, min, max, nullable, description, nullMeaning, updatedBy, updatedAt }] } }` where `key` is one of `dividendEditWindowDays`, `proofStaleAutoCancelDays`, `maxSlotsPerAccount` (default 100), `maxTotalSlots`, `taxEnabled` (C1-8, boolean, default false), `taxRatePercent` (C1-8, decimal 0..100 with at most 2 decimals, default 0); `kind` is `int | bool | decimal` and `min`/`max` are null for a bool; `value` is an integer, boolean or decimal depending on `kind`, or null where `nullable`.
+`PUT /admin/settings/:key` body `{ "value": 15 | true | 5.25 | null, "reason": "3..500 chars" }` -> 200 `{ message: 'Setting updated' | 'Setting unchanged', data: { ...item, changed } }`. 400 `SETTING_INVALID` (not an integer, outside min/max, null where not allowed), 404 `SETTING_NOT_FOUND` (unknown key), 400 validation (reason missing/short, extra fields), 403 for other roles. History item: `{ id, key, oldValue, newValue, changedBy, reason, at }`.
 
 ### Order views (R4, R7)
 
@@ -451,4 +451,15 @@ Report `data`: `{ quarter, range:{start,end,firstDay,lastDay}, closed, locked, l
 
 ### RMA approve with a partial refund (R3)
 
-`POST /admin/rma/:rmaId/approve` (schema `StaffApproveRmaDto`) accepts an optional `refundAmount`; `POST /rma/:rmaId/approve` (schema `ApproveRmaDto`, seller) has no such field and a request carrying it is refused by the validation pipe (staff only: ADMIN/SUPER_ADMIN; anyone else sending it gets 400 `RMA_REFUND_AMOUNT_INVALID`) (string or number, > 0, at most 2 decimals, at most what is left of the order total). Omitted = the whole remaining amount. `rma.refundAmount` / `refundCurrency` (TWD) show it. A partial refund keeps the order DELIVERED after completion (no REFUNDED, no commission reversal). 400 `RMA_REFUND_AMOUNT_INVALID` (details `{orderTotal, alreadyRefunded, requested}`).
+`POST /rma/:rmaId/approve` (seller) and `POST /admin/rma/:rmaId/approve` (staff) share the body schema `ApproveRmaDto { note?, refundAmount? }` (C1-3: the seller may now send `refundAmount` too). `refundAmount` is a string or number, > 0, at most 2 decimals, at most what is left of the order total. Omitted = the whole remaining amount. `rma.refundAmount` / `refundCurrency` (TWD) show it. A partial refund keeps the order DELIVERED after completion; commissions of every type are reduced in proportion (CR-C1-1). 400 `RMA_REFUND_AMOUNT_INVALID` (details `{orderTotal, alreadyRefunded, requested}`). A seller is still limited to RMAs of their own shop.
+
+
+### Order payment date (C1-9)
+
+| Method | Path | Purpose | Permission |
+|---|---|---|---|
+| PATCH | `/admin/orders/:orderId/paid-at` | Change `orders.paid_at` (header `Idempotency-Key` required) | CONFIG_SYS, SUPER_ADMIN only |
+| GET | `/admin/orders/:orderId/paid-at-history` | Edit history, newest first | CONFIG_SYS (ADMIN, SUPER_ADMIN) |
+
+`PATCH` body `{ "paidAt": "2026-11-10T09:30:00+08:00", "reason": "3..500 chars" }` -> 200 `{ message, data: { orderId, oldPaidAt, newPaidAt, changed, touchesSalesEligibility: false } }`. 400 `ORDER_PAID_AT_INVALID` (not paid yet, future date, before the order was created, bad date), 409 `DIVIDEND_QUARTER_LOCKED` (details `{ quarter, lockedAt }`), 404 `ORDER_NOT_FOUND`. Only `paid_at` changes (not `sales_eligible_at`, commissions or wallets). History item: `{ id, orderId, changedBy, changedAt, oldPaidAt, newPaidAt, reason }`.
+Dividend report: `tax { applied, rateBps, ratePercent }` and `totals.salesBaseBeforeTaxCents`, `totals.taxExcludedCents` were added (C1-8).
