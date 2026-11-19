@@ -147,10 +147,16 @@ export class OrderProofRetentionJob {
     const rmaById = new Map(rmas.map((r) => [r.id, r]));
     const succeeded: OrderProofFile[] = [];
     // cancel / refund moment (status history) of a closed order, for the C1-5 retention start
+    // same fallback as the SQL (RETENTION_START_SQL): orders without a history row use updated_at
     const closedAt =
       order && (CLOSED_PROOF_STATUSES as readonly string[]).includes(order.status)
-        ? await this.proofFiles.findClosedAt(order.id)
+        ? ((await this.proofFiles.findClosedAt(order.id)) ?? order.updatedAt ?? null)
         : null;
+    // evidence of a running return / refund / dispute is never purged, whatever the date
+    const openRma =
+      order && files.some((f) => f.kind === OrderProofKind.PAYMENT || f.kind === OrderProofKind.PAYMENT_HISTORY)
+        ? Boolean(await this.rmaRepo.findActiveByOrderId(order.id))
+        : false;
 
     for (const file of files) {
       // R7 / C1-5: a payment proof is deleted only for a COMPLETED (DELIVERED) order, or a
@@ -161,7 +167,7 @@ export class OrderProofRetentionJob {
       if (
         (file.kind === OrderProofKind.PAYMENT ||
           file.kind === OrderProofKind.PAYMENT_HISTORY) &&
-        !(order && isPaymentProofPurgeable({ ...order, closedAt }, now))
+        (openRma || !(order && isPaymentProofPurgeable({ ...order, closedAt }, now)))
       ) {
         this.logger.info(
           { fileId: file.id, orderId },

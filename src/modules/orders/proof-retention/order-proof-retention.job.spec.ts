@@ -17,7 +17,7 @@ describe('OrderProofRetentionJob', () => {
     stampPaymentNotice: jest.fn(),
   };
   const orderRepo = { findById: jest.fn(), save: jest.fn() };
-  const rmaRepo = { findByIds: jest.fn(), save: jest.fn() };
+  const rmaRepo = { findByIds: jest.fn(), save: jest.fn(), findActiveByOrderId: jest.fn() };
   const paymentImages = { tryDeleteByUrl: jest.fn() };
   const rmaImages = { tryDeleteUrls: jest.fn() };
   const orderNotify = { toUser: jest.fn(), toShopOwner: jest.fn(), dispatch: jest.fn() };
@@ -79,6 +79,7 @@ describe('OrderProofRetentionJob', () => {
     proofFiles.findClosedAt.mockResolvedValue(null);
     orderRepo.findById.mockResolvedValue({ ...deliveredOrder });
     rmaRepo.findByIds.mockResolvedValue([]);
+    rmaRepo.findActiveByOrderId.mockResolvedValue(null);
     rmaRepo.save.mockImplementation(async (r: unknown) => r);
     paymentImages.tryDeleteByUrl.mockResolvedValue(true);
     rmaImages.tryDeleteUrls.mockResolvedValue(true);
@@ -208,6 +209,26 @@ describe('OrderProofRetentionJob', () => {
         expect(proofFiles.findClosedAt).not.toHaveBeenCalled();
         expect(paymentImages.tryDeleteByUrl).not.toHaveBeenCalled();
       });
+    });
+
+    it('never purges the bill of an order with an OPEN RMA / dispute, however old; purges it once the RMA is terminal', async () => {
+      rmaRepo.findActiveByOrderId.mockResolvedValue({ id: 'rma-open', status: 'DISPUTED' });
+      proofFiles.findPaymentDueForPurge.mockResolvedValueOnce([{ ...file }]);
+      await job.purgeDue(new Date('2040-01-01T00:00:00Z'));
+      expect(paymentImages.tryDeleteByUrl).not.toHaveBeenCalled();
+      expect(proofFiles.stampPurge).not.toHaveBeenCalled();
+      rmaRepo.findActiveByOrderId.mockResolvedValue(null);
+      proofFiles.findPaymentDueForPurge.mockResolvedValueOnce([{ ...file }]);
+      await job.purgeDue(DELETABLE);
+      expect(paymentImages.tryDeleteByUrl).toHaveBeenCalledTimes(1);
+    });
+
+    it('F5: a closed order WITHOUT a status-history row falls back to updated_at, like the SQL', async () => {
+      orderRepo.findById.mockResolvedValue({ ...deliveredOrder, status: OrderStatus.CANCELLED, updatedAt: new Date('2024-12-01T04:00:00Z') });
+      proofFiles.findClosedAt.mockResolvedValue(null);
+      proofFiles.findPaymentDueForPurge.mockResolvedValueOnce([{ ...file }]);
+      await job.purgeDue(new Date('2026-12-01T16:00:00Z')); // 2 years + 1 day after updated_at
+      expect(paymentImages.tryDeleteByUrl).toHaveBeenCalledTimes(1);
     });
 
     it('never purges a DELIVERED order that has no delivered_at, or a missing order', async () => {

@@ -130,8 +130,12 @@ const URL = process.env.TEST_DB_URL;
     const id = await order();
     await expect(svc.edit(ADMIN, id, '2026-11-15T03:00:00.001Z', 'x')).rejects.toMatchObject({ response: { error: { code: 'ORDER_PAID_AT_INVALID' } } });
     await expect(svc.edit(ADMIN, id, '2025-12-31T23:59:59.000Z', 'x')).rejects.toMatchObject({ response: { error: { code: 'ORDER_PAID_AT_INVALID' } } });
+    for (const bad of ['2026-10-20', '2026-10-20T04:00:00', '2026-10-20 04:00:00Z', '2026-10-20T04:00Z+', '']) {
+      await expect(svc.edit(ADMIN, id, bad, 'x')).rejects.toMatchObject({ response: { error: { code: 'ORDER_PAID_AT_INVALID' } } });
+    }
+    await svc.edit(ADMIN, id, '2026-10-20T12:00:00+08:00', 'explicit offset is fine');
     await expect(svc.edit(ADMIN, id, 'not a date', 'x')).rejects.toMatchObject({ response: { error: { code: 'ORDER_PAID_AT_INVALID' } } });
-    expect(await svc.history(id)).toEqual([]);
+    expect(await svc.history(id)).toHaveLength(1);
   });
 
   it('concurrent edits of one order serialise on the row lock: both land, history chains old -> new', async () => {

@@ -7,6 +7,7 @@ import {
 } from '../entities/order-proof-file.entity';
 import { PAYMENT_PROOF_RETENTION_YEARS } from '../../../common/constants/order.constants';
 import { OrderStatus } from '../../../common/constants/order-status';
+import { ACTIVE_RMA_STATUSES } from '../../../common/constants/rma-status';
 import { SETTLEMENT_IANA_TZ } from '../../commission/settlement-time';
 import { Order } from '../entities/order.entity';
 import {
@@ -207,6 +208,11 @@ export class OrderProofFileRepository {
       .andWhere(
         `((o.status = :delivered AND o.delivered_at IS NOT NULL) OR o.status IN (:...closed))`,
         { delivered: OrderStatus.DELIVERED, closed: [...CLOSED_ORDER_STATUSES] },
+      )
+      // evidence of a running return / refund / dispute is never purged (nor noticed)
+      .andWhere(
+        `NOT EXISTS (SELECT 1 FROM rma_requests ar WHERE ar.order_id = o.id AND ar.status IN (:...activeRma))`,
+        { activeRma: [...ACTIVE_RMA_STATUSES] },
       );
   }
 

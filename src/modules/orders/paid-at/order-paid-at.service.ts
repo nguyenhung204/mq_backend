@@ -44,6 +44,11 @@ export class OrderPaidAtService {
   ) {}
 
   async edit(actor: AuthUser, orderId: string, paidAtIso: string, reason: string): Promise<PaidAtEditResult> {
+    // an explicit offset (Z or +hh:mm) is required: a date-only or offset-less value would be read in
+    // UTC / the server's zone, not Asia/Taipei, on an audited field
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})$/.test(paidAtIso)) {
+      throw invalid('paidAt must be an ISO 8601 date-time with an explicit offset (Z or +hh:mm)');
+    }
     const next = new Date(paidAtIso);
     if (Number.isNaN(next.getTime())) throw invalid('paidAt is not a valid date-time');
     const now = this.now();

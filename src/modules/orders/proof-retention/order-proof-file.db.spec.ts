@@ -4,6 +4,7 @@ import { dropScratchDb, openScratchDb } from '../../../common/testing/scratch-db
 import { OrderProofFile, OrderProofKind } from '../entities/order-proof-file.entity';
 import { OrderStatusHistory } from '../entities/order-status-history.entity';
 import { Order } from '../entities/order.entity';
+import { RmaRequest } from '../entities/rma-request.entity';
 import { OrderProofFileRepository } from './order-proof-file.repository';
 import { proofDeletableFrom, proofNoticeDueFrom } from './proof-retention';
 
@@ -20,7 +21,7 @@ const URL = process.env.TEST_DB_URL;
 
   beforeAll(async () => {
     ds = await openScratchDb('t_proof_ret', {
-      entities: [Order, OrderProofFile, OrderStatusHistory],
+      entities: [Order, OrderProofFile, OrderStatusHistory, RmaRequest],
       synchronize: true,
     });
     repo = new OrderProofFileRepository(ds.getRepository(OrderProofFile));
@@ -29,6 +30,7 @@ const URL = process.env.TEST_DB_URL;
     await dropScratchDb(ds, 't_proof_ret');
   });
   beforeEach(async () => {
+    await ds.query('DELETE FROM rma_requests');
     await ds.query('DELETE FROM order_status_history');
     await ds.query('DELETE FROM order_proof_files');
     await ds.query('DELETE FROM orders');
@@ -159,5 +161,20 @@ const URL = process.env.TEST_DB_URL;
     const rma = await seed('DELIVERED', new Date('2020-01-01T00:00:00Z'), OrderProofKind.RMA_EVIDENCE);
     expect(ids(await repo.findDueForPurge(now))).toEqual([rma]); // uploaded 2020: legacy 60 days long gone
     expect(ids(await repo.findPaymentDueForPurge(now))).toEqual([pay]);
+  });
+
+  it('an order with an OPEN RMA (any active status) is not due for purge or notice; a terminal one is', async () => {
+    const completed = new Date('2020-01-01T04:00:00Z');
+    const open = await seed('DELIVERED', completed);
+    const done = await seed('DELIVERED', completed);
+    for (const [o, status] of [[open, 'DISPUTED'], [done, 'COMPLETED']] as const) {
+      await ds.query(
+        `INSERT INTO rma_requests (id, order_id, buyer_id, shop_id, status, reason, bank_info) VALUES (gen_random_uuid(), $1, $2, $2, $3, 'r', '{}')`,
+        [o, U(1), status],
+      );
+    }
+    const far = new Date('2099-01-01T00:00:00Z');
+    expect(ids(await repo.findPaymentDueForPurge(far))).toEqual([done]);
+    expect(ids(await repo.findPaymentDueForNotice(30, new Date(proofNoticeDueFrom(completed, 30).getTime() + 1000)))).toEqual([done]);
   });
 });
