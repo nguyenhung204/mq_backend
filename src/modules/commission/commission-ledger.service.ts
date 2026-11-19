@@ -163,6 +163,9 @@ export class CommissionLedgerService {
         existing.status === CommissionLedgerStatus.CREDITED ||
         existing.status === CommissionLedgerStatus.PENDING
       ) {
+        // a crash (or a failed best-effort UPDATE) between the first commit and its re-queue is repaired
+        // when the job runs again: the re-queue is idempotent
+        await this.recheckRefundsFor(existing);
         return existing;
       }
       throw new CommissionAlreadyCreditedException();

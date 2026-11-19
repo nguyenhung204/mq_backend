@@ -181,6 +181,9 @@ export class SettingsService {
         newValue: next as never,
         changedBy: actor.id,
         reason,
+        // statement time inside the per-key advisory lock, not the transaction start: the commit order of
+        // writers of one key equals the `at` order, so replaying the history (getAsOf) matches the stored value
+        at: (() => 'clock_timestamp()') as never,
       });
       return { changed: true, old, row };
     });

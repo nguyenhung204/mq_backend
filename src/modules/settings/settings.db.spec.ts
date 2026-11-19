@@ -105,4 +105,16 @@ const URL = process.env.TEST_DB_URL;
     await expect(fresh.getDividendTaxRateBps(at('2099-01-15'))).resolves.toBe(500);
     await expect(fresh.getDividendTaxRateBps()).resolves.toBe(0);
   });
+
+  it('N3: with concurrent writers of one key the history replay equals the stored value (commit order = at order)', async () => {
+    for (let round = 0; round < 25; round++) {
+      await ds.query('TRUNCATE system_settings');
+      const writers = [1, 2, 3].map(() => new SettingsService(ds, audit as never));
+      const values = [round * 3 + 1, round * 3 + 2, round * 3 + 3];
+      await Promise.all(writers.map((w, i) => w.set(actor, 'maxTotalSlots', values[i], `w${i}`)));
+      const stored = (await ds.query(`SELECT value FROM system_settings WHERE key = 'maxTotalSlots'`))[0].value;
+      const replay = await new SettingsService(ds, audit as never).getAsOf('maxTotalSlots', new Date('2999-01-01T00:00:00Z'));
+      expect({ round, replay }).toEqual({ round, replay: stored });
+    }
+  });
 });

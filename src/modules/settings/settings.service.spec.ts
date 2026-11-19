@@ -43,8 +43,8 @@ function harness() {
       : {
           find: jest.fn(async () => [...history].reverse().map((h, i) => ({
             id: `h${i}`,
-            at: new Date('2026-11-15T00:00:00Z'),
             ...h,
+            at: new Date('2026-11-15T00:00:00Z'),
           }))),
         };
   const dataSource = {
@@ -184,8 +184,10 @@ describe('SettingsService', () => {
     expect(res.changed).toBe(true);
     expect(res.setting.value).toBe(100);
     expect(h.history).toEqual([
-      { key: 'maxTotalSlots', oldValue: null, newValue: 100, changedBy: 'admin-1', reason: 'cap at 100' },
+      { key: 'maxTotalSlots', oldValue: null, newValue: 100, changedBy: 'admin-1', reason: 'cap at 100', at: expect.any(Function) },
     ]);
+    // N3: the history instant is the statement time inside the advisory lock, not the transaction start
+    expect((h.history[0].at as () => string)()).toBe('clock_timestamp()');
     expect(h.manager.insert).toHaveBeenCalledWith(SystemSettingHistory, expect.anything());
     expect(h.audit.info).toHaveBeenCalledWith(
       expect.objectContaining({

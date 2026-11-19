@@ -181,6 +181,23 @@ const URL = process.env.TEST_DB_URL;
     expect(row.at).toBeNull(); // still first in line for the next sweep
   });
 
+  it('N5: creditIdempotent returning an EXISTING row re-queues the order (crash between row commit and re-queue, job re-run)', async () => {
+    const u = randomUUID();
+    const o = await mkOrder(randomUUID(), '1000.00', { eligible: null });
+    await complete(o, '400.00');
+    await svc.reconcileRefundForOrder(o); // marker advances: no row yet
+    await ds.query('UPDATE orders SET sales_eligible_at = $2 WHERE id = $1', [o, ELIGIBLE]);
+    await referral(u, o);
+    // simulate the crash: the row is committed but its re-queue never happened
+    await ds.query('UPDATE orders SET commission_refund_applied_cents = 40000, commission_refund_attempt_at = now() WHERE id = $1', [o]);
+    await referral(u, o); // the job runs again, finds the row
+    const row = (await ds.query('SELECT commission_refund_applied_cents AS c, commission_refund_attempt_at AS at FROM orders WHERE id=$1', [o]))[0];
+    expect(row.c).toBe('0');
+    expect(row.at).toBeNull();
+    await svc.retryPendingReversals();
+    expect(await debited(u)).toBe(oraclePts(await credited(u), 1n, 1n, 40000n, 100000n));
+  });
+
   it('F3: a TEAM row created between the candidate read and the marker write is not lost', async () => {
     const buyer = randomUUID();
     const [u0, u] = [randomUUID(), randomUUID()];
