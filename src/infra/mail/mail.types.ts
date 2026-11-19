@@ -16,7 +16,8 @@ export type MailTemplate =
   | 'ORDER_CANCELLED'
   | 'ORDER_PLACED_BY_ADMIN'
   | 'SELLER_PAYOUT_COMPLETED'
-  | 'SELLER_PAYOUT_REJECTED';
+  | 'SELLER_PAYOUT_REJECTED'
+  | 'ORDER_STALE_BILL_REMINDER';
 
 export interface SendMailInput {
   template: MailTemplate;

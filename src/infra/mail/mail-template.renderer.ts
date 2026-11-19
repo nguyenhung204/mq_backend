@@ -99,6 +99,11 @@ const TEMPLATE_MAP: Record<MailTemplate, TemplateDefinition> = {
     title: 'Shop reconciliation rejected',
     subject: 'MQ Shopping — shop reconciliation rejected',
   },
+  ORDER_STALE_BILL_REMINDER: {
+    file: 'order-stale-bill-reminder.html',
+    title: 'A payment proof is waiting for you',
+    subject: 'MQ Shopping — a payment proof is waiting for your review',
+  },
 };
 
 export class MailTemplateRenderer {
@@ -124,6 +129,7 @@ export class MailTemplateRenderer {
       temporaryPassword: variables.temporaryPassword ?? '',
       fullName: variables.fullName ?? 'there',
       orderCode: variables.orderCode ?? '',
+      link: variables.link ?? '',
       total: variables.total ?? '',
       currency: variables.currency ?? 'TWD',
       status: variables.status ?? '',

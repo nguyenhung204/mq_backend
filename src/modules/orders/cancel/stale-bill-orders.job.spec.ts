@@ -21,10 +21,15 @@ describe('StaleBillOrdersJob (R5)', () => {
   const payment = { escalateStaleProof: jest.fn() };
   const notify = { toShopOwner: jest.fn() };
   const settings = { get: jest.fn() };
+  const shops = { findById: jest.fn() };
+  const users = { findById: jest.fn() };
+  const mail = { send: jest.fn() };
+  const config = { get: jest.fn() };
   const logger = { info: jest.fn(), error: jest.fn(), warn: jest.fn() };
   const job = new StaleBillOrdersJob(
     orderRepo as never, cancelService as never, payment as never,
-    notify as never, settings as never, logger as never,
+    notify as never, settings as never, shops as never, users as never, mail as never,
+    config as never, logger as never,
   );
 
   /** the candidate query honours firstProofBefore / afterId / limit like the SQL does */
@@ -32,7 +37,7 @@ describe('StaleBillOrdersJob (R5)', () => {
   let claimedDays: Map<string, string>;
 
   beforeEach(() => {
-    for (const g of [orderRepo, cancelService, payment, notify, settings, logger]) {
+    for (const g of [orderRepo, cancelService, payment, notify, settings, shops, users, mail, config, logger]) {
       for (const fn of Object.values(g)) (fn as jest.Mock).mockReset();
     }
     rows = [];
@@ -58,6 +63,10 @@ describe('StaleBillOrdersJob (R5)', () => {
     cancelService.cancelStaleBill.mockResolvedValue(true);
     payment.escalateStaleProof.mockImplementation(async (o: O) => ({ ...o, paymentEscalatedAt: NOW }));
     notify.toShopOwner.mockResolvedValue(undefined);
+    shops.findById.mockResolvedValue({ id: 'shop-1', ownerId: 'owner-1' });
+    users.findById.mockResolvedValue({ id: 'owner-1', email: 'seller@example.com' });
+    mail.send.mockResolvedValue(undefined);
+    config.get.mockReturnValue('https://shop.example/');
   });
 
   describe('reminders (default: auto-cancel disabled)', () => {
@@ -77,6 +86,62 @@ describe('StaleBillOrdersJob (R5)', () => {
       const body = notify.toShopOwner.mock.calls[0][2] as string;
       expect(body).toContain('1 day(s)');
       expect(body).not.toContain('cancelled automatically');
+    });
+
+    describe('C1-7 email reminder', () => {
+      it('emails the shop owner next to the in-app reminder: order code and link only', async () => {
+        rows = [order('a', 30)];
+        await job.run(NOW);
+        expect(mail.send).toHaveBeenCalledTimes(1);
+        expect(mail.send).toHaveBeenCalledWith({
+          template: 'ORDER_STALE_BILL_REMINDER',
+          to: 'seller@example.com',
+          variables: { orderCode: 'C-a', link: 'https://shop.example/seller/orders' },
+        });
+      });
+
+      it('one email per order per day (same claim): same-day reruns and racing instances send once, the next day again', async () => {
+        rows = [order('a', 30)];
+        await Promise.all([job.run(NOW), job.run(NOW)]);
+        await job.run(new Date(NOW.getTime() + 3600_000));
+        expect(mail.send).toHaveBeenCalledTimes(1);
+        await job.run(new Date('2026-11-15T16:00:00Z'));
+        expect(mail.send).toHaveBeenCalledTimes(2);
+      });
+
+      it('no address (or no owner / shop): no email, the in-app reminder still counts', async () => {
+        rows = [order('a', 30)];
+        users.findById.mockResolvedValue({ id: 'owner-1', email: null });
+        expect((await job.run(NOW)).reminded).toBe(1);
+        shops.findById.mockResolvedValue(null);
+        rows = [order('b', 30)];
+        expect((await job.run(NOW)).reminded).toBe(1);
+        expect(mail.send).not.toHaveBeenCalled();
+        expect(notify.toShopOwner).toHaveBeenCalledTimes(2);
+      });
+
+      it('a mail failure never blocks the job nor hands the claim back (no duplicate in-app reminder on retry)', async () => {
+        rows = [order('a', 30), order('b', 30)];
+        mail.send.mockRejectedValue(new Error('smtp down'));
+        const res = await job.run(NOW);
+        expect(res.reminded).toBe(2);
+        expect(orderRepo.releaseStaleBillReminder).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalled();
+        await job.run(NOW);
+        expect(notify.toShopOwner).toHaveBeenCalledTimes(2);
+      });
+
+      it('a lookup failure (shop/user read) is also swallowed', async () => {
+        rows = [order('a', 30)];
+        users.findById.mockRejectedValue(new Error('db'));
+        expect((await job.run(NOW)).reminded).toBe(1);
+      });
+
+      it('no email for an order that is auto-cancelled or still younger than a day', async () => {
+        rows = [order('young', 5)];
+        await job.run(NOW);
+        expect(mail.send).not.toHaveBeenCalled();
+      });
     });
 
     it('is idempotent per day and order: a second run the same Taipei day sends nothing, the next day sends again', async () => {

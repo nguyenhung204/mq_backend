@@ -1,11 +1,15 @@
 import { StaleBillClockFields, staleBillSince } from '../shared/stale-bill-clock';
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { NotificationType } from '../../../common/constants/notification-type';
 import { ORDER_BILL_SELLER_REVIEW_HOURS } from '../../../common/constants/order.constants';
 import { taipeiDateString } from '../../../common/taipei-date';
+import { MailService } from '../../../infra/mail/mail.service';
 import { SETTLEMENT_IANA_TZ } from '../../commission/settlement-time';
+import { ShopsRepository } from '../../shops/shops.repository';
+import { UsersService } from '../../users/users.service';
 import { OffPlatformPaymentService } from '../payment/off-platform-payment.service';
 import { OrderNotifyService } from '../shared/order-notify.service';
 import { OrderRepository } from '../shared/order.repository';
@@ -24,7 +28,10 @@ const MAX_PAGES = 50;
  *     existing cancel path (lock, re-check, release stock once, audit, notify both);
  *  2. for the remaining ones whose bill has waited a full day: mark "needs handling"
  *     (the existing payment escalation flag, set after 48 h) and send the seller one
- *     in-app reminder per day (claimed atomically per order and day).
+ *     in-app reminder per day (claimed atomically per order and day) and, C1-7, the
+ *     same reminder by EMAIL (shop owner, one per order per day: it rides on the same
+ *     claim; no address = no email; a mail failure is logged and never blocks the job
+ *     or hands the claim back; the mail carries only the order code and a link).
  * Single threshold reading: follow-up D5 (a separate warning threshold) is unanswered,
  * so there is only the auto-cancel threshold; the daily reminder runs regardless.
  */
@@ -36,6 +43,10 @@ export class StaleBillOrdersJob {
     private readonly offPlatformPayment: OffPlatformPaymentService,
     private readonly orderNotify: OrderNotifyService,
     private readonly settings: SettingsService,
+    private readonly shopsRepo: ShopsRepository,
+    private readonly usersService: UsersService,
+    private readonly mail: MailService,
+    private readonly config: ConfigService,
     @InjectPinoLogger(StaleBillOrdersJob.name)
     private readonly logger: PinoLogger,
   ) {}
@@ -150,5 +161,27 @@ export class StaleBillOrdersJob {
       NotificationType.ORDER_STALE_BILL_REMINDER,
       { orderId: order.id, shopId: order.shopId, orderCode: order.code },
     );
+    await this.emailReminder(order);
+  }
+
+  /** C1-7: best effort, never throws. */
+  private async emailReminder(order: { id: string; code: string; shopId: string }): Promise<void> {
+    try {
+      const shop = await this.shopsRepo.findById(order.shopId);
+      if (!shop?.ownerId) return;
+      const owner = await this.usersService.findById(shop.ownerId);
+      if (!owner?.email) return;
+      const base = (this.config.get<string>('frontendUrl') ?? '').replace(/\/+$/, '');
+      await this.mail.send({
+        template: 'ORDER_STALE_BILL_REMINDER',
+        to: owner.email,
+        variables: { orderCode: order.code, link: `${base}/seller/orders` },
+      });
+    } catch (err) {
+      this.logger.warn(
+        { orderId: order.id, err: err instanceof Error ? err.message : String(err) },
+        '[StaleBillOrdersJob] reminder email failed (in-app reminder was sent)',
+      );
+    }
   }
 }
