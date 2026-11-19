@@ -463,3 +463,42 @@ Report `data`: `{ quarter, range:{start,end,firstDay,lastDay}, closed, locked, l
 
 `PATCH` body `{ "paidAt": "2026-11-10T09:30:00+08:00" (explicit offset required), "reason": "3..500 chars" }` -> 200 `{ message, data: { orderId, oldPaidAt, newPaidAt, changed, touchesSalesEligibility: false } }`. 400 `ORDER_PAID_AT_INVALID` (not paid yet, future date, before the order was created, bad date), 409 `DIVIDEND_QUARTER_LOCKED` (details `{ quarter, lockedAt }`), 404 `ORDER_NOT_FOUND`. Only `paid_at` changes (not `sales_eligible_at`, commissions or wallets). History item: `{ id, orderId, changedBy, changedAt, oldPaidAt, newPaidAt, reason }`.
 Dividend report: `tax { applied, rateBps, ratePercent }` and `totals.salesBaseBeforeTaxCents`, `totals.taxExcludedCents` were added (C1-8).
+
+
+### Refund cases (C2)
+
+Money moves OUTSIDE the system: the seller transfers the refund and the case records who said what. Amounts are decimal strings (TWD, 2 dp) built from integer cents; `display` is the amount at the order's locked fx (null when the order has no snapshot).
+
+Buyer / seller (outside `/admin`, permission RESPOND_REFUND_CASE = BUYER self, SELLER shop; the service then requires being the buyer / the shop owner, anyone else gets 404):
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/refund-cases/as-buyer?status&page&pageSize` | my refunds as a buyer |
+| GET | `/refund-cases/as-seller?status&page&pageSize` | refunds my shops owe |
+| GET | `/refund-cases/:id` | detail + event history (no actor ids for parties) |
+| POST | `/refund-cases/:id/mark-paid` | seller: transferred. Body `{ note?, reference? }` |
+| POST | `/refund-cases/:id/confirm` | buyer: received (closes). Body `{ note? }` |
+| POST | `/refund-cases/:id/dispute` | buyer: not received. Body `{ note }` (3..1000 chars) |
+
+All POSTs need `Idempotency-Key`; repeating an action that is already applied is a no-op (200, same body, no new event). Illegal moves: 409 `REFUND_CASE_INVALID_TRANSITION`; wrong party: 403; not a party or unknown id: 404 `REFUND_CASE_NOT_FOUND`; bad text: 400 `REFUND_CASE_INVALID`. For RMA cases mark-paid / confirm run through the RMA workflow (needs REFUND_PENDING with the refund proof uploaded / REFUND_SENT), so RMA errors can surface.
+
+Staff (`/admin/refund-cases`, VIEW_REFUND_CASES = CS, ACCOUNTANT, ADMIN, SUPER_ADMIN; override OVERRIDE_REFUND_CASE = ADMIN, SUPER_ADMIN):
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/admin/refund-cases` | list. Filters: `status` (comma list), `source` (CANCEL/RMA), `shopId`, `buyerId`, `orderCode`, `from`/`to` (Asia/Taipei dates, inclusive, on the opening time), `minAmount`/`maxAmount`, `overdue` (true/false), `kind` (partial/full) + `page`, `pageSize` (max 100), newest first |
+| GET | `/admin/refund-cases/summary` | same filters: `counts {open, awaitingBuyer, disputed, buyerConfirmed, closed, total, overdue}`, `amounts[] {currency, total, open, awaitingBuyer, disputed, buyerConfirmed, closed, overdue}` |
+| GET | `/admin/refund-cases/:id` | detail with events (actor id/name/email) and `rma {id, status, hasRefundProof}` |
+| POST | `/admin/refund-cases/:id/override` | body `{ toStatus, reason }` (reason 3..1000): any status to any other; ADMIN_OVERRIDE event with `onBehalfOf`; `Idempotency-Key` required |
+
+Case view: `{ id, orderId, orderCode, source, sourceId, shop{id,name}, buyer{id,name,email} (not in the buyer's own view), status, isPartial, amount, currency, display{amount,currency,fxRate}|null, sellerMarkedAt, sellerReference, buyerConfirmedAt, disputedAt, closedAt, createdAt, updatedAt, ageDays, overdue, actions[] }`. `overdue` needs setting `refundOverdueDays` (null = off). Event: `{ seq, at, kind, actorRole, onBehalfOf, from, to, amount, note, reference }` (+ `actorId, actorName, actorEmail` for staff).
+
+### Accounting exports (C2-4)
+
+`/admin/accounting-export/...`, permission EXPORT_ACCOUNTING (ACCOUNTANT, ADMIN, SUPER_ADMIN), CSV = UTF-8 with BOM, RFC 4180, CRLF, formula-injection safe, ISO 8601 with `+08:00` and a UTC column, amounts as decimal strings, ends with `TOTAL` lines, rate limited (10/min), audited (`admin.export.<kind>` + `.completed`), 422 `EXPORT_TOO_MANY_ROWS` above `ACCOUNTING_EXPORT_MAX_ROWS` (default 100000). Each has a `/summary` JSON twin.
+
+| Path | Filters | Notes |
+|---|---|---|
+| `GET /refund-cases` (+`/summary`) | same as the tracking list | one row per case event; `amount_counted` carries the case amount on the first event only, so the column sums to the case total |
+| `GET /commission-ledger` (+`/summary`) | `from`, `to` (required, Asia/Taipei days, max 366), `type`, `beneficiaryId` | `movement` CREDIT / REVERSAL / PENDING / VOID; CREDIT = gross, REVERSAL negative; wallet net = CREDIT + REVERSAL |
+| `GET /wallet-transactions` (+`/summary`) | `from`, `to` (required), `reason`, `userId` | `amount_signed` in points (IN +, OUT -) |
