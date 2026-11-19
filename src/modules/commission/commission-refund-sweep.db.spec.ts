@@ -12,7 +12,7 @@ import { Wallet } from '../wallet/entities/wallet.entity';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { CommissionLedgerService } from './commission-ledger.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
-import { periodKeyForInstant, wallClockSettlement } from './settlement-time';
+import { wallClockSettlement } from './settlement-time';
 
 /**
  * Fix round 1: the hourly sweep is the safety net, so it must work WITHOUT the inline credit hook

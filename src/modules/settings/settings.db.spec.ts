@@ -100,7 +100,7 @@ const URL = process.env.TEST_DB_URL;
     await expect(fresh.getAsOf('taxEnabled', at('2099-01-20'))).resolves.toBe(false);
     await expect(fresh.getAsOf('taxRatePercent', at('2099-01-11'))).resolves.toBe(0);
     await expect(fresh.getAsOf('taxRatePercent', at('2099-02-01'))).resolves.toBe(5);
-    await expect(fresh.getAsOf('maxTotalSlots', at('2099-02-01'))).resolves.toBeNull(); // never changed: current value
+    await expect(fresh.getAsOf('proofStaleAutoCancelDays', at('2099-02-01'))).resolves.toBeNull(); // never changed: current value
     // tax on at the lock instant, switched off afterwards: the locked quarter still sees 5%
     await expect(fresh.getDividendTaxRateBps(at('2099-01-15'))).resolves.toBe(500);
     await expect(fresh.getDividendTaxRateBps()).resolves.toBe(0);
