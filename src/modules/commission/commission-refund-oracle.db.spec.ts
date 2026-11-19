@@ -197,6 +197,7 @@ const URL = process.env.TEST_DB_URL;
     const o2 = await mkOrder(buyer, '1000.00', '1000.00');
     await team(u, buyer, 1000, 50); // base says 1000 although two 1000 orders were refunded
     const p = await credited(u);
+    await walletLedger.credit({ userId: u, amount: money(p * 3n), reason: WalletTxReason.ADJUST }); // the wallet could pay more: only the cap stops it
     for (const o of [o1, o2]) {
       await complete(o, '1000.00');
       await markRefunded(o, new Date(Date.now() + HOUR));
@@ -204,7 +205,7 @@ const URL = process.env.TEST_DB_URL;
     await svc.reconcileRefundForOrder(o1);
     await svc.reconcileRefundForOrder(o2);
     expect(await debited(u)).toBe(p); // capped at the credited points
-    expect(await balance(u)).toBeGreaterThanOrEqual(0);
+    expect(await balance(u)).toBe(Number(money(p * 3n)));
   });
 
   it('refund BEFORE the period job: a full refund skips rows created after it; a partial refund is not netted by the job so it applies', async () => {
