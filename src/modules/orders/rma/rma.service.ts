@@ -42,6 +42,7 @@ import { OrderNotifyService } from '../shared/order-notify.service';
 import { OrderSalesEligibilityService } from '../shared/order-sales-eligibility.service';
 import { OrderStatusHistoryRepository } from '../shared/order-status-history.repository';
 import { OrderRepository } from '../shared/order.repository';
+import { formatRefundAmount } from '../shared/payable-amount';
 import { RmaEvidenceImageService } from './rma-evidence-image.service';
 import { centsToMoney, decideRefundCents, isFullRefund, moneyToCents } from './refund-amount';
 import { toRmaView } from './rma.mapper';
@@ -648,7 +649,8 @@ export class RmaService {
     await this.notifyBuyerStatus(
       rma,
       'Refund pending',
-      'Seller accepted the return. They will refund you outside the app.',
+      (order) =>
+        `Seller accepted the return. They will refund you ${formatRefundAmount(order, rma.refundAmount)} outside the app.`,
       NotificationType.RMA_REFUND_PENDING,
     );
 
@@ -908,7 +910,7 @@ export class RmaService {
           order,
           rma,
           'Dispute resolved',
-          `Dispute on order ${order.code} resolved in the buyer's favor. Refund is pending outside the app.`,
+          `Dispute on order ${order.code} resolved in the buyer's favor. Refund of ${formatRefundAmount(order, rma.refundAmount)} is pending outside the app.`,
           actorId,
         );
       } else {
@@ -1329,7 +1331,8 @@ export class RmaService {
     await this.notifyBuyerStatus(
       rma,
       'Refund sent',
-      'Seller marked the refund as sent with transfer proof. Please confirm when you receive the money.',
+      (order) =>
+        `Seller marked the refund of ${formatRefundAmount(order, rma.refundAmount)} as sent with transfer proof. Please confirm when you receive the money.`,
       NotificationType.RMA_REFUND_SENT,
     );
 
@@ -1759,7 +1762,9 @@ export class RmaService {
         await this.orderNotify.toUser(
           order.buyerId,
           'Refund completed',
-          `Order ${order.code} refund is complete.`,
+          partial
+            ? `Order ${order.code} partial refund of ${formatRefundAmount(order, rma.refundAmount)} is complete.`
+            : `Order ${order.code} refund of ${formatRefundAmount(order, rma.refundAmount)} is complete.`,
           NotificationType.RMA_REFUND_COMPLETED,
           { orderId: order.id, shopId: order.shopId, rmaId: savedRma.id },
         );
@@ -1930,7 +1935,7 @@ export class RmaService {
       rma,
       approved ? 'RMA approved' : 'RMA rejected',
       approved
-        ? `RMA for order ${order.code} was approved. Please ship the return with tracking.`
+        ? `RMA for order ${order.code} was approved. Refund: ${formatRefundAmount(order, rma.refundAmount)}. Please ship the return with tracking.`
         : `RMA for order ${order.code} was rejected${rma.reviewNote ? `: ${rma.reviewNote}` : ''}`,
     );
   }
@@ -1938,12 +1943,18 @@ export class RmaService {
   private async notifyBuyerStatus(
     rma: RmaRequest,
     title: string,
-    body: string,
+    body: string | ((order: Order) => string),
     type: NotificationType,
   ): Promise<void> {
     const order = await this.orderRepo.findById(rma.orderId);
     if (!order) return;
-    await this.dispatchRmaNotify(type, order, rma, title, body);
+    await this.dispatchRmaNotify(
+      type,
+      order,
+      rma,
+      title,
+      typeof body === 'function' ? body(order) : body,
+    );
   }
 
   private async notifyAccountants(

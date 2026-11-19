@@ -217,6 +217,22 @@ describe('RmaService partial refund (R3)', () => {
       expect(saved.every((o) => o.salesEligibleAt === ELIGIBLE)).toBe(true);
     });
 
+    it('C1-4: the completion text names the refund in the display currency of the order (locked rate)', async () => {
+      const usdOrder = { ...approvedOrder, displayCurrency: 'USD', displayTotal: '31.00', fxRate: '0.03100000' };
+      // a buyer confirming their own refund gets no echo, so use the admin force path
+      const pending = { ...sent, status: RmaStatus.REFUND_PENDING, escalatedAt: new Date() as never };
+      rmaRepo.findById.mockResolvedValue({ ...pending });
+      withManagerRows(pending, { ...usdOrder, status: OrderStatus.DELIVERED });
+      await service.forceComplete('admin', [UserRole.ADMIN], 'rma-1', 'stuck');
+      expect(orderNotify.toUser).toHaveBeenCalledWith(
+        'buyer-1',
+        'Refund completed',
+        'Order ORD-1 partial refund of 7.75 USD is complete.',
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
     it('C1-1: the refund event fires only AFTER the transaction committed (the reversal reads committed amounts)', async () => {
       rmaRepo.findById.mockResolvedValue({ ...sent });
       const log: string[] = [];
