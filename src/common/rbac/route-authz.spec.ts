@@ -381,6 +381,8 @@ describe('route authorization enumeration', () => {
     ['POST /admin/rma/:rmaId/force-refund-sent', F, T, T, F, F, F, F],
     ['POST /admin/rma/:rmaId/resolve-dispute', F, T, T, T, T, T, F], // stays with CS (spec round 2)
     ['POST /admin/rma/:rmaId/approve', F, T, T, T, T, T, F], // SHOP seller desk + ALL staff; BUYER uses /rma/*
+    // seller route: same PROCESS_RMA cells; CS / WAREHOUSE reach it too (ALL scope), so refundAmount is gated in RmaService.approve (C1-3 review M1), not here
+    ['POST /rma/:rmaId/approve', F, T, T, T, T, T, T], // BUYER passes the guard (buyer RMA routes share PROCESS_RMA); the service shop check refuses a non-seller
     ['GET /admin/rma', F, T, T, T, T, T, F],
     ['POST /admin/orders/checkout', F, T, T, F, F, F, F], // admin-on-behalf checkout: staff only
     ['POST /admin/orders/shipping-quote', F, T, T, F, F, F, F],

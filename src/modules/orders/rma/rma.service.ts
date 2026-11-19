@@ -339,15 +339,21 @@ export class RmaService {
     note?: string,
     refundAmount?: string,
   ) {
-    // C1-3: any actor allowed to approve may choose a partial refundAmount (the
-    // shop access check below limits a seller to their own shop); the commission
-    // reversal is proportional (C1-1), so a smaller amount no longer dodges it.
     const existing = await this.rmaRepo.findById(rmaId);
     if (!existing) throw new RmaNotFoundException();
     if (!isRmaOpenRequest(existing.status)) {
       throw new RmaNotPendingException();
     }
     await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
+    // Choosing the amount decides how much third-party commission is clawed back, so it is gated HERE
+    // (every route and caller): ADMIN / SUPER_ADMIN, or a seller of THIS shop (the access check above
+    // enforced the shop for SHOP scope) who holds no ALL-scope staff role (CS / WAREHOUSE / ACCOUNTANT
+    // can reach any shop's RMA).
+    if (refundAmount !== undefined && !this.mayChooseRefundAmount(actorRoles)) {
+      throw new RmaRefundAmountInvalidException(
+        'Only ADMIN / SUPER_ADMIN or the seller of the shop may set a partial refundAmount',
+      );
+    }
 
     const { rma, order, partial } = await this.dataSource.transaction(async (manager) => {
       const rma = await manager.findOne(RmaRequest, {
@@ -1849,6 +1855,12 @@ export class RmaService {
     const rma = await this.rmaRepo.findById(rmaId);
     if (!rma) throw new RmaNotFoundException();
     return rma;
+  }
+
+  private mayChooseRefundAmount(roles: UserRole[]): boolean {
+    if (roles.some((r) => r === UserRole.ADMIN || r === UserRole.SUPER_ADMIN)) return true;
+    const allScopeStaff = [UserRole.CS, UserRole.WAREHOUSE, UserRole.ACCOUNTANT];
+    return roles.includes(UserRole.SELLER) && !roles.some((r) => allScopeStaff.includes(r));
   }
 
   private async assertShopOrReviewAccess(

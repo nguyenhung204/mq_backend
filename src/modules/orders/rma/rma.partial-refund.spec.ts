@@ -122,10 +122,9 @@ describe('RmaService partial refund (R3)', () => {
       );
     });
 
-    // C1-3 (client E4): INVERTED from Phase A on purpose. Phase A made refundAmount staff only
-    // (a seller could dodge the commission reversal); the reversal is now proportional (C1-1)
-    // and the client wants sellers to choose a partial amount.
-    it.each([[[UserRole.SELLER]], [[UserRole.CS]], [[UserRole.SELLER, UserRole.CS]]])(
+    // C1-3 (client E4), narrowed by review: the amount decides third-party commission clawback, so it is
+    // gated in the SERVICE (both approve routes): ADMIN / SUPER_ADMIN, or the seller of the shop.
+    it.each([[[UserRole.SELLER]], [[UserRole.ADMIN]], [[UserRole.SUPER_ADMIN]]])(
       'roles %j may set a partial refundAmount',
       async (roles) => {
         withManagerRows(rmaBase, orderBase);
@@ -136,6 +135,30 @@ describe('RmaService partial refund (R3)', () => {
         );
       },
     );
+
+    it.each([
+      [[UserRole.CS]],
+      [[UserRole.WAREHOUSE]],
+      [[UserRole.ACCOUNTANT]],
+      [[UserRole.SELLER, UserRole.CS]],
+      [[UserRole.SELLER, UserRole.WAREHOUSE]],
+      [[UserRole.BUYER]],
+    ])('roles %j cannot set refundAmount (RMA_REFUND_AMOUNT_INVALID), nothing is written', async (roles) => {
+      withManagerRows(rmaBase, orderBase);
+      await expect(service.approve('s', roles, 'rma-1', undefined, '250.00')).rejects.toMatchObject({
+        response: { error: { code: 'RMA_REFUND_AMOUNT_INVALID' } },
+      });
+      expect(orderRepo.save).not.toHaveBeenCalled();
+      expect(rmaRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('CS / WAREHOUSE may still approve the full remaining amount (no refundAmount)', async () => {
+      for (const role of [UserRole.CS, UserRole.WAREHOUSE]) {
+        withManagerRows(rmaBase, orderBase);
+        const r = await service.approve('s', [role], 'rma-1');
+        expect(r.data.refundAmount).toBe('1000.00');
+      }
+    });
 
     it('a seller is still bound by the remaining amount and by shop access', async () => {
       withManagerRows(rmaBase, orderBase);
