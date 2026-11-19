@@ -133,6 +133,9 @@ const URL = process.env.TEST_DB_URL;
     for (const bad of ['2026-10-20', '2026-10-20T04:00:00', '2026-10-20 04:00:00Z', '2026-10-20T04:00Z+', '']) {
       await expect(svc.edit(ADMIN, id, bad, 'x')).rejects.toMatchObject({ response: { error: { code: 'ORDER_PAID_AT_INVALID' } } });
     }
+    for (const impossible of ['2026-02-30T10:00:00Z', '2026-10-20T24:00:00Z', '2026-13-01T10:00:00Z', '2026-04-31T10:00:00Z', '2026-10-20T10:60:00Z', '2026-10-00T10:00:00Z', '2025-02-29T10:00:00Z']) {
+      await expect(svc.edit(ADMIN, id, impossible, 'x')).rejects.toMatchObject({ response: { error: { code: 'ORDER_PAID_AT_INVALID' } } });
+    }
     await svc.edit(ADMIN, id, '2026-10-20T12:00:00+08:00', 'explicit offset is fine');
     await expect(svc.edit(ADMIN, id, 'not a date', 'x')).rejects.toMatchObject({ response: { error: { code: 'ORDER_PAID_AT_INVALID' } } });
     expect(await svc.history(id)).toHaveLength(1);

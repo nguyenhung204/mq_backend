@@ -14,6 +14,15 @@ import { Order } from '../entities/order.entity';
 const invalid = (message: string, details?: unknown) =>
   new DomainException(ErrorCode.ORDER_PAID_AT_INVALID, message, HttpStatus.BAD_REQUEST, details);
 
+/** The written date and time exist on the calendar (JS Date alone rolls 2026-02-30 over to 1 March). */
+export function isRealCalendarDateTime(iso: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(iso);
+  if (!m) return false;
+  const [y, mo, d, h, mi, sec] = [m[1], m[2], m[3], m[4], m[5], m[6] ?? '0'].map(Number);
+  if (mo < 1 || mo > 12 || h > 23 || mi > 59 || sec > 59) return false;
+  return d >= 1 && d <= new Date(Date.UTC(y, mo, 0)).getUTCDate();
+}
+
 export interface PaidAtEditResult {
   orderId: string;
   oldPaidAt: string;
@@ -50,7 +59,9 @@ export class OrderPaidAtService {
       throw invalid('paidAt must be an ISO 8601 date-time with an explicit offset (Z or +hh:mm)');
     }
     const next = new Date(paidAtIso);
-    if (Number.isNaN(next.getTime())) throw invalid('paidAt is not a valid date-time');
+    if (Number.isNaN(next.getTime()) || !isRealCalendarDateTime(paidAtIso)) {
+      throw invalid('paidAt is not a valid date-time');
+    }
     const now = this.now();
     if (next.getTime() > now.getTime()) throw invalid('paidAt cannot be in the future');
 
