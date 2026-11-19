@@ -479,7 +479,7 @@ export class CommissionLedgerService {
     let reversed = 0;
     let parked = 0;
     let failed = 0;
-    let firstError: unknown = null;
+    let firstError: Error | null = null;
     for (const row of rows) {
       const share = this.shareOf(row, ctx);
       if (!share) continue;
@@ -499,7 +499,7 @@ export class CommissionLedgerService {
         }
       } catch (err) {
         failed += 1;
-        firstError ??= err;
+        firstError ??= err instanceof Error ? err : new Error(String(err));
         if (opts?.retry) await this.auditRetryError(row.id, err);
       }
     }
