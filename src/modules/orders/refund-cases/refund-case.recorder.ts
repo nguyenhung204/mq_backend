@@ -249,6 +249,9 @@ export class RefundCaseRecorder {
         patch.disputedAt = null;
       }
       if (next.to === S.BUYER_DISPUTED) patch.disputedAt = at;
+      // a finished round (confirmed / closed) is no longer "disputed"; the event history keeps the dispute
+      if (next.to === S.BUYER_CONFIRMED || next.to === S.CLOSED)
+        patch.disputedAt = null;
       if (next.to === S.BUYER_CONFIRMED) patch.buyerConfirmedAt = at;
       else if (next.to !== S.CLOSED) patch.buyerConfirmedAt = null;
       patch.closedAt = next.to === S.CLOSED ? at : null;
@@ -423,30 +426,28 @@ export class RefundCaseRecorder {
   auditFailures = 0;
 
   private recordAudit(c: RefundCaseChange): void {
-    {
-      this.audit.info({
-        action: `order.refund_case.${c.kind === K.CREATED ? 'open' : c.kind.toLowerCase()}`,
-        outcome: 'success',
-        actorId: c.actorId,
-        resourceType: 'refund_case',
-        resourceId: c.caseId,
-        reason: c.note ?? undefined,
-        before: c.from ? { status: c.from } : null,
-        after: { status: c.to },
-        meta: {
-          seq: c.seq,
-          orderId: c.orderId,
-          shopId: c.shopId,
-          buyerId: c.buyerId,
-          source: c.source,
-          actorRole: c.actorRole,
-          onBehalfOf: c.onBehalfOf,
-          amount: centsToDecimal(c.amountCents),
-          currency: c.currency,
-          reference: c.reference,
-        },
-      });
-    }
+    this.audit.info({
+      action: `order.refund_case.${c.kind === K.CREATED ? 'open' : c.kind.toLowerCase()}`,
+      outcome: 'success',
+      actorId: c.actorId,
+      resourceType: 'refund_case',
+      resourceId: c.caseId,
+      reason: c.note ?? undefined,
+      before: c.from ? { status: c.from } : null,
+      after: { status: c.to },
+      meta: {
+        seq: c.seq,
+        orderId: c.orderId,
+        shopId: c.shopId,
+        buyerId: c.buyerId,
+        source: c.source,
+        actorRole: c.actorRole,
+        onBehalfOf: c.onBehalfOf,
+        amount: centsToDecimal(c.amountCents),
+        currency: c.currency,
+        reference: c.reference,
+      },
+    });
   }
 
   private async notifyOne(c: RefundCaseChange): Promise<void> {

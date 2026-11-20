@@ -12,6 +12,7 @@ import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { SettingsService } from '../../settings/settings.service';
 import { RmaStatus } from '../../../common/constants/rma-status';
 import { RmaService } from '../rma/rma.service';
+import { selfDealing } from './refund-case.errors';
 import {
   REFUND_NOTE_MAX,
   REFUND_REASON_MIN,
@@ -417,10 +418,7 @@ export class RefundCasesService {
 
     // one account on both sides (shop owner buying from own shop) cannot close its own refund: support decides
     if (action === K.BUYER_CONFIRM && row.buyer_id === row.shop_owner_id) {
-      throw illegal(
-        'The buyer is also the owner of the shop: this refund can only be completed by support',
-        { reason: 'SELF_DEALING' },
-      );
+      throw selfDealing();
     }
 
     if (

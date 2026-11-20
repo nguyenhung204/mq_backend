@@ -49,6 +49,7 @@ import { toRmaView } from './rma.mapper';
 import { RmaRepository } from './rma.repository';
 import { OrderProofKind } from '../entities/order-proof-file.entity';
 import { OrderProofFileRepository } from '../proof-retention/order-proof-file.repository';
+import { selfDealing } from '../refund-cases/refund-case.errors';
 import { RefundCaseChange, RefundCaseRecorder } from '../refund-cases/refund-case.recorder';
 
 const FORCE_COMPLETE_FROM: RmaStatus[] = [
@@ -1400,6 +1401,16 @@ export class RmaService {
     const existing = await this.requireRma(rmaId);
     if (existing.buyerId !== actorId) {
       throw new ForbiddenActionException();
+    }
+    // the buyer who also owns the shop cannot close their own refund (admin force-complete stays possible)
+    if (
+      await this.refundCases.isShopOwner(
+        this.dataSource.manager,
+        existing.shopId,
+        actorId,
+      )
+    ) {
+      throw selfDealing();
     }
     if (existing.status !== RmaStatus.REFUND_SENT) {
       throw new RmaNotPendingException(

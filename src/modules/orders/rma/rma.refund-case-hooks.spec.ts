@@ -231,8 +231,31 @@ describe('RmaService -> refund case hooks', () => {
     );
   });
 
+  it('self dealing: a buyer who owns the shop cannot confirm through the RMA route (409 SELF_DEALING, nothing written); an admin force-complete still works', async () => {
+    arrange(RmaStatus.REFUND_SENT, OrderStatus.REFUND_APPROVED);
+    recorder.isShopOwner.mockResolvedValue(true);
+    await expect(
+      service.confirmCompleted('buyer-1', [UserRole.BUYER], 'rma-1'),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { error: { details: { reason: 'SELF_DEALING' } } },
+    });
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+    expect(recorder.syncRmaCompleted).not.toHaveBeenCalled();
+
+    access.requireReviewScope.mockReturnValue(undefined);
+    await service.forceComplete(
+      'admin-1',
+      [UserRole.ADMIN],
+      'rma-1',
+      'verified with the bank statement',
+    );
+    expect(recorder.syncRmaCompleted).toHaveBeenCalledTimes(1);
+  });
+
   it('confirmCompleted mirrors "buyer received" into the case in the RMA transaction (saved COMPLETED RMA, order, buyer roles, note)', async () => {
     arrange(RmaStatus.REFUND_SENT, OrderStatus.REFUND_APPROVED);
+    recorder.isShopOwner.mockResolvedValue(false);
     await service.confirmCompleted(
       'buyer-1',
       [UserRole.BUYER],
