@@ -17,7 +17,7 @@ describe('OrderProofRetentionJob', () => {
     stampPaymentNotice: jest.fn(),
   };
   const orderRepo = { findById: jest.fn(), save: jest.fn() };
-  const rmaRepo = { findByIds: jest.fn(), save: jest.fn(), findActiveByOrderId: jest.fn() };
+  const rmaRepo = { findByIds: jest.fn(), save: jest.fn(), findActiveByOrderId: jest.fn(), mutateProofFields: jest.fn() };
   const paymentImages = { tryDeleteByUrl: jest.fn() };
   const rmaImages = { tryDeleteUrls: jest.fn() };
   const orderNotify = { toUser: jest.fn(), toShopOwner: jest.fn(), dispatch: jest.fn() };
@@ -259,16 +259,21 @@ describe('OrderProofRetentionJob', () => {
       expect(proofFiles.stampPurge).toHaveBeenCalledWith(['h1'], DELETABLE);
     });
 
-    it('RMA files keep the legacy upload-based purge, independent of the order status', async () => {
+    it('RMA files keep the legacy upload-based purge, independent of the order status; applied to the FRESH row, proof columns only, never a full save', async () => {
       orderRepo.findById.mockResolvedValue({ ...deliveredOrder, status: OrderStatus.REFUNDED });
-      rmaRepo.findByIds.mockResolvedValue([
-        { id: 'rma-1', evidenceUrls: ['https://cdn.example/e.webp'], evidencePurgedCount: 0 },
-      ]);
       proofFiles.findDueForPurge.mockResolvedValueOnce([
         { ...file, id: 'e1', kind: OrderProofKind.RMA_EVIDENCE, rmaId: 'rma-1', url: 'https://cdn.example/e.webp' },
       ]);
+      rmaRepo.mutateProofFields.mockImplementation(async (_id: string, mutate: (r: unknown) => unknown) =>
+        mutate({ id: 'rma-1', status: 'COMPLETED', evidenceUrls: ['https://cdn.example/e.webp', 'https://cdn.example/new.webp'], evidencePurgedCount: 0 }),
+      );
       await job.purgeDue(DELETABLE);
       expect(rmaImages.tryDeleteUrls).toHaveBeenCalledWith(['https://cdn.example/e.webp']);
+      expect(rmaRepo.mutateProofFields).toHaveBeenCalledTimes(1);
+      expect(rmaRepo.mutateProofFields.mock.calls[0][0]).toBe('rma-1');
+      const patch = (await rmaRepo.mutateProofFields.mock.results[0].value) as Record<string, unknown>;
+      expect(patch).toEqual({ evidenceUrls: ['https://cdn.example/new.webp'], evidencePurgedCount: 1 }); // a newer upload survives, no status
+      expect(rmaRepo.save).not.toHaveBeenCalled();
       expect(proofFiles.stampPurge).toHaveBeenCalledWith(['e1'], DELETABLE);
     });
 

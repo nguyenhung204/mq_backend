@@ -150,18 +150,16 @@ export class RmaService {
     }
 
     const urls = await this.evidenceImages.uploadMany(rma.id, files, remaining);
-    rma.evidenceUrls = [...(rma.evidenceUrls ?? []), ...urls];
-    // only the evidence column, and only while the request is still open (no stale full-entity save)
-    const changed = await this.rmaRepo.patchIf(
+    // append to the FRESH list under lock (two uploads at once keep both), only the evidence column, only while open
+    const saved = await this.rmaRepo.mutateProofFields(
       rma.id,
+      (fresh) => ({ evidenceUrls: [...(fresh.evidenceUrls ?? []), ...urls] }),
       [RmaStatus.PENDING, RmaStatus.REQUESTED],
-      { evidenceUrls: rma.evidenceUrls },
     );
-    if (!changed) {
+    if (!saved) {
       await this.evidenceImages.tryDeleteUrls(urls);
       throw new RmaNotPendingException();
     }
-    const saved = rma;
     const uploadedAt = new Date();
     await this.proofFiles.recordMany(
       urls.map((url) => ({
@@ -204,16 +202,14 @@ export class RmaService {
       };
     }
 
-    rma.evidenceUrls = (rma.evidenceUrls ?? []).filter(
-      (u) => !toRemove.includes(u),
-    );
-    const changed = await this.rmaRepo.patchIf(
+    const saved = await this.rmaRepo.mutateProofFields(
       rma.id,
+      (fresh) => ({
+        evidenceUrls: (fresh.evidenceUrls ?? []).filter((u) => !toRemove.includes(u)),
+      }),
       [RmaStatus.PENDING, RmaStatus.REQUESTED],
-      { evidenceUrls: rma.evidenceUrls },
     );
-    if (!changed) throw new RmaNotPendingException();
-    const saved = rma;
+    if (!saved) throw new RmaNotPendingException();
     await this.proofFiles.deleteByUrls(toRemove);
     await this.evidenceImages.deleteUrls(toRemove);
 

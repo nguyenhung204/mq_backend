@@ -143,8 +143,6 @@ export class OrderProofRetentionJob {
     const rmaIds = [
       ...new Set(files.map((f) => f.rmaId).filter((id): id is string => Boolean(id))),
     ];
-    const rmas = await this.rmaRepo.findByIds(rmaIds);
-    const rmaById = new Map(rmas.map((r) => [r.id, r]));
     const succeeded: OrderProofFile[] = [];
     // cancel / refund moment (status history) of a closed order, for the C1-5 retention start
     // same fallback as the SQL (RETENTION_START_SQL): orders without a history row use updated_at
@@ -183,8 +181,6 @@ export class OrderProofRetentionJob {
         );
         continue;
       }
-      const rma = file.rmaId ? rmaById.get(file.rmaId) : undefined;
-      if (rma) this.applyRmaPurge(rma, file, now);
       succeeded.push(file);
     }
 
@@ -204,8 +200,21 @@ export class OrderProofRetentionJob {
         await manager.save(Order, locked);
       });
     }
-    for (const rma of rmas) {
-      await this.rmaRepo.save(rma);
+    // The RMAs are NOT read before the slow storage deletes: the purge is applied to the FRESH row under lock and
+    // only the proof columns are written, never status (a full save of an old entity once reverted a confirmed refund).
+    for (const rmaId of rmaIds) {
+      const mine = succeeded.filter((f) => f.rmaId === rmaId);
+      if (!mine.length) continue;
+      await this.rmaRepo.mutateProofFields(rmaId, (fresh) => {
+        const before = { ...fresh } as RmaRequest;
+        for (const file of mine) this.applyRmaPurge(fresh, file, now);
+        const patch: Record<string, unknown> = {};
+        if (fresh.evidenceUrls !== before.evidenceUrls) patch.evidenceUrls = fresh.evidenceUrls;
+        if (fresh.evidencePurgedCount !== before.evidencePurgedCount) patch.evidencePurgedCount = fresh.evidencePurgedCount;
+        if (fresh.refundProofUrl !== before.refundProofUrl) patch.refundProofUrl = fresh.refundProofUrl;
+        if (fresh.refundProofPurgedAt !== before.refundProofPurgedAt) patch.refundProofPurgedAt = fresh.refundProofPurgedAt;
+        return patch;
+      });
     }
     await this.proofFiles.stampPurge(
       succeeded.map((f) => f.id),

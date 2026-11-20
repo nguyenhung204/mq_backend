@@ -161,6 +161,39 @@ export class RmaRepository {
     return res.affected ?? 0;
   }
 
+  /**
+   * Re-reads the RMA UNDER LOCK, lets `mutate` change only proof / evidence fields on the fresh row, and writes
+   * just those columns (never `status`). Returns null when the row is missing or not in one of `statuses`
+   * (when given). This is the lost-update-safe way to change the evidence list or the refund proof of an RMA
+   * after slow work (uploads, storage deletes) that was done on an entity read earlier.
+   */
+  async mutateProofFields(
+    id: string,
+    mutate: (fresh: RmaRequest) => Partial<
+      Pick<
+        RmaRequest,
+        | 'evidenceUrls'
+        | 'evidencePurgedCount'
+        | 'refundProofUrl'
+        | 'refundProofUploadedAt'
+        | 'refundProofPurgedAt'
+      >
+    > | null,
+    statuses?: RmaStatus[],
+  ): Promise<RmaRequest | null> {
+    return this.orm.manager.transaction(async (m) => {
+      const fresh = await m.findOne(RmaRequest, { where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!fresh) return null;
+      if (statuses && !statuses.includes(fresh.status)) return null;
+      const patch = mutate(fresh);
+      if (patch && Object.keys(patch).length) {
+        await m.update(RmaRequest, { id }, patch as never);
+        Object.assign(fresh, patch);
+      }
+      return fresh;
+    });
+  }
+
   async save(rma: RmaRequest, manager?: EntityManager): Promise<RmaRequest> {
     return manager ? manager.save(RmaRequest, rma) : this.orm.save(rma);
   }
