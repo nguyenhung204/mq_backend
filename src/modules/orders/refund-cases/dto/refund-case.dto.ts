@@ -80,6 +80,8 @@ export class OverrideRefundCaseDto {
   reason: string;
 }
 
+/** pg rejects a NUL byte in text (500): refuse it at the edge */
+const NO_NUL = /^[^\u0000]*$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MONEY_RE = /^\d{1,12}(\.\d{1,2})?$/;
 
@@ -114,6 +116,7 @@ export class RefundCaseFilterDto {
   @Transform(trim)
   @IsString()
   @MaxLength(64)
+  @Matches(NO_NUL)
   orderCode?: string;
 
   @ApiPropertyOptional({
@@ -176,6 +179,7 @@ export class ListRefundCasesQueryDto extends PaginationQueryDto {
   @Transform(trim)
   @IsString()
   @MaxLength(64)
+  @Matches(NO_NUL)
   orderCode?: string;
   @ApiPropertyOptional() @IsOptional() @Matches(DATE_RE) from?: string;
   @ApiPropertyOptional() @IsOptional() @Matches(DATE_RE) to?: string;

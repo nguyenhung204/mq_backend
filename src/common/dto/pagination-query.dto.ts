@@ -3,6 +3,9 @@ import { Type } from 'class-transformer';
 import { IsInt, IsOptional, Max, Min } from 'class-validator';
 import { PAGINATION } from '../pagination/pagination.constants';
 
+/** a page number beyond this is a typo or an attack (an OFFSET that large overflows int) */
+export const MAX_PAGE = 1_000_000;
+
 export class PaginationQueryDto {
   @ApiPropertyOptional({
     minimum: 1,
@@ -13,6 +16,7 @@ export class PaginationQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(MAX_PAGE)
   page: number = PAGINATION.DEFAULT_PAGE;
 
   @ApiPropertyOptional({

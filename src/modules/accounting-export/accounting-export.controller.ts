@@ -41,13 +41,16 @@ export class AccountingExportController {
   constructor(private readonly exports: AccountingExportService) {}
 
   private async send(plan: ExportPlan, user: AuthUser, res: Response) {
-    const { filename, chunks } = await this.exports.open(plan, user);
+    // opening = slot, snapshot, row cap, totals and the first page: every failure is an ordinary error response
+    const { filename, chunks, dispose } = await this.exports.open(plan, user);
     res.set({
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="${filename}"`,
       'Cache-Control': 'no-store',
     });
-    return new StreamableFile(Readable.from(chunks, { objectMode: false }));
+    const stream = Readable.from(chunks, { objectMode: false });
+    stream.on('close', () => void dispose()); // client gone before the end: free the snapshot connection
+    return new StreamableFile(stream);
   }
 
   @Get('refund-cases')
@@ -62,7 +65,7 @@ export class AccountingExportController {
     @Res({ passthrough: true }) res: Response,
   ) {
     return this.exports
-      .refundCasesPlan(parseRefundCaseFilter(q))
+      .refundCasesPlan(parseRefundCaseFilter(q, { requireRange: true }))
       .then((p) => this.send(p, user, res));
   }
 
@@ -75,7 +78,9 @@ export class AccountingExportController {
     return {
       message: 'OK',
       data: await this.exports.summary(
-        await this.exports.refundCasesPlan(parseRefundCaseFilter(q)),
+        await this.exports.refundCasesPlan(
+          parseRefundCaseFilter(q, { requireRange: true }),
+        ),
       ),
     };
   }

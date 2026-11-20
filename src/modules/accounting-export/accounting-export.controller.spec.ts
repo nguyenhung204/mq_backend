@@ -31,7 +31,11 @@ describe('AccountingExportController', () => {
     open: jest
       .fn()
       .mockImplementation(() =>
-        Promise.resolve({ filename: 'x_2026-11-20.csv', chunks: chunks() }),
+        Promise.resolve({
+          filename: 'x_2026-11-20.csv',
+          chunks: chunks(),
+          dispose: jest.fn(),
+        }),
       ),
     summary: jest.fn().mockResolvedValue({ rowCount: 2 }),
   };
@@ -62,7 +66,11 @@ describe('AccountingExportController', () => {
 
   it('refund-case and wallet exports and the summaries delegate to the same plans', async () => {
     const res = { set: jest.fn() };
-    await ctrl.refundCases(user, {} as RefundCaseFilterDto, res as never);
+    await ctrl.refundCases(
+      user,
+      { from: '2026-11-01', to: '2026-11-30' } as RefundCaseFilterDto,
+      res as never,
+    );
     await ctrl.wallet(
       user,
       { from: '2026-09-01', to: '2026-09-30' } as WalletExportDto,

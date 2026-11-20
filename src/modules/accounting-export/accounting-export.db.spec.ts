@@ -453,6 +453,8 @@ const URL = process.env.TEST_DB_URL;
       wallet?: boolean;
       order?: string | null;
       beneficiary?: string;
+      createdAt?: Date;
+      creditedAt?: Date;
     }) {
       k += 1;
       await ds.query(
@@ -468,8 +470,8 @@ const URL = process.env.TEST_DB_URL;
           o.wallet ? U(90000 + k) : null,
           `K${seed0}-${k}`,
           o.meta ? JSON.stringify(o.meta) : null,
-          at(o.day ?? 5),
-          o.credited ? at(o.day ?? 5) : null,
+          o.createdAt ?? at(o.day ?? 5),
+          o.creditedAt ?? (o.credited ? at(o.day ?? 5) : null),
         ],
       );
     }
@@ -528,13 +530,22 @@ const URL = process.env.TEST_DB_URL;
       expect(byMovement('VOID')).toHaveLength(1);
       const h = rows[0];
       const rev = byMovement('REVERSAL')[0];
-      expect(rev[h.indexOf('twd')]).toBe('-40.00');
-      expect(rev[h.indexOf('points')]).toBe('-1.40');
+      expect(rev[h.indexOf('wallet_twd')]).toBe('-40.00');
+      expect(rev[h.indexOf('wallet_points')]).toBe('-1.40');
       // the reduced original shows its GROSS (100.00), its current value (60.00) is informational
       const reduced = byMovement('CREDIT').find(
         (r) => r[h.indexOf('current_twd')] === '60.00',
       )!;
-      expect(reduced[h.indexOf('twd')]).toBe('100.00');
+      expect(reduced[h.indexOf('gross_twd')]).toBe('100.00');
+      expect(reduced[h.indexOf('wallet_twd')]).toBe('100.00');
+      // the held (PENDING) row is informational: nothing in the wallet columns, its amount in held_twd
+      const pend = byMovement('PENDING')[0];
+      expect([
+        pend[h.indexOf('wallet_twd')],
+        pend[h.indexOf('wallet_points')],
+        pend[h.indexOf('held_twd')],
+      ]).toEqual(['0.00', '0.00', '50.00']);
+      expect(byMovement('VOID')[0][h.indexOf('wallet_twd')]).toBe('0.00');
       // wallet net = credits + reversals = 100 + 100 + 999 - 40
       const s = await svc.summary(plan);
       expect(
@@ -610,7 +621,7 @@ const URL = process.env.TEST_DB_URL;
             beneficiary: who,
             day,
           });
-          add('PENDING', twd, pts);
+          add('PENDING', 0n, 0n); // informational: not in the wallet columns
         } else {
           await ledger({
             status: 'VOID',
@@ -631,29 +642,168 @@ const URL = process.env.TEST_DB_URL;
         const m = r[h.indexOf('movement')];
         const o = (fromRows[m] ??= { n: 0, twd: 0n, pts: 0n });
         o.n += 1;
-        o.twd += cents(r[h.indexOf('twd')]);
-        o.pts += cents(r[h.indexOf('points')]);
+        o.twd += cents(r[h.indexOf('wallet_twd')]);
+        o.pts += cents(r[h.indexOf('wallet_points')]);
       }
       expect(fromRows).toEqual(oracle);
       const s = (await svc.summary(plan)) as unknown as {
         byMovement: Record<
           string,
-          { rows: number; twd: string; points: string }
+          { rows: number; walletTwd: string; walletPoints: string }
         >;
       };
       for (const [m, v] of Object.entries(oracle)) {
         expect({
           m,
           rows: s.byMovement[m].rows,
-          twd: cents(s.byMovement[m].twd),
-          points: cents(s.byMovement[m].points),
+          twd: cents(s.byMovement[m].walletTwd),
+          points: cents(s.byMovement[m].walletPoints),
         }).toEqual({ m, rows: v.n, twd: v.twd, points: v.pts });
       }
       // TOTAL lines in the file say the same
       for (const t of totalRows(rows).filter((r) => r[h.indexOf('movement')])) {
         const m = t[h.indexOf('movement')];
-        expect(cents(t[h.indexOf('twd')])).toBe(oracle[m].twd);
+        expect(cents(t[h.indexOf('wallet_twd')])).toBe(oracle[m].twd);
       }
+    });
+
+    it('CREDIT rows are dated by credited_at: created in September, credited in October = October only; held-then-voided keeps its own date; the commission export ties to the wallet export', async () => {
+      const who = U(8810);
+      await ds.query(
+        `INSERT INTO users (id, email, password_hash, full_name, roles) VALUES ($1,'ties@example.com','x','Ties','SELLER')`,
+        [who],
+      );
+      const sep = parseRange('2026-09-01', '2026-09-30');
+      const created = new Date('2026-09-20T05:00:00.000Z');
+      const credited = new Date('2026-10-10T05:00:00.000Z');
+      await ledger({
+        status: 'CREDITED',
+        payout: '80.00',
+        meta: { points: 2.5 },
+        wallet: true,
+        beneficiary: who,
+        createdAt: created,
+        creditedAt: credited,
+      });
+      await ledger({
+        status: 'VOID',
+        payout: '0.00',
+        beneficiary: who,
+        createdAt: created,
+      });
+      await ledger({
+        status: 'PENDING',
+        payout: '10.00',
+        meta: { points: 1 },
+        beneficiary: who,
+        createdAt: created,
+      });
+      const oct = await run(
+        svc.commissionLedgerPlan(RANGE, { beneficiaryId: who }),
+      );
+      const septR = await run(
+        svc.commissionLedgerPlan(sep, { beneficiaryId: who }),
+      );
+      const h = oct.rows[0];
+      expect(dataRows(oct.rows).map((r) => r[h.indexOf('movement')])).toEqual([
+        'CREDIT',
+      ]);
+      expect(
+        dataRows(septR.rows)
+          .map((r) => r[septR.rows[0].indexOf('movement')])
+          .sort(),
+      ).toEqual(['PENDING', 'VOID']);
+      const row = dataRows(oct.rows)[0];
+      expect(row[h.indexOf('movement_at_utc')]).toBe(
+        '2026-10-10T05:00:00.000Z',
+      );
+      expect(row[h.indexOf('row_created_utc')]).toBe(
+        '2026-09-20T05:00:00.000Z',
+      );
+      // re-running the past range later gives the same rows (the credit happening later does not rewrite September)
+      expect(dataRows(septR.rows)).toHaveLength(2);
+      // ties to the wallet export: its transaction is at the credit instant
+      await ds.query(
+        `INSERT INTO wallet_transactions (wallet_id, user_id, direction, reason, amount, available_after, frozen_after, created_at) VALUES ($1,$2,'IN','REFERRAL','2.50','2.50','0',$3)`,
+        [U(97001), who, credited],
+      );
+      const wal = await run(svc.walletTransactionsPlan(RANGE, { userId: who }));
+      expect(
+        cents(dataRows(wal.rows)[0][wal.rows[0].indexOf('amount_signed')]),
+      ).toBe(cents(row[h.indexOf('wallet_points')]));
+    });
+
+    it('CREDIT wallet_twd is net of what was cut while the row was held (refund between hold and credit); later reversals only carry the reduction after the credit', async () => {
+      const who = U(8811);
+      await ds.query(
+        `INSERT INTO users (id, email, password_hash, full_name, roles) VALUES ($1,'held@example.com','x','Held','SELLER')`,
+        [who],
+      );
+      // 100.00 gross, 25.00 cut while held, credited at 75.00 (flag not yet set by a reconcile)
+      await ledger({
+        status: 'CREDITED',
+        payout: '75.00',
+        meta: {
+          points: 3,
+          refund: {
+            grossTwdCents: 10000,
+            byOrder: {
+              o1: { applied: 1, reducedTwd: 2500, rac: 0, debitedPts: 0 },
+            },
+          },
+        },
+        credited: true,
+        wallet: true,
+        beneficiary: who,
+      });
+      // credited, then reconciled: racTotal remembers the held cut; a later 10.00 reduction is a reverse row
+      await ledger({
+        status: 'CREDITED',
+        payout: '65.00',
+        meta: {
+          points: 3,
+          refund: {
+            credited: true,
+            racTotal: 2500,
+            grossTwdCents: 10000,
+            byOrder: {
+              o1: { applied: 1, reducedTwd: 3500, rac: 2500, debitedPts: 30 },
+            },
+          },
+        },
+        credited: true,
+        wallet: true,
+        beneficiary: who,
+      });
+      await ledger({
+        status: 'VOID',
+        payout: '10.00',
+        meta: { reversal: true, points: 0.3 },
+        wallet: true,
+        beneficiary: who,
+      });
+      const plan = svc.commissionLedgerPlan(RANGE, { beneficiaryId: who });
+      const { rows } = await run(plan);
+      const h = rows[0];
+      expect(
+        dataRows(rows)
+          .map((r) => [
+            r[h.indexOf('movement')],
+            r[h.indexOf('gross_twd')],
+            r[h.indexOf('wallet_twd')],
+          ])
+          .sort(),
+      ).toEqual(
+        [
+          ['CREDIT', '100.00', '75.00'],
+          ['CREDIT', '100.00', '75.00'],
+          ['REVERSAL', '0.00', '-10.00'],
+        ].sort(),
+      );
+      const s = (await svc.summary(plan)) as unknown as {
+        walletNet: { twd: string };
+      };
+      expect(s.walletNet.twd).toBe('140.00'); // 75 + 75 - 10
     });
 
     it('hostile beneficiary names are neutralised; range and filters are enforced', async () => {
@@ -806,6 +956,115 @@ const URL = process.env.TEST_DB_URL;
       expect(inserted).toBe(true);
       const rows = parseCsv(parts.join(''));
       expect(dataRows(rows)).toHaveLength(12); // the late row (13th) is not part of this export
+    });
+
+    describe('hardening (review round 1: A3, security M2, M3)', () => {
+      const who = U(8830);
+      const plan = () => svc.walletTransactionsPlan(RANGE, { userId: who });
+      const activeCount = () =>
+        (svc as unknown as { active: Map<string, number> }).active.size;
+      beforeAll(async () => {
+        for (let d = 1; d <= 9; d += 1)
+          await tx('IN', 'ADJUST', '1.00', d, who);
+      });
+
+      it('A3: a failure after the first byte ends the file with an #ERROR line (never a complete-looking CSV), audits .failed and frees the slot', async () => {
+        svc.pageSize = 2;
+        const real = plan();
+        let calls = 0;
+        const flaky = {
+          ...real,
+          page: async (...a: Parameters<typeof real.page>) => {
+            calls += 1;
+            if (calls >= 3) throw new Error('connection lost');
+            return real.page(...a);
+          },
+        };
+        const { chunks } = await svc.open(flaky, ACC);
+        const parts: string[] = [];
+        for await (const c of chunks) parts.push(c);
+        const text = parts.join('');
+        expect(text.startsWith('\uFEFF')).toBe(true);
+        expect(text.trimEnd().split('\r\n').pop()).toMatch(
+          /^#ERROR,export failed after \d+ rows/,
+        );
+        expect(text).not.toMatch(/TOTAL/);
+        expect(audit.error).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'admin.export.wallet_transactions.failed',
+            actorId: ACC.id,
+          }),
+        );
+        expect(
+          audit.info.mock.calls.map((c) => (c[0] as { action: string }).action),
+        ).not.toContain('admin.export.wallet_transactions.completed');
+        expect(activeCount()).toBe(0);
+      });
+
+      it('A3: an oversize export fails in open() (422) before any header is possible, and releases its slot', async () => {
+        process.env.ACCOUNTING_EXPORT_MAX_ROWS = '3';
+        await expect(svc.open(plan(), ACC)).rejects.toMatchObject({
+          status: 422,
+        });
+        expect(activeCount()).toBe(0);
+        process.env.ACCOUNTING_EXPORT_MAX_ROWS = '9';
+        const { chunks } = await svc.open(plan(), ACC); // exactly the cap is fine
+        for await (const c of chunks) void c;
+      });
+
+      it('M2: at most 2 exports per user at once (429), other users unaffected, dispose is idempotent and frees the slot', async () => {
+        const a = await svc.open(plan(), ACC);
+        const b = await svc.open(plan(), ACC);
+        await expect(svc.open(plan(), ACC)).rejects.toMatchObject({
+          status: 429,
+        });
+        const other = await svc.open(plan(), { id: U(7001) } as AuthUser);
+        await other.dispose();
+        await a.dispose();
+        await a.dispose();
+        const c = await svc.open(plan(), ACC);
+        await b.dispose();
+        await c.dispose();
+        expect(activeCount()).toBe(0);
+      });
+
+      it('M2: opened-but-never-read exports do not leak connections (60 open/dispose rounds on a pool of 10)', async () => {
+        for (let i = 0; i < 60; i += 1) {
+          const e = await svc.open(plan(), ACC);
+          await e.dispose();
+        }
+        expect(activeCount()).toBe(0);
+      });
+
+      it('M2: the snapshot connection has statement and idle timeouts (an abandoned export is closed by the database)', async () => {
+        svc.idleInTransactionTimeoutMs = 300;
+        const e = await svc.open(plan(), ACC);
+        await new Promise((r) => setTimeout(r, 900));
+        const parts: string[] = [];
+        for await (const c of e.chunks) parts.push(c);
+        // the session was terminated while idle: the file says so and the slot is free
+        expect(parts.join('')).toMatch(/#ERROR|^$/);
+        expect(activeCount()).toBe(0);
+        svc.idleInTransactionTimeoutMs = 300_000;
+      });
+
+      it('M3: the refund-case export needs a range and every range is limited to 366 days', () => {
+        expect(() =>
+          parseRefundCaseFilter({}, { requireRange: true }),
+        ).toThrow();
+        expect(() =>
+          parseRefundCaseFilter({ from: '2026-01-01' }, { requireRange: true }),
+        ).toThrow();
+        expect(() =>
+          parseRefundCaseFilter({ from: '2025-01-01', to: '2026-06-01' }),
+        ).toThrow();
+        expect(() =>
+          parseRefundCaseFilter(
+            { from: '2025-11-20', to: '2026-11-20' },
+            { requireRange: true },
+          ),
+        ).not.toThrow();
+      });
     });
   });
 });

@@ -1,7 +1,10 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { DomainException } from '../../common/errors/domain.exceptions';
+import {
+  DomainException,
+  TooManyRequestsException,
+} from '../../common/errors/domain.exceptions';
 import { ErrorCode } from '../../common/errors/error-codes';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
@@ -21,6 +24,11 @@ type Q = (sql: string, params?: unknown[]) => Promise<Row[]>;
 export const EXPORT_PAGE_SIZE = 1000;
 export const DEFAULT_MAX_ROWS = 100_000;
 export const MAX_RANGE_DAYS = 366;
+/** exports one user may run at the same time (each holds a snapshot connection while it streams) */
+export const MAX_CONCURRENT_EXPORTS_PER_USER = 2;
+export const EXPORT_STATEMENT_TIMEOUT_MS = 120_000;
+/** a snapshot connection that nobody reads for this long is closed by the database */
+export const EXPORT_IDLE_TX_TIMEOUT_MS = 300_000;
 
 /** A totals line: header -> cell. Everything not named is empty. */
 export type TotalsLine = Record<string, string>;
@@ -285,28 +293,40 @@ export class AccountingExportService {
   }
 
   /**
-   * Movement of a commission ledger row (shared SQL, so the rows and the aggregates classify identically).
-   * A reverse row is a REVERSAL (negative); an original row that was credited stays a CREDIT at its GROSS amount
-   * even after a refund reduced it in place (the reduction is its REVERSAL row, never counted twice);
-   * a held row is PENDING (no wallet movement); the rest are VOID (zero payout, or voided while held).
+   * Movement of a commission ledger row (shared SQL, so rows, aggregates and the date filter classify identically).
+   *  - REVERSAL: a reverse row (negative).
+   *  - CREDIT: a row that was credited. It is dated by WHEN IT WAS CREDITED (`credited_at`), the same instant as
+   *    its wallet transaction, so the commission export ties to the wallet export across range boundaries and
+   *    re-running a past range gives the same rows. Its wallet amount is gross minus what was cut while it was held.
+   *  - PENDING / VOID: dated by creation, informational only: every wallet column is 0.
    */
   private static readonly MOVEMENT = `CASE
       WHEN cl.meta->>'reversal' = 'true' THEN 'REVERSAL'
       WHEN cl.status = 'CREDITED' OR cl.credited_at IS NOT NULL OR cl.wallet_tx_id IS NOT NULL THEN 'CREDIT'
       WHEN cl.status = 'PENDING' THEN 'PENDING'
       ELSE 'VOID' END`;
+  private static readonly MV_AT = `CASE WHEN (${AccountingExportService.MOVEMENT}) = 'CREDIT' THEN COALESCE(cl.credited_at, cl.created_at) ELSE cl.created_at END`;
   private static readonly GROSS = `COALESCE(CASE WHEN cl.meta->'refund'->>'grossTwdCents' ~ '^[0-9]+$' THEN (cl.meta->'refund'->>'grossTwdCents')::bigint END, round(cl.payout_amount * 100)::bigint)`;
+  /** TWD cut while the row was still held (before it was credited): never reached the wallet. */
+  private static readonly HELD_CUT = `CASE WHEN cl.meta->'refund'->>'credited' = 'true'
+      THEN COALESCE(CASE WHEN cl.meta->'refund'->>'racTotal' ~ '^[0-9]+$' THEN (cl.meta->'refund'->>'racTotal')::bigint END, 0)
+      ELSE COALESCE((SELECT SUM(CASE WHEN e.v->>'reducedTwd' ~ '^[0-9]+$' THEN (e.v->>'reducedTwd')::bigint ELSE 0 END)
+                     FROM jsonb_each(CASE WHEN jsonb_typeof(cl.meta->'refund'->'byOrder') = 'object' THEN cl.meta->'refund'->'byOrder' ELSE '{}'::jsonb END) AS e(k, v)), 0) END`;
   private static readonly PTS = `CASE WHEN cl.meta->>'points' ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN round((cl.meta->>'points')::numeric * 100)::bigint ELSE 0::bigint END`;
-  private static readonly TWD_SIGNED = `CASE WHEN cl.meta->>'reversal' = 'true' THEN -round(cl.payout_amount * 100)::bigint ELSE ${AccountingExportService.GROSS} END`;
-  private static readonly PTS_SIGNED = `CASE WHEN cl.meta->>'reversal' = 'true' THEN -(${AccountingExportService.PTS}) ELSE ${AccountingExportService.PTS} END`;
+  /** the column that adds up to the wallet: CREDIT net of the held cut, REVERSAL negative, informational rows 0 */
+  private static readonly WALLET_TWD = `CASE (${AccountingExportService.MOVEMENT}) WHEN 'CREDIT' THEN ${AccountingExportService.GROSS} - ${AccountingExportService.HELD_CUT} WHEN 'REVERSAL' THEN -round(cl.payout_amount * 100)::bigint ELSE 0::bigint END`;
+  private static readonly WALLET_PTS = `CASE (${AccountingExportService.MOVEMENT}) WHEN 'CREDIT' THEN ${AccountingExportService.PTS} WHEN 'REVERSAL' THEN -(${AccountingExportService.PTS}) ELSE 0::bigint END`;
+  private static readonly GROSS_TWD = `CASE WHEN (${AccountingExportService.MOVEMENT}) = 'REVERSAL' THEN 0::bigint ELSE ${AccountingExportService.GROSS} END`;
+  private static readonly HELD_TWD = `CASE WHEN (${AccountingExportService.MOVEMENT}) = 'PENDING' THEN round(cl.payout_amount * 100)::bigint ELSE 0::bigint END`;
 
   commissionLedgerPlan(
     range: { from: Date; to: Date },
     opts: { type?: string; beneficiaryId?: string },
   ): ExportPlan {
+    const X = AccountingExportService;
     const where = () => {
       const params: unknown[] = [range.from, range.to];
-      const w = ['cl.created_at >= $1', 'cl.created_at < $2'];
+      const w = [`(${X.MV_AT}) >= $1`, `(${X.MV_AT}) < $2`];
       if (opts.type) {
         params.push(opts.type);
         w.push(`cl.type = $${params.length}`);
@@ -318,55 +338,54 @@ export class AccountingExportService {
       return { sql: `WHERE ${w.join(' AND ')}`, params };
     };
     const FROM = `FROM commission_ledger cl LEFT JOIN orders o ON o.id = cl.source_order_id LEFT JOIN users u ON u.id = cl.beneficiary_user_id`;
-    const M = AccountingExportService.MOVEMENT;
+    const M = X.MOVEMENT;
+    const headers = [
+      'movement_id',
+      'movement_at_taipei',
+      'movement_at_utc',
+      'row_created_utc',
+      'movement',
+      'ledger_type',
+      'ledger_status',
+      'order_code',
+      'order_id',
+      'beneficiary_id',
+      'beneficiary_name',
+      'beneficiary_email',
+      'period',
+      'rate_percent',
+      'base_twd',
+      'gross_twd',
+      'wallet_twd',
+      'wallet_points',
+      'held_twd',
+      'current_twd',
+      'wallet_tx_id',
+      'original_ledger_id',
+      'void_reason',
+    ];
+    const numeric = new Set([
+      'rate_percent',
+      'base_twd',
+      'gross_twd',
+      'wallet_twd',
+      'wallet_points',
+      'held_twd',
+      'current_twd',
+    ]);
     return {
       kind: 'commission_ledger',
       filename: `commission-ledger_${this.stamp(range.from)}_${this.stamp(new Date(range.to.getTime() - 1))}.csv`,
-      headers: [
-        'movement_id',
-        'created_taipei',
-        'created_utc',
-        'movement',
-        'ledger_type',
-        'ledger_status',
-        'order_code',
-        'order_id',
-        'beneficiary_id',
-        'beneficiary_name',
-        'beneficiary_email',
-        'period',
-        'rate_percent',
-        'base_twd',
-        'twd',
-        'points',
-        'current_twd',
-        'wallet_tx_id',
-        'original_ledger_id',
-        'void_reason',
-      ],
-      kinds: [
-        'text',
-        'text',
-        'text',
-        'text',
-        'text',
-        'text',
-        'text',
-        'text',
-        'text',
-        'text',
-        'text',
-        'text',
-        'num',
-        'num',
-        'num',
-        'num',
-        'num',
-        'text',
-        'text',
-        'text',
-      ],
-      filters: { from: utcIso(range.from), to: utcIso(range.to), ...opts },
+      headers,
+      kinds: headers.map((h) =>
+        numeric.has(h) ? ('num' as const) : ('text' as const),
+      ),
+      filters: {
+        from: utcIso(range.from),
+        to: utcIso(range.to),
+        dateAxis: 'credited_at for CREDIT, created_at otherwise',
+        ...opts,
+      },
       count: async (q) => {
         const w = where();
         return Number(
@@ -377,30 +396,36 @@ export class AccountingExportService {
       totals: async (q) => {
         const w = where();
         const rows = await q(
-          `SELECT ${M} AS movement, COUNT(*)::int AS n, COALESCE(SUM(${AccountingExportService.TWD_SIGNED}), 0)::text AS twd,
-                  COALESCE(SUM(${AccountingExportService.PTS_SIGNED}), 0)::text AS pts
+          `SELECT ${M} AS movement, COUNT(*)::int AS n,
+                  COALESCE(SUM(${X.GROSS_TWD}), 0)::text AS gross, COALESCE(SUM(${X.WALLET_TWD}), 0)::text AS wallet_twd,
+                  COALESCE(SUM(${X.WALLET_PTS}), 0)::text AS wallet_pts, COALESCE(SUM(${X.HELD_TWD}), 0)::text AS held
            ${FROM} ${w.sql} GROUP BY 1 ORDER BY 1`,
           w.params,
         );
         const by = Object.fromEntries(
           rows.map((r) => [
             String(r.movement),
-            { rows: Number(r.n), twd: cents(r.twd), points: cents(r.pts) },
+            {
+              rows: Number(r.n),
+              grossTwd: cents(r.gross),
+              walletTwd: cents(r.wallet_twd),
+              walletPoints: cents(r.wallet_pts),
+              heldTwd: cents(r.held),
+            },
           ]),
-        );
-        const wallet = rows.filter(
-          (r) => r.movement === 'CREDIT' || r.movement === 'REVERSAL',
         );
         return {
           rowCount: rows.reduce((a, r) => a + Number(r.n), 0),
           byMovement: by,
-          /** CREDIT + REVERSAL: the part that moved wallets. PENDING / VOID rows are informational. */
+          dateAxis:
+            'CREDIT rows by credited_at (the wallet transaction instant), all other rows by created_at',
+          /** the wallet_twd / wallet_points columns add up to this (PENDING / VOID rows are 0 there) */
           walletNet: {
             twd: centsToDecimal(
-              wallet.reduce((a, r) => a + BigInt(String(r.twd)), 0n),
+              rows.reduce((a, r) => a + BigInt(String(r.wallet_twd)), 0n),
             ),
             points: centsToDecimal(
-              wallet.reduce((a, r) => a + BigInt(String(r.pts)), 0n),
+              rows.reduce((a, r) => a + BigInt(String(r.wallet_pts)), 0n),
             ),
           },
         };
@@ -411,16 +436,17 @@ export class AccountingExportService {
         let sql = w.sql;
         if (cursor) {
           params.push(cursor.k, cursor.id);
-          sql += ` AND (cl.created_at, cl.id) > ($${params.length - 1}::timestamptz, $${params.length}::uuid)`;
+          sql += ` AND ((${X.MV_AT}), cl.id) > ($${params.length - 1}::timestamptz, $${params.length}::uuid)`;
         }
         params.push(size);
         const rows = await q(
-          `SELECT cl.id, cl.created_at::text AS k, cl.created_at, ${M} AS movement, cl.type, cl.status, o.code AS order_code, cl.source_order_id,
+          `SELECT cl.id, (${X.MV_AT})::text AS k, (${X.MV_AT}) AS movement_at, cl.created_at, ${M} AS movement, cl.type, cl.status, o.code AS order_code, cl.source_order_id,
                   cl.beneficiary_user_id, u.full_name AS beneficiary_name, u.email AS beneficiary_email, cl.period_year_month,
                   cl.rate_percent::text AS rate_percent, cl.base_amount::text AS base_amount,
-                  (${AccountingExportService.TWD_SIGNED})::text AS twd_cents, (${AccountingExportService.PTS_SIGNED})::text AS pts_cents,
+                  (${X.GROSS_TWD})::text AS gross_cents, (${X.WALLET_TWD})::text AS wallet_twd_cents, (${X.WALLET_PTS})::text AS wallet_pts_cents,
+                  (${X.HELD_TWD})::text AS held_cents,
                   round(cl.payout_amount * 100)::bigint::text AS current_cents, cl.wallet_tx_id, cl.meta->>'originalLedgerId' AS original_id, cl.meta->>'voidReason' AS void_reason
-           ${FROM} ${sql} ORDER BY cl.created_at, cl.id LIMIT $${params.length}`,
+           ${FROM} ${sql} ORDER BY (${X.MV_AT}), cl.id LIMIT $${params.length}`,
           params,
         );
         const last = rows[rows.length - 1];
@@ -428,7 +454,8 @@ export class AccountingExportService {
       },
       cells: (r) => [
         str(r.id),
-        taipeiIso(r.created_at as Date),
+        taipeiIso(r.movement_at as Date),
+        utcIso(r.movement_at as Date),
         utcIso(r.created_at as Date),
         str(r.movement),
         str(r.type),
@@ -441,8 +468,10 @@ export class AccountingExportService {
         str(r.period_year_month),
         str(r.rate_percent),
         str(r.base_amount),
-        cents(r.twd_cents),
-        cents(r.pts_cents),
+        cents(r.gross_cents),
+        cents(r.wallet_twd_cents),
+        cents(r.wallet_pts_cents),
+        cents(r.held_cents),
         cents(r.current_cents),
         str(r.wallet_tx_id),
         str(r.original_id),
@@ -451,19 +480,27 @@ export class AccountingExportService {
       totalsLines: (t) => {
         const by = t.byMovement as Record<
           string,
-          { rows: number; twd: string; points: string }
+          {
+            rows: number;
+            grossTwd: string;
+            walletTwd: string;
+            walletPoints: string;
+            heldTwd: string;
+          }
         >;
         const lines: TotalsLine[] = Object.entries(by).map(([mv, v]) => ({
           movement_id: `TOTAL ${mv} rows=${v.rows}`,
           movement: mv,
-          twd: v.twd,
-          points: v.points,
+          gross_twd: v.grossTwd,
+          wallet_twd: v.walletTwd,
+          wallet_points: v.walletPoints,
+          held_twd: v.heldTwd,
         }));
         const net = t.walletNet as { twd: string; points: string };
         lines.push({
-          movement_id: `TOTAL WALLET NET (CREDIT + REVERSAL) rows=${text(t.rowCount)}`,
-          twd: net.twd,
-          points: net.points,
+          movement_id: `TOTAL WALLET NET rows=${text(t.rowCount)}`,
+          wallet_twd: net.twd,
+          wallet_points: net.points,
         });
         return lines;
       },
@@ -657,71 +694,122 @@ export class AccountingExportService {
     });
   }
 
+  /** Active exports per user in this process (a slow download keeps a snapshot connection). */
+  private readonly active = new Map<string, number>();
+  /** Test seams. */
+  maxConcurrentPerUser = MAX_CONCURRENT_EXPORTS_PER_USER;
+  statementTimeoutMs = EXPORT_STATEMENT_TIMEOUT_MS;
+  idleInTransactionTimeoutMs = EXPORT_IDLE_TX_TIMEOUT_MS;
+
   /**
-   * Refuses an oversize export (422) and audits the request BEFORE any byte is sent; the returned generator
-   * yields the CSV (BOM + header, rows, totals lines) in one snapshot and audits the completion.
+   * Everything that can fail happens BEFORE the first byte is sent: the per-user concurrency slot, the
+   * snapshot (with statement / idle timeouts), the row cap (422), the totals and the first page. The returned
+   * generator continues in the SAME snapshot, so the counts cannot drift. A failure after that point ends the
+   * file with an `#ERROR` line (never a 200 CSV that looks complete), writes `admin.export.<kind>.failed`
+   * and still releases the connection. `dispose` is idempotent and must be called when the response closes.
    */
   async open(
     plan: ExportPlan,
     actor: Pick<AuthUser, 'id'>,
-  ): Promise<{ filename: string; chunks: AsyncGenerator<string> }> {
+  ): Promise<{
+    filename: string;
+    chunks: AsyncGenerator<string>;
+    dispose: () => Promise<void>;
+  }> {
     const max = maxExportRows();
-    const expected = await this.snapshot((q) => plan.count(q));
-    if (expected > max) {
-      this.audit.warn({
+    const n = this.active.get(actor.id) ?? 0;
+    if (n >= this.maxConcurrentPerUser) {
+      throw new TooManyRequestsException(
+        'You already have exports running; wait for one to finish before starting another',
+      );
+    }
+    this.active.set(actor.id, n + 1);
+    const qr = this.dataSource.createQueryRunner();
+    let disposed = false;
+    const dispose = async () => {
+      if (disposed) return;
+      disposed = true;
+      const left = (this.active.get(actor.id) ?? 1) - 1;
+      if (left <= 0) this.active.delete(actor.id);
+      else this.active.set(actor.id, left);
+      try {
+        if (qr.isTransactionActive) await qr.rollbackTransaction();
+      } catch {
+        /* the session may already be gone (idle timeout) */
+      }
+      try {
+        await qr.release();
+      } catch {
+        /* already released */
+      }
+    };
+    try {
+      await qr.connect();
+      await qr.startTransaction('REPEATABLE READ');
+      await qr.query(
+        `SET LOCAL statement_timeout = ${Math.floor(this.statementTimeoutMs)}`,
+      );
+      await qr.query(
+        `SET LOCAL idle_in_transaction_session_timeout = ${Math.floor(this.idleInTransactionTimeoutMs)}`,
+      );
+      const q: Q = (sql, params) => qr.query(sql, params) as Promise<Row[]>;
+      const count = await plan.count(q);
+      if (count > max) {
+        this.audit.warn({
+          action: `admin.export.${plan.kind}`,
+          outcome: 'denied',
+          actorId: actor.id,
+          resourceType: 'accounting_export',
+          reason: 'too many rows',
+          meta: { filters: plan.filters, rows: count, max },
+        });
+        throw tooMany(count, max);
+      }
+      const totals = await plan.totals(q);
+      const first = await plan.page(q, null, this.pageSize);
+      this.audit.info({
         action: `admin.export.${plan.kind}`,
-        outcome: 'denied',
+        outcome: 'success',
         actorId: actor.id,
         resourceType: 'accounting_export',
-        reason: 'too many rows',
-        meta: { filters: plan.filters, rows: expected, max },
+        meta: {
+          filters: plan.filters,
+          rowCount: count,
+          filename: plan.filename,
+        },
       });
-      throw tooMany(expected, max);
-    }
-    this.audit.info({
-      action: `admin.export.${plan.kind}`,
-      outcome: 'success',
-      actorId: actor.id,
-      resourceType: 'accounting_export',
-      meta: {
-        filters: plan.filters,
-        rowCount: expected,
+      return {
         filename: plan.filename,
-      },
-    });
-    return { filename: plan.filename, chunks: this.generate(plan, actor, max) };
+        chunks: this.generate(plan, actor, q, count, totals, first, dispose),
+        dispose,
+      };
+    } catch (err) {
+      await dispose();
+      throw err;
+    }
   }
 
   private async *generate(
     plan: ExportPlan,
     actor: Pick<AuthUser, 'id'>,
-    max: number,
+    q: Q,
+    count: number,
+    totals: Record<string, unknown>,
+    first: { rows: Row[]; cursor: Row | null },
+    dispose: () => Promise<void>,
   ): AsyncGenerator<string> {
-    const qr = this.dataSource.createQueryRunner();
-    await qr.connect();
+    let streamed = 0;
     try {
-      await qr.startTransaction('REPEATABLE READ');
-      const q: Q = (sql, params) => qr.query(sql, params) as Promise<Row[]>;
-      const count = await plan.count(q);
-      if (count > max) throw tooMany(count, max);
-      const totals = await plan.totals(q);
       yield CSV_BOM +
         csvRow(
           plan.headers,
           plan.headers.map(() => 'text' as CellKind),
         );
-      let cursor: Row | null = null;
-      let streamed = 0;
-      for (;;) {
-        const page: { rows: Row[]; cursor: Row | null } = await plan.page(
-          q,
-          cursor,
-          this.pageSize,
-        );
-        if (!page.rows.length) break;
+      let page = first;
+      while (page.rows.length) {
         yield page.rows.map((r) => csvRow(plan.cells(r), plan.kinds)).join('');
         streamed += page.rows.length;
-        cursor = page.cursor;
+        page = await plan.page(q, page.cursor, this.pageSize);
       }
       if (streamed !== count)
         throw new Error(
@@ -740,10 +828,24 @@ export class AccountingExportService {
         resourceType: 'accounting_export',
         meta: { filters: plan.filters, rowCount: streamed, totals },
       });
+    } catch (err) {
+      this.audit.error({
+        action: `admin.export.${plan.kind}.failed`,
+        outcome: 'failure',
+        actorId: actor.id,
+        resourceType: 'accounting_export',
+        reason: 'export failed while streaming',
+        meta: {
+          filters: plan.filters,
+          rowsSent: streamed,
+          expectedRows: count,
+        },
+        err,
+      });
+      // the marker makes a truncated file obvious (it also lacks the TOTAL lines)
+      yield `#ERROR,export failed after ${streamed} rows: this file is incomplete\r\n`;
     } finally {
-      if (qr.isTransactionActive)
-        await qr.rollbackTransaction().catch(() => undefined);
-      await qr.release();
+      await dispose();
     }
   }
 }

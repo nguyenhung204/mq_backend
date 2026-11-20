@@ -35,6 +35,7 @@ export const bad = (message: string, details?: unknown) =>
     details,
   );
 
+export const MAX_RANGE_DAYS = 366;
 const TAIPEI_MS = 8 * 3600_000;
 
 /** A real YYYY-MM-DD calendar date read as an Asia/Taipei day; returns the instant that day began. */
@@ -53,19 +54,22 @@ export function taipeiDateStart(d: string): Date {
   return new Date(probe.getTime() - TAIPEI_MS);
 }
 
-export function parseRefundCaseFilter(q: {
-  status?: string;
-  source?: RefundCaseSource;
-  shopId?: string;
-  buyerId?: string;
-  orderCode?: string;
-  from?: string;
-  to?: string;
-  minAmount?: string;
-  maxAmount?: string;
-  overdue?: string;
-  kind?: string;
-}): RefundCaseFilter {
+export function parseRefundCaseFilter(
+  q: {
+    status?: string;
+    source?: RefundCaseSource;
+    shopId?: string;
+    buyerId?: string;
+    orderCode?: string;
+    from?: string;
+    to?: string;
+    minAmount?: string;
+    maxAmount?: string;
+    overdue?: string;
+    kind?: string;
+  },
+  opts: { requireRange?: boolean } = {},
+): RefundCaseFilter {
   const f: RefundCaseFilter = {};
   if (q.status) {
     const list = q.status
@@ -84,7 +88,16 @@ export function parseRefundCaseFilter(q: {
   if (q.orderCode) f.orderCode = q.orderCode;
   if (q.from) f.from = taipeiDateStart(q.from);
   if (q.to) f.to = new Date(taipeiDateStart(q.to).getTime() + 86_400_000);
+  if (opts.requireRange && (!q.from || !q.to))
+    throw bad('from and to (YYYY-MM-DD) are required');
   if (f.from && f.to && f.from >= f.to) throw bad('from must not be after to');
+  if (
+    f.from &&
+    f.to &&
+    f.to.getTime() - f.from.getTime() > MAX_RANGE_DAYS * 86_400_000
+  ) {
+    throw bad(`The date range is limited to ${MAX_RANGE_DAYS} days`);
+  }
   if (q.minAmount) f.minCents = decimalToCents(q.minAmount);
   if (q.maxAmount) f.maxCents = decimalToCents(q.maxAmount);
   if (f.minCents != null && f.maxCents != null && f.minCents > f.maxCents)

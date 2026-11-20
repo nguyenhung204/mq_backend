@@ -3,6 +3,8 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import {
   DisputeRefundDto,
+  ListRefundCasesQueryDto,
+  RefundCaseFilterDto,
   ListOwnRefundCasesQueryDto,
   MarkRefundPaidDto,
   OverrideRefundCaseDto,
@@ -60,5 +62,25 @@ describe('refund case DTOs', () => {
         pageSize: '100',
       }),
     ).toBe(false);
+  });
+
+  it('A6: a NUL byte in orderCode and a huge page number are 400s, on the list and on the summary filter', async () => {
+    expect(await bad(ListRefundCasesQueryDto, { orderCode: 'A\u0000B' })).toBe(
+      true,
+    );
+    expect(await bad(RefundCaseFilterDto, { orderCode: 'A\u0000B' })).toBe(
+      true,
+    );
+    expect(await bad(ListRefundCasesQueryDto, { orderCode: 'ORD-1' })).toBe(
+      false,
+    );
+    expect(
+      await bad(ListRefundCasesQueryDto, { page: '99999999999999999999' }),
+    ).toBe(true);
+    expect(await bad(ListRefundCasesQueryDto, { page: '1000001' })).toBe(true);
+    expect(await bad(ListRefundCasesQueryDto, { page: '1000000' })).toBe(false);
+    expect(await bad(ListOwnRefundCasesQueryDto, { page: '1000001' })).toBe(
+      true,
+    );
   });
 });
