@@ -318,7 +318,12 @@ export class OrderCancelService {
       });
       // C2-1: the tracking case for this obligation, in the same transaction (no case for MOCK orders)
       caseChanges?.push(
-        ...(await this.refundCases.ensureForCancel(manager, saved, obligationId, actorId)),
+        ...(await this.refundCases.ensureForCancel(
+          manager,
+          saved,
+          obligationId,
+          actorId,
+        )),
       );
     }
 

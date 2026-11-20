@@ -1354,7 +1354,11 @@ export class RmaService {
           {
             id: actorId,
             roles: actorRoles,
-            isShopOwner: await this.refundCases.isShopOwner(manager, saved.shopId, actorId),
+            isShopOwner: await this.refundCases.isShopOwner(
+              manager,
+              saved.shopId,
+              actorId,
+            ),
           },
           note?.trim() || null,
         )),
@@ -1798,7 +1802,13 @@ export class RmaService {
 
       // C2-1: the case confirms and closes in the same transaction as the RMA completion
       caseChanges.push(
-        ...(await this.refundCases.syncRmaCompleted(manager, savedRma, order, { id: actorId, roles: actorRoles }, note)),
+        ...(await this.refundCases.syncRmaCompleted(
+          manager,
+          savedRma,
+          order,
+          { id: actorId, roles: actorRoles },
+          note,
+        )),
       );
 
       // Buyer confirming their own refund already gets a success toast — skip echo.

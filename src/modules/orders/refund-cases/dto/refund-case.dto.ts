@@ -81,6 +81,7 @@ export class OverrideRefundCaseDto {
 }
 
 /** pg rejects a NUL byte in text (500): refuse it at the edge */
+// eslint-disable-next-line no-control-regex
 const NO_NUL = /^[^\u0000]*$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MONEY_RE = /^\d{1,12}(\.\d{1,2})?$/;
