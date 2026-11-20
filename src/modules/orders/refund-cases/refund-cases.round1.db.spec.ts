@@ -104,8 +104,13 @@ const URL = process.env.TEST_DB_URL;
           rmaComplete(rmaId, { id, roles }, note ?? null),
       );
       rmaStub.forceComplete.mockImplementation(
-        async (id: string, roles: UserRole[], rmaId: string, note?: string) =>
-          rmaComplete(rmaId, { id, roles }, note ?? null),
+        async (
+          id: string,
+          roles: UserRole[],
+          rmaId: string,
+          note?: string,
+          caseNote?: string,
+        ) => rmaComplete(rmaId, { id, roles }, caseNote ?? note ?? null),
       );
     });
 
@@ -671,6 +676,45 @@ const URL = process.env.TEST_DB_URL;
       expect(notify.dispatch).not.toHaveBeenCalled();
       await svc.confirm(buyer, c, {}); // confirming is still possible
       expect((await row(c)).status).toBe('CLOSED');
+    });
+
+    it('M3 (round 2): an override that runs through the RMA passes a NEUTRAL note to the RMA (party-visible review_note / order history) and keeps the reason in the case event only', async () => {
+      const r = await rmaCase();
+      await rmaSend(r.rmaId, seller, null);
+      await svc.override(admin, r.caseId, {
+        toStatus: S.BUYER_CONFIRMED,
+        reason: 'INTERNAL: seller is a friend of the CEO',
+      });
+      expect(rmaStub.forceComplete).toHaveBeenCalledWith(
+        STAFF,
+        [UserRole.ADMIN],
+        r.rmaId,
+        'Updated by support',
+        'INTERNAL: seller is a friend of the CEO',
+      );
+      for (const who of [buyer, seller]) {
+        expect(
+          JSON.stringify((await svc.getOwn(who, r.caseId)).data.events),
+        ).not.toMatch(/INTERNAL/);
+      }
+      expect(
+        JSON.stringify((await svc.getAdmin(r.caseId)).data.events),
+      ).toMatch(/INTERNAL/);
+      const p = await rmaCase();
+      await svc.override(admin, p.caseId, {
+        toStatus: S.SELLER_MARKED_PAID,
+        reason: 'INTERNAL: pay now',
+      });
+      expect(rmaStub.markRefundSent).toHaveBeenLastCalledWith(
+        STAFF,
+        [UserRole.ADMIN],
+        p.rmaId,
+        'Updated by support',
+        {
+          force: true,
+          caseNote: 'INTERNAL: pay now',
+        },
+      );
     });
 
     it('I1: parties do not see the internal reason of an override; staff do', async () => {

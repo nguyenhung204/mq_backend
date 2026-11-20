@@ -139,6 +139,28 @@ export class RmaRepository {
     return repo.save(row);
   }
 
+  /**
+   * Targeted atomic update: ONLY the given columns change, and only while the row is still in one of
+   * `statuses` (and, when asked, not escalated yet). Used where a long-lived loaded entity must not be saved
+   * whole (a full save would write its stale `status` back over a newer one). Returns the rows changed.
+   */
+  async patchIf(
+    id: string,
+    statuses: RmaStatus[],
+    patch: Partial<RmaRequest>,
+    opts: { notEscalated?: boolean } = {},
+  ): Promise<number> {
+    const qb = this.orm
+      .createQueryBuilder()
+      .update(RmaRequest)
+      .set(patch as never)
+      .where('id = :id', { id })
+      .andWhere('status IN (:...statuses)', { statuses });
+    if (opts.notEscalated) qb.andWhere('escalated_at IS NULL');
+    const res = await qb.execute();
+    return res.affected ?? 0;
+  }
+
   async save(rma: RmaRequest, manager?: EntityManager): Promise<RmaRequest> {
     return manager ? manager.save(RmaRequest, rma) : this.orm.save(rma);
   }

@@ -1048,7 +1048,8 @@ const URL = process.env.TEST_DB_URL;
         STAFF,
         [UserRole.ADMIN],
         other.rmaId,
-        'buyer asked us',
+        'Updated by support', // party-visible RMA note: never the override reason
+        'buyer asked us', // the reason goes to the case event only
       );
       expect(await kinds(other.caseId)).toEqual(['CREATED']); // the stub RMA wrote nothing
 

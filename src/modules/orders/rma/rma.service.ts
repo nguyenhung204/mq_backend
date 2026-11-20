@@ -151,7 +151,17 @@ export class RmaService {
 
     const urls = await this.evidenceImages.uploadMany(rma.id, files, remaining);
     rma.evidenceUrls = [...(rma.evidenceUrls ?? []), ...urls];
-    const saved = await this.rmaRepo.save(rma);
+    // only the evidence column, and only while the request is still open (no stale full-entity save)
+    const changed = await this.rmaRepo.patchIf(
+      rma.id,
+      [RmaStatus.PENDING, RmaStatus.REQUESTED],
+      { evidenceUrls: rma.evidenceUrls },
+    );
+    if (!changed) {
+      await this.evidenceImages.tryDeleteUrls(urls);
+      throw new RmaNotPendingException();
+    }
+    const saved = rma;
     const uploadedAt = new Date();
     await this.proofFiles.recordMany(
       urls.map((url) => ({
@@ -197,7 +207,13 @@ export class RmaService {
     rma.evidenceUrls = (rma.evidenceUrls ?? []).filter(
       (u) => !toRemove.includes(u),
     );
-    const saved = await this.rmaRepo.save(rma);
+    const changed = await this.rmaRepo.patchIf(
+      rma.id,
+      [RmaStatus.PENDING, RmaStatus.REQUESTED],
+      { evidenceUrls: rma.evidenceUrls },
+    );
+    if (!changed) throw new RmaNotPendingException();
+    const saved = rma;
     await this.proofFiles.deleteByUrls(toRemove);
     await this.evidenceImages.deleteUrls(toRemove);
 
@@ -237,7 +253,22 @@ export class RmaService {
     existing.refundProofUrl = url;
     existing.refundProofUploadedAt = uploadedAt;
     existing.refundProofPurgedAt = null;
-    const saved = await this.rmaRepo.save(existing);
+    const changed = await this.rmaRepo.patchIf(
+      existing.id,
+      [RmaStatus.REFUND_PENDING],
+      {
+        refundProofUrl: url,
+        refundProofUploadedAt: uploadedAt,
+        refundProofPurgedAt: null,
+      },
+    );
+    if (!changed) {
+      await this.evidenceImages.tryDeleteUrls([url]);
+      throw new RmaNotPendingException(
+        'Refund proof can only be uploaded while REFUND_PENDING',
+      );
+    }
+    const saved = existing;
     if (previousUrl && previousUrl !== url) {
       await this.proofFiles.deleteByUrls([previousUrl]);
       await this.evidenceImages.deleteUrls([previousUrl]);
@@ -1296,7 +1327,7 @@ export class RmaService {
     actorRoles: UserRole[],
     rmaId: string,
     note?: string,
-    opts?: { force?: boolean },
+    opts?: { force?: boolean; caseNote?: string },
   ) {
     const existing = await this.requireRma(rmaId);
     await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
@@ -1361,7 +1392,7 @@ export class RmaService {
               actorId,
             ),
           },
-          note?.trim() || null,
+          opts?.caseNote ?? (note?.trim() || null),
         )),
       );
       return saved;
@@ -1446,6 +1477,8 @@ export class RmaService {
     actorRoles: UserRole[],
     rmaId: string,
     note?: string,
+    /** what the refund CASE event records (an admin override reason stays out of the party-visible RMA note) */
+    caseNote?: string,
   ) {
     this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
     const existing = await this.requireRma(rmaId);
@@ -1468,7 +1501,11 @@ export class RmaService {
       actorRoles,
       rmaId,
       note ?? 'Admin force-completed refund',
-      { allowFrom: FORCE_COMPLETE_FROM, setRefundPendingOrder: true },
+      {
+        allowFrom: FORCE_COMPLETE_FROM,
+        setRefundPendingOrder: true,
+        caseNote,
+      },
     );
 
     this.audit.info({
@@ -1586,8 +1623,17 @@ export class RmaService {
 
   async escalateStale(rma: RmaRequest, reason: string): Promise<RmaRequest> {
     if (rma.escalatedAt) return rma;
-    rma.escalatedAt = new Date();
-    const saved = await this.rmaRepo.save(rma);
+    // The RMA was loaded earlier by the SLA batch: a full save would write its stale status back over a newer
+    // one (a COMPLETED RMA reverted to REFUND_SENT). Stamp only escalated_at, and only if the row is still in
+    // the status we saw and not escalated; otherwise someone moved it and there is nothing to escalate.
+    const changed = await this.rmaRepo.patchIf(
+      rma.id,
+      [rma.status],
+      { escalatedAt: new Date() },
+      { notEscalated: true },
+    );
+    const saved = (await this.rmaRepo.findById(rma.id)) ?? rma;
+    if (!changed) return saved;
 
     const order = await this.orderRepo.findById(saved.orderId);
     if (order) {
@@ -1709,6 +1755,7 @@ export class RmaService {
     opts?: {
       allowFrom?: RmaStatus[];
       setRefundPendingOrder?: boolean;
+      caseNote?: string;
     },
   ): Promise<{ rma: RmaRequest; order: Order; partial: boolean }> {
     const allowFrom = opts?.allowFrom ?? [RmaStatus.REFUND_SENT];
@@ -1818,7 +1865,7 @@ export class RmaService {
           savedRma,
           order,
           { id: actorId, roles: actorRoles },
-          note,
+          opts?.caseNote ?? note,
         )),
       );
 

@@ -62,6 +62,8 @@ type Row = Record<string, unknown>;
 const DAY_MS = 86_400_000;
 /** After this many disputes of one case the buyer goes to support (no notification loop). */
 export const MAX_DISPUTES = 3;
+/** what parties see where an admin override touched the RMA (the real reason stays in the case event + audit) */
+export const SUPPORT_NOTE = 'Updated by support';
 
 /**
  * C2: the refund case workflow and the tracking reads.
@@ -565,16 +567,30 @@ export class RefundCasesService {
         );
       }
       if (to === S.BUYER_CONFIRMED || to === S.CLOSED) {
-        await this.rma.forceComplete(actor.id, actor.roles, rmaId, reason);
+        // the reason lives in the case event and the audit; the RMA note / order history are party-visible
+        await this.rma.forceComplete(
+          actor.id,
+          actor.roles,
+          rmaId,
+          SUPPORT_NOTE,
+          reason,
+        );
         return this.reply(id, 'STAFF', actor);
       }
       if (
         to === S.SELLER_MARKED_PAID &&
         rma.status === RmaStatus.REFUND_PENDING
       ) {
-        await this.rma.markRefundSent(actor.id, actor.roles, rmaId, reason, {
-          force: true,
-        });
+        await this.rma.markRefundSent(
+          actor.id,
+          actor.roles,
+          rmaId,
+          SUPPORT_NOTE,
+          {
+            force: true,
+            caseNote: reason,
+          },
+        );
         return this.reply(id, 'STAFF', actor);
       }
     }
