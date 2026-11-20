@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { UserRole } from '../../../common/constants/user-role';
 import {
   DomainException,
@@ -59,6 +59,8 @@ type Audience = 'BUYER' | 'SELLER' | 'STAFF';
 type Row = Record<string, unknown>;
 
 const DAY_MS = 86_400_000;
+/** After this many disputes of one case the buyer goes to support (no notification loop). */
+export const MAX_DISPUTES = 3;
 
 /**
  * C2: the refund case workflow and the tracking reads.
@@ -121,8 +123,13 @@ export class RefundCasesService {
       (status === S.OPEN || status === S.BUYER_DISPUTED)
     )
       actions.push('MARK_PAID');
-    if (audience === 'BUYER' && status === S.SELLER_MARKED_PAID)
-      actions.push('CONFIRM', 'DISPUTE');
+    const selfDealing = r.buyer_id === r.shop_owner_id;
+    if (audience === 'BUYER' && !selfDealing && status === S.BUYER_DISPUTED)
+      actions.push('CONFIRM');
+    if (audience === 'BUYER' && status === S.SELLER_MARKED_PAID) {
+      if (!selfDealing) actions.push('CONFIRM');
+      actions.push('DISPUTE');
+    }
     if (audience === 'STAFF') actions.push('OVERRIDE');
     return {
       id: r.id as string,
@@ -165,6 +172,8 @@ export class RefundCasesService {
       ageDays,
       overdue,
       actions,
+      /** the buyer is also the owner of the shop: only support can complete this refund */
+      selfDealing,
     };
   }
 
@@ -287,7 +296,12 @@ export class RefundCasesService {
   }
 
   private async loadRow(id: string): Promise<Row | null> {
-    if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        id,
+      )
+    )
+      return null;
     const rows: Row[] = await this.dataSource.query(
       `${RefundCasesService.SELECT} ${CASE_FROM} WHERE c.id = $1`,
       [id],
@@ -311,7 +325,11 @@ export class RefundCasesService {
       from: (e.from_status as string | null) ?? null,
       to: e.to_status as string,
       amount: centsToDecimal(e.amount_cents as string),
-      note: (e.note as string | null) ?? null,
+      // internal remarks of support stay internal: parties only see that support acted
+      note:
+        !staff && (e.kind === 'ADMIN_OVERRIDE' || e.kind === 'RMA_SYNC')
+          ? 'Updated by support'
+          : ((e.note as string | null) ?? null),
       reference: (e.reference as string | null) ?? null,
       ...(staff
         ? {
@@ -397,6 +415,14 @@ export class RefundCasesService {
     if ((role === 'SELLER' && !isOwner) || (role === 'BUYER' && !isBuyer))
       throw new ForbiddenActionException();
 
+    // one account on both sides (shop owner buying from own shop) cannot close its own refund: support decides
+    if (action === K.BUYER_CONFIRM && row.buyer_id === row.shop_owner_id) {
+      throw illegal(
+        'The buyer is also the owner of the shop: this refund can only be completed by support',
+        { reason: 'SELF_DEALING' },
+      );
+    }
+
     if (
       row.source_type === RefundCaseSource.RMA &&
       action !== K.BUYER_DISPUTE
@@ -406,7 +432,12 @@ export class RefundCasesService {
       }
     }
 
+    const isRma = row.source_type === RefundCaseSource.RMA;
     const changes = await this.dataSource.transaction(async (m) => {
+      // lock order everywhere: RMA row first, then the case row (the RMA hooks do the same)
+      const rmaStatus = isRma
+        ? await this.lockRma(m, row.source_id as string)
+        : null;
       const locked = await this.recorder.lock(m, id);
       if (!locked) throw notFound();
       if (isRepeat(locked.status, action, locked.buyerConfirmedAt != null))
@@ -417,6 +448,26 @@ export class RefundCasesService {
           `Cannot ${action} a refund case that is ${locked.status}`,
           { status: locked.status },
         );
+      if (isRma) {
+        // the RMA is the money truth: a case-only step must agree with it
+        this.assertRmaState(rmaStatus, [RmaStatus.REFUND_SENT], action);
+      }
+      if (action === K.BUYER_DISPUTE) {
+        const n = Number(
+          (
+            await m.query(
+              `SELECT COUNT(*)::int AS n FROM refund_case_events WHERE case_id = $1 AND kind = 'BUYER_DISPUTE'`,
+              [id],
+            )
+          )[0].n,
+        );
+        if (n >= MAX_DISPUTES) {
+          throw illegal(
+            `This refund was already disputed ${MAX_DISPUTES} times: please contact support`,
+            { reason: 'DISPUTE_LIMIT', max: MAX_DISPUTES },
+          );
+        }
+      }
       return this.recorder.apply(m, locked, {
         kind: action,
         to,
@@ -447,8 +498,12 @@ export class RefundCasesService {
     if (!rma) throw illegal('The RMA behind this refund case no longer exists');
     if (action === K.SELLER_MARK_PAID) {
       if (status === S.SELLER_MARKED_PAID) return 'DONE';
-      if (status === S.BUYER_DISPUTED) return 'NATIVE';
-      if (status === S.OPEN && rma.status === RmaStatus.REFUND_PENDING) {
+      // the money step belongs to the RMA: while it is REFUND_PENDING (whatever the case says, e.g. after an
+      // override) the seller goes through markRefundSent (proof required)
+      if (rma.status === RmaStatus.REFUND_SENT && status === S.BUYER_DISPUTED) {
+        return 'NATIVE'; // re-marking after a dispute: the RMA already sent
+      }
+      if (rma.status === RmaStatus.REFUND_PENDING) {
         await this.rma.markRefundSent(
           actor.id,
           actor.roles,
@@ -464,7 +519,7 @@ export class RefundCasesService {
     }
     if (isRepeat(status, action, row.buyer_confirmed_at != null)) return 'DONE';
     if (
-      status === S.SELLER_MARKED_PAID &&
+      (status === S.SELLER_MARKED_PAID || status === S.BUYER_DISPUTED) &&
       rma.status === RmaStatus.REFUND_SENT
     ) {
       await this.rma.confirmCompleted(
@@ -496,7 +551,10 @@ export class RefundCasesService {
     if (!row) throw notFound();
     const to = input.toStatus;
     const status = row.status as S;
-    if (status === to) return this.reply(id, 'STAFF', actor); // idempotent
+    // idempotent: the target is where the case already is (a confirmation always ends CLOSED)
+    if (status === to || (to === S.BUYER_CONFIRMED && status === S.CLOSED)) {
+      return this.reply(id, 'STAFF', actor);
+    }
 
     if (row.source_type === RefundCaseSource.RMA) {
       const rmaId = row.source_id as string;
@@ -523,17 +581,30 @@ export class RefundCasesService {
       }
     }
 
+    const isRma = row.source_type === RefundCaseSource.RMA;
     const changes = await this.dataSource.transaction(async (m) => {
+      const rmaStatus = isRma
+        ? await this.lockRma(m, row.source_id as string)
+        : null;
       const locked = await this.recorder.lock(m, id);
       if (!locked) throw notFound();
-      if (locked.status === to) return [] as RefundCaseChange[];
       if (
-        locked.sourceType === RefundCaseSource.RMA &&
-        locked.status === S.CLOSED
+        locked.status === to ||
+        (to === S.BUYER_CONFIRMED && locked.status === S.CLOSED)
       ) {
-        throw illegal(
-          'This refund was completed through its RMA; it cannot be reopened',
-        );
+        return [] as RefundCaseChange[];
+      }
+      if (locked.sourceType === RefundCaseSource.RMA) {
+        if (locked.status === S.CLOSED) {
+          throw illegal(
+            'This refund was completed through its RMA; it cannot be reopened',
+          );
+        }
+        // never a case state that contradicts the RMA: "not paid" only before the RMA sent it,
+        // "paid" / "disputed" only after
+        const allowed =
+          to === S.OPEN ? [RmaStatus.REFUND_PENDING] : [RmaStatus.REFUND_SENT];
+        this.assertRmaState(rmaStatus, allowed, `override to ${to}`);
       }
       return this.recorder.apply(m, locked, {
         kind: K.ADMIN_OVERRIDE,
@@ -546,6 +617,34 @@ export class RefundCasesService {
     });
     await this.recorder.publish(changes);
     return this.reply(id, 'STAFF', actor);
+  }
+
+  /** Locks the RMA row and returns its status (null when it is missing). */
+  private async lockRma(
+    m: EntityManager,
+    rmaId: string,
+  ): Promise<RmaStatus | null> {
+    const r: Array<{ status: RmaStatus }> = await m.query(
+      `SELECT status FROM rma_requests WHERE id = $1 FOR UPDATE`,
+      [rmaId],
+    );
+    return r[0]?.status ?? null;
+  }
+
+  /** Refuses a case-only step that the (locked) RMA state contradicts. */
+  private assertRmaState(
+    status: RmaStatus | null,
+    allowed: RmaStatus[],
+    what: string,
+  ): void {
+    if (!status || !allowed.includes(status)) {
+      throw illegal(
+        `The RMA is ${status ?? 'missing'}: ${what} would contradict it`,
+        {
+          rmaStatus: status ?? null,
+        },
+      );
+    }
   }
 
   private async reply(

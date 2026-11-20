@@ -5,6 +5,10 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * approved RMA) plus an append-only event history. The platform moves no money: the seller transfers
  * outside the system and the case records who said what and when.
  *
+ * No foreign keys from refund_cases to orders / shops / users on purpose: this is accounting evidence that
+ * must survive the deletion or anonymisation of those rows (DSAR); lists use INNER JOINs, so a missing parent
+ * would hide a case: that is why parents are never hard-deleted. The events table does reference its case.
+ *
  * Additive and idempotent (new tables, functions and triggers only; nothing existing is altered).
  *  - refund_cases: mutable status row. Identity and amount columns are immutable (trigger), rows cannot be
  *    deleted or truncated, and a deferred constraint trigger rejects a commit in which the status has no
@@ -163,6 +167,23 @@ export class RefundCases1724800000000 implements MigrationInterface {
           OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
           RAISE EXCEPTION 'refund_cases identity and amount columns are immutable';
         END IF;
+        IF NEW.event_seq IS DISTINCT FROM OLD.event_seq THEN
+          -- one step forward, paired with the event that is already appended (status chain: from = old, to = new)
+          IF NEW.event_seq <> OLD.event_seq + 1 OR NOT EXISTS (
+            SELECT 1 FROM refund_case_events e
+            WHERE e.case_id = NEW.id AND e.seq = NEW.event_seq
+              AND e.from_status = OLD.status AND e.to_status = NEW.status
+          ) THEN
+            RAISE EXCEPTION 'refund case % has no matching event for this change (seq % -> %)', NEW.id, OLD.event_seq, NEW.event_seq;
+          END IF;
+        ELSIF NEW.status IS DISTINCT FROM OLD.status
+          OR NEW.seller_marked_at IS DISTINCT FROM OLD.seller_marked_at
+          OR NEW.seller_reference IS DISTINCT FROM OLD.seller_reference
+          OR NEW.buyer_confirmed_at IS DISTINCT FROM OLD.buyer_confirmed_at
+          OR NEW.disputed_at IS DISTINCT FROM OLD.disputed_at
+          OR NEW.closed_at IS DISTINCT FROM OLD.closed_at THEN
+          RAISE EXCEPTION 'refund case % has no matching event: status and stamps change only together with a new event', NEW.id;
+        END IF;
         RETURN NEW;
       END;
       $$ LANGUAGE plpgsql
@@ -182,6 +203,37 @@ export class RefundCases1724800000000 implements MigrationInterface {
       CREATE TRIGGER "trg_refund_cases_no_truncate"
       BEFORE TRUNCATE ON "refund_cases"
       FOR EACH STATEMENT EXECUTE FUNCTION append_only_truncate_guard()
+    `);
+
+    // events are appended in order: seq contiguous, from_status = the case's current status, same amount
+    await queryRunner.query(`
+      CREATE OR REPLACE FUNCTION refund_case_events_insert_guard() RETURNS trigger AS $$
+      DECLARE c refund_cases%ROWTYPE;
+      BEGIN
+        SELECT * INTO c FROM refund_cases WHERE id = NEW.case_id;
+        IF NOT FOUND THEN
+          RAISE EXCEPTION 'refund case event for an unknown case';
+        END IF;
+        IF NEW.amount_cents <> c.amount_cents THEN
+          RAISE EXCEPTION 'refund case event amount differs from the case amount';
+        END IF;
+        IF NEW.seq = 1 THEN
+          IF NEW.from_status IS NOT NULL THEN
+            RAISE EXCEPTION 'the first refund case event has no from_status';
+          END IF;
+        ELSIF NEW.seq <> (SELECT COALESCE(MAX(seq), 0) + 1 FROM refund_case_events WHERE case_id = NEW.case_id)
+          OR NEW.from_status IS DISTINCT FROM c.status THEN
+          RAISE EXCEPTION 'refund case event out of order (seq %, from %, case is %)', NEW.seq, NEW.from_status, c.status;
+        END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_refund_case_events_insert_guard" ON "refund_case_events"`);
+    await queryRunner.query(`
+      CREATE TRIGGER "trg_refund_case_events_insert_guard"
+      BEFORE INSERT ON "refund_case_events"
+      FOR EACH ROW EXECUTE FUNCTION refund_case_events_insert_guard()
     `);
 
     // INV-R1 at the database: at commit, the case status must equal the to_status of its event number event_seq
@@ -246,6 +298,7 @@ export class RefundCases1724800000000 implements MigrationInterface {
       `DROP FUNCTION IF EXISTS refund_cases_event_check()`,
     );
     await queryRunner.query(`DROP FUNCTION IF EXISTS refund_cases_guard()`);
+    await queryRunner.query(`DROP FUNCTION IF EXISTS refund_case_events_insert_guard()`);
     await queryRunner.query(
       `DROP FUNCTION IF EXISTS refund_case_events_append_only()`,
     );

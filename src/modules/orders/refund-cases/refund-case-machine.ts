@@ -10,6 +10,7 @@ import {
  *
  *   OPEN --SELLER_MARK_PAID--> SELLER_MARKED_PAID --BUYER_CONFIRM--> BUYER_CONFIRMED --AUTO_CLOSE--> CLOSED
  *   BUYER_DISPUTED --SELLER_MARK_PAID--> SELLER_MARKED_PAID  (SELLER_MARKED_PAID --BUYER_DISPUTE--> BUYER_DISPUTED)
+ *   BUYER_DISPUTED --BUYER_CONFIRM--> BUYER_CONFIRMED  (money arrived after all)
  *   ADMIN_OVERRIDE: ADMIN / SUPER_ADMIN, any status to any other status, reason mandatory.
  */
 export type UserAction =
@@ -24,6 +25,8 @@ const NEXT: Record<UserAction, Partial<Record<S, S>>> = {
   },
   [RefundCaseEventKind.BUYER_CONFIRM]: {
     [S.SELLER_MARKED_PAID]: S.BUYER_CONFIRMED,
+    // the buyer disputed, then the money arrived after all
+    [S.BUYER_DISPUTED]: S.BUYER_CONFIRMED,
   },
   [RefundCaseEventKind.BUYER_DISPUTE]: {
     [S.SELLER_MARKED_PAID]: S.BUYER_DISPUTED,

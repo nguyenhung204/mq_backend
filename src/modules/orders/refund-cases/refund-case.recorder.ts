@@ -236,14 +236,22 @@ export class RefundCaseRecorder {
       const seq = current.eventSeq + 1;
       const at = this.now();
       const patch: Partial<RefundCase> = { status: next.to, eventSeq: seq };
+      // stamps describe the CURRENT round: moving back (dispute, reopen) clears what no longer holds,
+      // the event history keeps the past
+      if (next.to === S.OPEN) {
+        patch.sellerMarkedAt = null;
+        patch.sellerReference = null;
+        patch.disputedAt = null;
+      }
       if (next.to === S.SELLER_MARKED_PAID) {
         patch.sellerMarkedAt = at;
         patch.sellerReference = next.reference ?? null;
+        patch.disputedAt = null;
       }
-      if (next.to === S.BUYER_CONFIRMED) patch.buyerConfirmedAt = at;
       if (next.to === S.BUYER_DISPUTED) patch.disputedAt = at;
-      if (next.to === S.CLOSED) patch.closedAt = at;
-      if (next.to !== S.CLOSED && current.closedAt) patch.closedAt = null; // reopened by an override
+      if (next.to === S.BUYER_CONFIRMED) patch.buyerConfirmedAt = at;
+      else if (next.to !== S.CLOSED) patch.buyerConfirmedAt = null;
+      patch.closedAt = next.to === S.CLOSED ? at : null;
       await manager.insert(RefundCaseEvent, {
         caseId: current.id,
         seq,
@@ -373,15 +381,16 @@ export class RefundCaseRecorder {
             actorId: actor.id,
             actorRole: admin,
             onBehalfOf: overrideOnBehalfOf(S.BUYER_CONFIRMED),
-            note: note ?? 'Forced from the RMA workflow',
+            note: note ?? 'RMA force-completed',
           }
         : {
+            // neither the buyer nor an admin (service-level callers only): recorded as a sync, never as the buyer
             kind: K.RMA_SYNC,
             to: S.BUYER_CONFIRMED,
             actorId: actor.id,
             actorRole: actor.id ? 'STAFF' : 'SYSTEM',
-            onBehalfOf: 'BUYER',
-            note,
+            onBehalfOf: null,
+            note: note ?? 'RMA completed',
           };
     changes.push(...(await this.apply(manager, row, step)));
     return changes;
@@ -392,6 +401,29 @@ export class RefundCaseRecorder {
   /** Audit (one row per state change) and the in-app notifications of C2-2. Never throws. */
   async publish(changes: readonly RefundCaseChange[]): Promise<void> {
     for (const c of changes) {
+      // the change is committed (event row + deferred trigger are the durable record): an audit failure
+      // here must never fail the request that already succeeded
+      try {
+        this.recordAudit(c);
+      } catch (err) {
+        this.auditFailures += 1;
+        void err;
+      }
+    }
+    for (const c of changes) {
+      try {
+        await this.notifyOne(c);
+      } catch {
+        // the change is committed; a failed notification must not hide it
+      }
+    }
+  }
+
+  /** Audit rows that could not be handed to the logger since process start (metric). */
+  auditFailures = 0;
+
+  private recordAudit(c: RefundCaseChange): void {
+    {
       this.audit.info({
         action: `order.refund_case.${c.kind === K.CREATED ? 'open' : c.kind.toLowerCase()}`,
         outcome: 'success',
@@ -414,13 +446,6 @@ export class RefundCaseRecorder {
           reference: c.reference,
         },
       });
-    }
-    for (const c of changes) {
-      try {
-        await this.notifyOne(c);
-      } catch {
-        // the change is committed; a failed notification must not hide it
-      }
     }
   }
 
@@ -455,7 +480,7 @@ export class RefundCaseRecorder {
         NotificationType.REFUND_CASE_MARKED_PAID,
         meta,
       );
-    } else if (c.to === S.BUYER_DISPUTED) {
+    } else if (c.to === S.BUYER_DISPUTED && c.kind === K.BUYER_DISPUTE) {
       await this.notify.dispatch({
         type: NotificationType.REFUND_CASE_DISPUTED,
         meta,
