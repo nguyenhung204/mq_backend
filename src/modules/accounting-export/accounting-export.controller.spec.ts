@@ -28,15 +28,13 @@ describe('AccountingExportController', () => {
     walletTransactionsPlan: jest
       .fn()
       .mockReturnValue({ kind: 'wallet_transactions' }),
-    open: jest
-      .fn()
-      .mockImplementation(() =>
-        Promise.resolve({
-          filename: 'x_2026-11-20.csv',
-          chunks: chunks(),
-          dispose: jest.fn(),
-        }),
-      ),
+    open: jest.fn().mockImplementation(() =>
+      Promise.resolve({
+        filename: 'x_2026-11-20.csv',
+        chunks: chunks(),
+        dispose: jest.fn(),
+      }),
+    ),
     summary: jest.fn().mockResolvedValue({ rowCount: 2 }),
   };
   const ctrl = new AccountingExportController(exports as never);

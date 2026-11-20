@@ -286,7 +286,8 @@ export class CommissionLedgerService {
 
       pending.status = CommissionLedgerStatus.CREDITED;
       pending.walletTxId = tx.id;
-      pending.creditedAt = new Date();
+      // the instant of the wallet transaction itself (DB clock), so the commission and wallet exports date a credit alike
+      pending.creditedAt = tx.createdAt ?? new Date();
       return em.getRepository(CommissionLedger).save(pending);
     });
 
@@ -458,7 +459,7 @@ export class CommissionLedgerService {
           );
           locked.status = CommissionLedgerStatus.CREDITED;
           locked.walletTxId = tx.id;
-          locked.creditedAt = new Date();
+          locked.creditedAt = tx.createdAt ?? new Date();
           locked.meta = {
             ...(locked.meta ?? {}),
             ...pointsMeta,

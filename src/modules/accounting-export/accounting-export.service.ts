@@ -1,10 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import {
-  DomainException,
-  TooManyRequestsException,
-} from '../../common/errors/domain.exceptions';
+import { DomainException } from '../../common/errors/domain.exceptions';
 import { ErrorCode } from '../../common/errors/error-codes';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
@@ -16,12 +13,27 @@ import {
 } from '../orders/refund-cases/refund-case-query';
 import { centsToDecimal } from '../orders/refund-cases/refund-case-money';
 import { SettingsService } from '../settings/settings.service';
+import {
+  grossSql,
+  movementAtSql,
+  movementSql,
+  ORIGINAL_JOIN,
+  walletTwdSql,
+} from './commission-movement.sql';
+import { ExportLimiter } from './export-limiter';
 import { CellKind, CSV_BOM, csvRow, taipeiIso, utcIso } from './csv';
 
 type Row = Record<string, unknown>;
 type Q = (sql: string, params?: unknown[]) => Promise<Row[]>;
 
 export const EXPORT_PAGE_SIZE = 1000;
+/** Thrown after the #ERROR marker line so the HTTP response is aborted, not ended cleanly. */
+export class ExportAbortedError extends Error {
+  constructor(readonly rowsSent: number) {
+    super(`export aborted after ${rowsSent} rows`);
+  }
+}
+
 export const DEFAULT_MAX_ROWS = 100_000;
 export const MAX_RANGE_DAYS = 366;
 /** exports one user may run at the same time (each holds a snapshot connection while it streams) */
@@ -111,6 +123,7 @@ export class AccountingExportService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly audit: AuditLogger,
     private readonly settings: SettingsService,
+    private readonly limiter: ExportLimiter,
   ) {}
 
   // ───────────────────────── plans ─────────────────────────
@@ -292,29 +305,12 @@ export class AccountingExportService {
     };
   }
 
-  /**
-   * Movement of a commission ledger row (shared SQL, so rows, aggregates and the date filter classify identically).
-   *  - REVERSAL: a reverse row (negative).
-   *  - CREDIT: a row that was credited. It is dated by WHEN IT WAS CREDITED (`credited_at`), the same instant as
-   *    its wallet transaction, so the commission export ties to the wallet export across range boundaries and
-   *    re-running a past range gives the same rows. Its wallet amount is gross minus what was cut while it was held.
-   *  - PENDING / VOID: dated by creation, informational only: every wallet column is 0.
-   */
-  private static readonly MOVEMENT = `CASE
-      WHEN cl.meta->>'reversal' = 'true' THEN 'REVERSAL'
-      WHEN cl.status = 'CREDITED' OR cl.credited_at IS NOT NULL OR cl.wallet_tx_id IS NOT NULL THEN 'CREDIT'
-      WHEN cl.status = 'PENDING' THEN 'PENDING'
-      ELSE 'VOID' END`;
-  private static readonly MV_AT = `CASE WHEN (${AccountingExportService.MOVEMENT}) = 'CREDIT' THEN COALESCE(cl.credited_at, cl.created_at) ELSE cl.created_at END`;
-  private static readonly GROSS = `COALESCE(CASE WHEN cl.meta->'refund'->>'grossTwdCents' ~ '^[0-9]+$' THEN (cl.meta->'refund'->>'grossTwdCents')::bigint END, round(cl.payout_amount * 100)::bigint)`;
-  /** TWD cut while the row was still held (before it was credited): never reached the wallet. */
-  private static readonly HELD_CUT = `CASE WHEN cl.meta->'refund'->>'credited' = 'true'
-      THEN COALESCE(CASE WHEN cl.meta->'refund'->>'racTotal' ~ '^[0-9]+$' THEN (cl.meta->'refund'->>'racTotal')::bigint END, 0)
-      ELSE COALESCE((SELECT SUM(CASE WHEN e.v->>'reducedTwd' ~ '^[0-9]+$' THEN (e.v->>'reducedTwd')::bigint ELSE 0 END)
-                     FROM jsonb_each(CASE WHEN jsonb_typeof(cl.meta->'refund'->'byOrder') = 'object' THEN cl.meta->'refund'->'byOrder' ELSE '{}'::jsonb END) AS e(k, v)), 0) END`;
+  private static readonly MOVEMENT = movementSql('cl');
+  private static readonly MV_AT = movementAtSql('cl');
+  private static readonly GROSS = grossSql('cl');
   private static readonly PTS = `CASE WHEN cl.meta->>'points' ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN round((cl.meta->>'points')::numeric * 100)::bigint ELSE 0::bigint END`;
-  /** the column that adds up to the wallet: CREDIT net of the held cut, REVERSAL negative, informational rows 0 */
-  private static readonly WALLET_TWD = `CASE (${AccountingExportService.MOVEMENT}) WHEN 'CREDIT' THEN ${AccountingExportService.GROSS} - ${AccountingExportService.HELD_CUT} WHEN 'REVERSAL' THEN -round(cl.payout_amount * 100)::bigint ELSE 0::bigint END`;
+  /** the column that adds up to the wallet (see walletTwdSql): informational rows are 0 */
+  private static readonly WALLET_TWD = walletTwdSql();
   private static readonly WALLET_PTS = `CASE (${AccountingExportService.MOVEMENT}) WHEN 'CREDIT' THEN ${AccountingExportService.PTS} WHEN 'REVERSAL' THEN -(${AccountingExportService.PTS}) ELSE 0::bigint END`;
   private static readonly GROSS_TWD = `CASE WHEN (${AccountingExportService.MOVEMENT}) = 'REVERSAL' THEN 0::bigint ELSE ${AccountingExportService.GROSS} END`;
   private static readonly HELD_TWD = `CASE WHEN (${AccountingExportService.MOVEMENT}) = 'PENDING' THEN round(cl.payout_amount * 100)::bigint ELSE 0::bigint END`;
@@ -326,7 +322,12 @@ export class AccountingExportService {
     const X = AccountingExportService;
     const where = () => {
       const params: unknown[] = [range.from, range.to];
-      const w = [`(${X.MV_AT}) >= $1`, `(${X.MV_AT}) < $2`];
+      // created_at <= the movement instant always, so created_at < to is implied: a cheap bound for the planner
+      const w = [
+        `(${X.MV_AT}) >= $1`,
+        `(${X.MV_AT}) < $2`,
+        'cl.created_at < $2',
+      ];
       if (opts.type) {
         params.push(opts.type);
         w.push(`cl.type = $${params.length}`);
@@ -337,7 +338,7 @@ export class AccountingExportService {
       }
       return { sql: `WHERE ${w.join(' AND ')}`, params };
     };
-    const FROM = `FROM commission_ledger cl LEFT JOIN orders o ON o.id = cl.source_order_id LEFT JOIN users u ON u.id = cl.beneficiary_user_id`;
+    const FROM = `FROM commission_ledger cl LEFT JOIN orders o ON o.id = cl.source_order_id LEFT JOIN users u ON u.id = cl.beneficiary_user_id ${ORIGINAL_JOIN}`;
     const M = X.MOVEMENT;
     const headers = [
       'movement_id',
@@ -694,10 +695,7 @@ export class AccountingExportService {
     });
   }
 
-  /** Active exports per user in this process (a slow download keeps a snapshot connection). */
-  private readonly active = new Map<string, number>();
   /** Test seams. */
-  maxConcurrentPerUser = MAX_CONCURRENT_EXPORTS_PER_USER;
   statementTimeoutMs = EXPORT_STATEMENT_TIMEOUT_MS;
   idleInTransactionTimeoutMs = EXPORT_IDLE_TX_TIMEOUT_MS;
 
@@ -717,21 +715,13 @@ export class AccountingExportService {
     dispose: () => Promise<void>;
   }> {
     const max = maxExportRows();
-    const n = this.active.get(actor.id) ?? 0;
-    if (n >= this.maxConcurrentPerUser) {
-      throw new TooManyRequestsException(
-        'You already have exports running; wait for one to finish before starting another',
-      );
-    }
-    this.active.set(actor.id, n + 1);
+    await this.limiter.acquire(actor.id); // 429 / 503 before anything else is opened
     const qr = this.dataSource.createQueryRunner();
     let disposed = false;
     const dispose = async () => {
       if (disposed) return;
       disposed = true;
-      const left = (this.active.get(actor.id) ?? 1) - 1;
-      if (left <= 0) this.active.delete(actor.id);
-      else this.active.set(actor.id, left);
+      await this.limiter.release(actor.id);
       try {
         if (qr.isTransactionActive) await qr.rollbackTransaction();
       } catch {
@@ -785,6 +775,16 @@ export class AccountingExportService {
       };
     } catch (err) {
       await dispose();
+      // statement timeout / killed session while opening: a clean, retryable 503, not a generic 500
+      const e = err as { code?: string; driverError?: { code?: string } };
+      const code = e.code ?? e.driverError?.code;
+      if (code === '57014' || code === '57P01') {
+        throw new DomainException(
+          ErrorCode.EXPORT_TIMEOUT,
+          'The export took too long to prepare. Narrow the filters or the date range and retry.',
+          HttpStatus.SERVICE_UNAVAILABLE,
+        );
+      }
       throw err;
     }
   }
@@ -844,6 +844,8 @@ export class AccountingExportService {
       });
       // the marker makes a truncated file obvious (it also lacks the TOTAL lines)
       yield `#ERROR,export failed after ${streamed} rows: this file is incomplete\r\n`;
+      // then abort the response (the stream ends in error): a loader that ignores the marker sees a broken download
+      throw new ExportAbortedError(streamed);
     } finally {
       await dispose();
     }

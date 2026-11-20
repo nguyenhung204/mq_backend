@@ -25,6 +25,8 @@ import {
 } from './accounting-export.service';
 import { CommissionExportDto, WalletExportDto } from './accounting-export.dto';
 
+/** summaries hold a snapshot too: tighter than the global 100/min, looser than a download */
+const SUMMARY_LIMIT = { default: { limit: 20, ttl: 60_000 } };
 const LIMIT = { default: { limit: 10, ttl: 60_000 } };
 
 /**
@@ -70,6 +72,7 @@ export class AccountingExportController {
   }
 
   @Get('refund-cases/summary')
+  @Throttle(SUMMARY_LIMIT)
   @ApiOperation({
     summary:
       'Row count and totals of the refund-case export for the same filters',
@@ -104,6 +107,7 @@ export class AccountingExportController {
   }
 
   @Get('commission-ledger/summary')
+  @Throttle(SUMMARY_LIMIT)
   @ApiOperation({
     summary:
       'Row count and totals per movement type (and the wallet net) for the same range',
@@ -135,6 +139,7 @@ export class AccountingExportController {
   }
 
   @Get('wallet-transactions/summary')
+  @Throttle(SUMMARY_LIMIT)
   @ApiOperation({
     summary: 'Row count and totals per direction and reason for the same range',
   })

@@ -1,4 +1,5 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
+import { movementAtSql } from '../../modules/accounting-export/commission-movement.sql';
 
 /**
  * CR C2 (client Q20/Q25): one tracking record per refund owed to a buyer (a cancelled paid order or an
@@ -259,6 +260,17 @@ export class RefundCases1724800000000 implements MigrationInterface {
       DEFERRABLE INITIALLY DEFERRED
       FOR EACH ROW EXECUTE FUNCTION refund_cases_event_check()
     `);
+
+    // accounting export of the commission ledger: range queries on the movement instant (credited_at for
+    // credits, created_at otherwise) must not scan the table. Guarded: the table belongs to an earlier phase.
+    await queryRunner.query(`
+      DO $$ BEGIN
+        IF to_regclass('commission_ledger') IS NOT NULL THEN
+          CREATE INDEX IF NOT EXISTS "idx_commission_ledger_movement_at"
+            ON "commission_ledger" ((${movementAtSql('commission_ledger')}));
+        END IF;
+      END $$
+    `);
   }
 
   private async addCheck(
@@ -277,6 +289,7 @@ export class RefundCases1724800000000 implements MigrationInterface {
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`DROP INDEX IF EXISTS "idx_commission_ledger_movement_at"`);
     await queryRunner.query(
       `DROP TRIGGER IF EXISTS "trg_refund_cases_event_check" ON "refund_cases"`,
     );

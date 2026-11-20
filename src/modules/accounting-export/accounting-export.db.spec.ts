@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { InMemoryExportLimiter } from './export-limiter';
 import { DataSource } from 'typeorm';
 import { PaymentMethod } from '../../common/constants/payment-method';
 import { dropScratchDb, openScratchDb } from '../../common/testing/scratch-db';
@@ -22,6 +23,7 @@ import {
   ExportPlan,
   parseRange,
 } from './accounting-export.service';
+import { ExportAbortedError } from './accounting-export.service';
 
 /** Minimal RFC 4180 reader: BOM stripped, quoted cells, CRLF rows. */
 function parseCsv(text: string): string[][] {
@@ -72,6 +74,7 @@ const URL = process.env.TEST_DB_URL;
   jest.setTimeout(180000);
   let ds: DataSource;
   let svc: AccountingExportService;
+  let limiter: InMemoryExportLimiter;
   let recorder: RefundCaseRecorder;
   let cases: RefundCasesService;
   const audit = { info: jest.fn(), error: jest.fn(), warn: jest.fn() };
@@ -122,10 +125,12 @@ const URL = process.env.TEST_DB_URL;
     );
     recorder = new RefundCaseRecorder(audit as never, notify as never);
     recorder.now = () => NOW;
+    limiter = new InMemoryExportLimiter();
     svc = new AccountingExportService(
       ds,
       audit as never,
       { get: async () => null } as never,
+      limiter,
     );
     svc.now = () => NOW;
     cases = new RefundCasesService(
@@ -961,8 +966,7 @@ const URL = process.env.TEST_DB_URL;
     describe('hardening (review round 1: A3, security M2, M3)', () => {
       const who = U(8830);
       const plan = () => svc.walletTransactionsPlan(RANGE, { userId: who });
-      const activeCount = () =>
-        (svc as unknown as { active: Map<string, number> }).active.size;
+      const activeCount = () => limiter.size;
       beforeAll(async () => {
         for (let d = 1; d <= 9; d += 1)
           await tx('IN', 'ADJUST', '1.00', d, who);
@@ -982,7 +986,12 @@ const URL = process.env.TEST_DB_URL;
         };
         const { chunks } = await svc.open(flaky, ACC);
         const parts: string[] = [];
-        for await (const c of chunks) parts.push(c);
+        // the marker is followed by an abort of the response (a loader that ignores the marker fails too)
+        await expect(
+          (async () => {
+            for await (const c of chunks) parts.push(c);
+          })(),
+        ).rejects.toBeInstanceOf(ExportAbortedError);
         const text = parts.join('');
         expect(text.startsWith('\uFEFF')).toBe(true);
         expect(text.trimEnd().split('\r\n').pop()).toMatch(
@@ -1041,11 +1050,50 @@ const URL = process.env.TEST_DB_URL;
         const e = await svc.open(plan(), ACC);
         await new Promise((r) => setTimeout(r, 900));
         const parts: string[] = [];
-        for await (const c of e.chunks) parts.push(c);
+        try {
+          for await (const c of e.chunks) parts.push(c);
+        } catch {
+          /* aborted after the marker */
+        }
         // the session was terminated while idle: the file says so and the slot is free
         expect(parts.join('')).toMatch(/#ERROR|^$/);
         expect(activeCount()).toBe(0);
         svc.idleInTransactionTimeoutMs = 300_000;
+      });
+
+      it('global cap: with 6 running exports (any users) the next one is a 429 until one finishes', async () => {
+        limiter.global = 3;
+        const held = [
+          await svc.open(plan(), { id: U(7101) } as AuthUser),
+          await svc.open(plan(), { id: U(7102) } as AuthUser),
+          await svc.open(plan(), { id: U(7103) } as AuthUser),
+        ];
+        await expect(
+          svc.open(plan(), { id: U(7104) } as AuthUser),
+        ).rejects.toMatchObject({ status: 429 });
+        await held[0].dispose();
+        const again = await svc.open(plan(), { id: U(7104) } as AuthUser);
+        await again.dispose();
+        for (const h of held.slice(1)) await h.dispose();
+        limiter.global = 6;
+        expect(activeCount()).toBe(0);
+      });
+
+      it('L1: a statement timeout while opening is a clean 503 EXPORT_TIMEOUT (not a 500) and frees the slot', async () => {
+        svc.statementTimeoutMs = 50;
+        const real = plan();
+        const slow = {
+          ...real,
+          count: async (q: Parameters<typeof real.count>[0]) => {
+            await q('SELECT pg_sleep(0.5)');
+            return 0;
+          },
+        };
+        await expect(svc.open(slow, ACC)).rejects.toMatchObject({
+          status: 503,
+        });
+        expect(activeCount()).toBe(0);
+        svc.statementTimeoutMs = 120_000;
       });
 
       it('M3: the refund-case export needs a range and every range is limited to 366 days', () => {
