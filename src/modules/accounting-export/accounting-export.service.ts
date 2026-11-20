@@ -20,7 +20,7 @@ import {
   ORIGINAL_JOIN,
   walletTwdSql,
 } from './commission-movement.sql';
-import { ExportLimiter } from './export-limiter';
+import { ExportLimiter, leaseSeconds } from './export-limiter';
 import { CellKind, CSV_BOM, csvRow, taipeiIso, utcIso } from './csv';
 
 type Row = Record<string, unknown>;
@@ -696,6 +696,8 @@ export class AccountingExportService {
   }
 
   /** Test seams. */
+  /** heartbeat period of the lease (a third of the lease length) */
+  heartbeatMs = () => Math.max(50, (leaseSeconds() * 1000) / 3);
   statementTimeoutMs = EXPORT_STATEMENT_TIMEOUT_MS;
   idleInTransactionTimeoutMs = EXPORT_IDLE_TX_TIMEOUT_MS;
 
@@ -715,22 +717,39 @@ export class AccountingExportService {
     dispose: () => Promise<void>;
   }> {
     const max = maxExportRows();
-    await this.limiter.acquire(actor.id); // 429 / 503 before anything else is opened
+    const leaseId = await this.limiter.acquire(actor.id); // 429 / 503 before anything else is opened
+    const lease = { lost: false };
+    // heartbeat: a running export keeps its lease; a leaked one expires on its own
+    const beat = setInterval(() => {
+      void this.limiter
+        .renew(actor.id, leaseId)
+        .then((ok) => {
+          if (!ok) lease.lost = true;
+        })
+        .catch(() => undefined);
+    }, this.heartbeatMs());
+    beat.unref?.();
     const qr = this.dataSource.createQueryRunner();
     let disposed = false;
     const dispose = async () => {
       if (disposed) return;
       disposed = true;
-      await this.limiter.release(actor.id);
+      clearInterval(beat);
       try {
-        if (qr.isTransactionActive) await qr.rollbackTransaction();
-      } catch {
-        /* the session may already be gone (idle timeout) */
-      }
-      try {
-        await qr.release();
-      } catch {
-        /* already released */
+        // the database connection first: it must go back to the pool whatever Redis does
+        try {
+          if (qr.isTransactionActive) await qr.rollbackTransaction();
+        } catch {
+          /* the session may already be gone (idle timeout) */
+        }
+        try {
+          await qr.release();
+        } catch {
+          /* already released */
+        }
+      } finally {
+        // never awaited: the limiter bounds its own Redis call, and an unreleased lease expires by itself
+        void this.limiter.release(actor.id, leaseId);
       }
     };
     try {
@@ -770,7 +789,16 @@ export class AccountingExportService {
       });
       return {
         filename: plan.filename,
-        chunks: this.generate(plan, actor, q, count, totals, first, dispose),
+        chunks: this.generate(
+          plan,
+          actor,
+          q,
+          count,
+          totals,
+          first,
+          dispose,
+          lease,
+        ),
         dispose,
       };
     } catch (err) {
@@ -797,6 +825,7 @@ export class AccountingExportService {
     totals: Record<string, unknown>,
     first: { rows: Row[]; cursor: Row | null },
     dispose: () => Promise<void>,
+    lease: { lost: boolean },
   ): AsyncGenerator<string> {
     let streamed = 0;
     try {
@@ -809,6 +838,8 @@ export class AccountingExportService {
       while (page.rows.length) {
         yield page.rows.map((r) => csvRow(plan.cells(r), plan.kinds)).join('');
         streamed += page.rows.length;
+        // a lost lease whose slot could not be re-taken means other exports use the capacity: stop, do not exceed the cap
+        if (lease.lost) throw new Error('export lease lost');
         page = await plan.page(q, page.cursor, this.pageSize);
       }
       if (streamed !== count)

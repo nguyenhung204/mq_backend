@@ -1097,6 +1097,59 @@ const URL = process.env.TEST_DB_URL;
         svc.statementTimeoutMs = 120_000;
       });
 
+      it('N2: a limiter whose Redis never answers cannot hang dispose(): the database connection is released first (60 rounds on a pool of 10)', async () => {
+        const hung = new (class extends InMemoryExportLimiter {
+          release(u: string, id: string): Promise<void> {
+            void super.release(u, id); // the slot is freed, the answer never comes
+            return new Promise(() => undefined); // black hole
+          }
+        })();
+        const s2 = new AccountingExportService(
+          ds,
+          audit as never,
+          { get: async () => null } as never,
+          hung,
+        );
+        s2.pageSize = 3;
+        for (let i = 0; i < 60; i += 1) {
+          const e = await s2.open(plan(), {
+            id: U(7300 + (i % 5)),
+          } as AuthUser);
+          await Promise.race([
+            e.dispose(),
+            new Promise((_r, rej) =>
+              setTimeout(() => rej(new Error('dispose hung')), 3000),
+            ),
+          ]);
+        }
+      });
+
+      it('N3: a lost lease that cannot be re-taken stops the export (marker + abort) instead of exceeding the cap', async () => {
+        const lost = new (class extends InMemoryExportLimiter {
+          renew(): Promise<boolean> {
+            return Promise.resolve(false);
+          }
+        })();
+        const s2 = new AccountingExportService(
+          ds,
+          audit as never,
+          { get: async () => null } as never,
+          lost,
+        );
+        s2.pageSize = 2;
+        s2.heartbeatMs = () => 20;
+        const e = await s2.open(plan(), ACC);
+        await new Promise((r) => setTimeout(r, 200)); // the heartbeat learns the lease is gone
+        const parts: string[] = [];
+        await expect(
+          (async () => {
+            for await (const c of e.chunks) parts.push(c);
+          })(),
+        ).rejects.toBeInstanceOf(ExportAbortedError);
+        expect(parts.join('')).toMatch(/#ERROR/);
+        expect(lost.size).toBe(0);
+      });
+
       it('M3: the refund-case export needs a range and every range is limited to 366 days', () => {
         expect(() =>
           parseRefundCaseFilter({}, { requireRange: true }),
