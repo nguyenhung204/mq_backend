@@ -65,14 +65,15 @@ export class InMemoryExportLimiter extends ExportLimiter {
 
 /** INCR the user and the global counter atomically; roll both back when a cap is hit. Returns 0 ok, 1 user cap, 2 global cap. */
 export const ACQUIRE_SCRIPT = `
+local function undo()
+  for i = 1, 2 do
+    if tonumber(redis.call('DECR', KEYS[i])) <= 0 then redis.call('DEL', KEYS[i]) end
+  end
+end
 local u = redis.call('INCR', KEYS[1])
 local g = redis.call('INCR', KEYS[2])
-if u > tonumber(ARGV[1]) then
-  redis.call('DECR', KEYS[1]); redis.call('DECR', KEYS[2]); return 1
-end
-if g > tonumber(ARGV[2]) then
-  redis.call('DECR', KEYS[1]); redis.call('DECR', KEYS[2]); return 2
-end
+if u > tonumber(ARGV[1]) then undo(); return 1 end
+if g > tonumber(ARGV[2]) then undo(); return 2 end
 redis.call('EXPIRE', KEYS[1], ARGV[3]); redis.call('EXPIRE', KEYS[2], ARGV[3])
 return 0`;
 
