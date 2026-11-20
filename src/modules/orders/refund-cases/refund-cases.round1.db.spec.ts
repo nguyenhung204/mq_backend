@@ -306,7 +306,7 @@ const URL = process.env.TEST_DB_URL;
         ).toEqual([
           ['CREATED', 'SYSTEM', null, 'RMA refund owed'],
           ['ADMIN_OVERRIDE', 'ADMIN', 'BUYER', 'RMA force-completed'],
-          ['AUTO_CLOSE', 'SYSTEM', null, 'Buyer confirmed receipt'],
+          ['AUTO_CLOSE', 'SYSTEM', null, 'Case closed'],
         ]);
         const b = await rmaCase();
         await rmaSend(b.rmaId, seller, null);
@@ -892,6 +892,49 @@ const URL = process.env.TEST_DB_URL;
       ]);
       await svc.dispute(buyer, c, { note: 'again after the reset' });
       expect((await row(c)).status).toBe('BUYER_DISPUTED');
+    });
+
+    it('N5: an override to the status the case already has is a no-op: no event, and it does NOT reset the dispute counter; a changing override does', async () => {
+      const c = await cancelCase();
+      for (let i = 0; i < 3; i += 1) {
+        await svc.markPaid(seller, c, {});
+        await svc.dispute(buyer, c, { note: `round ${i}` });
+      }
+      const n = (await events(c)).length;
+      await svc.override(admin, c, {
+        toStatus: S.BUYER_DISPUTED,
+        reason: 'same status, no new round',
+      });
+      expect((await events(c)).length).toBe(n);
+      await svc.markPaid(seller, c, {});
+      expect(await code(svc.dispute(buyer, c, { note: 'fourth' }))).toBe(409);
+      await svc.override(admin, c, { toStatus: S.OPEN, reason: 'new round' });
+      await svc.markPaid(seller, c, {});
+      await svc.dispute(buyer, c, { note: 'first of the new round' });
+      expect((await row(c)).status).toBe('BUYER_DISPUTED');
+    });
+
+    it('AUTO_CLOSE after an override says nothing about the buyer confirming; the one-sided window is reported', async () => {
+      const c = await cancelCase();
+      await svc.override(admin, c, { toStatus: S.CLOSED, reason: 'settled' });
+      const ev = (await svc.getOwn(buyer, c)).data.events;
+      expect(JSON.stringify(ev)).not.toMatch(/Buyer confirmed/);
+      const { parseRefundCaseFilter } = await import('./refund-case-query');
+      const list = (
+        await svc.listAdmin(parseRefundCaseFilter({ from: '2026-11-01' }), {
+          page: 1,
+          pageSize: 5,
+        })
+      ).data;
+      expect(list.window).toEqual({
+        from: '2026-10-31T16:00:00.000Z',
+        to: '2027-11-01T16:00:00.000Z',
+      });
+      expect(
+        (await svc.summary(parseRefundCaseFilter({ from: '2026-11-01' }))).data
+          .window,
+      ).not.toBeNull();
+      expect((await svc.summary({})).data.window).toBeNull();
     });
 
     it('stamps follow the round: re-marking clears disputed_at, confirming clears it too; RMA_SYNC events are redacted for parties and recorded as STAFF', async () => {

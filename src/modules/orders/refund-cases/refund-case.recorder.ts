@@ -295,7 +295,7 @@ export class RefundCaseRecorder {
               to: S.CLOSED,
               actorId: null,
               actorRole: 'SYSTEM',
-              note: 'Buyer confirmed receipt',
+              note: 'Case closed',
             }
           : null;
     }

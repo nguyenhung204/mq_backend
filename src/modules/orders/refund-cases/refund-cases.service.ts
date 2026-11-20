@@ -62,12 +62,15 @@ type Row = Record<string, unknown>;
 const DAY_MS = 86_400_000;
 /** After this many disputes of one case the buyer goes to support (no notification loop). */
 export const MAX_DISPUTES = 3;
-/** what parties see where an admin override touched the RMA (the real reason stays in the case event + audit) */
-/** disputes of this round: an admin override (reopen / settle) starts a new round and resets the counter */
+/**
+ * Disputes of this round: an admin override that CHANGES the status (reopen / settle) starts a new round and
+ * resets the counter. An override to the status the case already has is a no-op (no event), so it does not.
+ */
 const DISPUTES_SQL = (caseId: string) =>
   `(SELECT COUNT(*)::int FROM refund_case_events d WHERE d.case_id = ${caseId} AND d.kind = 'BUYER_DISPUTE'
       AND d.seq > COALESCE((SELECT MAX(o.seq) FROM refund_case_events o WHERE o.case_id = ${caseId} AND o.kind = 'ADMIN_OVERRIDE'), 0))`;
 
+/** what parties see where an admin override touched the RMA (the real reason stays in the case event + audit) */
 export const SUPPORT_NOTE = 'Updated by support';
 
 /**
@@ -238,11 +241,14 @@ export class RefundCasesService {
        ORDER BY c.created_at DESC, c.id DESC LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params,
     );
-    return toPaginatedData(
-      rows.map((r) => this.toView(r, audience, now, overdueDays)),
-      total,
-      page,
-    );
+    return {
+      ...toPaginatedData(
+        rows.map((r) => this.toView(r, audience, now, overdueDays)),
+        total,
+        page,
+      ),
+      window: windowOf(f),
+    };
   }
 
   /** Counters and amounts per currency for the same filters as the list (DB aggregates). */
@@ -265,7 +271,7 @@ export class RefundCasesService {
     );
     return {
       message: 'Refund case summary',
-      data: summarise(rows, now, overdueDays),
+      data: { ...summarise(rows, now, overdueDays), window: windowOf(filter) },
     };
   }
 
@@ -671,6 +677,13 @@ export class RefundCasesService {
     if (audience === 'STAFF') return this.getAdmin(id);
     return this.getOwn(actor, id);
   }
+}
+
+/** the date window that was applied (a one-sided from / to gets the other end derived: say so) */
+function windowOf(f: RefundCaseFilter) {
+  return f.from || f.to
+    ? { from: f.from?.toISOString() ?? null, to: f.to?.toISOString() ?? null }
+    : null;
 }
 
 function iso(v: unknown): string | null {

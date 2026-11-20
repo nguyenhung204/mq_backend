@@ -1,5 +1,4 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
-import { movementAtSql } from '../../modules/accounting-export/commission-movement.sql';
 
 /**
  * CR C2 (client Q20/Q25): one tracking record per refund owed to a buyer (a cancelled paid order or an
@@ -10,6 +9,10 @@ import { movementAtSql } from '../../modules/accounting-export/commission-moveme
  * must survive the deletion or anonymisation of those rows (DSAR); lists use INNER JOINs, so a missing parent
  * would hide a case: that is why parents are never hard-deleted. The events table does reference its case.
  *
+ * NOTE (not deployed yet, edited in place): a dev database that already ran an EARLIER version of this migration
+ * must revert and re-run it (or be recreated) to get the later triggers / index. Every statement here is
+ * CREATE OR REPLACE / DROP ... IF EXISTS + CREATE / IF NOT EXISTS, so running it again is safe.
+ *
  * Additive and idempotent (new tables, functions and triggers only; nothing existing is altered).
  *  - refund_cases: mutable status row. Identity and amount columns are immutable (trigger), rows cannot be
  *    deleted or truncated, and a deferred constraint trigger rejects a commit in which the status has no
@@ -17,6 +20,16 @@ import { movementAtSql } from '../../modules/accounting-export/commission-moveme
  *  - refund_case_events: append-only (row trigger UPDATE/DELETE + statement trigger TRUNCATE), `at` is
  *    clock_timestamp() so events of one case sort in commit order.
  */
+/**
+ * FROZEN copy of the movement-instant expression of the commission export (credited_at for credits, created_at
+ * otherwise). A migration must not import application code: if the export changes, add a NEW migration.
+ */
+const MOVEMENT_AT_SQL = `CASE WHEN (CASE
+      WHEN commission_ledger.meta->>'reversal' = 'true' THEN 'REVERSAL'
+      WHEN commission_ledger.status = 'CREDITED' OR commission_ledger.credited_at IS NOT NULL OR commission_ledger.wallet_tx_id IS NOT NULL THEN 'CREDIT'
+      WHEN commission_ledger.status = 'PENDING' THEN 'PENDING'
+      ELSE 'VOID' END) = 'CREDIT' THEN COALESCE(commission_ledger.credited_at, commission_ledger.created_at) ELSE commission_ledger.created_at END`;
+
 export class RefundCases1724800000000 implements MigrationInterface {
   name = 'RefundCases1724800000000';
 
@@ -246,7 +259,9 @@ export class RefundCases1724800000000 implements MigrationInterface {
       END;
       $$ LANGUAGE plpgsql
     `);
-    await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_refund_case_events_insert_guard" ON "refund_case_events"`);
+    await queryRunner.query(
+      `DROP TRIGGER IF EXISTS "trg_refund_case_events_insert_guard" ON "refund_case_events"`,
+    );
     await queryRunner.query(`
       CREATE TRIGGER "trg_refund_case_events_insert_guard"
       BEFORE INSERT ON "refund_case_events"
@@ -266,7 +281,9 @@ export class RefundCases1724800000000 implements MigrationInterface {
       END;
       $$ LANGUAGE plpgsql
     `);
-    await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_refund_case_events_case_check" ON "refund_case_events"`);
+    await queryRunner.query(
+      `DROP TRIGGER IF EXISTS "trg_refund_case_events_case_check" ON "refund_case_events"`,
+    );
     await queryRunner.query(`
       CREATE CONSTRAINT TRIGGER "trg_refund_case_events_case_check"
       AFTER INSERT ON "refund_case_events"
@@ -304,7 +321,7 @@ export class RefundCases1724800000000 implements MigrationInterface {
       DO $$ BEGIN
         IF to_regclass('commission_ledger') IS NOT NULL THEN
           CREATE INDEX IF NOT EXISTS "idx_commission_ledger_movement_at"
-            ON "commission_ledger" ((${movementAtSql('commission_ledger')}));
+            ON "commission_ledger" ((${MOVEMENT_AT_SQL}));
         END IF;
       END $$
     `);
@@ -326,7 +343,9 @@ export class RefundCases1724800000000 implements MigrationInterface {
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`DROP INDEX IF EXISTS "idx_commission_ledger_movement_at"`);
+    await queryRunner.query(
+      `DROP INDEX IF EXISTS "idx_commission_ledger_movement_at"`,
+    );
     await queryRunner.query(
       `DROP TRIGGER IF EXISTS "trg_refund_cases_event_check" ON "refund_cases"`,
     );
@@ -348,8 +367,12 @@ export class RefundCases1724800000000 implements MigrationInterface {
       `DROP FUNCTION IF EXISTS refund_cases_event_check()`,
     );
     await queryRunner.query(`DROP FUNCTION IF EXISTS refund_cases_guard()`);
-    await queryRunner.query(`DROP FUNCTION IF EXISTS refund_case_events_insert_guard()`);
-    await queryRunner.query(`DROP FUNCTION IF EXISTS refund_case_events_case_check()`);
+    await queryRunner.query(
+      `DROP FUNCTION IF EXISTS refund_case_events_insert_guard()`,
+    );
+    await queryRunner.query(
+      `DROP FUNCTION IF EXISTS refund_case_events_case_check()`,
+    );
     await queryRunner.query(
       `DROP FUNCTION IF EXISTS refund_case_events_append_only()`,
     );
