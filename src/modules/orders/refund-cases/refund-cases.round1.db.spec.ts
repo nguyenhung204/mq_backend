@@ -612,6 +612,31 @@ const URL = process.env.TEST_DB_URL;
     });
 
     // ───────────────────────── security / code minors ─────────────────────────
+    it('defence in depth: even a case/RMA pair that was forced apart in SQL cannot be made worse by a case-only step', async () => {
+      // case DISPUTED but the RMA says REFUND_PENDING: the seller's re-mark must go through the RMA step, not case-only
+      const a = await rmaCase();
+      await rmaSend(a.rmaId, seller, null);
+      await svc.dispute(buyer, a.caseId, { note: 'nothing' });
+      await ds.query(
+        `UPDATE rma_requests SET status = 'REFUND_PENDING' WHERE id = $1`,
+        [a.rmaId],
+      );
+      await svc.markPaid(seller, a.caseId, { note: 're-send' });
+      expect(rmaStub.markRefundSent).toHaveBeenCalledTimes(1);
+      expect((await rmaRow(a.rmaId)).status).toBe('REFUND_SENT');
+      // case SELLER_MARKED_PAID but the RMA says REFUND_PENDING: a case-only dispute is refused
+      const b = await rmaCase();
+      await rmaSend(b.rmaId, seller, null);
+      await ds.query(
+        `UPDATE rma_requests SET status = 'REFUND_PENDING' WHERE id = $1`,
+        [b.rmaId],
+      );
+      expect(
+        await code(svc.dispute(buyer, b.caseId, { note: 'nothing' })),
+      ).toBe(409);
+      expect((await row(b.caseId)).status).toBe('SELLER_MARKED_PAID');
+    });
+
     it('M1: a shop owner who is also the buyer cannot confirm alone (409 SELF_DEALING, flagged in the view); an admin can', async () => {
       const order = await newOrder({
         buyerId: BUYER,
