@@ -167,6 +167,30 @@ const URL = process.env.TEST_DB_URL;
             (c[0] as { resourceId: string }).resourceId === a,
         ),
       ).toHaveLength(1);
+
+      it('a row escalated by someone else after the batch was loaded keeps the first escalation time (guarded UPDATE, no overwrite)', async () => {
+        const a = await stale(RmaStatus.REFUND_SENT);
+        const loaded = (
+          await repo.findStaleForSla({
+            statuses: [RmaStatus.REFUND_SENT],
+            before: new Date(),
+            limit: 100,
+          })
+        ).find((r) => r.id === a)!;
+        await ds.query(
+          `UPDATE rma_requests SET escalated_at = '2020-01-01T00:00:00Z' WHERE id = $1`,
+          [a],
+        );
+        await service.escalateStale(loaded, 'late');
+        expect(new Date((await row(a)).escalated_at).toISOString()).toBe(
+          '2020-01-01T00:00:00.000Z',
+        );
+        expect(
+          audit.info.mock.calls.some(
+            (c) => (c[0] as { action: string }).action === 'rma.escalate',
+          ),
+        ).toBe(false);
+      });
     });
   },
 );

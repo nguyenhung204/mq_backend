@@ -268,6 +268,12 @@ const URL = process.env.TEST_DB_URL;
           .join('\n');
         return [{ n: 0 }];
       });
+      const def = (
+        await ds.query(
+          `SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_commission_ledger_movement_at' AND schemaname = current_schema()`,
+        )
+      )[0].indexdef as string;
+      expect(def).toMatch(/credited_at/); // the index is on the movement instant, not on created_at alone
       expect(explained).toMatch(/idx_commission_ledger_movement_at/);
       expect(explained).not.toMatch(/Seq Scan on commission_ledger cl/);
     });
