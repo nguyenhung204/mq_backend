@@ -1,3 +1,4 @@
+import { IsNull } from 'typeorm';
 import { Injectable } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -173,7 +174,8 @@ export class ReferralCommissionListener {
     if (order.isJoining) {
       if (!buyer.joiningOrderId) {
         buyer.joiningOrderId = order.id;
-        await this.userRepo.save(buyer);
+        // one column, only while still unset: never write the whole (possibly stale) user back
+        await this.userRepo.update({ id: buyer.id, joiningOrderId: IsNull() }, { joiningOrderId: order.id });
       }
       return true;
     }
@@ -187,10 +189,11 @@ export class ReferralCommissionListener {
       if (lockedBuyer.joiningOrderId) {
         return lockedBuyer.joiningOrderId === order.id;
       }
-      lockedBuyer.joiningOrderId = order.id;
-      await em.getRepository(User).save(lockedBuyer);
+      await em.getRepository(User).update({ id: lockedBuyer.id }, { joiningOrderId: order.id });
+      // ONLY is_joining: `order` was read before this transaction and a full save would write its old status back
+      // over a newer one (a REFUNDED order reverted to DELIVERED)
+      await em.getRepository(Order).update({ id: order.id }, { isJoining: true });
       order.isJoining = true;
-      await em.getRepository(Order).save(order);
       buyer.joiningOrderId = order.id;
       return true;
     });

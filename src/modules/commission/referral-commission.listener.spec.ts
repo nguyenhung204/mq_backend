@@ -5,7 +5,7 @@ import { ReferralCommissionListener } from './referral-commission.listener';
 
 describe('ReferralCommissionListener notifications', () => {
   const orders = { findOne: jest.fn() };
-  const userRepo = { save: jest.fn() };
+  const userRepo = { save: jest.fn(), update: jest.fn() };
   const users = { findById: jest.fn() };
   const commissions = { creditIdempotent: jest.fn() };
   const rankConfig = { getRateTable: jest.fn() };
