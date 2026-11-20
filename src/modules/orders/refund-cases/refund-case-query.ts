@@ -90,6 +90,10 @@ export function parseRefundCaseFilter(
   if (q.to) f.to = new Date(taipeiDateStart(q.to).getTime() + 86_400_000);
   if (opts.requireRange && (!q.from || !q.to))
     throw bad('from and to (YYYY-MM-DD) are required');
+  // one-sided range: the other end is derived so the 366-day rule applies the same way
+  const span = MAX_RANGE_DAYS * 86_400_000;
+  if (f.from && !f.to) f.to = new Date(f.from.getTime() + span);
+  if (f.to && !f.from) f.from = new Date(f.to.getTime() - span);
   if (f.from && f.to && f.from >= f.to) throw bad('from must not be after to');
   if (
     f.from &&

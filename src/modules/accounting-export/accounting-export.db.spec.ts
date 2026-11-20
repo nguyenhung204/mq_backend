@@ -551,6 +551,7 @@ const URL = process.env.TEST_DB_URL;
         pend[h.indexOf('held_twd')],
       ]).toEqual(['0.00', '0.00', '50.00']);
       expect(byMovement('VOID')[0][h.indexOf('wallet_twd')]).toBe('0.00');
+      expect(byMovement('VOID')[0][h.indexOf('held_twd')]).toBe('0.00');
       // wallet net = credits + reversals = 100 + 100 + 999 - 40
       const s = await svc.summary(plan);
       expect(

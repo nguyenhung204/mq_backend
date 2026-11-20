@@ -583,7 +583,7 @@ const URL = process.env.TEST_DB_URL;
             [c],
           );
           await m.query(
-            `UPDATE refund_cases SET status = 'OPEN', event_seq = 5, closed_at = NULL WHERE id = $1`,
+            `UPDATE refund_cases SET status = 'OPEN', event_seq = 5, closed_at = NULL, seller_marked_at = NULL, seller_reference = NULL, buyer_confirmed_at = NULL, disputed_at = NULL WHERE id = $1`,
             [c],
           );
         });
@@ -593,26 +593,176 @@ const URL = process.env.TEST_DB_URL;
         expect((await row(c)).status).toBe('SELLER_MARKED_PAID');
       });
 
-      it('event_seq may move only one step at a time, forward, and only with its own event', async () => {
+      it('event_seq may move only one step at a time (also with a pre-inserted event)', async () => {
+        const c = await cancelCase();
+        await expect(
+          ds.transaction(async (m) => {
+            await m.query(
+              `ALTER TABLE refund_case_events DISABLE TRIGGER trg_refund_case_events_insert_guard`,
+            );
+            await m.query(
+              `INSERT INTO refund_case_events (case_id, seq, kind, actor_role, from_status, to_status, amount_cents) VALUES ($1,3,'ADMIN_OVERRIDE','ADMIN','OPEN','CLOSED',10000)`,
+              [c],
+            );
+            await m.query(
+              `UPDATE refund_cases SET status = 'CLOSED', event_seq = 3, closed_at = now() WHERE id = $1`,
+              [c],
+            ); // +2
+          }),
+        ).rejects.toThrow(/no matching event/);
+        expect((await row(c)).status).toBe('OPEN');
+      });
+
+      it('L5: an orphan event (right seq / from / amount, but the case never moved) is rejected at commit', async () => {
+        const c = await cancelCase();
+        await fails(
+          `INSERT INTO refund_case_events (case_id, seq, kind, actor_role, from_status, to_status, amount_cents) VALUES ($1,2,'ADMIN_OVERRIDE','ADMIN','OPEN','CLOSED',10000)`,
+          [c],
+          /no matching event move/,
+        );
+        expect(await events(c)).toHaveLength(1);
+        // the service keeps working
+        await svc.markPaid(seller, c, {});
+        expect((await row(c)).status).toBe('SELLER_MARKED_PAID');
+      });
+
+      it('L5: stamps must fit the status of the event they come with (forged / stale stamps are refused), each status', async () => {
+        const mk = async () => {
+          const c = await cancelCase();
+          return c;
+        };
+        const step = (
+          c: string,
+          seqN: number,
+          from: string,
+          to: string,
+          set: string,
+        ) =>
+          ds.transaction(async (m) => {
+            await m.query(
+              `INSERT INTO refund_case_events (case_id, seq, kind, actor_role, from_status, to_status, amount_cents) VALUES ($1,$2,'ADMIN_OVERRIDE','ADMIN',$3,$4,10000)`,
+              [c, seqN, from, to],
+            );
+            await m.query(
+              `UPDATE refund_cases SET status = '${to}', event_seq = ${seqN}, ${set} WHERE id = $1`,
+              [c],
+            );
+          });
+        const stamps = /stamps do not fit status/;
+        // OPEN -> PAID without a seller_marked_at; with a closed_at that does not belong to it
+        await expect(
+          step(
+            await mk(),
+            2,
+            'OPEN',
+            'SELLER_MARKED_PAID',
+            'seller_marked_at = NULL',
+          ),
+        ).rejects.toThrow(stamps);
+        await expect(
+          step(
+            await mk(),
+            2,
+            'OPEN',
+            'SELLER_MARKED_PAID',
+            'seller_marked_at = now(), closed_at = now()',
+          ),
+        ).rejects.toThrow(stamps);
+        await expect(
+          step(
+            await mk(),
+            2,
+            'OPEN',
+            'SELLER_MARKED_PAID',
+            'seller_marked_at = now(), buyer_confirmed_at = now()',
+          ),
+        ).rejects.toThrow(stamps);
+        // CLOSED without closed_at, or with a dispute stamp
+        await expect(
+          step(await mk(), 2, 'OPEN', 'CLOSED', 'closed_at = NULL'),
+        ).rejects.toThrow(stamps);
+        await expect(
+          step(
+            await mk(),
+            2,
+            'OPEN',
+            'CLOSED',
+            'closed_at = now(), disputed_at = now()',
+          ),
+        ).rejects.toThrow(stamps);
+        // DISPUTED needs disputed_at and keeps the seller stamps of the round
+        const d = await mk();
+        await svc.markPaid(seller, d, {});
+        await expect(
+          step(
+            d,
+            3,
+            'SELLER_MARKED_PAID',
+            'BUYER_DISPUTED',
+            'disputed_at = NULL',
+          ),
+        ).rejects.toThrow(stamps);
+        await expect(
+          step(
+            d,
+            3,
+            'SELLER_MARKED_PAID',
+            'BUYER_DISPUTED',
+            `disputed_at = now(), seller_marked_at = '2001-01-01'`,
+          ),
+        ).rejects.toThrow(stamps);
+        // BUYER_CONFIRMED needs buyer_confirmed_at
+        await expect(
+          step(
+            d,
+            3,
+            'SELLER_MARKED_PAID',
+            'BUYER_CONFIRMED',
+            'buyer_confirmed_at = NULL',
+          ),
+        ).rejects.toThrow(stamps);
+        // a legal one commits
+        await step(
+          d,
+          3,
+          'SELLER_MARKED_PAID',
+          'BUYER_DISPUTED',
+          'disputed_at = now()',
+        );
+        expect((await row(d)).status).toBe('BUYER_DISPUTED');
+      });
+
+      it('L5: updated_at is server controlled (an edit of it is overwritten)', async () => {
         const c = await cancelCase();
         await ds.query(
-          `ALTER TABLE refund_case_events DISABLE TRIGGER trg_refund_case_events_insert_guard`,
-        );
-        try {
-          await ds.query(
-            `INSERT INTO refund_case_events (case_id, seq, kind, actor_role, from_status, to_status, amount_cents) VALUES ($1,3,'ADMIN_OVERRIDE','ADMIN','OPEN','CLOSED',10000)`,
-            [c],
-          );
-        } finally {
-          await ds.query(
-            `ALTER TABLE refund_case_events ENABLE TRIGGER trg_refund_case_events_insert_guard`,
-          );
-        }
-        await fails(
-          `UPDATE refund_cases SET status = 'CLOSED', event_seq = 3 WHERE id = $1`,
+          `UPDATE refund_cases SET updated_at = '2001-01-01' WHERE id = $1`,
           [c],
-          /no matching event/,
-        ); // +2
+        );
+        expect(
+          new Date((await row(c)).updated_at).getFullYear(),
+        ).toBeGreaterThan(2020);
+      });
+
+      it('L5: the first event has no from_status', async () => {
+        const o = await newOrder();
+        await ds
+          .query(
+            `INSERT INTO refund_cases (id, order_id, source_type, source_id, shop_id, buyer_id, amount_cents, currency) VALUES ($1,$2,'CANCEL',$3,$4,$5,100,'TWD')`,
+            [U(880001), o.id, U(880002), SHOP, BUYER],
+          )
+          .catch(() => undefined);
+        await expect(
+          ds.transaction(async (m) => {
+            await m.query(
+              `INSERT INTO refund_cases (id, order_id, source_type, source_id, shop_id, buyer_id, amount_cents, currency) VALUES ($1,$2,'CANCEL',$3,$4,$5,100,'TWD')`,
+              [U(880003), o.id, U(880004), SHOP, BUYER],
+            );
+            await m.query(
+              `INSERT INTO refund_case_events (case_id, seq, kind, actor_role, from_status, to_status, amount_cents) VALUES ($1,1,'CREATED','SYSTEM','OPEN','OPEN',100)`,
+              [U(880003)],
+            );
+          }),
+        ).rejects.toThrow(/no from_status/);
       });
     });
 
@@ -715,6 +865,81 @@ const URL = process.env.TEST_DB_URL;
           caseNote: 'INTERNAL: pay now',
         },
       );
+    });
+
+    it('L4: after the dispute cap DISPUTE is not offered; an admin override starts a new round (counter reset); the cap is exactly 3', async () => {
+      expect(MAX_DISPUTES).toBe(3);
+      const c = await cancelCase();
+      for (let i = 0; i < 3; i += 1) {
+        await svc.markPaid(seller, c, { reference: `T${i}` });
+        expect((await svc.getOwn(buyer, c)).data.actions).toContain('DISPUTE');
+        await svc.dispute(buyer, c, { note: `round ${i}` });
+      }
+      expect(
+        (await kinds(c)).filter((k: string) => k === 'BUYER_DISPUTE'),
+      ).toHaveLength(3);
+      await svc.markPaid(seller, c, {});
+      expect((await svc.getOwn(buyer, c)).data.actions).toEqual(['CONFIRM']); // no DISPUTE any more
+      expect(await code(svc.dispute(buyer, c, { note: 'fourth' }))).toBe(409);
+      await svc.override(admin, c, {
+        toStatus: S.OPEN,
+        reason: 'support reviewed, new round',
+      });
+      await svc.markPaid(seller, c, {});
+      expect((await svc.getOwn(buyer, c)).data.actions).toEqual([
+        'CONFIRM',
+        'DISPUTE',
+      ]);
+      await svc.dispute(buyer, c, { note: 'again after the reset' });
+      expect((await row(c)).status).toBe('BUYER_DISPUTED');
+    });
+
+    it('stamps follow the round: re-marking clears disputed_at, confirming clears it too; RMA_SYNC events are redacted for parties and recorded as STAFF', async () => {
+      const c = await cancelCase();
+      await svc.markPaid(seller, c, {});
+      await svc.dispute(buyer, c, { note: 'nothing' });
+      expect((await row(c)).disputed_at).not.toBeNull();
+      await svc.markPaid(seller, c, { reference: 'again' });
+      expect((await row(c)).disputed_at).toBeNull();
+      await svc.dispute(buyer, c, { note: 'still nothing' });
+      await svc.confirm(buyer, c, {});
+      expect((await row(c)).disputed_at).toBeNull(); // a finished round is no longer disputed
+
+      const r = await rmaCase();
+      await rmaComplete(
+        r.rmaId,
+        { id: STAFF, roles: [UserRole.CS] },
+        'INTERNAL: cs note',
+      );
+      const ev = (await svc.getOwn(buyer, r.caseId)).data.events;
+      const sync = ev.find((e) => e.kind === 'RMA_SYNC')!;
+      expect(sync).toMatchObject({
+        actorRole: 'STAFF',
+        note: 'Updated by support',
+        onBehalfOf: null,
+      });
+      expect(JSON.stringify(ev)).not.toMatch(/INTERNAL/);
+    });
+
+    it('L2: a NUL byte in note / reference / reason is a 400 on mark-paid, confirm, dispute and override', async () => {
+      const c = await cancelCase();
+      expect(await code(svc.markPaid(seller, c, { note: 'a\u0000b' }))).toBe(
+        400,
+      );
+      expect(await code(svc.markPaid(seller, c, { reference: '\u0000' }))).toBe(
+        400,
+      );
+      await svc.markPaid(seller, c, {});
+      expect(await code(svc.confirm(buyer, c, { note: 'x\u0000' }))).toBe(400);
+      expect(await code(svc.dispute(buyer, c, { note: 'nul\u0000nul' }))).toBe(
+        400,
+      );
+      expect(
+        await code(
+          svc.override(admin, c, { toStatus: S.OPEN, reason: 'r\u0000eason' }),
+        ),
+      ).toBe(400);
+      expect((await row(c)).status).toBe('SELLER_MARKED_PAID');
     });
 
     it('I1: parties do not see the internal reason of an override; staff do', async () => {

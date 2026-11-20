@@ -177,6 +177,21 @@ export class RefundCases1724800000000 implements MigrationInterface {
           ) THEN
             RAISE EXCEPTION 'refund case % has no matching event for this change (seq % -> %)', NEW.id, OLD.event_seq, NEW.event_seq;
           END IF;
+          -- the stamps must describe the status the event moved to (no forged or stale stamps next to a legal event)
+          IF (NEW.status = 'OPEN' AND (NEW.seller_marked_at IS NOT NULL OR NEW.seller_reference IS NOT NULL OR NEW.disputed_at IS NOT NULL
+                OR NEW.buyer_confirmed_at IS NOT NULL OR NEW.closed_at IS NOT NULL))
+            OR (NEW.status = 'SELLER_MARKED_PAID' AND (NEW.seller_marked_at IS NULL OR NEW.disputed_at IS NOT NULL
+                OR NEW.buyer_confirmed_at IS NOT NULL OR NEW.closed_at IS NOT NULL))
+            OR (NEW.status = 'BUYER_DISPUTED' AND (NEW.disputed_at IS NULL OR NEW.buyer_confirmed_at IS NOT NULL OR NEW.closed_at IS NOT NULL
+                OR NEW.seller_marked_at IS DISTINCT FROM OLD.seller_marked_at OR NEW.seller_reference IS DISTINCT FROM OLD.seller_reference))
+            OR (NEW.status = 'BUYER_CONFIRMED' AND (NEW.buyer_confirmed_at IS NULL OR NEW.disputed_at IS NOT NULL OR NEW.closed_at IS NOT NULL
+                OR NEW.seller_marked_at IS DISTINCT FROM OLD.seller_marked_at OR NEW.seller_reference IS DISTINCT FROM OLD.seller_reference))
+            OR (NEW.status = 'CLOSED' AND (NEW.closed_at IS NULL OR NEW.disputed_at IS NOT NULL
+                OR NEW.buyer_confirmed_at IS DISTINCT FROM OLD.buyer_confirmed_at
+                OR NEW.seller_marked_at IS DISTINCT FROM OLD.seller_marked_at OR NEW.seller_reference IS DISTINCT FROM OLD.seller_reference))
+          THEN
+            RAISE EXCEPTION 'refund case % has no matching event: stamps do not fit status %', NEW.id, NEW.status;
+          END IF;
         ELSIF NEW.status IS DISTINCT FROM OLD.status
           OR NEW.seller_marked_at IS DISTINCT FROM OLD.seller_marked_at
           OR NEW.seller_reference IS DISTINCT FROM OLD.seller_reference
@@ -185,6 +200,7 @@ export class RefundCases1724800000000 implements MigrationInterface {
           OR NEW.closed_at IS DISTINCT FROM OLD.closed_at THEN
           RAISE EXCEPTION 'refund case % has no matching event: status and stamps change only together with a new event', NEW.id;
         END IF;
+        NEW.updated_at := now(); -- server controlled
         RETURN NEW;
       END;
       $$ LANGUAGE plpgsql
@@ -235,6 +251,27 @@ export class RefundCases1724800000000 implements MigrationInterface {
       CREATE TRIGGER "trg_refund_case_events_insert_guard"
       BEFORE INSERT ON "refund_case_events"
       FOR EACH ROW EXECUTE FUNCTION refund_case_events_insert_guard()
+    `);
+
+    // every event must be reachable at commit: not beyond the case's event_seq, and the latest one is the case's state
+    await queryRunner.query(`
+      CREATE OR REPLACE FUNCTION refund_case_events_case_check() RETURNS trigger AS $$
+      DECLARE c refund_cases%ROWTYPE;
+      BEGIN
+        SELECT * INTO c FROM refund_cases WHERE id = NEW.case_id;
+        IF NOT FOUND OR c.event_seq < NEW.seq OR (c.event_seq = NEW.seq AND c.status <> NEW.to_status) THEN
+          RAISE EXCEPTION 'refund case % has no matching event move for event seq %', NEW.case_id, NEW.seq;
+        END IF;
+        RETURN NULL;
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_refund_case_events_case_check" ON "refund_case_events"`);
+    await queryRunner.query(`
+      CREATE CONSTRAINT TRIGGER "trg_refund_case_events_case_check"
+      AFTER INSERT ON "refund_case_events"
+      DEFERRABLE INITIALLY DEFERRED
+      FOR EACH ROW EXECUTE FUNCTION refund_case_events_case_check()
     `);
 
     // INV-R1 at the database: at commit, the case status must equal the to_status of its event number event_seq
@@ -312,6 +349,7 @@ export class RefundCases1724800000000 implements MigrationInterface {
     );
     await queryRunner.query(`DROP FUNCTION IF EXISTS refund_cases_guard()`);
     await queryRunner.query(`DROP FUNCTION IF EXISTS refund_case_events_insert_guard()`);
+    await queryRunner.query(`DROP FUNCTION IF EXISTS refund_case_events_case_check()`);
     await queryRunner.query(
       `DROP FUNCTION IF EXISTS refund_case_events_append_only()`,
     );

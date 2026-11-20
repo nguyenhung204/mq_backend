@@ -63,6 +63,11 @@ const DAY_MS = 86_400_000;
 /** After this many disputes of one case the buyer goes to support (no notification loop). */
 export const MAX_DISPUTES = 3;
 /** what parties see where an admin override touched the RMA (the real reason stays in the case event + audit) */
+/** disputes of this round: an admin override (reopen / settle) starts a new round and resets the counter */
+const DISPUTES_SQL = (caseId: string) =>
+  `(SELECT COUNT(*)::int FROM refund_case_events d WHERE d.case_id = ${caseId} AND d.kind = 'BUYER_DISPUTE'
+      AND d.seq > COALESCE((SELECT MAX(o.seq) FROM refund_case_events o WHERE o.case_id = ${caseId} AND o.kind = 'ADMIN_OVERRIDE'), 0))`;
+
 export const SUPPORT_NOTE = 'Updated by support';
 
 /**
@@ -99,7 +104,8 @@ export class RefundCasesService {
 
   private static readonly SELECT = `
     SELECT c.*, o.code AS order_code, s.name AS shop_name, s.owner_id AS shop_owner_id,
-           b.full_name AS buyer_name, b.email AS buyer_email`;
+           b.full_name AS buyer_name, b.email AS buyer_email,
+           ${DISPUTES_SQL('c.id')} AS dispute_count`;
 
   private toView(
     r: Row,
@@ -131,7 +137,8 @@ export class RefundCasesService {
       actions.push('CONFIRM');
     if (audience === 'BUYER' && status === S.SELLER_MARKED_PAID) {
       if (!selfDealing) actions.push('CONFIRM');
-      actions.push('DISPUTE');
+      // after the dispute cap the buyer goes to support: the action is not offered
+      if (Number(r.dispute_count ?? 0) < MAX_DISPUTES) actions.push('DISPUTE');
     }
     if (audience === 'STAFF') actions.push('OVERRIDE');
     return {
@@ -454,12 +461,7 @@ export class RefundCasesService {
       }
       if (action === K.BUYER_DISPUTE) {
         const n = Number(
-          (
-            await m.query(
-              `SELECT COUNT(*)::int AS n FROM refund_case_events WHERE case_id = $1 AND kind = 'BUYER_DISPUTE'`,
-              [id],
-            )
-          )[0].n,
+          (await m.query(`SELECT ${DISPUTES_SQL('$1::uuid')} AS n`, [id]))[0].n,
         );
         if (n >= MAX_DISPUTES) {
           throw illegal(
@@ -682,6 +684,7 @@ function cleanText(
 ): string | null {
   if (v == null) return null;
   if (typeof v !== 'string') throw bad(`${field} must be text`);
+  if (v.includes('\u0000')) throw bad(`${field} must not contain a NUL byte`);
   const t = v.trim();
   if (t.length > max) throw bad(`${field} is too long (max ${max})`);
   return t.length ? t : null;

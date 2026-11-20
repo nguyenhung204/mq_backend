@@ -771,7 +771,7 @@ const URL = process.env.TEST_DB_URL;
           [caseId],
         );
         await m.query(
-          `UPDATE refund_cases SET status = 'CLOSED', event_seq = 2 WHERE id = $1`,
+          `UPDATE refund_cases SET status = 'CLOSED', event_seq = 2, closed_at = now() WHERE id = $1`,
           [caseId],
         );
       });

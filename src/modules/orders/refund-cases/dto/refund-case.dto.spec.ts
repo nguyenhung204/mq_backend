@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { parseRefundCaseFilter } from '../refund-case-query';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import {
@@ -82,5 +83,24 @@ describe('refund case DTOs', () => {
     expect(await bad(ListOwnRefundCasesQueryDto, { page: '1000001' })).toBe(
       true,
     );
+  });
+
+  it('L2: NUL is refused in every body string of the new DTOs', async () => {
+    expect(await bad(MarkRefundPaidDto, { note: 'a\u0000' })).toBe(true);
+    expect(await bad(MarkRefundPaidDto, { reference: 'a\u0000' })).toBe(true);
+    expect(await bad(DisputeRefundDto, { note: 'abc\u0000' })).toBe(true);
+    expect(
+      await bad(OverrideRefundCaseDto, {
+        toStatus: 'CLOSED',
+        reason: 'abc\u0000',
+      }),
+    ).toBe(true);
+  });
+
+  it('L4: a one-sided date range gets the other end derived, so the 366-day rule holds', () => {
+    const f = parseRefundCaseFilter({ from: '2026-01-01' });
+    expect(f.to!.getTime() - f.from!.getTime()).toBe(366 * 86_400_000);
+    const g = parseRefundCaseFilter({ to: '2026-06-30' });
+    expect(g.to!.getTime() - g.from!.getTime()).toBe(366 * 86_400_000);
   });
 });

@@ -11,6 +11,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { NoNul } from '../../../../common/decorators/no-nul.decorator';
 import { PaginationQueryDto } from '../../../../common/dto/pagination-query.dto';
 import {
   REFUND_NOTE_MAX,
@@ -28,6 +29,7 @@ export class MarkRefundPaidDto {
   @IsOptional()
   @Transform(trim)
   @IsString()
+  @NoNul()
   @MaxLength(REFUND_NOTE_MAX)
   note?: string;
 
@@ -39,6 +41,7 @@ export class MarkRefundPaidDto {
   @IsOptional()
   @Transform(trim)
   @IsString()
+  @NoNul()
   @MaxLength(REFUND_REFERENCE_MAX)
   reference?: string;
 }
@@ -48,6 +51,7 @@ export class ConfirmRefundDto {
   @IsOptional()
   @Transform(trim)
   @IsString()
+  @NoNul()
   @MaxLength(REFUND_NOTE_MAX)
   note?: string;
 }
@@ -60,6 +64,7 @@ export class DisputeRefundDto {
   })
   @Transform(trim)
   @IsString()
+  @NoNul()
   @IsNotEmpty()
   @MinLength(REFUND_REASON_MIN)
   @MaxLength(REFUND_NOTE_MAX)
@@ -74,15 +79,13 @@ export class OverrideRefundCaseDto {
   @ApiProperty({ minLength: REFUND_REASON_MIN, maxLength: REFUND_NOTE_MAX })
   @Transform(trim)
   @IsString()
+  @NoNul()
   @IsNotEmpty()
   @MinLength(REFUND_REASON_MIN)
   @MaxLength(REFUND_NOTE_MAX)
   reason: string;
 }
 
-/** pg rejects a NUL byte in text (500): refuse it at the edge */
-// eslint-disable-next-line no-control-regex
-const NO_NUL = /^[^\u0000]*$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MONEY_RE = /^\d{1,12}(\.\d{1,2})?$/;
 
@@ -117,7 +120,7 @@ export class RefundCaseFilterDto {
   @Transform(trim)
   @IsString()
   @MaxLength(64)
-  @Matches(NO_NUL)
+  @NoNul()
   orderCode?: string;
 
   @ApiPropertyOptional({
@@ -180,7 +183,7 @@ export class ListRefundCasesQueryDto extends PaginationQueryDto {
   @Transform(trim)
   @IsString()
   @MaxLength(64)
-  @Matches(NO_NUL)
+  @NoNul()
   orderCode?: string;
   @ApiPropertyOptional() @IsOptional() @Matches(DATE_RE) from?: string;
   @ApiPropertyOptional() @IsOptional() @Matches(DATE_RE) to?: string;
