@@ -1,3 +1,4 @@
+import { NoNul } from '../../../common/decorators/no-nul.decorator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
@@ -18,6 +19,7 @@ export class ApproveRmaDto {
   @ApiPropertyOptional({ maxLength: 500 })
   @IsOptional()
   @IsString()
+  @NoNul()
   @MaxLength(500)
   note?: string;
 
@@ -31,6 +33,7 @@ export class ApproveRmaDto {
     typeof value === 'number' && Number.isFinite(value) ? String(value) : value,
   )
   @IsString()
+  @NoNul()
   @Matches(/^\d{1,12}(\.\d{1,2})?$/, {
     message: 'refundAmount must be a positive amount with at most 2 decimals',
   })
@@ -40,6 +43,7 @@ export class ApproveRmaDto {
 export class RejectRmaDto {
   @ApiProperty({ minLength: 3, maxLength: 500 })
   @IsString()
+  @NoNul()
   @MinLength(3)
   @MaxLength(500)
   note: string;
@@ -49,6 +53,7 @@ export class MarkRefundedDto {
   @ApiPropertyOptional({ maxLength: 500 })
   @IsOptional()
   @IsString()
+  @NoNul()
   @MaxLength(500)
   note?: string;
 }
@@ -56,6 +61,7 @@ export class MarkRefundedDto {
 export class ReturnShippedDto {
   @ApiProperty({ minLength: 3, maxLength: 120 })
   @IsString()
+  @NoNul()
   @MinLength(3)
   @MaxLength(120)
   trackingCode: string;
@@ -63,12 +69,14 @@ export class ReturnShippedDto {
   @ApiPropertyOptional({ maxLength: 120 })
   @IsOptional()
   @IsString()
+  @NoNul()
   @MaxLength(120)
   carrier?: string;
 
   @ApiPropertyOptional({ maxLength: 500 })
   @IsOptional()
   @IsString()
+  @NoNul()
   @MaxLength(500)
   note?: string;
 }
@@ -76,6 +84,7 @@ export class ReturnShippedDto {
 export class OpenDisputeDto {
   @ApiProperty({ minLength: 3, maxLength: 500 })
   @IsString()
+  @NoNul()
   @MinLength(3)
   @MaxLength(500)
   reason: string;
@@ -93,6 +102,7 @@ export class ResolveDisputeDto {
   @ApiPropertyOptional({ maxLength: 500 })
   @IsOptional()
   @IsString()
+  @NoNul()
   @MaxLength(500)
   note?: string;
 }
