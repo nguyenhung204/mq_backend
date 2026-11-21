@@ -4,7 +4,12 @@ import { validate } from 'class-validator';
 import { Readable } from 'stream';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { RefundCaseFilterDto } from '../orders/refund-cases/dto/refund-case.dto';
-import { CommissionExportDto, WalletExportDto } from './accounting-export.dto';
+import { RegionInvalidException } from '../../common/errors/domain.exceptions';
+import {
+  CommissionExportDto,
+  RefundCaseExportFilterDto,
+  WalletExportDto,
+} from './accounting-export.dto';
 import { AccountingExportController } from './accounting-export.controller';
 import { CSV_BOM } from './csv';
 
@@ -37,7 +42,13 @@ describe('AccountingExportController', () => {
     ),
     summary: jest.fn().mockResolvedValue({ rowCount: 2 }),
   };
-  const ctrl = new AccountingExportController(exports as never);
+  const regions = {
+    assertKnown: jest.fn(async (c: string) => {
+      if (!['TW', 'VN', 'MY', 'SG'].includes(c)) throw new RegionInvalidException(c);
+      return { code: c };
+    }),
+  };
+  const ctrl = new AccountingExportController(exports as never, regions as never);
 
   it('streams a UTF-8 CSV attachment with no-store caching', async () => {
     const res = { set: jest.fn() };
@@ -66,7 +77,7 @@ describe('AccountingExportController', () => {
     const res = { set: jest.fn() };
     await ctrl.refundCases(
       user,
-      { from: '2026-11-01', to: '2026-11-30' } as RefundCaseFilterDto,
+      { from: '2026-11-01', to: '2026-11-30' } as RefundCaseExportFilterDto,
       res as never,
     );
     await ctrl.wallet(
@@ -82,6 +93,65 @@ describe('AccountingExportController', () => {
         to: '2026-09-30',
       } as WalletExportDto),
     ).toEqual({ message: 'OK', data: { rowCount: 2 } });
+  });
+});
+
+describe('region filter of the exports (C3a)', () => {
+  const user = { id: 'u1' } as AuthUser;
+  const make = () => {
+    const exports = {
+      refundCasesPlan: jest.fn().mockResolvedValue({}),
+      commissionLedgerPlan: jest.fn().mockReturnValue({}),
+      walletTransactionsPlan: jest.fn().mockReturnValue({}),
+      open: jest.fn().mockResolvedValue({ filename: 'f.csv', chunks: (async function* () { yield 'x'; })(), dispose: jest.fn() }),
+      summary: jest.fn().mockResolvedValue({}),
+    };
+    const regions = {
+      assertKnown: jest.fn(async (c: string) => {
+        if (!['TW', 'VN', 'MY', 'SG'].includes(c)) throw new RegionInvalidException(c);
+        return { code: c };
+      }),
+    };
+    return { exports, regions, ctrl: new AccountingExportController(exports as never, regions as never) };
+  };
+  const range = { from: '2026-10-01', to: '2026-10-31' };
+
+  it('every export and summary route refuses an unknown region (400 REGION_INVALID) before opening anything', async () => {
+    const { ctrl, exports } = make();
+    const res = { set: jest.fn() } as never;
+    const calls: Array<() => Promise<unknown>> = [
+      () => ctrl.refundCases(user, { ...range, region: 'US' } as RefundCaseExportFilterDto, res),
+      () => ctrl.refundCasesSummary({ ...range, region: 'US' } as RefundCaseExportFilterDto),
+      () => ctrl.commission(user, { ...range, region: 'US' } as CommissionExportDto, res),
+      () => ctrl.commissionSummary({ ...range, region: 'US' } as CommissionExportDto),
+      () => ctrl.wallet(user, { ...range, region: 'US' } as WalletExportDto, res),
+      () => ctrl.walletSummary({ ...range, region: 'US' } as WalletExportDto),
+    ];
+    for (const c of calls) await expect(c()).rejects.toBeInstanceOf(RegionInvalidException);
+    expect(exports.open).not.toHaveBeenCalled();
+    expect(exports.summary).not.toHaveBeenCalled();
+  });
+
+  it('a known region passes through to the plan; no region means no check', async () => {
+    const { ctrl, exports, regions } = make();
+    await ctrl.commissionSummary({ ...range, region: 'VN' } as CommissionExportDto);
+    expect(exports.commissionLedgerPlan).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ region: 'VN' }));
+    await ctrl.walletSummary({ ...range } as WalletExportDto);
+    expect(regions.assertKnown).toHaveBeenCalledTimes(1);
+  });
+
+  it('the DTOs upper-case the region and refuse anything that is not 2-8 letters; the tracking list DTO has no region', async () => {
+    const dto = plainToInstance(CommissionExportDto, { ...range, region: ' vn ' });
+    expect(dto.region).toBe('VN');
+    expect(await validate(dto)).toEqual([]);
+    for (const bad of ['V', 'V1', 'TOOLONGCODE', "TW'; --"]) {
+      expect((await validate(plainToInstance(WalletExportDto, { ...range, region: bad }))).length).toBeGreaterThan(0);
+      expect((await validate(plainToInstance(RefundCaseExportFilterDto, { region: bad }))).length).toBeGreaterThan(0);
+    }
+    // the global ValidationPipe forbids unknown fields: the tracking list / summary refuse `region`
+    expect(
+      (await validate(plainToInstance(RefundCaseFilterDto, { region: 'VN' }), { whitelist: true, forbidNonWhitelisted: true })).length,
+    ).toBeGreaterThan(0);
   });
 });
 

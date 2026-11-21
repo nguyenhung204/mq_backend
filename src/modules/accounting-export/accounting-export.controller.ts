@@ -15,7 +15,6 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { RefundCaseFilterDto } from '../orders/refund-cases/dto/refund-case.dto';
 import { parseRefundCaseFilter } from '../orders/refund-cases/refund-case-query';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import {
@@ -23,7 +22,12 @@ import {
   ExportPlan,
   parseRange,
 } from './accounting-export.service';
-import { CommissionExportDto, WalletExportDto } from './accounting-export.dto';
+import {
+  CommissionExportDto,
+  RefundCaseExportFilterDto,
+  WalletExportDto,
+} from './accounting-export.dto';
+import { RegionsService } from '../regions/regions.service';
 
 /** summaries hold a snapshot too: tighter than the global 100/min, looser than a download */
 const SUMMARY_LIMIT = { default: { limit: 20, ttl: 60_000 } };
@@ -40,7 +44,15 @@ const LIMIT = { default: { limit: 10, ttl: 60_000 } };
 @RequirePermissions(Permission.EXPORT_ACCOUNTING)
 @Controller('admin/accounting-export')
 export class AccountingExportController {
-  constructor(private readonly exports: AccountingExportService) {}
+  constructor(
+    private readonly exports: AccountingExportService,
+    private readonly regions: RegionsService,
+  ) {}
+
+  /** C3a: a region filter must name a known region (a typo must not look like an empty month). */
+  private async checkRegion(region?: string) {
+    if (region) await this.regions.assertKnown(region);
+  }
 
   private async send(plan: ExportPlan, user: AuthUser, res: Response) {
     // opening = slot, snapshot, row cap, totals and the first page: every failure is an ordinary error response
@@ -61,11 +73,12 @@ export class AccountingExportController {
     summary:
       'CSV: refund cases with their full event history flattened (same filters as the tracking list)',
   })
-  refundCases(
+  async refundCases(
     @CurrentUser() user: AuthUser,
-    @Query() q: RefundCaseFilterDto,
+    @Query() q: RefundCaseExportFilterDto,
     @Res({ passthrough: true }) res: Response,
   ) {
+    await this.checkRegion(q.region);
     return this.exports
       .refundCasesPlan(parseRefundCaseFilter(q, { requireRange: true }))
       .then((p) => this.send(p, user, res));
@@ -77,7 +90,8 @@ export class AccountingExportController {
     summary:
       'Row count and totals of the refund-case export for the same filters',
   })
-  async refundCasesSummary(@Query() q: RefundCaseFilterDto) {
+  async refundCasesSummary(@Query() q: RefundCaseExportFilterDto) {
+    await this.checkRegion(q.region);
     return {
       message: 'OK',
       data: await this.exports.summary(
@@ -94,11 +108,12 @@ export class AccountingExportController {
     summary:
       'CSV: commission ledger movements (credits, reversals, pending, voids) created in a date range',
   })
-  commission(
+  async commission(
     @CurrentUser() user: AuthUser,
     @Query() q: CommissionExportDto,
     @Res({ passthrough: true }) res: Response,
   ) {
+    await this.checkRegion(q.region);
     return this.send(
       this.exports.commissionLedgerPlan(parseRange(q.from, q.to), q),
       user,
@@ -113,6 +128,7 @@ export class AccountingExportController {
       'Row count and totals per movement type (and the wallet net) for the same range',
   })
   async commissionSummary(@Query() q: CommissionExportDto) {
+    await this.checkRegion(q.region);
     return {
       message: 'OK',
       data: await this.exports.summary(
@@ -126,11 +142,12 @@ export class AccountingExportController {
   @ApiOperation({
     summary: 'CSV: wallet transactions (points) created in a date range',
   })
-  wallet(
+  async wallet(
     @CurrentUser() user: AuthUser,
     @Query() q: WalletExportDto,
     @Res({ passthrough: true }) res: Response,
   ) {
+    await this.checkRegion(q.region);
     return this.send(
       this.exports.walletTransactionsPlan(parseRange(q.from, q.to), q),
       user,
@@ -144,6 +161,7 @@ export class AccountingExportController {
     summary: 'Row count and totals per direction and reason for the same range',
   })
   async walletSummary(@Query() q: WalletExportDto) {
+    await this.checkRegion(q.region);
     return {
       message: 'OK',
       data: await this.exports.summary(

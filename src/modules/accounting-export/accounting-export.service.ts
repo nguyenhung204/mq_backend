@@ -168,6 +168,7 @@ export class AccountingExportService {
         'display_amount',
         'display_currency',
         'fx_rate',
+        'region',
       ],
       kinds: [
         'text',
@@ -200,6 +201,7 @@ export class AccountingExportService {
         'num',
         'text',
         'num',
+        'text',
       ],
       filters: serialiseCaseFilter(filter),
       count: async (q) => {
@@ -244,7 +246,7 @@ export class AccountingExportService {
           `SELECT c.id AS case_id, c.created_at::text AS k, c.created_at, o.code AS order_code, c.source_type, c.source_id, c.status AS status_now,
                   c.is_partial, c.shop_id, s.name AS shop_name, c.buyer_id, b.full_name AS buyer_name, b.email AS buyer_email,
                   e.seq, e.at AS event_at, e.kind, e.from_status, e.to_status, e.actor_role, e.actor_id, e.on_behalf_of, e.note, e.reference,
-                  c.amount_cents::text AS amount_cents, c.currency, c.display_amount_cents::text AS display_cents, c.display_currency, c.fx_rate
+                  c.amount_cents::text AS amount_cents, c.currency, c.display_amount_cents::text AS display_cents, c.display_currency, c.fx_rate, o.region_code AS region
            ${EV} ${where} ORDER BY c.created_at, c.id, e.seq LIMIT $${params.length}`,
           params,
         );
@@ -285,6 +287,7 @@ export class AccountingExportService {
         r.display_cents == null ? null : cents(r.display_cents),
         str(r.display_currency),
         str(r.fx_rate),
+        str(r.region),
       ],
       totalsLines: (t) => {
         const amounts = t.amounts as Array<{
@@ -317,7 +320,7 @@ export class AccountingExportService {
 
   commissionLedgerPlan(
     range: { from: Date; to: Date },
-    opts: { type?: string; beneficiaryId?: string },
+    opts: { type?: string; beneficiaryId?: string; region?: string },
   ): ExportPlan {
     const X = AccountingExportService;
     const where = () => {
@@ -335,6 +338,10 @@ export class AccountingExportService {
       if (opts.beneficiaryId) {
         params.push(opts.beneficiaryId);
         w.push(`cl.beneficiary_user_id = $${params.length}`);
+      }
+      if (opts.region) {
+        params.push(opts.region);
+        w.push(`o.region_code = $${params.length}`);
       }
       return { sql: `WHERE ${w.join(' AND ')}`, params };
     };
@@ -364,6 +371,7 @@ export class AccountingExportService {
       'wallet_tx_id',
       'original_ledger_id',
       'void_reason',
+      'region',
     ];
     const numeric = new Set([
       'rate_percent',
@@ -446,7 +454,8 @@ export class AccountingExportService {
                   cl.rate_percent::text AS rate_percent, cl.base_amount::text AS base_amount,
                   (${X.GROSS_TWD})::text AS gross_cents, (${X.WALLET_TWD})::text AS wallet_twd_cents, (${X.WALLET_PTS})::text AS wallet_pts_cents,
                   (${X.HELD_TWD})::text AS held_cents,
-                  round(cl.payout_amount * 100)::bigint::text AS current_cents, cl.wallet_tx_id, cl.meta->>'originalLedgerId' AS original_id, cl.meta->>'voidReason' AS void_reason
+                  round(cl.payout_amount * 100)::bigint::text AS current_cents, cl.wallet_tx_id, cl.meta->>'originalLedgerId' AS original_id, cl.meta->>'voidReason' AS void_reason,
+                  o.region_code AS region
            ${FROM} ${sql} ORDER BY (${X.MV_AT}), cl.id LIMIT $${params.length}`,
           params,
         );
@@ -477,6 +486,7 @@ export class AccountingExportService {
         str(r.wallet_tx_id),
         str(r.original_id),
         str(r.void_reason),
+        str(r.region),
       ],
       totalsLines: (t) => {
         const by = t.byMovement as Record<
@@ -510,7 +520,7 @@ export class AccountingExportService {
 
   walletTransactionsPlan(
     range: { from: Date; to: Date },
-    opts: { reason?: string; userId?: string },
+    opts: { reason?: string; userId?: string; region?: string },
   ): ExportPlan {
     const where = () => {
       const params: unknown[] = [range.from, range.to];
@@ -523,9 +533,18 @@ export class AccountingExportService {
         params.push(opts.userId);
         w.push(`wt.user_id = $${params.length}`);
       }
+      if (opts.region) {
+        params.push(opts.region);
+        w.push(`o.region_code = $${params.length}`);
+      }
       return { sql: `WHERE ${w.join(' AND ')}`, params };
     };
-    const FROM = `FROM wallet_transactions wt LEFT JOIN users u ON u.id = wt.user_id`;
+    // region of a wallet row = the region of the order behind it: through the commission ledger row the transaction
+    // paid or reversed (ref_id). Both joins are on primary keys (at most one row each), so no row is multiplied.
+    // Rows with no order behind them (payouts, admin adjustments, transfers) have no region.
+    const FROM = `FROM wallet_transactions wt LEFT JOIN users u ON u.id = wt.user_id
+      LEFT JOIN commission_ledger rcl ON wt.ref_type IN ('commission_ledger', 'commission_ledger_reverse') AND rcl.id = wt.ref_id
+      LEFT JOIN orders o ON o.id = rcl.source_order_id`;
     const SIGNED = `CASE WHEN wt.direction = 'OUT' THEN -round(wt.amount * 100)::bigint ELSE round(wt.amount * 100)::bigint END`;
     return {
       kind: 'wallet_transactions',
@@ -546,6 +565,7 @@ export class AccountingExportService {
         'counterparty_user_id',
         'ref_type',
         'ref_id',
+        'region',
       ],
       kinds: [
         'text',
@@ -560,6 +580,7 @@ export class AccountingExportService {
         'text',
         'num',
         'num',
+        'text',
         'text',
         'text',
         'text',
@@ -614,7 +635,7 @@ export class AccountingExportService {
         const rows = await q(
           `SELECT wt.id, wt.created_at::text AS k, wt.created_at, wt.user_id, u.full_name AS user_name, u.email AS user_email, wt.direction, wt.reason,
                   (${SIGNED})::text AS signed, round(wt.available_after * 100)::bigint::text AS avail, round(wt.frozen_after * 100)::bigint::text AS frozen,
-                  wt.counterparty_user_id, wt.ref_type, wt.ref_id
+                  wt.counterparty_user_id, wt.ref_type, wt.ref_id, o.region_code AS region
            ${FROM} ${sql} ORDER BY wt.created_at, wt.id LIMIT $${params.length}`,
           params,
         );
@@ -637,6 +658,7 @@ export class AccountingExportService {
         str(r.counterparty_user_id),
         str(r.ref_type),
         str(r.ref_id),
+        str(r.region),
       ],
       totalsLines: (t) => {
         const groups = t.groups as Array<{

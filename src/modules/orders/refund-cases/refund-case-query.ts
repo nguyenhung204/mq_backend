@@ -22,6 +22,8 @@ export interface RefundCaseFilter {
   maxCents?: bigint;
   overdue?: boolean;
   partial?: boolean;
+  /** C3a: region of the order (accounting export only). */
+  region?: string;
   /** Visibility scoping of the own-routes: only cases of this buyer / of the shops of this owner. */
   ownBuyerId?: string;
   ownShopOwnerId?: string;
@@ -67,6 +69,7 @@ export function parseRefundCaseFilter(
     maxAmount?: string;
     overdue?: string;
     kind?: string;
+    region?: string;
   },
   opts: { requireRange?: boolean } = {},
 ): RefundCaseFilter {
@@ -108,6 +111,7 @@ export function parseRefundCaseFilter(
     throw bad('minAmount must not exceed maxAmount');
   if (q.overdue) f.overdue = q.overdue === 'true';
   if (q.kind) f.partial = q.kind === 'partial';
+  if (q.region) f.region = q.region;
   return f;
 }
 
@@ -143,6 +147,7 @@ export function buildCaseWhere(
   if (f.maxCents != null)
     where.push(`c.amount_cents <= ${p(f.maxCents.toString())}::bigint`);
   if (f.partial != null) where.push(`c.is_partial = ${p(f.partial)}`);
+  if (f.region) where.push(`o.region_code = ${p(f.region)}`);
   if (f.ownBuyerId) where.push(`c.buyer_id = ${p(f.ownBuyerId)}`);
   if (f.ownShopOwnerId) where.push(`s.owner_id = ${p(f.ownShopOwnerId)}`);
   if (f.overdue != null) {
