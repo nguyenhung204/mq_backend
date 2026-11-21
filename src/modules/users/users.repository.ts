@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import {
@@ -28,7 +28,7 @@ export interface InsertUserData {
 }
 
 export interface ListUsersFilter extends PaginationInput {
-  status?: UserStatus.ACTIVE | UserStatus.LOCKED;
+  status?: UserStatus.ACTIVE | UserStatus.LOCKED | UserStatus.PENDING_ACTIVATION;
   q?: string;
 }
 
@@ -91,8 +91,9 @@ export class UsersRepository {
       .getCount();
   }
 
-  async insert(data: InsertUserData): Promise<User> {
-    const user = this.orm.create({
+  async insert(data: InsertUserData, manager?: EntityManager): Promise<User> {
+    const orm = manager ? manager.getRepository(User) : this.orm;
+    const user = orm.create({
       email: data.email.toLowerCase(),
       passwordHash: data.passwordHash,
       fullName: data.fullName ?? null,
@@ -108,7 +109,7 @@ export class UsersRepository {
       consecutiveQualifyingMonths: 0,
       ...(data.regionCode ? { regionCode: data.regionCode } : {}),
     });
-    return this.orm.save(user);
+    return orm.save(user);
   }
 
   /**
@@ -208,15 +209,24 @@ export class UsersRepository {
     await this.orm.update({ id: userId }, data);
   }
 
-  async updateStatus(userId: string, status: UserStatus): Promise<void> {
-    if (status === UserStatus.ACTIVE) {
-      await this.orm.update({ id: userId }, { status });
-      return;
-    }
-    // C4: a suspended owner's open invite links die with the suspension (same transaction as the status change)
-    await this.orm.manager.transaction(async (m) => {
-      await m.getRepository(User).update({ id: userId }, { status });
-      await revokePendingInvites(m, userId);
+  /**
+   * Admin lock / unlock. NEVER touches an account that is waiting for its e-mail holder (PENDING_ACTIVATION, C4): a LOCKED copy
+   * would be skipped by the expiry sweep and block the e-mail for ever, an ACTIVE one would be activated without the holder.
+   * Returns false when nothing changed (unknown id, or the account is PENDING_ACTIVATION).
+   */
+  async updateStatus(userId: string, status: UserStatus): Promise<boolean> {
+    return this.orm.manager.transaction(async (m) => {
+      const res = await m
+        .getRepository(User)
+        .createQueryBuilder()
+        .update(User)
+        .set({ status })
+        .where('id = :userId AND status <> :pending', { userId, pending: UserStatus.PENDING_ACTIVATION })
+        .execute();
+      if ((res.affected ?? 0) === 0) return false;
+      // C4: a suspended owner's open invite links die with the suspension (same transaction as the status change)
+      if (status !== UserStatus.ACTIVE) await revokePendingInvites(m, userId);
+      return true;
     });
   }
 

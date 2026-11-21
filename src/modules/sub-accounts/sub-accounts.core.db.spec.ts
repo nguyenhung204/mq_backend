@@ -367,7 +367,7 @@ const URL = process.env.TEST_DB_URL;
   describe('invites and the owner / admin service', () => {
     const passwordsSeen: string[] = [];
     let svc: SubAccountsService;
-    const resetMail = jest.fn(async (_e: string) => undefined);
+    const resetMail = jest.fn(async (_e: string) => true);
     const mkOwner = async () => {
       const id = await kit.mkUser({ roles: 'BUYER,SELLER' });
       return { id, email: `${id}@o.test`, roles: ['BUYER', 'SELLER'], status: 'ACTIVE' } as never as {
@@ -380,7 +380,7 @@ const URL = process.env.TEST_DB_URL;
         kit.core,
         kit.settings,
         { hash: async (p: string) => (passwordsSeen.push(p), `hash:${p}`) } as never,
-        { requestPasswordResetOtp: resetMail } as never,
+        { sendResetOtp: resetMail } as never,
         kit.audit,
         new SubAccountBudgetService(fakeRedis() as never, kit.settings),
       );
@@ -388,7 +388,7 @@ const URL = process.env.TEST_DB_URL;
     beforeEach(() => {
       passwordsSeen.length = 0;
       resetMail.mockReset();
-      resetMail.mockResolvedValue(undefined);
+      resetMail.mockResolvedValue(true);
     });
 
     const invite = async (owner: { id: string; email: string }) => {
@@ -498,7 +498,10 @@ const URL = process.env.TEST_DB_URL;
       resetMail.mockRejectedValueOnce(new Error('smtp down'));
       const r3 = await svc.createByOwner(owner as never, { email: email() });
       expect(r3.data.setupMailSent).toBe(false);
-      expect(await counterOf(owner.id)).toBe(3);
+      // the per-e-mail hourly cap can swallow the mail WITHOUT an error: setupMailSent must say so
+      resetMail.mockResolvedValueOnce(false);
+      expect((await svc.createByOwner(owner as never, { email: email() })).data.setupMailSent).toBe(false);
+      expect(await counterOf(owner.id)).toBe(4);
       // admin on behalf of another account, reason audited
       const target = await mkOwner();
       const adm = { id: randomUUID(), email: 'adm@a.test' };

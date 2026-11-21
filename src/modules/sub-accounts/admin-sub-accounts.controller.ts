@@ -18,7 +18,7 @@ import { RequirePermissions } from '../../common/decorators/require-permissions.
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { AdminCreateSubAccountDto, SubAccountTreeQueryDto } from './dto/sub-account.dto';
+import { AdminCreateSubAccountDto, DiscardPendingDto, SubAccountTreeQueryDto } from './dto/sub-account.dto';
 import { SubAccountsService } from './sub-accounts.service';
 
 /** C4: staff side. Create on behalf of an account (ADMIN / SUPER_ADMIN, reason required), read the nested tree and the root. */
@@ -44,6 +44,23 @@ export class AdminSubAccountsController {
     @Body() dto: AdminCreateSubAccountDto,
   ) {
     return this.subAccounts.createByAdmin(user, id, dto);
+  }
+
+  @Post(':id/discard-pending')
+  @HttpCode(HttpStatus.OK)
+  @Idempotent()
+  @RequirePermissions(Permission.CREATE_SUB_ACCOUNT_FOR)
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiOperation({
+    summary:
+      'ADMIN / SUPER_ADMIN: discard an unclaimed (PENDING_ACTIVATION) sub-account (reason required, audited; the owner slot and the e-mail are freed). Lock / unlock of such an account answers 409 ACCOUNT_PENDING_ACTIVATION.',
+  })
+  discardPending(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DiscardPendingDto,
+  ) {
+    return this.subAccounts.adminDiscard(user, id, dto.reason);
   }
 
   @Get(':id/sub-accounts')

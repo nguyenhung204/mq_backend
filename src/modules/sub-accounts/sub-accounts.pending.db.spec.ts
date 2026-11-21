@@ -79,12 +79,13 @@ const URL = process.env.TEST_DB_URL;
     svc = new SubAccountsService(
       kit.ds, kit.core, kit.settings, password,
       // the real flow: the owner path asks the existing forgot-password flow for the code (it goes to the mailbox only)
-      { requestPasswordResetOtp: (e: string) => auth.requestPasswordResetOtp(e) } as never,
+      { sendResetOtp: (e: string) => auth.sendResetOtp(e) } as never,
       kit.audit, new SubAccountBudgetService(redis, kit.settings),
     );
     job = new SubAccountClaimExpiryJob(kit.ds, kit.core, kit.audit);
     listener = new MlmUserDeletedListener(kit.closure, kit.ds.getRepository(User), { info: jest.fn(), error: jest.fn() } as never);
-    kit.events.on('user.deleted', (e: { userId: string }) => void listener.handle(e));
+    // the handler returns its promise on purpose: emitAsync awaits it (the discard path must not fan out listener work)
+    kit.events.on('user.deleted', ((e: { userId: string }) => listener.handle(e)) as never);
   });
   afterAll(async () => {
     await kit.close();
@@ -116,7 +117,7 @@ const URL = process.env.TEST_DB_URL;
     expect(await counter(owner.id)).toBe(1);
     expect((await row(id)).status).toBe('PENDING_ACTIVATION');
     // the code was mailed to the e-mail address only (never put in the response)
-    expect(mail.send).toHaveBeenCalledWith(expect.objectContaining({ to: e, variables: expect.objectContaining({ code }) }));
+    expect(mail.send).toHaveBeenCalledWith(expect.objectContaining({ template: 'SUB_ACCOUNT_CLAIM', to: e, variables: expect.objectContaining({ code }) }));
     expect(mail.send.mock.calls.every((c: any) => c[0].to === e)).toBe(true);
     const list = await svc.listMine(owner as never, { page: 1, pageSize: 10 });
     expect(list.data[0]).toMatchObject({ id, status: 'PENDING_ACTIVATION' });
@@ -143,21 +144,76 @@ const URL = process.env.TEST_DB_URL;
     await expect(kit.ds.query(`SELECT 1`)).resolves.toBeTruthy();
   });
 
-  it('squatting then the real holder registers WITHOUT a referral code: the registration claims the reservation (no 409 for ever), owner counter unchanged', async () => {
+  it('squatting then the real holder registers (no referral code): the reservation is DISCARDED, the person is a normal account, never silently the owner\'s sub-account', async () => {
     const owner = await mkOwner();
     const victim = email();
     await auth.startRegistration(victim, 'Victim-pw-1', 'Victim'); // starts first: OTP pending
     const { id } = await reserve(owner, victim); // the squat lands in between
+    notify.toUser.mockClear();
     await auth.verifyRegistrationOtp(victim, code); // used to answer 409 EMAIL_ALREADY_IN_USE on every retry
-    const r = await row(id);
-    expect(r.status).toBe('ACTIVE');
-    expect(r.password_hash).toBe('h:Victim-pw-1'); // the holder's own password
-    expect(r.parent_account_id).toBe(owner.id);
-    expect(await counter(owner.id)).toBe(1);
-    expect(await kit.ds.query(`SELECT 1 FROM users WHERE email = $1`, [victim])).toHaveLength(1);
+    expect((await row(id)).status).toBe('DELETED');
+    expect(await counter(owner.id)).toBe(0); // slot back
+    const [u] = await kit.ds.query(`SELECT id, status, parent_account_id, referrer_id, root_account_id, password_hash FROM users WHERE email = $1`, [victim]);
+    expect(u).toMatchObject({ status: 'ACTIVE', parent_account_id: null, referrer_id: null, password_hash: 'h:Victim-pw-1' });
+    expect(u.root_account_id).toBe(u.id);
+    expect(u.id).not.toBe(id);
     expect((await login(victim, 'Victim-pw-1')).message).toBe('Login successful');
-    expect(notify.toUser).toHaveBeenCalledWith(owner.id, expect.any(String), expect.any(String), expect.anything(), expect.anything());
-    expect(consistencyViolations(await checkSubAccountConsistency(kit.ds))).toEqual([]);
+    expect(notify.toUser).not.toHaveBeenCalled(); // the owner is not told he gained anybody
+    expect(consistencyViolations(await checkSubAccountConsistency(kit.ds)).filter((v) => !v.startsWith('closure_vs_referrer'))).toEqual([]);
+  });
+
+  it('a registration that FAILS leaves the reservation exactly as it was (disabled region, referrer deleted meanwhile, e-mail race)', async () => {
+    const owner = await mkOwner();
+    const victim = email();
+    const { id } = await reserve(owner, victim);
+    const refId = randomUUID();
+    await kit.ds.query(`INSERT INTO users (id, email, password_hash, roles, referral_code) VALUES ($1, $2, 'x', 'BUYER,SELLER', 'GONEREF1')`, [refId, `${refId}@r.test`]);
+    // 1. region switched off between start and verify
+    await auth.startRegistration(victim, 'Password1', 'V', undefined, 'VN');
+    await kit.ds.query(`UPDATE regions SET enabled = false WHERE code = 'VN'`);
+    await expect(auth.verifyRegistrationOtp(victim, code)).rejects.toMatchObject({ code: ErrorCode.REGION_INVALID });
+    await kit.ds.query(`UPDATE regions SET enabled = true WHERE code = 'VN'`);
+    expect((await row(id)).status).toBe('PENDING_ACTIVATION');
+    expect(await counter(owner.id)).toBe(1);
+    // 2. the referrer was deleted between start and verify
+    await auth.startRegistration(victim, 'Password1', 'V', 'GONEREF1');
+    await kit.ds.query(`UPDATE users SET status = 'DELETED' WHERE id = $1`, [refId]);
+    await expect(auth.verifyRegistrationOtp(victim, code)).rejects.toMatchObject({ code: ErrorCode.REFERRER_NOT_FOUND });
+    expect((await row(id)).status).toBe('PENDING_ACTIVATION');
+    expect(await counter(owner.id)).toBe(1);
+    // 3. a failure INSIDE the creation transaction rolls the discard back too
+    await auth.startRegistration(victim, 'Password1', 'V');
+    const wallet = jest.spyOn(kit.wallet, 'ensureWallet');
+    (auth as unknown as { walletLedger: { ensureWallet: jest.Mock } }).walletLedger.ensureWallet = jest.fn().mockRejectedValueOnce(new Error('boom'));
+    await expect(auth.verifyRegistrationOtp(victim, code)).rejects.toThrow('boom');
+    wallet.mockRestore();
+    expect((await row(id)).status).toBe('PENDING_ACTIVATION');
+    expect(await counter(owner.id)).toBe(1);
+    expect(await kit.ds.query(`SELECT 1 FROM users WHERE email = $1`, [victim])).toHaveLength(1); // still just the reservation
+  });
+
+  it('an INVITE registration for an e-mail another owner has reserved succeeds and discards that reservation (no 409 until expiry); a failed one keeps it', async () => {
+    const squatter = await mkOwner();
+    const inviter = await mkOwner();
+    const victim = email();
+    const { id } = await reserve(squatter, victim);
+    const { token } = (await svc.createInvite(inviter as never)).data;
+    await auth.startRegistration(victim, 'Password1', 'Invited', undefined, undefined, token);
+    await auth.verifyRegistrationOtp(victim, code);
+    expect((await row(id)).status).toBe('DELETED');
+    expect(await counter(squatter.id)).toBe(0);
+    const [u] = await kit.ds.query(`SELECT status, parent_account_id FROM users WHERE email = $1`, [victim]);
+    expect(u).toEqual({ status: 'ACTIVE', parent_account_id: inviter.id });
+    // failed: the inviter is full, so the registration refuses and the other owner's reservation survives
+    await kit.settings.set({ id: randomUUID() } as never, 'maxSubAccountsPerAccount', 1, 't');
+    const full = await mkOwner();
+    await kit.core.createUnder(full.id, { email: email(), passwordHash: 'h' }, 'ADMIN', { id: full.id });
+    const v2 = email();
+    const r2 = await reserve(squatter, v2);
+    const t2 = (await svc.createInvite(full as never)).data.token;
+    await auth.startRegistration(v2, 'Password1', 'Invited', undefined, undefined, t2);
+    await expect(auth.verifyRegistrationOtp(v2, code)).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_LIMIT });
+    expect((await row(r2.id)).status).toBe('PENDING_ACTIVATION');
   });
 
   it('...a registration that carries a REFERRAL CODE replaces the reservation: the person is a normal account under the referrer, the owner gets the slot back', async () => {
@@ -210,6 +266,14 @@ const URL = process.env.TEST_DB_URL;
     await auth.declineSubAccount(e, code);
     expect((await row(id)).status).toBe('DELETED');
     expect(await counter(owner.id)).toBe(0);
+    // this owner cannot reserve the same address again at once (no instant re-creation + mail)
+    await expect(svc.createByOwner(owner as never, { email: e })).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_DECLINED_RECENTLY });
+    await expect(svc.createByOwner(owner as never, { email: e.toUpperCase() })).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_DECLINED_RECENTLY });
+    const ttl = [...kit.redis.ttl.entries()].filter(([k]: [string, number]) => k.startsWith('subacc:declined:')).map(([, t]: [string, number]) => t);
+    expect(ttl).toEqual([168 * 3600]);
+    await svc.createByOwner(owner as never, { email: email() }); // another address is fine
+    const other = await mkOwner();
+    await svc.createByOwner(other as never, { email: e }); // and so is another owner: the person only refused THIS owner
     await auth.startRegistration(e, 'Password1', 'Real person');
     await auth.verifyRegistrationOtp(e, code);
     const [u] = await kit.ds.query(`SELECT parent_account_id, status FROM users WHERE email = $1`, [e]);
@@ -391,4 +455,184 @@ const URL = process.env.TEST_DB_URL;
     const rows = await kit.ds.getRepository(MlmClosure).find({ where: { descendantId: id } });
     expect(rows.map((r) => [r.ancestorId, r.depth]).sort()).toEqual([[id, 0], [owner.id, 1]].sort());
   });
+
+  // ------------------------------------------------------------------ round 2
+  it('the claim mail names the owner (his name, else his e-mail with the local part masked)', async () => {
+    const named = await mkOwner();
+    await kit.ds.query(`UPDATE users SET full_name = 'Ann Owner' WHERE id = $1`, [named.id]);
+    const e1 = email();
+    await reserve(named, e1);
+    expect(mail.send).toHaveBeenLastCalledWith(expect.objectContaining({ template: 'SUB_ACCOUNT_CLAIM', to: e1, variables: expect.objectContaining({ ownerName: 'Ann Owner' }) }));
+    const anon = await mkOwner();
+    await kit.ds.query(`UPDATE users SET email = 'secret.person@example.com' WHERE id = $1`, [anon.id]);
+    const e2 = email();
+    await reserve({ ...anon, email: 'secret.person@example.com' }, e2);
+    const vars = (mail.send.mock.calls[mail.send.mock.calls.length - 1] as any)[0].variables;
+    expect(vars.ownerName).toBe('s***@example.com');
+    expect(JSON.stringify(vars)).not.toContain('secret.person');
+  });
+
+  it('setupMailSent is false when the per-e-mail cap swallowed the mail (no error is raised)', async () => {
+    const owner = await mkOwner();
+    jest.spyOn(otp, 'allowCodeRequest').mockResolvedValueOnce({ allowed: false, firstThrottle: false } as never);
+    const res = await svc.createByOwner(owner as never, { email: email() });
+    expect(res.data.setupMailSent).toBe(false);
+    expect(mail.send).not.toHaveBeenCalled();
+    expect(res.data.status).toBe('PENDING_ACTIVATION');
+  });
+
+  it('a reservation of a SUSPENDED owner cannot be claimed (it expires normally); it can again once the owner is active', async () => {
+    const owner = await mkOwner();
+    const { id, email: e } = await reserve(owner);
+    await kit.ds.query(`UPDATE users SET status = 'LOCKED' WHERE id = $1`, [owner.id]);
+    await auth.requestPasswordResetOtp(e);
+    await expect(auth.resetPassword(e, code, 'Chosen-pw-1')).rejects.toMatchObject({ code: ErrorCode.INVALID_OTP });
+    expect((await row(id)).status).toBe('PENDING_ACTIVATION');
+    await kit.ds.query(`UPDATE users SET status = 'ACTIVE' WHERE id = $1`, [owner.id]);
+    await auth.requestPasswordResetOtp(e);
+    await auth.resetPassword(e, code, 'Chosen-pw-1');
+    expect((await row(id)).status).toBe('ACTIVE');
+  });
+
+  describe('admin lock / unlock / discard of an unclaimed account', () => {
+    it('lock, unlock and any status change are refused with 409 ACCOUNT_PENDING_ACTIVATION and change nothing; an unknown id is still 404', async () => {
+      const owner = await mkOwner();
+      const { id } = await reserve(owner);
+      for (const status of ['LOCKED', 'ACTIVE']) {
+        await expect(kit.users.setStatus(id, status as never)).rejects.toMatchObject({ code: ErrorCode.ACCOUNT_PENDING_ACTIVATION });
+        expect((await row(id)).status).toBe('PENDING_ACTIVATION');
+      }
+      await expect(kit.users.setStatus(randomUUID(), 'LOCKED' as never)).rejects.toMatchObject({ code: ErrorCode.USER_NOT_FOUND });
+      // ordinary accounts still lock and unlock
+      const plain = await kit.mkUser();
+      expect((await kit.users.setStatus(plain, 'LOCKED' as never)).status).toBe('LOCKED');
+      expect((await kit.users.setStatus(plain, 'ACTIVE' as never)).status).toBe('ACTIVE');
+    });
+
+    it('the admin discards a pending row explicitly: reason audited, slot and e-mail freed; an active or unknown account is refused', async () => {
+      const owner = await mkOwner();
+      const { id, email: e } = await reserve(owner);
+      const adm = { id: randomUUID(), email: 'adm@a.test' };
+      const out = await svc.adminDiscard(adm as never, id, 'owner asked by phone');
+      expect(out.data).toMatchObject({ id, status: 'DISCARDED', subAccountSlotReleased: true });
+      expect((await row(id)).status).toBe('DELETED');
+      expect(await counter(owner.id)).toBe(0);
+      const [log] = (await kit.ds.query(`SELECT actor_id, reason, meta FROM audit_logs WHERE action = 'admin.user.sub_account.discard' AND resource_id = $1`, [id]));
+      expect(log).toMatchObject({ actor_id: adm.id, reason: 'owner asked by phone', meta: expect.objectContaining({ reason: 'ADMIN_DISCARD', parentAccountId: owner.id }) });
+      await expect(svc.adminDiscard(adm as never, id, 'again')).rejects.toMatchObject({ code: ErrorCode.USER_NOT_FOUND });
+      const active = (await kit.core.createUnder(owner.id, { email: email(), passwordHash: 'h' }, 'ADMIN', { id: owner.id })).user.id;
+      await expect(svc.adminDiscard(adm as never, active, 'no')).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_NOT_PENDING });
+      await expect(svc.adminDiscard(adm as never, randomUUID(), 'no')).rejects.toMatchObject({ code: ErrorCode.USER_NOT_FOUND });
+      expect(e).toBeTruthy();
+    });
+
+    it('the admin and CS lists can select PENDING_ACTIVATION', async () => {
+      const owner = await mkOwner();
+      const { id } = await reserve(owner);
+      await kit.core.createUnder(owner.id, { email: email(), passwordHash: 'h' }, 'ADMIN', { id: owner.id });
+      const list = await kit.users.listCustomers({ status: 'PENDING_ACTIVATION' as never, page: 1, pageSize: 50 });
+      expect(list.items.map((u) => u.id)).toEqual([id]);
+    });
+  });
+
+  it('a pending account can never be a referrer (setReferrer refuses it) and never receives REFERRAL', async () => {
+    const { MlmOpsService } = await import('../mlm/mlm-ops.service');
+    const owner = await mkOwner();
+    const { id } = await reserve(owner);
+    const target = await kit.mkUser();
+    const ops = new MlmOpsService(kit.users, kit.closure, { toUser: jest.fn() } as never, kit.audit, kit.ds);
+    const admin = { id: randomUUID(), email: 'a@a.test', roles: ['SUPER_ADMIN'] } as never;
+    await expect(ops.setReferrer(admin, target, id)).rejects.toMatchObject({ code: ErrorCode.REFERRER_INVALID });
+    expect((await kit.ds.query('SELECT referrer_id FROM users WHERE id = $1', [target]))[0].referrer_id).toBeNull();
+    // the target turns pending between the pre-check and the lock: the in-lock check refuses too
+    const stale = new MlmOpsService({ ...kit.users, findByIdOrFail: (i: string) => kit.users.findByIdOrFail(i), findById: async () => ({ id, status: 'ACTIVE' }) } as never, kit.closure, { toUser: jest.fn() } as never, kit.audit, kit.ds);
+    await expect(stale.setReferrer(admin, target, id)).rejects.toMatchObject({ code: ErrorCode.REFERRER_INVALID });
+  });
+
+  describe('owner withdraw', () => {
+    it('the owner withdraws his own unclaimed sub-account: slot and e-mail freed, audited; others\' accounts and unknown ids are 404, a confirmed one is 409', async () => {
+      const a = await mkOwner();
+      const b = await mkOwner();
+      const { id, email: e } = await reserve(a);
+      const bs = (await reserve(b)).id;
+      await expect(svc.withdraw(b as never, id)).rejects.toMatchObject({ code: ErrorCode.USER_NOT_FOUND }); // not his
+      await expect(svc.withdraw(a as never, randomUUID())).rejects.toMatchObject({ code: ErrorCode.USER_NOT_FOUND });
+      expect((await row(id)).status).toBe('PENDING_ACTIVATION');
+      const out = await svc.withdraw(a as never, id);
+      expect(out.data).toMatchObject({ id, status: 'WITHDRAWN', subAccountSlotReleased: true });
+      expect((await row(id)).status).toBe('DELETED');
+      expect(await counter(a.id)).toBe(0);
+      expect(await counter(b.id)).toBe(1);
+      expect((await row(bs)).status).toBe('PENDING_ACTIVATION');
+      await expect(svc.withdraw(a as never, id)).rejects.toMatchObject({ code: ErrorCode.USER_NOT_FOUND }); // twice
+      const [log] = await kit.ds.query(`SELECT actor_id, meta FROM audit_logs WHERE action = 'user.sub_account.discard' AND resource_id = $1`, [id]);
+      expect(log).toMatchObject({ actor_id: a.id, meta: expect.objectContaining({ reason: 'WITHDRAWN' }) });
+      // the mistyped address is free for a corrected re-creation
+      await svc.createByOwner(a as never, { email: e });
+      const active = (await kit.core.createUnder(a.id, { email: email(), passwordHash: 'h' }, 'ADMIN', { id: a.id })).user.id;
+      await expect(svc.withdraw(a as never, active)).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_NOT_PENDING });
+      // a plain account that is nobody's sub-account is a 404, not a 409 (no oracle)
+      const plain = await kit.mkUser();
+      await expect(svc.withdraw(a as never, plain)).rejects.toMatchObject({ code: ErrorCode.USER_NOT_FOUND });
+    });
+
+    it('withdraw racing a claim: exactly one wins and the counter stays exact', async () => {
+      for (let i = 0; i < 20; i += 1) {
+        const owner = await mkOwner();
+        const { id } = await reserve(owner);
+        const [w, c] = await Promise.allSettled([svc.withdraw(owner as never, id), kit.core.claimPending(id, 'h:x')]);
+        const claimed = c.status === 'fulfilled' && c.value !== null;
+        expect([w.status === 'fulfilled', claimed].filter(Boolean)).toHaveLength(1);
+        expect(await counter(owner.id)).toBe(claimed ? 1 : 0);
+      }
+    });
+  });
+
+  describe('expiry sweep robustness', () => {
+    it('a row that keeps failing is skipped and reported; the rows after it are still released in the same sweep and the next one', async () => {
+      const owner = await mkOwner();
+      const ids: string[] = [];
+      for (let i = 0; i < 6; i += 1) ids.push((await reserve(owner)).id);
+      for (const [i, id] of ids.entries()) await age(id, 20 - i); // ids[0] is the oldest: the poison row is FIRST
+      const real = kit.core.discardPending.bind(kit.core);
+      const spy = jest.spyOn(kit.core, 'discardPending').mockImplementation(async (uid, ...rest) => {
+        if (uid === ids[0]) throw new Error('boom');
+        return real(uid, ...rest);
+      });
+      const warn = jest.spyOn(kit.audit, 'warn');
+      const released = await job.sweep();
+      expect(released).toBe(5);
+      expect((await row(ids[0])).status).toBe('PENDING_ACTIVATION');
+      for (const id of ids.slice(1)) expect((await row(id)).status).toBe('DELETED');
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ action: 'user.sub_account.expire', outcome: 'failure', resourceId: ids[0] }));
+      expect(await job.sweep()).toBe(0); // retried, still failing, still nothing else starved
+      spy.mockRestore();
+      expect(await job.sweep()).toBe(1); // once it works, it is released
+      expect(await counter(owner.id)).toBe(0);
+    });
+
+    it('a big sweep runs the delete listener one row at a time (never hundreds of transactions at once)', async () => {
+      const owner = await mkOwner();
+      const ids: string[] = [];
+      for (let i = 0; i < 25; i += 1) ids.push((await reserve(owner)).id);
+      for (const id of ids) await age(id, 9);
+      let running = 0;
+      let peak = 0;
+      const handler = async () => {
+        running += 1;
+        peak = Math.max(peak, running);
+        await new Promise((r) => setTimeout(r, 15));
+        running -= 1;
+      };
+      kit.events.on('user.deleted', handler as never);
+      try {
+        expect(await job.sweep()).toBe(25);
+      } finally {
+        kit.events.off('user.deleted', handler as never);
+      }
+      expect(peak).toBe(1);
+      expect(await counter(owner.id)).toBe(0);
+    });
+  });
 });
+

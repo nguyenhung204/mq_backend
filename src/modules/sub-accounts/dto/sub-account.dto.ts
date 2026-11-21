@@ -80,3 +80,15 @@ export class SubAccountTreeQueryDto {
   @Max(1000)
   limit: number = 200;
 }
+
+/** Staff discard an unclaimed sub-account: the reason is mandatory. */
+export class DiscardPendingDto {
+  @ApiProperty({ minLength: SUB_ACCOUNT_REASON_MIN, maxLength: SUB_ACCOUNT_REASON_MAX })
+  @Transform(trim)
+  @IsString()
+  @NoNul()
+  @IsNotEmpty()
+  @MinLength(SUB_ACCOUNT_REASON_MIN)
+  @MaxLength(SUB_ACCOUNT_REASON_MAX)
+  reason: string;
+}

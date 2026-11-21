@@ -19,6 +19,7 @@ import { UsersService } from '../../modules/users/users.service';
 import { Wallet } from '../../modules/wallet/entities/wallet.entity';
 import { WalletTransaction } from '../../modules/wallet/entities/wallet-transaction.entity';
 import { WalletLedgerService } from '../../modules/wallet/wallet-ledger.service';
+import { fakeRedis } from './fake-redis';
 import { dropScratchDb, openScratchDb } from './scratch-db';
 
 export const SUB_ACCOUNT_ENTITIES = [
@@ -58,7 +59,8 @@ export async function openSubAccountsDb(base: string) {
   );
   const regions = new RegionsService(ds.getRepository(Region));
   const events = new EventEmitter2();
-  const core = new SubAccountsCoreService(ds, settings, closure, wallet, regions, audit, events);
+  const redis = fakeRedis();
+  const core = new SubAccountsCoreService(ds, settings, closure, wallet, regions, audit, events, redis as never);
   const usersRepo = new UsersRepository(ds.getRepository(User));
   const users = new UsersService(usersRepo);
 
@@ -85,6 +87,7 @@ export async function openSubAccountsDb(base: string) {
     ds,
     audit,
     events,
+    redis,
     settings,
     closure,
     wallet,

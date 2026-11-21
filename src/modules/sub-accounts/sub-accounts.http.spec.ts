@@ -26,6 +26,8 @@ describe('sub-account routes (C4)', () => {
     createInvite: jest.fn(async () => ({ message: 'ok', data: {} })),
     listInvites: jest.fn(async () => ({ message: 'ok', data: {} })),
     revokeInvite: jest.fn(async () => ({ message: 'ok', data: {} })),
+    withdraw: jest.fn(async () => ({ message: 'ok', data: {} })),
+    adminDiscard: jest.fn(async () => ({ message: 'ok', data: {} })),
     tree: jest.fn(async () => ({ message: 'ok', data: {} })),
     rootOf: jest.fn(async () => ({ message: 'ok', data: {} })),
   };
@@ -62,6 +64,8 @@ describe('sub-account routes (C4)', () => {
       [SubAccountsController, 'create', 'POST'],
       [SubAccountsController, 'createInvite', 'POST'],
       [SubAccountsController, 'revokeInvite', 'DELETE'],
+      [SubAccountsController, 'withdraw', 'DELETE'],
+      [AdminSubAccountsController, 'discardPending', 'POST'],
       [AdminSubAccountsController, 'create', 'POST'],
     ];
     const ic = new IdempotencyInterceptor(new Reflector(), {} as never);
@@ -86,6 +90,8 @@ describe('sub-account routes (C4)', () => {
     expect(perms(SubAccountsController, 'create')).toEqual([Permission.CREATE_SUB_ACCOUNT]);
     expect(perms(SubAccountsController, 'createInvite')).toEqual([Permission.CREATE_SUB_ACCOUNT]);
     expect(perms(SubAccountsController, 'revokeInvite')).toEqual([Permission.CREATE_SUB_ACCOUNT]);
+    expect(perms(SubAccountsController, 'withdraw')).toEqual([Permission.CREATE_SUB_ACCOUNT]);
+    expect(perms(AdminSubAccountsController, 'discardPending')).toEqual([Permission.CREATE_SUB_ACCOUNT_FOR]);
     expect(perms(SubAccountsController, 'list')).toEqual([Permission.VIEW_SUB_ACCOUNTS]);
     expect(perms(SubAccountsController, 'listInvites')).toEqual([Permission.VIEW_SUB_ACCOUNTS]);
     expect(perms(AdminSubAccountsController, 'create')).toEqual([Permission.CREATE_SUB_ACCOUNT_FOR]);
@@ -94,7 +100,7 @@ describe('sub-account routes (C4)', () => {
   });
 
   it('owner creation and invite creation are rate limited (throttler metadata)', () => {
-    for (const name of ['create', 'createInvite']) {
+    for (const name of ['create', 'createInvite', 'withdraw']) {
       const h = (SubAccountsController.prototype as unknown as Record<string, () => void>)[name];
       expect(Reflect.getMetadata('THROTTLER:LIMITdefault', h)).toBeLessThanOrEqual(10);
       expect(Reflect.getMetadata('THROTTLER:TTLdefault', h)).toBe(60_000);
@@ -152,5 +158,21 @@ describe('sub-account routes (C4)', () => {
     await http().delete(`/sub-accounts/invites/${ID}`).expect(200);
     expect(svc.revokeInvite).toHaveBeenCalledWith(OWNER, ID);
     expect((await http().delete('/sub-accounts/invites/xyz')).status).toBe(400);
+  });
+
+  it('withdraw takes only a uuid from the path (own children only is enforced in the service); the admin discard needs a reason', async () => {
+    await http().delete(`/sub-accounts/${ID}`).expect(200);
+    expect(svc.withdraw).toHaveBeenCalledWith(OWNER, ID);
+    expect((await http().delete('/sub-accounts/not-a-uuid')).status).toBe(400);
+    // the static `invites` path is not swallowed by `:id`
+    await http().delete(`/sub-accounts/invites/${ID}`).expect(200);
+    expect(svc.revokeInvite).toHaveBeenCalledWith(OWNER, ID);
+    const url = `/admin/accounts/${ID}/discard-pending`;
+    for (const reason of [undefined, '', 'ab', 'x'.repeat(501), 'bad\u0000']) {
+      expect((await http().post(url).send({ reason })).status).toBe(400);
+    }
+    expect(svc.adminDiscard).not.toHaveBeenCalled();
+    await http().post(url).send({ reason: ' owner asked ' }).expect(200);
+    expect(svc.adminDiscard).toHaveBeenCalledWith(OWNER, ID, 'owner asked');
   });
 });

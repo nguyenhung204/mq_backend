@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { fakeRedis } from '../../common/testing/fake-redis';
 import { randomUUID } from 'crypto';
 import { DataSource } from 'typeorm';
 import { ErrorCode } from '../../common/errors/error-codes';
@@ -59,7 +60,8 @@ const URL = process.env.TEST_DB_URL;
       new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction)),
       new RegionsService(ds.getRepository(Region)),
       audit as never,
-      { emit: jest.fn() } as never,
+      { emit: jest.fn(), emitAsync: jest.fn(async () => []) } as never,
+      fakeRedis() as never,
     );
     slots = new DividendSlotsService(ds, settings, new DividendLockService(ds), audit as never);
     slots.now = () => NOW;

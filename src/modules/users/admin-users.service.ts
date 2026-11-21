@@ -67,7 +67,7 @@ export class AdminUsersService {
 
   async listUsers(input: {
     actorRoles: UserRole[];
-    status?: UserStatus.ACTIVE | UserStatus.LOCKED;
+    status?: UserStatus.ACTIVE | UserStatus.LOCKED | UserStatus.PENDING_ACTIVATION;
     q?: string;
     page: number;
     pageSize: number;

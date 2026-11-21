@@ -139,6 +139,17 @@ describe('ReferralCommissionListener notifications', () => {
       expect(events.emit).toHaveBeenCalledWith('commission.referral.sub_account_owner', expect.objectContaining({ orderId: 'order-1', buyerId: 'buyer-1' }));
     });
 
+    it('an unclaimed (PENDING_ACTIVATION) referrer is never paid a REFERRAL, whatever its roles', async () => {
+      users.findById.mockImplementation(async (id: string) =>
+        id === 'buyer-1'
+          ? { id: 'buyer-1', referrerId: 'ref-1', joiningOrderId: 'order-1' }
+          : { id: 'ref-1', status: UserStatus.PENDING_ACTIVATION, roles: [UserRole.SELLER], mlmRank: 0 },
+      );
+      await listener.handle(payload);
+      expect(commissions.creditIdempotent).not.toHaveBeenCalled();
+      expect(events.emit).not.toHaveBeenCalled();
+    });
+
     it('no credit (referrer is not a seller, order below the minimum) = no announcement, no flag', async () => {
       users.findById.mockImplementation(async (id: string) =>
         id === 'buyer-1'

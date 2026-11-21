@@ -414,10 +414,12 @@ describe('route authorization enumeration', () => {
     ['POST /sub-accounts/invites', F, F, F, F, F, T, T],
     ['GET /sub-accounts/invites', F, F, F, F, F, T, T],
     ['DELETE /sub-accounts/invites/:id', F, F, F, F, F, T, T],
+    ['DELETE /sub-accounts/:id', F, F, F, F, F, T, T], // withdraw an unclaimed sub-account of mine
     // C4 staff: create on behalf = ADMIN / SUPER_ADMIN (ALL, no approval route); reads = VIEW_USERS (ACCOUNTANT, ADMIN, SUPER_ADMIN)
     ['POST /admin/accounts/:id/sub-accounts', F, T, T, F, F, F, F],
     ['GET /admin/accounts/:id/sub-accounts', T, T, T, F, F, F, F],
     ['GET /admin/accounts/:id/root', T, T, T, F, F, F, F],
+    ['POST /admin/accounts/:id/discard-pending', F, T, T, F, F, F, F],
   ];
 
   it.each(TRUTH)('truth table: %s', (key, acc, adm, sup, wh, cs, sel, buy) => {

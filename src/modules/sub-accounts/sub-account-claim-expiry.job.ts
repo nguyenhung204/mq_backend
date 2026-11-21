@@ -44,23 +44,39 @@ export class SubAccountClaimExpiryJob {
     const qr = this.dataSource.createQueryRunner();
     await qr.connect();
     let released = 0;
+    const failed = new Set<string>();
     try {
       const [{ locked }] = (await qr.query('SELECT pg_try_advisory_lock($1) AS locked', [LOCK_KEY])) as Array<{ locked: boolean }>;
       if (!locked) return 0;
       try {
+        // a row that throws is skipped for the rest of this sweep (and reported), so one poison row can neither abort the
+        // sweep nor keep first place in the ORDER BY and starve the newer rows behind it
         for (;;) {
           const rows: Array<{ id: string }> = await this.dataSource.query(
             `SELECT id FROM users
               WHERE status = 'PENDING_ACTIVATION' AND created_at < now() - ($1 || ' days')::interval
+                AND id <> ALL($2::uuid[])
               ORDER BY created_at LIMIT ${BATCH}`,
-            [String(SUB_ACCOUNT_CLAIM_TTL_DAYS)],
+            [String(SUB_ACCOUNT_CLAIM_TTL_DAYS), [...failed]],
           );
           if (rows.length === 0) break;
           let progress = 0;
           for (const r of rows) {
-            if (await this.core.discardPending(r.id, 'EXPIRED')) {
-              released += 1;
-              progress += 1;
+            try {
+              if (await this.core.discardPending(r.id, 'EXPIRED')) {
+                released += 1;
+                progress += 1;
+              }
+            } catch (err) {
+              failed.add(r.id);
+              progress += 1; // skipped: the next select excludes it
+              this.audit.warn({
+                action: 'user.sub_account.expire',
+                outcome: 'failure',
+                resourceType: 'user',
+                resourceId: r.id,
+                reason: err instanceof Error ? err.message : String(err),
+              });
             }
           }
           if (progress === 0) break; // every row of the batch was claimed / deleted meanwhile: the next sweep sees the rest

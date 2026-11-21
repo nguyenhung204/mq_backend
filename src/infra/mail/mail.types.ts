@@ -2,6 +2,7 @@ export type MailTemplate =
   | 'OTP_REGISTER'
   | 'OTP_EMAIL_CHANGE'
   | 'OTP_PASSWORD_RESET'
+  | 'SUB_ACCOUNT_CLAIM'
   | 'OTP_WALLET_PIN'
   | 'ACCOUNT_LOCKED'
   | 'ACCOUNT_UNLOCKED'

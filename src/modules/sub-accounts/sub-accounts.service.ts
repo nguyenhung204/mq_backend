@@ -4,6 +4,7 @@ import { randomBytes } from 'crypto';
 import { DataSource } from 'typeorm';
 import {
   SubAccountInviteLimitException,
+  SubAccountNotPendingException,
   SubAccountInviteNotFoundException,
   UserNotFoundException,
 } from '../../common/errors/domain.exceptions';
@@ -88,6 +89,8 @@ export class SubAccountsService {
   ) {
     await this.budget.consume(actor.id);
     await this.core.precheck(parentId, dto.email);
+    // the person at that e-mail declined this owner a short while ago: no instant re-creation (and re-mail)
+    if (path === 'OWNER') await this.core.assertNotRecentlyDeclined(parentId, dto.email);
     const passwordHash = await this.passwords.hash(randomBytes(32).toString('hex'));
     const created = await this.core.createUnder(
       parentId,
@@ -101,9 +104,10 @@ export class SubAccountsService {
       { id: actor.id, email: actor.email },
       reason,
     );
-    let setupMailSent = true;
+    // true only when a code was REALLY mailed (the per-e-mail hourly cap can swallow it without any error)
+    let setupMailSent = false;
     try {
-      await this.auth.requestPasswordResetOtp(created.user.email);
+      setupMailSent = await this.auth.sendResetOtp(created.user.email);
     } catch {
       setupMailSent = false;
     }
@@ -132,6 +136,23 @@ export class SubAccountsService {
         createdAt: c.user.createdAt,
       },
     };
+  }
+
+  /** The owner withdraws one of his own unclaimed sub-accounts (a mistyped e-mail): the slot comes back at once. */
+  async withdraw(actor: AuthUser, id: string) {
+    await this.core.withdrawPending(actor.id, id, { id: actor.id, email: actor.email });
+    return { message: 'Sub-account withdrawn', data: { id, status: 'WITHDRAWN', subAccountSlotReleased: true } };
+  }
+
+  /** Staff discard an unclaimed sub-account (reason required, audited); a lock / unlock of such a row is refused instead. */
+  async adminDiscard(actor: AuthUser, id: string, reason: string) {
+    const done = await this.core.discardPending(id, 'ADMIN_DISCARD', { id: actor.id, email: actor.email }, reason);
+    if (!done) {
+      const [row] = (await this.dataSource.query(`SELECT status FROM users WHERE id = $1`, [id])) as Array<{ status: string }>;
+      if (!row || row.status === 'DELETED') throw new UserNotFoundException();
+      throw new SubAccountNotPendingException();
+    }
+    return { message: 'Unclaimed sub-account discarded', data: { id, status: 'DISCARDED', subAccountSlotReleased: true } };
   }
 
   /** The caller's own direct, live sub-accounts (no id parameter: nobody can read another account's list). */

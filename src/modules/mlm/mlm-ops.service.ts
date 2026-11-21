@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { UserStatus } from '../../common/constants/user-status';
 import { NotificationType } from '../../common/constants/notification-type';
 import {
   MlmReferralRateOverrideDisabledException,
@@ -41,6 +42,10 @@ export class MlmOpsService {
     if (referrerId) {
       const referrer = await this.users.findById(referrerId);
       if (!referrer) throw new ReferrerNotFoundException();
+      // C4: a target must be an ACTIVE account: an unclaimed sub-account nobody can log in to must never earn from a downline
+      if (referrer.status !== UserStatus.ACTIVE) {
+        throw new ReferrerInvalidException('The referrer must be an active account');
+      }
       if (await this.closure.isDescendantOf(userId, referrerId)) {
         throw new ReferrerInvalidException(
           'Cannot set referrer inside this user downline (cycle)',
@@ -64,6 +69,7 @@ export class MlmOpsService {
         if (referrerId) {
           const [ref] = (await m.query('SELECT status FROM users WHERE id = $1', [referrerId])) as Array<{ status: string }>;
           if (!ref || ref.status === 'DELETED') throw new ReferrerNotFoundException();
+          if (ref.status !== 'ACTIVE') throw new ReferrerInvalidException('The referrer must be an active account');
         }
         if (referrerId && (await this.closure.isDescendantOf(userId, referrerId, m))) {
           throw new ReferrerInvalidException(

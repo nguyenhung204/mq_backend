@@ -7,19 +7,34 @@ import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import {
   EmailAlreadyInUseException,
+  SubAccountDeclinedRecentlyException,
   SubAccountDepthLimitException,
   SubAccountInviteInvalidException,
   SubAccountLimitException,
+  SubAccountNotPendingException,
   SubAccountParentInvalidException,
   UserNotFoundException,
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
+import { RedisService } from '../../infra/redis/redis.service';
 import { MLM_TREE_LOCK_KEY, MlmClosureService } from '../mlm/mlm-closure.service';
 import { RegionsService } from '../regions/regions.service';
 import { SettingsService } from '../settings/settings.service';
 import { User } from '../users/entities/user.entity';
 import { claimSubAccountSlot, releaseSubAccountSlot } from '../users/sub-account-counter';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
+
+/** After a decline the same owner cannot reserve the same e-mail again for this long (no instant re-creation + mail). */
+export const SUB_ACCOUNT_DECLINE_COOLDOWN_HOURS = 168;
+const declineKey = (ownerId: string, email: string) =>
+  `subacc:declined:${ownerId}:${createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 32)}`;
+
+export type DiscardReason =
+  | 'DECLINED'
+  | 'EXPIRED'
+  | 'REPLACED_BY_REGISTRATION'
+  | 'WITHDRAWN'
+  | 'ADMIN_DISCARD';
 
 export type SubAccountCreationPath = 'ADMIN' | 'OWNER' | 'INVITE';
 
@@ -73,6 +88,7 @@ export class SubAccountsCoreService {
     private readonly regions: RegionsService,
     private readonly audit: AuditLogger,
     private readonly events: EventEmitter2,
+    private readonly redis: RedisService,
   ) {}
 
   /** Admin / owner path: the parent is known. */
@@ -124,20 +140,29 @@ export class SubAccountsCoreService {
     return rows[0] ? { id: rows[0].id, parentId: rows[0].parent_account_id } : null;
   }
 
+  /** How the claim mail names the owner: his name, else his e-mail with the local part masked (a stranger reads it). */
+  async ownerLabel(ownerId: string): Promise<string> {
+    const [o] = (await this.dataSource.query(`SELECT full_name, email FROM users WHERE id = $1`, [ownerId])) as Array<{
+      full_name: string | null;
+      email: string;
+    }>;
+    if (!o) return 'Someone';
+    if (o.full_name?.trim()) return o.full_name.trim();
+    const [local, domain] = o.email.split('@');
+    return `${local.slice(0, 1)}***@${domain ?? ''}`;
+  }
+
   /**
-   * The mailbox holder proved control (reset code or registration OTP) and chose a password: PENDING_ACTIVATION -> ACTIVE.
+   * The mailbox holder proved control with the e-mailed code and chose a password: PENDING_ACTIVATION -> ACTIVE.
    * One conditional UPDATE, so of a claim, an expiry and a delete racing on the row exactly one wins; the owner's counter
-   * is untouched (the slot was held all along). Returns the active user, or null when it was no longer pending.
+   * is untouched (the slot was held all along). The owner must still be ACTIVE (a suspended owner's reservations cannot be
+   * claimed; they expire normally). Returns the active user, or null when it could not be claimed.
    */
-  async claimPending(
-    userId: string,
-    passwordHash: string,
-    via: 'RESET_OTP' | 'REGISTRATION',
-    fullName?: string | null,
-  ): Promise<User | null> {
+  async claimPending(userId: string, passwordHash: string, fullName?: string | null): Promise<User | null> {
     const [rows] = (await this.dataSource.query(
       `UPDATE users SET password_hash = $2, status = 'ACTIVE', full_name = COALESCE($3, full_name)
         WHERE id = $1 AND status = 'PENDING_ACTIVATION'
+          AND EXISTS (SELECT 1 FROM users p WHERE p.id = users.parent_account_id AND p.status = 'ACTIVE')
         RETURNING id, parent_account_id`,
       [userId, passwordHash, fullName?.trim() || null],
     )) as [Array<{ id: string; parent_account_id: string }>, number];
@@ -150,46 +175,126 @@ export class SubAccountsCoreService {
       actorEmail: user.email,
       resourceType: 'user',
       resourceId: userId,
-      meta: { parentAccountId: rows[0].parent_account_id, via },
+      meta: { parentAccountId: rows[0].parent_account_id, via: 'RESET_OTP' },
     });
     return user;
   }
 
   /**
-   * Gives an UNCLAIMED sub-account up: the e-mail holder declined, the 7 days passed, or the same person registered
-   * normally with another referrer. One transaction under the row lock: the status must still be PENDING_ACTIVATION
-   * (a claim that won the race wins), the e-mail is anonymised (frees it), the owner's slot comes back. Returns false when
-   * the row was no longer pending.
+   * Gives an UNCLAIMED sub-account up (declined by the holder, 7 days passed, withdrawn by the owner, discarded by an admin).
+   * One transaction under the row lock: the status must still be PENDING_ACTIVATION (a claim that won the race wins), the
+   * e-mail is anonymised (frees it), the owner's slot comes back. Returns false when the row was no longer pending.
    */
   async discardPending(
     userId: string,
-    reason: 'DECLINED' | 'EXPIRED' | 'REPLACED_BY_REGISTRATION',
+    reason: DiscardReason,
+    actor?: { id: string; email?: string | null },
+    note?: string,
   ): Promise<boolean> {
-    const parentId = await this.dataSource.transaction(async (m) => {
+    const r = await this.dataSource.transaction((m) => this.discardInTx(m, userId, reason));
+    if (!r) return false;
+    await this.afterDiscard(userId, r.parentId, reason, actor, note);
+    return true;
+  }
+
+  /** The owner withdraws one of HIS OWN unclaimed sub-accounts (e.g. a mistyped e-mail). Anything else of his is 404. */
+  async withdrawPending(ownerId: string, userId: string, actor: { id: string; email?: string | null }): Promise<void> {
+    const outcome = await this.dataSource.transaction(async (m) => {
       const [row] = (await m.query(
         `SELECT status, parent_account_id FROM users WHERE id = $1 FOR NO KEY UPDATE`,
         [userId],
       )) as Array<{ status: UserStatus; parent_account_id: string | null }>;
-      if (!row || row.status !== UserStatus.PENDING_ACTIVATION) return null;
-      await m.query(
-        `UPDATE users SET email = $2, status = 'DELETED' WHERE id = $1 AND status = 'PENDING_ACTIVATION'`,
-        [userId, `deleted_${userId}@anon.local`],
-      );
-      if (row.parent_account_id) await releaseSubAccountSlot(m, row.parent_account_id);
-      return row.parent_account_id ?? '';
+      // somebody else's account, an unknown id and a non-sub-account are all the same 404 (no existence oracle)
+      if (!row || row.parent_account_id !== ownerId || row.status === UserStatus.DELETED) return 'NOT_FOUND' as const;
+      if (row.status !== UserStatus.PENDING_ACTIVATION) return 'NOT_PENDING' as const;
+      await this.discardInTx(m, userId, 'WITHDRAWN');
+      return 'DONE' as const;
     });
-    if (parentId === null) return false;
+    if (outcome === 'NOT_FOUND') throw new UserNotFoundException();
+    if (outcome === 'NOT_PENDING') throw new SubAccountNotPendingException();
+    await this.afterDiscard(userId, ownerId, 'WITHDRAWN', actor);
+  }
+
+  /**
+   * A registration (or invite registration) for an e-mail that holds an unclaimed reservation: the reservation is discarded in the
+   * SAME transaction as the new account, so a registration that fails (bad referrer, disabled region, e-mail race) leaves the
+   * reservation exactly as it was. `work` creates the account on the manager it is given.
+   */
+  async createDiscardingReservation<T>(
+    email: string,
+    work: (m: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    let discarded: { id: string; parentId: string } | null = null;
+    const out = await this.dataSource.transaction(async (m) => {
+      discarded = await this.discardReservedEmailInTx(m, email);
+      return work(m);
+    });
+    if (discarded) {
+      const d = discarded as { id: string; parentId: string };
+      await this.afterDiscard(d.id, d.parentId, 'REPLACED_BY_REGISTRATION');
+    }
+    return out;
+  }
+
+  private async discardReservedEmailInTx(
+    m: EntityManager,
+    email: string,
+  ): Promise<{ id: string; parentId: string } | null> {
+    const [row] = (await m.query(
+      `SELECT id FROM users WHERE email = $1 AND status = 'PENDING_ACTIVATION'`,
+      [email.trim().toLowerCase()],
+    )) as Array<{ id: string }>;
+    if (!row) return null;
+    const r = await this.discardInTx(m, row.id, 'REPLACED_BY_REGISTRATION');
+    return r ? { id: row.id, parentId: r.parentId } : null;
+  }
+
+  /** Inside a transaction: the row lock, the status check, the anonymised e-mail, the slot back. */
+  private async discardInTx(m: EntityManager, userId: string, _reason: DiscardReason): Promise<{ parentId: string } | null> {
+    const [row] = (await m.query(
+      `SELECT status, parent_account_id FROM users WHERE id = $1 FOR NO KEY UPDATE`,
+      [userId],
+    )) as Array<{ status: UserStatus; parent_account_id: string | null }>;
+    if (!row || row.status !== UserStatus.PENDING_ACTIVATION) return null;
+    await m.query(
+      `UPDATE users SET email = $2, status = 'DELETED' WHERE id = $1 AND status = 'PENDING_ACTIVATION'`,
+      [userId, `deleted_${userId}@anon.local`],
+    );
+    if (row.parent_account_id) await releaseSubAccountSlot(m, row.parent_account_id);
+    return { parentId: row.parent_account_id ?? '' };
+  }
+
+  private async afterDiscard(
+    userId: string,
+    parentId: string,
+    reason: DiscardReason,
+    actor?: { id: string; email?: string | null },
+    note?: string,
+  ): Promise<void> {
     this.audit.info({
-      action: 'user.sub_account.discard',
+      action: reason === 'ADMIN_DISCARD' ? 'admin.user.sub_account.discard' : 'user.sub_account.discard',
       outcome: 'success',
-      actorId: null,
+      actorId: actor?.id ?? null,
+      actorEmail: actor?.email ?? undefined,
       resourceType: 'user',
       resourceId: userId,
+      ...(note ? { reason: note } : {}),
       meta: { parentAccountId: parentId, reason, subAccountSlotReleased: true },
     });
-    // the closure / referrer clean-up of every deleted user (under the tree lock)
-    this.events.emit('user.deleted', { userId, actorId: null });
-    return true;
+    // the closure / referrer clean-up of every deleted user (under the tree lock); awaited: a sweep that discards many rows
+    // must not start hundreds of listener transactions at once
+    await this.events.emitAsync('user.deleted', { userId, actorId: actor?.id ?? null });
+  }
+
+  /** Redis marker: the person at this e-mail declined THIS owner's reservation (blocks an instant re-creation + mail). */
+  async markDeclined(ownerId: string, email: string): Promise<void> {
+    await this.redis.set(declineKey(ownerId, email), '1', SUB_ACCOUNT_DECLINE_COOLDOWN_HOURS * 3600);
+  }
+
+  async assertNotRecentlyDeclined(ownerId: string, email: string): Promise<void> {
+    if (await this.redis.get(declineKey(ownerId, email))) {
+      throw new SubAccountDeclinedRecentlyException({ retryAfterHours: SUB_ACCOUNT_DECLINE_COOLDOWN_HOURS });
+    }
   }
 
   /** Invite path: a valid token decides the parent; a registration that fails leaves the token usable. */
@@ -198,6 +303,7 @@ export class SubAccountsCoreService {
     input: CreateSubAccountCore,
   ): Promise<CreatedSubAccount> {
     const pre = await this.prepare(input.regionCode);
+    let discarded: { id: string; parentId: string } | null = null;
     const created = await this.run(async (m) => {
       // the token is consumed by a conditional UPDATE: of two concurrent uses one waits for the other and then finds no PENDING row
       const [rows] = (await m.query(
@@ -208,6 +314,9 @@ export class SubAccountsCoreService {
       )) as [Array<{ id: string; parent_id: string }>, number];
       const invite = rows[0];
       if (!invite) throw new SubAccountInviteInvalidException();
+      // an e-mail that ANOTHER owner has reserved (unclaimed) does not block this registration: the OTP just proved the mailbox,
+      // so that reservation is discarded in this same transaction (a failure below keeps it)
+      discarded = await this.discardReservedEmailInTx(m, input.email);
       const out = await this.insertUnder(m, invite.parent_id, input, pre, invite.id);
       await m.query(
         `UPDATE sub_account_invites SET used_by_user_id = $2 WHERE id = $1`,
@@ -216,6 +325,10 @@ export class SubAccountsCoreService {
       return out;
     });
     this.auditCreate(created, 'INVITE', { id: created.user.id, email: created.user.email });
+    if (discarded) {
+      const d = discarded as { id: string; parentId: string };
+      await this.afterDiscard(d.id, d.parentId, 'REPLACED_BY_REGISTRATION');
+    }
     return created;
   }
 

@@ -65,6 +65,11 @@ export class SubAccounts1724820000000 implements MigrationInterface {
       `CREATE INDEX IF NOT EXISTS "idx_users_root_account_id" ON "users" ("root_account_id")`,
     );
 
+    // the expiry sweep reads unclaimed reservations oldest first: a small partial index keeps that cheap on a big users table
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "idx_users_pending_activation_created" ON "users" ("created_at") WHERE "status" = 'PENDING_ACTIVATION'`,
+    );
+
     // root filled on insert when the insert does not set it
     await queryRunner.query(`
       CREATE OR REPLACE FUNCTION users_fill_root_account() RETURNS trigger AS $$
@@ -186,6 +191,7 @@ export class SubAccounts1724820000000 implements MigrationInterface {
       `DROP TRIGGER IF EXISTS "trg_users_fill_root_account" ON "users"`,
     );
     await queryRunner.query(`DROP FUNCTION IF EXISTS users_fill_root_account()`);
+    await queryRunner.query(`DROP INDEX IF EXISTS "idx_users_pending_activation_created"`);
     await queryRunner.query(`DROP INDEX IF EXISTS "idx_users_root_account_id"`);
     await queryRunner.query(`DROP INDEX IF EXISTS "idx_users_parent_account_id"`);
     for (const c of [

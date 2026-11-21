@@ -86,6 +86,8 @@ export class ReferralCommissionListener {
     if (!referrer) return;
 
     if (referrer.status === UserStatus.DELETED) return;
+    // C4: an unclaimed sub-account (nobody can log in to it) is never paid a REFERRAL
+    if (referrer.status === UserStatus.PENDING_ACTIVATION) return;
 
     if (!referrer.roles?.includes(UserRole.SELLER)) {
       this.audit.info({

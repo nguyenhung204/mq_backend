@@ -28,7 +28,7 @@ const URL = process.env.TEST_DB_URL;
   let app: INestApplication;
   let redis: any;
   let owner: string;
-  const auth = { requestPasswordResetOtp: jest.fn(async () => undefined) };
+  const auth = { sendResetOtp: jest.fn(async () => true) };
   const h = () => ({ 'x-uid': owner, 'x-roles': 'BUYER' });
 
   beforeAll(async () => {
@@ -76,7 +76,7 @@ const URL = process.env.TEST_DB_URL;
   });
   beforeEach(async () => {
     owner = await kit.mkUser(); // a fresh owner per test: counters are asserted exactly
-    auth.requestPasswordResetOtp.mockClear();
+    auth.sendResetOtp.mockClear();
   });
   afterAll(async () => {
     await app.close();
@@ -123,7 +123,7 @@ const URL = process.env.TEST_DB_URL;
     expect(res.status).toBe(201);
     expect(res.body.data.status).toBe('PENDING_ACTIVATION');
     expect(JSON.stringify(res.body)).not.toMatch(/password|"code"|"otp"/i);
-    expect(auth.requestPasswordResetOtp).toHaveBeenCalledTimes(1);
+    expect(auth.sendResetOtp).toHaveBeenCalledTimes(1);
   });
 
   it('staff roles are still refused on the owner routes (real guard against the real matrix)', async () => {

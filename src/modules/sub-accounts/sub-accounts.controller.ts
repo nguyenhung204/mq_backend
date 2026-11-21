@@ -89,4 +89,18 @@ export class SubAccountsController {
   revokeInvite(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.subAccounts.revokeInvite(user, id);
   }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.OK)
+  @Idempotent()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @RequirePermissions(Permission.CREATE_SUB_ACCOUNT)
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiOperation({
+    summary:
+      'Withdraw one of MY sub-accounts that nobody has confirmed yet (PENDING_ACTIVATION, e.g. a mistyped e-mail): the slot and the e-mail are freed. Someone else\'s or an unknown id: 404; an account that was already confirmed: 409 SUB_ACCOUNT_NOT_PENDING',
+  })
+  withdraw(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.subAccounts.withdraw(user, id);
+  }
 }

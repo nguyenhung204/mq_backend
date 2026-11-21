@@ -1328,3 +1328,37 @@ export class SubAccountInviteLimitException extends DomainException {
     );
   }
 }
+
+/** C4: withdraw / discard only applies to a sub-account that is still waiting for its e-mail holder. */
+export class SubAccountNotPendingException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SUB_ACCOUNT_NOT_PENDING,
+      'Only a sub-account that nobody has confirmed yet can be withdrawn',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+/** C4: the person at that e-mail declined a reservation of this owner a short while ago. */
+export class SubAccountDeclinedRecentlyException extends DomainException {
+  constructor(details: { retryAfterHours: number }) {
+    super(
+      ErrorCode.SUB_ACCOUNT_DECLINED_RECENTLY,
+      'The person at that e-mail declined a sub-account from you recently; try again later',
+      HttpStatus.CONFLICT,
+      details,
+    );
+  }
+}
+
+/** C4: lock / unlock / status changes do not apply to an account waiting for its e-mail holder (discard it instead). */
+export class AccountPendingActivationException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.ACCOUNT_PENDING_ACTIVATION,
+      'This account is waiting for its e-mail holder to confirm it: it cannot be locked or unlocked, discard it instead',
+      HttpStatus.CONFLICT,
+    );
+  }
+}

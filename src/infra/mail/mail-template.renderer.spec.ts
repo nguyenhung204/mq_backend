@@ -19,3 +19,21 @@ describe('ORDER_STALE_BILL_REMINDER template (C1-7)', () => {
     expect(html).not.toContain('<b>x</b>');
   });
 });
+
+describe('SUB_ACCOUNT_CLAIM template (C4)', () => {
+  const r = new MailTemplateRenderer();
+
+  it('names the owner, carries the code and tells the holder how to accept or refuse', () => {
+    const html = r.render('SUB_ACCOUNT_CLAIM', { ownerName: 'Ann Owner', code: '123456', ttlMinutes: '10' });
+    expect(html).toContain('Ann Owner');
+    expect(html).toContain('123456');
+    expect(html).toMatch(/Forgot password/);
+    expect(html).toMatch(/Decline account/);
+    expect(r.getSubject('SUB_ACCOUNT_CLAIM')).toMatch(/confirm/i);
+  });
+
+  it('escapes the owner name (it is user text)', () => {
+    const html = r.render('SUB_ACCOUNT_CLAIM', { ownerName: '<script>alert(1)</script>', code: '1', ttlMinutes: '1' });
+    expect(html).not.toContain('<script>');
+  });
+});

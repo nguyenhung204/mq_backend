@@ -11,6 +11,7 @@ import { UserRole } from '../../../common/constants/user-role';
 import { UserStatus } from '../../../common/constants/user-status';
 
 @Entity({ name: 'users' })
+@Index('idx_users_pending_activation_created', ['createdAt'], { where: `"status" = 'PENDING_ACTIVATION'` })
 @Check('chk_users_not_own_parent', `"parent_account_id" IS NULL OR "parent_account_id" <> "id"`)
 @Check('chk_users_sub_account_count', `"sub_account_count" >= 0`)
 export class User {

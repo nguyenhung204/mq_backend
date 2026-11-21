@@ -42,7 +42,7 @@ const URL = process.env.TEST_DB_URL;
   const indexes = async () =>
     (
       await ds.query(
-        `SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname IN ('idx_users_parent_account_id','idx_users_root_account_id','uq_sub_account_invites_token_hash','idx_sub_account_invites_parent_status') ORDER BY 1`,
+        `SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname IN ('idx_users_parent_account_id','idx_users_pending_activation_created','idx_users_root_account_id','uq_sub_account_invites_token_hash','idx_sub_account_invites_parent_status') ORDER BY 1`,
         [schema()],
       )
     ).map((r: { indexname: string }) => r.indexname);
@@ -60,6 +60,7 @@ const URL = process.env.TEST_DB_URL;
   const EXPECTED_INDEXES = [
     'idx_sub_account_invites_parent_status',
     'idx_users_parent_account_id',
+    'idx_users_pending_activation_created',
     'idx_users_root_account_id',
     'uq_sub_account_invites_token_hash',
   ];
@@ -102,7 +103,7 @@ const URL = process.env.TEST_DB_URL;
     await down();
     expect(await constraints()).toEqual([]);
     expect(await triggers()).toEqual([]);
-    expect(await indexes().then((x) => x.filter((n) => n !== 'idx_users_parent_account_id' && n !== 'idx_users_root_account_id'))).toEqual([]);
+    expect(await indexes().then((x) => x.filter((n) => n !== 'idx_users_parent_account_id' && n !== 'idx_users_root_account_id' && n !== 'idx_users_pending_activation_created'))).toEqual([]);
     expect(await ds.query(`SELECT to_regclass('sub_account_invites') AS t`)).toEqual([{ t: null }]);
     const cols = await ds.query(
       `SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'users' AND column_name IN ('parent_account_id','root_account_id','sub_account_count')`,

@@ -10,7 +10,7 @@ export class CsSearchCustomersQueryDto extends PaginationQueryDto {
   @MaxLength(200)
   q?: string;
 
-  @ApiPropertyOptional({ description: 'Filter by status: ACTIVE or LOCKED' })
+  @ApiPropertyOptional({ description: 'Filter by status: ACTIVE, LOCKED or PENDING_ACTIVATION' })
   @IsOptional()
   @IsString()
   status?: string;

@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { fakeRedis } from '../../common/testing/fake-redis';
 import { randomUUID } from 'crypto';
 import { DsarRequestStatus, DsarRequestSource } from './entities/dsar-request.entity';
 import { ErrorCode } from '../../common/errors/error-codes';
@@ -71,7 +72,8 @@ const URL = process.env.TEST_DB_URL;
       new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction)),
       new RegionsService(ds.getRepository(Region)),
       audit as never,
-      { emit: jest.fn() } as never,
+      { emit: jest.fn(), emitAsync: jest.fn(async () => []) } as never,
+      fakeRedis() as never,
     );
     dsar = new DsarService(
       ds.getRepository(DsarRequest), ds.getRepository(User), ds.getRepository(Order), ds.getRepository(RmaRequest),

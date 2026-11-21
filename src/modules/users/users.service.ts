@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import { EntityManager } from 'typeorm';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
-import { UserNotFoundException } from '../../common/errors/domain.exceptions';
+import { AccountPendingActivationException, UserNotFoundException } from '../../common/errors/domain.exceptions';
 import { PaginatedResult } from '../../common/pagination';
 import { sessionPermissionGrants } from '../../common/rbac/role-permission.matrix';
 import { User } from './entities/user.entity';
@@ -114,7 +115,7 @@ export class UsersService {
     return (await this.usersRepository.countEmailBlockingRegistration(email)) > 0;
   }
 
-  async createBuyer(input: CreateUserInput): Promise<User> {
+  async createBuyer(input: CreateUserInput, manager?: EntityManager): Promise<User> {
     return this.usersRepository.insert({
       email: input.email,
       passwordHash: input.passwordHash,
@@ -127,7 +128,7 @@ export class UsersService {
       referralCode: input.referralCode ?? null,
       mlmRank: input.mlmRank ?? 0,
       regionCode: input.regionCode,
-    });
+    }, manager);
   }
 
   async createStaff(input: CreateUserInput): Promise<User> {
@@ -188,7 +189,11 @@ export class UsersService {
   }
 
   async setStatus(userId: string, status: UserStatus): Promise<User> {
-    await this.usersRepository.updateStatus(userId, status);
+    const changed = await this.usersRepository.updateStatus(userId, status);
+    if (!changed) {
+      const current = await this.findByIdOrFail(userId); // 404 for an unknown / deleted account
+      if (current.status === UserStatus.PENDING_ACTIVATION) throw new AccountPendingActivationException();
+    }
     return this.findByIdOrFail(userId);
   }
 
