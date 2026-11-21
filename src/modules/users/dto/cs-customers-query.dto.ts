@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsOptional, MaxLength, MinLength, IsString } from 'class-validator';
+import { UserStatus } from '../../../common/constants/user-status';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 
 export class CsSearchCustomersQueryDto extends PaginationQueryDto {
@@ -12,6 +13,6 @@ export class CsSearchCustomersQueryDto extends PaginationQueryDto {
 
   @ApiPropertyOptional({ description: 'Filter by status: ACTIVE, LOCKED or PENDING_ACTIVATION' })
   @IsOptional()
-  @IsString()
+  @IsIn([UserStatus.ACTIVE, UserStatus.LOCKED, UserStatus.PENDING_ACTIVATION]) // an unknown value used to be ignored silently (200, no filter)
   status?: string;
 }
