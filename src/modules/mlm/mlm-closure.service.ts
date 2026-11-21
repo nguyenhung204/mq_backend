@@ -3,6 +3,13 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { MlmClosure } from './entities/mlm-closure.entity';
 
+/**
+ * C4: advisory lock key for tree shape changes. A reparent takes it EXCLUSIVE, a sub-account creation takes it SHARED
+ * (many creations run together, a reparent waits for them and they wait for it), so a new child can never copy the
+ * ancestors of a parent that is being moved at the same moment, and two reparents cannot each pass the cycle check.
+ */
+export const MLM_TREE_LOCK_KEY = 'mlm_tree';
+
 @Injectable()
 export class MlmClosureService {
   constructor(
@@ -61,9 +68,11 @@ export class MlmClosureService {
   async isDescendantOf(
     ancestorId: string,
     descendantId: string,
+    manager?: EntityManager,
   ): Promise<boolean> {
     if (ancestorId === descendantId) return true;
-    const count = await this.closure.count({
+    const repo = manager ? manager.getRepository(MlmClosure) : this.closure;
+    const count = await repo.count({
       where: { ancestorId, descendantId },
     });
     return count > 0;

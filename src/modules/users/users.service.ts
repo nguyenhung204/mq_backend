@@ -199,11 +199,9 @@ export class UsersService {
     const user = await this.findByIdOrFail(userId);
     // Anonymize email to free the unique constraint for re-registration
     const anonymizedEmail = `deleted_${userId}@anon.local`;
-    await this.usersRepository.updateEmailAndStatus(
-      userId,
-      anonymizedEmail,
-      UserStatus.DELETED,
-    );
+    // C4: one transaction (children check, status, owner's counter); null = deleted by someone else meanwhile
+    const done = await this.usersRepository.softDelete(userId, anonymizedEmail);
+    if (!done) throw new UserNotFoundException();
     return { ...user, email: anonymizedEmail, status: UserStatus.DELETED };
   }
 

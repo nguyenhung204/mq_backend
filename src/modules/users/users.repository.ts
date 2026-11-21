@@ -8,7 +8,9 @@ import {
   PaginatedResult,
   PaginationInput,
 } from '../../common/pagination';
+import { SubAccountHasChildrenException } from '../../common/errors/domain.exceptions';
 import { User } from './entities/user.entity';
+import { releaseSubAccountSlot } from './sub-account-counter';
 
 export interface InsertUserData {
   email: string;
@@ -203,12 +205,43 @@ export class UsersRepository {
     await this.orm.update({ id: userId }, { status });
   }
 
-  async updateEmailAndStatus(
+  /**
+   * Soft-delete (anonymised email, status DELETED), the single writer of that status for ordinary deletes. One
+   * transaction under the row lock (C4):
+   *  - an account that still owns live sub-accounts is refused (SubAccountHasChildrenException, D-C4-4);
+   *  - the transition is conditional on the account not being deleted already, so it cannot run twice;
+   *  - a sub-account gives its slot back to the owner: `sub_account_count - 1` in the SAME transaction.
+   * Returns the deleted account's owner (null for a normal account), or null when there is nothing to delete.
+   */
+  async softDelete(
     userId: string,
-    email: string,
-    status: UserStatus,
-  ): Promise<void> {
-    await this.orm.update({ id: userId }, { email, status });
+    anonymizedEmail: string,
+  ): Promise<{ parentAccountId: string | null } | null> {
+    return this.orm.manager.transaction(async (m) => {
+      const rows: Array<{
+        status: string;
+        sub_account_count: number;
+        parent_account_id: string | null;
+      }> = await m.query(
+        `SELECT status, sub_account_count, parent_account_id FROM users WHERE id = $1 FOR NO KEY UPDATE`,
+        [userId],
+      );
+      const row = rows[0];
+      if (!row || row.status === UserStatus.DELETED) return null;
+      if (row.sub_account_count > 0) {
+        throw new SubAccountHasChildrenException({
+          subAccountCount: row.sub_account_count,
+        });
+      }
+      await m.query(
+        `UPDATE users SET email = $2, status = $3 WHERE id = $1 AND status <> $3`,
+        [userId, anonymizedEmail, UserStatus.DELETED],
+      );
+      if (row.parent_account_id) {
+        await releaseSubAccountSlot(m, row.parent_account_id);
+      }
+      return { parentAccountId: row.parent_account_id };
+    });
   }
 
   async findActiveByRole(role: UserRole): Promise<User[]> {

@@ -422,7 +422,13 @@ export class AdminStaffService {
       actorId,
       resourceType: 'user',
       resourceId: user.id,
-      meta: { email },
+      meta: {
+        email,
+        // C4: a deleted sub-account gives its slot back to the owner (same transaction as the delete)
+        ...(user.parentAccountId
+          ? { parentAccountId: user.parentAccountId, subAccountSlotReleased: true }
+          : {}),
+      },
     });
 
     return {
