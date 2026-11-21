@@ -46,7 +46,7 @@ export const EXPORT_IDLE_TX_TIMEOUT_MS = 300_000;
 export type TotalsLine = Record<string, string>;
 
 export interface ExportPlan {
-  kind: 'refund_cases' | 'commission_ledger' | 'wallet_transactions';
+  kind: 'refund_cases' | 'commission_ledger' | 'wallet_transactions' | 'dividend_settlements';
   filename: string;
   headers: string[];
   kinds: CellKind[];
@@ -682,6 +682,104 @@ export class AccountingExportService {
           amount_signed: String(t.net),
           unit: 'PTS',
         });
+        return lines;
+      },
+    };
+  }
+
+  /**
+   * C5-6: the dividend settlement lines (one per quarter and account) with their wallet transaction, plus TOTAL lines per
+   * status, for the items, the pool and the remainder of the same filter (DB sums over bigint cents / numeric points).
+   * `quarter` is optional (all quarters); the row cap still applies.
+   */
+  dividendSettlementsPlan(opts: { quarter?: string }): ExportPlan {
+    const where = () => {
+      const params: unknown[] = [];
+      const w: string[] = [];
+      if (opts.quarter) {
+        params.push(opts.quarter);
+        w.push(`i.quarter = $${params.length}`);
+      }
+      return { sql: w.length ? `WHERE ${w.join(' AND ')}` : '', params };
+    };
+    const FROM = `FROM dividend_settlement_items i LEFT JOIN users u ON u.id = i.user_id`;
+    const headers = ['quarter', 'user_id', 'user_name', 'user_email', 'slots', 'amount_twd', 'points', 'wallet_tx_id', 'status', 'credited_taipei', 'credited_utc'];
+    return {
+      kind: 'dividend_settlements',
+      filename: `dividend-settlements_${opts.quarter ?? 'all'}.csv`,
+      headers,
+      kinds: ['text', 'text', 'text', 'text', 'num', 'num', 'num', 'text', 'text', 'text', 'text'],
+      filters: { ...opts },
+      count: async (q) => {
+        const w = where();
+        return Number((await q(`SELECT COUNT(*)::int AS n ${FROM} ${w.sql}`, w.params))[0].n);
+      },
+      totals: async (q) => {
+        const w = where();
+        const groups = await q(
+          `SELECT i.status, COUNT(*)::int AS n, COALESCE(SUM(i.amount_twd_cents), 0)::text AS cents, COALESCE(SUM(i.points), 0)::text AS points
+             ${FROM} ${w.sql} GROUP BY 1 ORDER BY 1`,
+          w.params,
+        );
+        const sw = opts.quarter ? 'WHERE s.quarter = $1' : '';
+        const [pool] = await q(
+          `SELECT COUNT(*)::int AS n, COALESCE(SUM(s.pool_cents), 0)::text AS pool, COALESCE(SUM(s.remainder_cents), 0)::text AS remainder
+             FROM dividend_settlements s ${sw}`,
+          opts.quarter ? [opts.quarter] : [],
+        );
+        const sumCents = groups.reduce((a, r) => a + BigInt(String(r.cents)), 0n);
+        return {
+          rowCount: groups.reduce((a, r) => a + Number(r.n), 0),
+          unit: 'TWD',
+          groups: groups.map((r) => ({ status: String(r.status), rows: Number(r.n), amountTwd: cents(r.cents), points: text(r.points) })),
+          itemsTotalTwd: centsToDecimal(sumCents),
+          settlements: Number(pool.n),
+          poolTwd: cents(pool.pool),
+          remainderTwd: cents(pool.remainder),
+        };
+      },
+      page: async (q, cursor, size) => {
+        const w = where();
+        const params = w.params;
+        let sql = w.sql;
+        if (cursor) {
+          params.push(cursor.q, cursor.id);
+          sql += `${sql ? ' AND' : 'WHERE'} (i.quarter, i.id) > ($${params.length - 1}::varchar, $${params.length}::uuid)`;
+        }
+        params.push(size);
+        const rows = await q(
+          `SELECT i.id, i.quarter, i.user_id, u.full_name AS user_name, u.email AS user_email, i.slots, i.amount_twd_cents::text AS cents,
+                  i.points::text AS points, i.wallet_tx_id, i.status, i.credited_at
+             ${FROM} ${sql} ORDER BY i.quarter, i.id LIMIT $${params.length}`,
+          params,
+        );
+        const last = rows[rows.length - 1];
+        return { rows, cursor: last ? { q: last.quarter, id: last.id } : null };
+      },
+      cells: (r) => [
+        str(r.quarter),
+        str(r.user_id),
+        str(r.user_name),
+        str(r.user_email),
+        text(r.slots),
+        cents(r.cents),
+        text(r.points),
+        str(r.wallet_tx_id),
+        str(r.status),
+        r.credited_at ? taipeiIso(r.credited_at as Date) : null,
+        r.credited_at ? utcIso(r.credited_at as Date) : null,
+      ],
+      totalsLines: (t) => {
+        const groups = t.groups as Array<{ status: string; rows: number; amountTwd: string; points: string }>;
+        const lines: TotalsLine[] = groups.map((g) => ({
+          quarter: `TOTAL ${g.status} rows=${g.rows}`,
+          status: g.status,
+          amount_twd: g.amountTwd,
+          points: g.points,
+        }));
+        lines.push({ quarter: `TOTAL ITEMS rows=${text(t.rowCount)}`, amount_twd: String(t.itemsTotalTwd) });
+        lines.push({ quarter: `TOTAL POOL settlements=${text(t.settlements)}`, amount_twd: String(t.poolTwd) });
+        lines.push({ quarter: `TOTAL REMAINDER settlements=${text(t.settlements)}`, amount_twd: String(t.remainderTwd) });
         return lines;
       },
     };

@@ -24,6 +24,7 @@ import {
 } from './accounting-export.service';
 import {
   CommissionExportDto,
+  DividendSettlementsExportDto,
   RefundCaseExportFilterDto,
   WalletExportDto,
 } from './accounting-export.dto';
@@ -171,5 +172,26 @@ export class AccountingExportController {
         this.exports.walletTransactionsPlan(parseRange(q.from, q.to), q),
       ),
     };
+  }
+
+  @Get('dividend-settlements')
+  @Throttle(LIMIT)
+  @ApiOperation({
+    summary:
+      'CSV: dividend settlement lines (quarter, account, slots, TWD amount, points, wallet transaction, status) with TOTAL lines per status, the pool and the remainder; ?quarter= narrows it',
+  })
+  async dividendSettlements(
+    @CurrentUser() user: AuthUser,
+    @Query() q: DividendSettlementsExportDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.send(this.exports.dividendSettlementsPlan(q), user, res);
+  }
+
+  @Get('dividend-settlements/summary')
+  @Throttle(SUMMARY_LIMIT)
+  @ApiOperation({ summary: 'Row count and totals per status, the pool and the remainder for the same filter' })
+  async dividendSettlementsSummary(@Query() q: DividendSettlementsExportDto) {
+    return { message: 'OK', data: await this.exports.summary(this.exports.dividendSettlementsPlan(q)) };
   }
 }

@@ -59,6 +59,14 @@ export class CommissionExportDto extends AccountingRangeDto {
   beneficiaryId?: string;
 }
 
+/** C5: the dividend settlement export; `quarter` narrows it to one quarter (all quarters when omitted). */
+export class DividendSettlementsExportDto {
+  @ApiPropertyOptional({ example: '2026Q3' })
+  @IsOptional()
+  @Matches(/^\d{4}Q[1-4]$/)
+  quarter?: string;
+}
+
 export class WalletExportDto extends AccountingRangeDto {
   @ApiPropertyOptional({ enum: WalletTxReason })
   @IsOptional()
