@@ -502,3 +502,15 @@ Case view: `{ id, orderId, orderCode, source, sourceId, shop{id,name}, buyer{id,
 | `GET /refund-cases` (+`/summary`) | same as the tracking list | one row per case event; `amount_counted` carries the case amount on the first event only, so the column sums to the case total |
 | `GET /commission-ledger` (+`/summary`) | `from`, `to` (required, Asia/Taipei days, max 366), `type`, `beneficiaryId` | `movement` CREDIT / REVERSAL / PENDING / VOID; CREDIT = gross, REVERSAL negative; wallet net = CREDIT + REVERSAL |
 | `GET /wallet-transactions` (+`/summary`) | `from`, `to` (required), `reason`, `userId` | `amount_signed` in points (IN +, OUT -) |
+
+### Country regions (C3a)
+
+Regions: `TW`, `VN`, `MY`, `SG` (table `regions`; any case is accepted on input and stored upper case; `us` is not a region). An unknown or switched-off region is HTTP 400 `REGION_INVALID` (details `{ regionCode }`). There is no catalog endpoint yet: the client keeps its own list of the four.
+
+| Method | Path | Change |
+|---|---|---|
+| POST | `/auth/register` | body adds optional `regionCode` (default TW); applied to the user at `/auth/register/verify-otp` |
+| PATCH | `/users/me/region` | body `{ regionCode }`, `Idempotency-Key` header required, any signed-in role (EDIT_PROFILE). 200 `{ message: 'Region updated successfully' \| 'Region unchanged', data: <me profile> }`. Audit `user.region.change` `{from,to}` on a real change. Orders already placed never change region |
+| GET | `/users/me` | `data.regionCode` (also in `/admin/users` items and `/cs/customers/:userId`) |
+| POST | `/orders/checkout`, `/admin/orders/checkout` | body adds optional `regionCode`; absent = the buyer's chosen region (also for the admin on-behalf order). Response order view has `regionCode`. The order keeps it forever (database trigger) |
+| GET | `/admin/accounting-export/{refund-cases,commission-ledger,wallet-transactions}` (+`/summary`) | new LAST column `region` (region of the order; empty when the row has no order: wallet payouts / adjustments); new optional query `region` (the tracking list does not take it) |

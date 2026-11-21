@@ -367,3 +367,11 @@ Restore of a backup (Q18) stays an ops procedure: restore the previous night's b
 | CR-C2-2 | Setting `refundOverdueDays` (int 1..3650, null = off). `ageDays` = whole days since the case opened (until closed); `overdue` = not CLOSED and open for at least that many days. Notifications: seller when a cancel case opens, buyer when a cancel case is marked paid, platform admins on any dispute (the RMA flow already notifies its own parties). |
 | CR-C2-4 | Accounting CSV exports (refund cases + events, commission ledger movements, wallet transactions). One WHERE builder per export feeds rows, TOTAL lines and the summary; everything runs in one REPEATABLE READ snapshot and totals are SQL sums of bigint cents. A partially reversed commission row is exported at its gross as CREDIT plus a negative REVERSAL row. Text cells starting with = + - @ TAB CR (after optional whitespace) get a leading apostrophe; plain numbers are exempt. No bank data in any case view or export; PII = buyer / beneficiary name and email and the shop name. |
 
+
+## CR C3a: country regions
+
+| Rule | Text |
+|---|---|
+| CR-C3-1 | Four regions (TW, VN, MY, SG) in table `regions` (code, name, iana_tz, enabled). `RegionClock` gives the local day / month / quarter and quarter cut-off of a region from its IANA zone; `settlement-time.ts` and `taipei-date.ts` are the TW view of it with unchanged results (tested against a frozen copy of the old helpers). Cron times, SQL `Asia/Taipei` and the fund / dividend / commission formulas are NOT changed in C3a. An order at 2026-09-30 23:30 Vietnam time is in Q3 for VN and in Q4 for TW. |
+| CR-C3-2 | `users.region_code` is the region the user has chosen now (default TW), changeable any time through `PATCH /users/me/region` (audited). `orders.region_code` is stamped at checkout (request `regionCode`, else the buyer's region; must exist and be enabled) and never changes (database trigger); changing the user's region changes no existing order. The end-of-quarter rank snapshot records the user's region at capture (written only, not used to split funds yet). |
+| CR-C3-3 | Accounting exports carry `region` (region of the order, empty when none) and accept a `region` filter; days still split at Taipei midnight; totals and summaries use the same filter. |

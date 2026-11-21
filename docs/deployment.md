@@ -421,3 +421,9 @@ UPDATE users SET consecutive_qualifying_months = 0, last_loyalty_qualified_month
 - Env: `ACCOUNTING_EXPORT_MAX_ROWS` (optional, default 100000). Setting `refundOverdueDays` (SUPER_ADMIN, default off).
 - New permissions need no data migration (defaults in the matrix): RESPOND_REFUND_CASE, VIEW_REFUND_CASES, OVERRIDE_REFUND_CASE, EXPORT_ACCOUNTING.
 
+
+## 18. CR C3a deploy notes (country regions)
+
+- Migration `1724810000000-CountryRegions`: table `regions` (seeded TW, VN, MY, SG), `users.region_code` (default TW), `orders.region_code` (existing rows backfilled TW, then NO default: every order-creation path must set it), `quarterly_rank_snapshots.region_code`, FKs to `regions`, trigger `trg_orders_region_immutable`. Additive and idempotent, with `down`.
+- A dev database that synchronised the entities has the columns without FK / trigger: run the migration (safe to repeat) or recreate it. `deploy/initdb` does not include these objects.
+- No new env vars, no new permissions.

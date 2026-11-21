@@ -4,6 +4,9 @@ import { validateSync } from 'class-validator';
 import { IDEMPOTENT_KEY } from '../../common/decorators/idempotent.decorator';
 import { PERMISSIONS_KEY } from '../../common/decorators/require-permissions.decorator';
 import { Permission } from '../../common/constants/permissions';
+import { Reflector } from '@nestjs/core';
+import { IdempotencyKeyRequiredException } from '../../common/errors/domain.exceptions';
+import { IdempotencyInterceptor } from '../../common/interceptors/idempotency.interceptor';
 import { RegisterDto } from '../auth/dto/register.dto';
 import { UpdateRegionDto } from './dto/update-region.dto';
 import { UsersController } from './users.controller';
@@ -14,6 +17,19 @@ describe('region API surface (C3a)', () => {
     const h = UsersController.prototype.updateMyRegion;
     expect(Reflect.getMetadata(IDEMPOTENT_KEY, h)).toBe(true);
     expect(Reflect.getMetadata(PERMISSIONS_KEY, h)).toEqual([Permission.EDIT_PROFILE]);
+  });
+
+  it('the real interceptor refuses a PATCH /users/me/region without Idempotency-Key (no method filter)', () => {
+    const ic = new IdempotencyInterceptor(new Reflector(), {} as never);
+    const ctx = {
+      getHandler: () => UsersController.prototype.updateMyRegion,
+      getClass: () => UsersController,
+      switchToHttp: () => ({
+        getRequest: () => ({ method: 'PATCH', originalUrl: '/users/me/region', headers: {}, user: { id: 'u1' }, body: { regionCode: 'VN' } }),
+        getResponse: () => ({}),
+      }),
+    };
+    expect(() => ic.intercept(ctx as never, { handle: jest.fn() } as never)).toThrow(IdempotencyKeyRequiredException);
   });
 
   it('the body takes a non-empty string of at most 8 characters', () => {
