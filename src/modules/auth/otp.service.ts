@@ -183,7 +183,13 @@ export class OtpService {
    */
   @OnEvent('user.deleted')
   async onUserDeleted(payload: { email?: string }): Promise<void> {
-    if (payload?.email) await this.clearPasswordResetOtp(payload.email);
+    if (!payload?.email) return;
+    try {
+      await this.clearPasswordResetOtp(payload.email);
+    } catch (err) {
+      // a plain `emit` (not awaited) must never turn a Redis failure into an unhandled rejection; the code is bound to its account anyway
+      this.logger.warn({ err }, '[OtpService] could not drop the claim code of a deleted account');
+    }
   }
 
   async clearPasswordResetOtp(email: string): Promise<void> {

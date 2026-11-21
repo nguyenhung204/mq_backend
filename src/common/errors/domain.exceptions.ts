@@ -1340,12 +1340,12 @@ export class SubAccountNotPendingException extends DomainException {
   }
 }
 
-/** C4: the person at that e-mail declined a reservation of this owner a short while ago. */
+/** C4: a reservation of this owner for that e-mail was declined, withdrawn or discarded by an admin a short while ago (neutral wording: the cause is not told). */
 export class SubAccountDeclinedRecentlyException extends DomainException {
   constructor(details: { retryAfterHours: number }) {
     super(
       ErrorCode.SUB_ACCOUNT_DECLINED_RECENTLY,
-      'The person at that e-mail declined a sub-account from you recently; try again later',
+      'A sub-account for that e-mail was declined, withdrawn or discarded recently: try again later',
       HttpStatus.CONFLICT,
       details,
     );
