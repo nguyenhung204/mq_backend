@@ -1,5 +1,4 @@
 import { randomUUID } from 'crypto';
-import { DataSource } from 'typeorm';
 import { SubAccounts1724820000000 } from '../../database/migrations/1724820000000-SubAccounts';
 import { AuditLog } from '../../infra/logging/audit-log.entity';
 import { AuditLogRepository } from '../../infra/logging/audit-log.repository';

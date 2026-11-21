@@ -170,7 +170,7 @@ export class SubAccountsCoreService {
     // the parent row lock serialises every creation / deletion under this parent (NO KEY: FK checks of other rows still pass)
     const parents: Array<{
       id: string;
-      status: string;
+      status: UserStatus;
       roles: string;
       root_account_id: string | null;
     }> = await m.query(

@@ -514,3 +514,25 @@ Regions: `TW`, `VN`, `MY`, `SG` (table `regions`; any case is accepted on input 
 | GET | `/users/me` | `data.regionCode` (also in `/admin/users` items and `/cs/customers/:userId`) |
 | POST | `/orders/checkout`, `/admin/orders/checkout` | body adds optional `regionCode`; absent = the buyer's chosen region (also for the admin on-behalf order). Response order view has `regionCode`. The order keeps it forever (database trigger) |
 | GET | `/admin/accounting-export/{refund-cases,commission-ledger,wallet-transactions}` (+`/summary`) | new LAST column `region` (region of the order; empty when the row has no order: wallet payouts / adjustments); new optional query `region` (the tracking list does not take it) |
+
+### Sub-accounts (C4)
+
+A sub-account is a normal user row (own unique email, own password, own wallet) that points at its owner (`parentAccountId`) and sits under the owner in the rank tree (`referrerId` = owner). Up to 100 live sub-accounts per account (a sub-account can have its own 100), depth up to 20. Error codes (all `{ error: { code, message, details } }`): `SUB_ACCOUNT_LIMIT` 409 `{cap}`, `SUB_ACCOUNT_DEPTH_LIMIT` 409 `{maxDepth}`, `SUB_ACCOUNT_PARENT_INVALID` 409 `{reason: parent_not_active|staff_account}`, `SUB_ACCOUNT_HAS_CHILDREN` 409 (delete of an owner), `SUB_ACCOUNT_REPARENT_FORBIDDEN` 409, `SUB_ACCOUNT_INVITE_INVALID` 400 (unknown / used / revoked / expired token: one answer), `SUB_ACCOUNT_INVITE_NOT_FOUND` 404, `SUB_ACCOUNT_INVITE_LIMIT` 409 `{cap}`; also `EMAIL_ALREADY_IN_USE` 409, `REGION_INVALID` 400, `USER_NOT_FOUND` 404.
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| POST | `/sub-accounts` | BUYER / SELLER (own account) | `Idempotency-Key` required, 10 per minute. Body `{ email, fullName?, regionCode? }`. 201 `{ message, data: { id, email, fullName, regionCode, parentAccountId, rootAccountId, depth, setupMailSent, createdAt } }`. No password is chosen or returned: a reset code is e-mailed (`setupMailSent`), the person later uses `/auth/forgot-password`. Region is not inherited (default TW) |
+| GET | `/sub-accounts` | BUYER / SELLER | `?page&pageSize`. `data: { items: [{ id, email, fullName, status, regionCode, subAccountCount, createdAt }], meta, summary: { subAccountCount, cap } }`: my direct live sub-accounts only (no account id in the route) |
+| POST | `/sub-accounts/invites` | BUYER / SELLER | `Idempotency-Key`, 10 per minute. 201 `data: { id, token, expiresAt, createdAt }`: the token is shown ONLY here (7 days, one use). The UI builds the link, e.g. `/register?invite=<token>` |
+| GET | `/sub-accounts/invites` | BUYER / SELLER | `?page&pageSize`. Items `{ id, status: PENDING|USED|REVOKED|EXPIRED, expiresAt, usedByUserId, usedAt, revokedAt, createdAt }`, never the token |
+| DELETE | `/sub-accounts/invites/:id` | BUYER / SELLER | `Idempotency-Key`. Own pending invite -> `{ id, status: 'REVOKED', changed: true }`; already used / revoked -> `changed: false`; someone else's -> 404 |
+| POST | `/auth/register` | public | body adds optional `inviteToken` (not with `referrerCode`). Checked at start (400 `SUB_ACCOUNT_INVITE_INVALID`), consumed at `/auth/register/verify-otp`, which then returns the normal session of the new sub-account; 409 `SUB_ACCOUNT_LIMIT` there leaves the token usable |
+| POST | `/admin/accounts/:id/sub-accounts` | ADMIN, SUPER_ADMIN | `Idempotency-Key`. Same body plus `reason` (3..500 chars, audited as `admin.user.sub_account.create`) |
+| GET | `/admin/accounts/:id/sub-accounts` | ACCOUNTANT, ADMIN, SUPER_ADMIN | `?maxDepth=20 (1..50)&limit=200 (1..1000)`: nested live sub-accounts breadth first. `data: { account, items: [{ id, email, fullName, status, regionCode, subAccountCount, createdAt, parentAccountId, depth }], truncated, maxDepth, limit }` |
+| GET | `/admin/accounts/:id/root` | same | `data: { id, email, parentAccountId, rootAccountId, isSubAccount, depth, root: { id, email, fullName } }` |
+| GET | `/users/me`, `/admin/users` | | profile adds `parentAccountId` (null = normal account), `rootAccountId`, `subAccountCount` |
+| GET | `/admin/accounting-export/commission-ledger` | | new LAST column `self_dealing` (`true` on the REFERRAL row an owner earned on its own sub-account's order; reversal rows show the original's value) |
+| GET | `/admin/wash-trading-flags` | | new rule `SUB_ACCOUNT_REFERRAL` (filter `?rule=`): an order of a sub-account became sales-eligible. Flag only, nothing is blocked |
+| PATCH | `/admin/mlm/users/:userId/referrer` | | a sub-account answers 409 `SUB_ACCOUNT_REPARENT_FORBIDDEN` |
+
+Settings (SUPER_ADMIN, `PUT /admin/settings/:key`): `maxSubAccountsPerAccount` (default 100), `maxSubAccountDepth` (default 20); lowering binds new creations only.

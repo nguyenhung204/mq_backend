@@ -219,7 +219,7 @@ export class UsersRepository {
   ): Promise<{ parentAccountId: string | null } | null> {
     return this.orm.manager.transaction(async (m) => {
       const rows: Array<{
-        status: string;
+        status: UserStatus;
         sub_account_count: number;
         parent_account_id: string | null;
       }> = await m.query(

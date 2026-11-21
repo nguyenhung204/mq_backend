@@ -429,3 +429,11 @@ UPDATE users SET consecutive_qualifying_months = 0, last_loyalty_qualified_month
 - The migration is also safe on a database the sync touched first: it renames a TypeORM-named primary key to `pk_regions` and adds the CHECK, the FKs and the index when missing.
 - Production (`TYPEORM_SYNC` off): the migration runs once, normally. `deploy/initdb` does not include these objects.
 - No new env vars, no new permissions.
+
+## 19. CR C4 deploy notes (sub-accounts)
+
+- Migration `1724820000000-SubAccounts`: `users.parent_account_id`, `users.root_account_id` (nullable, filled by a BEFORE INSERT trigger, legacy rows backfilled to themselves), `users.sub_account_count` (default 0, CHECK >= 0), self FKs, CHECK parent <> self, immutability trigger, table `sub_account_invites` (token hash only). Additive, idempotent, with `down`.
+- A dev database that synchronised the entities has the columns without the FKs / triggers: run the migration (safe to repeat) or start once with `TYPEORM_SYNC=true` (re-applies it after the sync). `pnpm db:sync` does not run the guard.
+- New permissions need no data migration: CREATE_SUB_ACCOUNT, VIEW_SUB_ACCOUNTS (BUYER, SELLER = SELF), CREATE_SUB_ACCOUNT_FOR (ADMIN, SUPER_ADMIN). New settings `maxSubAccountsPerAccount` (100), `maxSubAccountDepth` (20). No new env vars.
+- Consistency check (read-only, empty result = consistent): `checkSubAccountConsistency(dataSource)` in `src/modules/sub-accounts/sub-accounts-consistency.ts`, or paste the queries of `SUB_ACCOUNT_CONSISTENCY_CHECKS` into psql (counter vs real children, referrer = owner, root = recursive oracle, unreachable accounts, closure = referrer chain; the last one also reports the known leftovers of a deleted user's ordinary downline).
+- Cron cost: the rank-reconcile, monthly TEAM and PV snapshot jobs load every user; each sub-account is a user, so 100 sub-accounts per account multiply their input (numbers in the C4 build report). `deploy/initdb` does not include the new objects.
