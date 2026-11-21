@@ -68,6 +68,7 @@ import { WashTradingFlag } from './modules/orders/wash-trading/wash-trading-flag
 import { OrderItem } from './modules/orders/entities/order-item.entity';
 import { CommissionBaseOrder } from './modules/commission/entities/commission-base-order.entity';
 import { OrderPaidAtHistory } from './modules/orders/entities/order-paid-at-history.entity';
+import { OrderFulfillmentComplaint } from './modules/orders/entities/order-fulfillment-complaint.entity';
 import { OrderStatusHistory } from './modules/orders/entities/order-status-history.entity';
 import { RmaRequest } from './modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from './modules/orders/entities/seller-settlement.entity';
@@ -166,6 +167,7 @@ import { FxModule } from './modules/fx/fx.module';
           DividendRate,
           DividendSlotEntry,
           OrderItem,
+          OrderFulfillmentComplaint,
           OrderStatusHistory,
           OrderPaidAtHistory,
           CommissionBaseOrder,
