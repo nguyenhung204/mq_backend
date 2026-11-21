@@ -5,9 +5,15 @@ import { RegionInvalidException } from '../../common/errors/domain.exceptions';
 import { Region } from './entities/region.entity';
 import { RegionClock, SEED_REGIONS, seedRegionClock } from './region-clock';
 
-/** Region codes are upper case; the client may send them in any case ('tw'). Anything else is left to fail the lookup. */
+/**
+ * Region codes are upper case; the client may send them in any case ('tw') and with surrounding spaces. Anything that is not
+ * 2 to 8 ASCII letters after the trim (NUL and other control characters, digits, non-ASCII look-alikes such as the long s)
+ * becomes '' and fails the lookup with REGION_INVALID WITHOUT reaching the database (a NUL byte is a Postgres error 22021).
+ */
 export function normaliseRegionCode(input: unknown): string {
-  return typeof input === 'string' ? input.trim().toUpperCase() : '';
+  if (typeof input !== 'string') return '';
+  const t = input.trim();
+  return /^[A-Za-z]{2,8}$/.test(t) ? t.toUpperCase() : '';
 }
 
 /**
