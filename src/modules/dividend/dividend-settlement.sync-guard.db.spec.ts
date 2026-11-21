@@ -53,9 +53,13 @@ const URL = process.env.TEST_DB_URL;
     await kit.ds.query(`ALTER TABLE dividend_settlement_items DROP CONSTRAINT fk_dividend_settlement_items_quarter`);
     await kit.ds.query(`DROP INDEX uq_dividend_settlement_items_wallet_tx`);
     await kit.ds.query(`DROP TRIGGER trg_dividend_settlements_guard ON dividend_settlements`);
+    await kit.ds.query(`DROP INDEX uq_wallet_transactions_dividend_ref`);
+    await kit.ds.query(`ALTER TABLE dividend_settlement_items DROP COLUMN attempts`);
     expect((await inventory()).triggers).not.toEqual(full.triggers);
     await dividendSettlementsAfterSync(kit.ds);
     expect(await inventory()).toEqual(full);
+    expect(await kit.ds.query(`SELECT 1 FROM pg_indexes WHERE indexname = 'uq_wallet_transactions_dividend_ref' AND schemaname = current_schema()`)).toHaveLength(1); // the wallet-side index is back
+    expect(await kit.ds.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'dividend_settlement_items' AND column_name = 'attempts' AND table_schema = current_schema()`)).toHaveLength(1);
     await dividendSettlementsAfterSync(kit.ds);
     expect(await inventory()).toEqual(full);
   });

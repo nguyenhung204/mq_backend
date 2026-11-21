@@ -566,3 +566,9 @@ Routes:
 - `GET /dividend/credits?page&pageSize&quarter` and `GET /dividend/credits/:id` (VIEW_WALLET): the signed-in account's own lines only; another account's id is `404 DIVIDEND_CREDIT_NOT_FOUND`.
 - Export: `GET /admin/accounting-export/dividend-settlements[?quarter=]` (+ `/summary`), columns `quarter,user_id,user_name,user_email,slots,amount_twd,points,wallet_tx_id,status,credited_taipei,credited_utc`, TOTAL lines per status plus `TOTAL ITEMS`, `TOTAL POOL`, `TOTAL REMAINDER`.
 - Wallet transaction reason `DIVIDEND` (refType `dividend_settlement_item`, refId = item id); notification types `DIVIDEND_CREDITED`, `DIVIDEND_SETTLEMENT_FAILED`; audit actions `admin.dividend.settlement.*`.
+
+#### C5 fix round 2 additions
+- Admin detail items carry `attempts` (failed runs of that item) and `lastError`; `settlement.counts.failing` = PENDING items with at least one failed run; `settlement.meta.stuckAlertedAt` / `stuckItemId` once the "blocked" alert went out (an item failing 5 runs in a row; the settlement stays RUNNING).
+- Run route extra 409: `DIVIDEND_FX_RATE_UNUSABLE` (the TWD to USD rate is missing, invalid or older than 7 days: nothing is written).
+- New notification type `DIVIDEND_SETTLEMENT_BLOCKED` (ACCOUNTANT / ADMIN / SUPER_ADMIN; meta `quarter`, `reason` = ITEM_STUCK | FX_STALE | FX_MISSING_OR_INVALID).
+- Audit: `admin.dividend.settlement.armed|disarmed|blocked|fx_refused`; item, completion and run rows carry the actor (`SYSTEM` for the cron, the user for the run route); refused or no-op manual runs write `admin.dividend.settlement.run` with outcome `denied` (reason = the error code) or `success`.
