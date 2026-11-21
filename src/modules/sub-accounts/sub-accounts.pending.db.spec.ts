@@ -724,44 +724,83 @@ const URL = process.env.TEST_DB_URL;
       expect(has(r.email)).toBe(false);
     });
 
-    it('race: a claim-code reset against a discard (withdraw / admin discard / expiry / registration), 320 rounds: never a 200 for a row that is not live', async () => {
+    /**
+     * The legal outcomes of one round, defined exactly. R = the claim-code reset answered 200; D = the discard-type operation really
+     * discarded or replaced the reservation. Note what D is NOT: the expiry sweep call `discardPending` RESOLVES with `false` when the
+     * row was already claimed (a normal "nothing to do" answer, not a discard), and withdraw / admin discard REJECT on a row that is no
+     * longer pending. An earlier version of this oracle took "the promise did not reject" for "the discard succeeded", which flagged
+     * the legal sequence "claim first, expiry finds nothing" as a violation (only when the claim happened to win, i.e. under load).
+     *   legal 1: R and not D: the reservation is the live ACTIVE account, with the chosen password, the only holder of the e-mail
+     *   legal 2: D and not R: the reservation is DELETED, nothing carries the claimed password; for a registration exactly one other
+     *            live account holds the e-mail with the registration's password
+     *   illegal: R and D together, neither, or R with a row that is not ACTIVE
+     */
+    it('race: a claim-code reset against a discard (withdraw / admin discard / expiry / registration), 320 rounds with both orders forced: only the two legal outcomes', async () => {
       const adm = { id: randomUUID(), email: 'adm@a.test' };
-      let claimedRounds = 0;
-      let lostRounds = 0;
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const tally = { claimFirst: 0, discardFirst: 0 };
       for (let i = 0; i < 320; i += 1) {
         const owner = await mkOwner();
         const { id, email: e } = await reserve(owner);
         const kind = i % 4;
         if (kind === 3) await auth.startRegistration(e, 'Real-pw-1', 'Real'); // the registration OTP is mailed before the race
         if (kind === 2) await age(id, 9);
-        const op = [
-          () => svc.withdraw(owner as never, id),
-          () => svc.adminDiscard(adm as never, id, 'race'),
-          () => kit.core.discardPending(id, 'EXPIRED'),
-          () => auth.verifyRegistrationOtp(e, code),
-        ][kind]();
-        const [reset, other] = await Promise.allSettled([auth.resetPassword(e, code, 'Chosen-pw-1'), op]);
-        const resetOk = reset.status === 'fulfilled';
+        const ops = [
+          () => svc.withdraw(owner as never, id).then(() => true),
+          () => svc.adminDiscard(adm as never, id, 'race').then(() => true),
+          () => kit.core.discardPending(id, 'EXPIRED'), // true = discarded, false = nothing to do
+          () => auth.verifyRegistrationOtp(e, code).then(() => true),
+        ];
+        // force both orders: in half of the rounds the operation starts 25 ms later (the claim has finished by then), in the other half the reset does
+        const resetFirst = Math.floor(i / 4) % 2 === 0;
+        const [reset, other] = await Promise.allSettled([
+          (async () => {
+            if (!resetFirst) await sleep(25);
+            return auth.resetPassword(e, code, 'Chosen-pw-1');
+          })(),
+          (async () => {
+            if (resetFirst) await sleep(25);
+            return ops[kind]();
+          })(),
+        ]);
+        const R = reset.status === 'fulfilled';
+        const D = other.status === 'fulfilled' && other.value === true;
         const resRow = await row(id);
         const holders = await kit.ds.query(`SELECT id, status, password_hash FROM users WHERE email = $1`, [e]);
-        if (resetOk) {
-          // the claim won: the reservation is the live account with the chosen password, and it was not discarded
-          claimedRounds += 1;
-          expect(resRow.status).toBe('ACTIVE');
-          expect(resRow.password_hash).toBe('h:Chosen-pw-1');
-          expect(holders).toHaveLength(1);
+        const ctx = JSON.stringify({ round: i, kind, resetFirst, R, D, other: other.status === 'fulfilled' ? other.value : String((other as PromiseRejectedResult).reason?.code ?? (other as PromiseRejectedResult).reason), resRow, holders });
+        expect({ ctx, bothOrNeither: R !== D }).toEqual({ ctx, bothOrNeither: true }); // exactly one of the two happened
+        if (R) {
+          tally.claimFirst += 1;
+          expect({ ctx, status: resRow.status, hash: resRow.password_hash, holders: holders.length }).toEqual({ ctx, status: 'ACTIVE', hash: 'h:Chosen-pw-1', holders: 1 });
         } else {
-          lostRounds += 1;
-          // nothing may carry the password that only a successful claim sets
+          tally.discardFirst += 1;
+          expect({ ctx, status: resRow.status }).toEqual({ ctx, status: 'DELETED' });
           expect(await kit.ds.query(`SELECT 1 FROM users WHERE password_hash = 'h:Chosen-pw-1' AND (id = $1 OR email = $2)`, [id, e])).toHaveLength(0);
-          expect(['DELETED', 'PENDING_ACTIVATION']).toContain(resRow.status);
+          if (kind === 3) {
+            const live = holders.filter((h: { status: string }) => h.status !== 'DELETED');
+            expect({ ctx, live: live.length, hash: live[0]?.password_hash }).toEqual({ ctx, live: 1, hash: 'h:Real-pw-1' });
+            expect(live[0].id).not.toBe(id);
+          }
         }
-        if (other.status === 'fulfilled' && resetOk) throw new Error(`round ${i}: both the reset and the discard succeeded`);
         // the owner's counter is exact whatever happened
-        const live = Number((await kit.ds.query(`SELECT COUNT(*) AS n FROM users WHERE parent_account_id = $1 AND status <> 'DELETED'`, [owner.id]))[0].n);
-        expect(await counter(owner.id)).toBe(live);
+        const liveKids = Number((await kit.ds.query(`SELECT COUNT(*) AS n FROM users WHERE parent_account_id = $1 AND status <> 'DELETED'`, [owner.id]))[0].n);
+        expect({ ctx, counter: await counter(owner.id) }).toEqual({ ctx, counter: liveKids });
       }
-      expect(claimedRounds + lostRounds).toBe(320);
+      expect(tally.claimFirst + tally.discardFirst).toBe(320);
+      // both orders really happened (a forced 25 ms head start is enough for the other side to finish)
+      expect(tally.claimFirst).toBeGreaterThan(100);
+      expect(tally.discardFirst).toBeGreaterThan(100);
+    });
+
+    it('the exact sequence the old oracle misjudged is legal: the claim wins first, then the expiry finds nothing and answers false (no discard, no error)', async () => {
+      const owner = await mkOwner();
+      const { id, email: e } = await reserve(owner);
+      await age(id, 9);
+      await auth.resetPassword(e, code, 'Chosen-pw-1'); // claim first
+      expect(await kit.core.discardPending(id, 'EXPIRED')).toBe(false); // resolves, but nothing was discarded
+      expect(await job.sweep()).toBe(0);
+      expect((await row(id)).status).toBe('ACTIVE');
+      expect(await counter(owner.id)).toBe(1);
     });
   });
 
@@ -805,6 +844,81 @@ const URL = process.env.TEST_DB_URL;
     await expect(ops.setReferrer(admin, victim, gone)).rejects.toMatchObject({ code: ErrorCode.REFERRER_NOT_FOUND });
     await expect(ops.setReferrer(admin, victim, locked)).rejects.toMatchObject({ code: ErrorCode.REFERRER_INVALID });
     await expect(ops.setReferrer(admin, victim, randomUUID())).rejects.toMatchObject({ code: ErrorCode.REFERRER_NOT_FOUND });
+  });
+
+  // ------------------------------------------------------------------ round 4
+  it('K02: decline needs a code issued for THIS reservation: a code bound to another account is refused and nothing changes', async () => {
+    const owner = await mkOwner();
+    const { id, email: e } = await reserve(owner);
+    redis.store.set(`otp:password-reset:${e}`, JSON.stringify({ otpHash: `h:${code}`, userId: randomUUID() }));
+    await expect(auth.declineSubAccount(e, code)).rejects.toMatchObject({ code: ErrorCode.INVALID_OTP });
+    expect((await row(id)).status).toBe('PENDING_ACTIVATION');
+    expect(await counter(owner.id)).toBe(1);
+    // the code issued for it works
+    await auth.requestPasswordResetOtp(e);
+    await auth.declineSubAccount(e, code);
+    expect((await row(id)).status).toBe('DELETED');
+  });
+
+  it('K04: a code record written before C4 (no account id) is still accepted for the account that holds the e-mail', async () => {
+    const plain = await kit.mkUser({ email: email() });
+    const e = (await kit.ds.query('SELECT email FROM users WHERE id = $1', [plain]))[0].email as string;
+    await otp.savePasswordResetOtp(e, code); // legacy shape: no userId
+    expect(JSON.parse(redis.store.get(`otp:password-reset:${e}`)!)).not.toHaveProperty('userId');
+    await auth.resetPassword(e, code, 'Legacy-pw-1');
+    expect((await row(plain)).password_hash).toBe('h:Legacy-pw-1');
+    // ...and a record WITH an account id for another account is not
+    await otp.savePasswordResetOtp(e, code, randomUUID());
+    await expect(auth.resetPassword(e, code, 'Other-pw-1')).rejects.toMatchObject({ code: ErrorCode.INVALID_OTP });
+    expect((await row(plain)).password_hash).toBe('h:Legacy-pw-1');
+  });
+
+  it('K13: an EXPIRY (and a registration that replaces the reservation) set no cooldown: the owner can reserve the same address again at once', async () => {
+    const owner = await mkOwner();
+    const { id, email: e } = await reserve(owner);
+    await age(id, 9);
+    expect(await job.sweep()).toBe(1);
+    await svc.createByOwner(owner as never, { email: e }); // no 409 SUB_ACCOUNT_DECLINED_RECENTLY
+    const r2 = await reserve(owner);
+    await auth.startRegistration(r2.email, 'Password1', 'N');
+    await auth.verifyRegistrationOtp(r2.email, code); // replaced by a registration
+    await expect(svc.createByOwner(owner as never, { email: r2.email })).rejects.toMatchObject({ code: ErrorCode.EMAIL_ALREADY_IN_USE }); // taken by the new account, not by a cooldown
+  });
+
+  it('a Redis failure while setting the cooldown does not undo a committed discard or skip the clean-up (event first, cooldown best effort)', async () => {
+    const owner = await mkOwner();
+    const { id, email: e } = await reserve(owner);
+    const order: string[] = [];
+    const h = (async () => void order.push('event')) as never;
+    kit.events.on('user.deleted', h);
+    const spy = jest.spyOn(kit.core, 'markDeclined').mockImplementationOnce(async () => {
+      order.push('cooldown');
+      throw new Error('redis down');
+    });
+    const warn = jest.spyOn(kit.audit, 'warn');
+    warn.mockClear();
+    try {
+      await svc.withdraw(owner as never, id); // must not throw
+    } finally {
+      kit.events.off('user.deleted', h);
+      spy.mockRestore();
+    }
+    expect(order).toEqual(['event', 'cooldown']); // the closure clean-up / code drop came first
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ action: 'user.sub_account.cooldown_failed' }));
+    expect((await row(id)).status).toBe('DELETED');
+    expect(redis.store.has(`otp:password-reset:${e}`)).toBe(false);
+    expect(await counter(owner.id)).toBe(0);
+  });
+
+  it('the cooldown answer is neutral: it does not say who removed the reservation', async () => {
+    const owner = await mkOwner();
+    const { id, email: e } = await reserve(owner);
+    await svc.withdraw(owner as never, id);
+    const err = (await svc.createByOwner(owner as never, { email: e }).catch((x: unknown) => x)) as { getResponse(): { error: { code: string; message: string } } };
+    const body = err.getResponse().error;
+    expect(body.code).toBe('SUB_ACCOUNT_DECLINED_RECENTLY');
+    expect(body.message).not.toMatch(/person|declined a sub-account from you/i);
+    expect(body.message).toMatch(/removed|withdrawn|discarded/i);
   });
 });
 
