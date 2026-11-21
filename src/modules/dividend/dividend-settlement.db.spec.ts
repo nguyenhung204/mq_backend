@@ -705,6 +705,32 @@ const URL = process.env.TEST_DB_URL;
       expect(await kit.count('wallet_transactions')).toBe(before);
     });
 
+    it('books corrupted between the last credit and the closing step: FAILED at completion (not COMPLETED, not an exception), alert sent once', async () => {
+      await world([5, 95]);
+      kit.service.afterCredit = async (id, em) => {
+        const [left] = await em.query(`SELECT COUNT(*)::int AS n FROM dividend_settlement_items WHERE status = 'PENDING' AND id <> $1`, [id]);
+        if (left.n !== 0) return;
+        // another session (triggers bypassed, as a DBA fixing data by hand would) bumps an already paid line by one TWD
+        const qr = kit.ds.createQueryRunner();
+        await qr.connect();
+        try {
+          await qr.query(`SET session_replication_role = replica`);
+          await qr.query(`UPDATE dividend_settlement_items SET amount_twd_cents = amount_twd_cents + 100 WHERE status = 'CREDITED'`);
+        } finally {
+          await qr.query(`RESET session_replication_role`);
+          await qr.release();
+        }
+      };
+      const r = await kit.service.runQuarter(Q3);
+      kit.service.afterCredit = null;
+      expect(r).toMatchObject({ outcome: 'FAILED', credited: 2, pending: 0 });
+      const s = await settlement();
+      expect(s.status).toBe('FAILED');
+      expect(s.meta.failedReason).toMatch(/at completion/);
+      expect(kit.ctx.notify.toPayoutStaff).toHaveBeenCalledTimes(1);
+      expect(await kit.service.runAll()).toEqual([]);
+    });
+
     it('a report that does not balance is recorded as FAILED with no items and nothing is credited', async () => {
       await world([5, 95]);
       const real = await kit.report.report(Q3);
