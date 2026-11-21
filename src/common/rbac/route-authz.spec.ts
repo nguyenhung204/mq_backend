@@ -408,6 +408,16 @@ describe('route authorization enumeration', () => {
     ['GET /admin/accounting-export/wallet-transactions/summary', T, T, T, F, F, F, F],
     // C3a: every signed-in role may choose the region it is in, about itself only (the route takes no user id)
     ['PATCH /users/me/region', T, T, T, T, T, T, T],
+    // C4 sub-accounts: the owner routes are BUYER / SELLER only (SELF, no id in the route); staff cannot use them, they use /admin/accounts
+    ['POST /sub-accounts', F, F, F, F, F, T, T],
+    ['GET /sub-accounts', F, F, F, F, F, T, T],
+    ['POST /sub-accounts/invites', F, F, F, F, F, T, T],
+    ['GET /sub-accounts/invites', F, F, F, F, F, T, T],
+    ['DELETE /sub-accounts/invites/:id', F, F, F, F, F, T, T],
+    // C4 staff: create on behalf = ADMIN / SUPER_ADMIN (ALL, no approval route); reads = VIEW_USERS (ACCOUNTANT, ADMIN, SUPER_ADMIN)
+    ['POST /admin/accounts/:id/sub-accounts', F, T, T, F, F, F, F],
+    ['GET /admin/accounts/:id/sub-accounts', T, T, T, F, F, F, F],
+    ['GET /admin/accounts/:id/root', T, T, T, F, F, F, F],
   ];
 
   it.each(TRUTH)('truth table: %s', (key, acc, adm, sup, wh, cs, sel, buy) => {

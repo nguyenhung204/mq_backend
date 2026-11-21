@@ -19,7 +19,7 @@ export type SubAccountInviteStatus = (typeof SUB_ACCOUNT_INVITE_STATUSES)[number
 @Check('chk_sub_account_invites_status', `"status" IN ('PENDING', 'USED', 'REVOKED')`)
 @Index('idx_sub_account_invites_parent_status', ['parentId', 'status'])
 export class SubAccountInvite {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryGeneratedColumn('uuid', { primaryKeyConstraintName: 'pk_sub_account_invites' })
   id: string;
 
   @Column({ name: 'parent_id', type: 'uuid' })

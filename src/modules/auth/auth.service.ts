@@ -82,6 +82,17 @@ export class AuthService {
       regionCode === undefined
         ? null
         : (await this.regions.assertEnabled(regionCode)).code;
+    // C4: an invite token makes the new account a sub-account of the inviting owner. Checked now (not used): the token is
+    // consumed at verify, in the creation transaction. The owner IS the referrer, so a referral code cannot be mixed in.
+    let inviteTokenHash: string | undefined;
+    if (inviteToken?.trim()) {
+      if (referrerCode?.trim()) {
+        throw new ReferrerInvalidException('inviteToken and referrerCode cannot be combined');
+      }
+      inviteTokenHash = hashInviteToken(inviteToken.trim());
+      await this.subAccounts.assertInviteUsable(inviteTokenHash);
+    }
+
     const exists = await this.usersService.existsByEmail(normalizedEmail);
     if (exists) {
       this.audit.warn({
@@ -101,17 +112,6 @@ export class AuthService {
       if (!referrer || referrer.status === UserStatus.DELETED) {
         throw new ReferrerNotFoundException();
       }
-    }
-
-    // C4: an invite token makes the new account a sub-account of the inviting owner. Checked now (not used): the token is
-    // consumed at verify, in the creation transaction. The owner IS the referrer, so a referral code cannot be mixed in.
-    let inviteTokenHash: string | undefined;
-    if (inviteToken?.trim()) {
-      if (referrerCode?.trim()) {
-        throw new ReferrerInvalidException('inviteToken and referrerCode cannot be combined');
-      }
-      inviteTokenHash = hashInviteToken(inviteToken.trim());
-      await this.subAccounts.assertInviteUsable(inviteTokenHash);
     }
 
     const passwordHash = await this.passwordService.hash(password);

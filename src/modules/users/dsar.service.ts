@@ -286,7 +286,7 @@ export class DsarService {
   }
 
   async execute(actorId: string, id: string): Promise<DsarRequest> {
-    const { request, before, after } = await this.dataSource.transaction(
+    const { request, parentAccountId, before, after } = await this.dataSource.transaction(
       async (manager) => {
         const request = await manager
           .getRepository(DsarRequest)
@@ -376,6 +376,7 @@ export class DsarService {
         const saved = await manager.getRepository(DsarRequest).save(request);
         return {
           request: saved,
+          parentAccountId: user.parentAccountId,
           before,
           after: {
             fullName: user.fullName,
@@ -395,7 +396,11 @@ export class DsarService {
       resourceId: request.id,
       before,
       after,
-      meta: { targetUserId: request.targetUserId },
+      meta: {
+        targetUserId: request.targetUserId,
+        // C4: an erased sub-account gives its slot back to the owner (same transaction as the erasure)
+        ...(parentAccountId ? { parentAccountId, subAccountSlotReleased: true } : {}),
+      },
     });
     return request;
   }

@@ -127,6 +127,19 @@ export class SubAccounts1724820000000 implements MigrationInterface {
         CONSTRAINT "chk_sub_account_invites_status" CHECK ("status" IN ('PENDING', 'USED', 'REVOKED'))
       )
     `);
+    // a table made by the entity sync has a TypeORM-named primary key: normalise the name
+    await queryRunner.query(`
+      DO $$
+      DECLARE pk text;
+      BEGIN
+        SELECT conname INTO pk FROM pg_constraint
+          WHERE conrelid = 'sub_account_invites'::regclass AND contype = 'p';
+        IF pk IS NOT NULL AND pk <> 'pk_sub_account_invites' THEN
+          EXECUTE format('ALTER TABLE "sub_account_invites" RENAME CONSTRAINT %I TO "pk_sub_account_invites"', pk);
+        END IF;
+      END
+      $$
+    `);
     await queryRunner.query(
       `CREATE UNIQUE INDEX IF NOT EXISTS "uq_sub_account_invites_token_hash" ON "sub_account_invites" ("token_hash")`,
     );

@@ -25,6 +25,10 @@ const CELLS: Array<[Permission, P[]]> = [
   [Permission.VIEW_REFUND_CASES, [N, N, N, N, A, A, A, A]],
   [Permission.OVERRIDE_REFUND_CASE, [N, N, N, N, N, N, A, A]],
   [Permission.EXPORT_ACCOUNTING, [N, N, N, N, N, A, A, A]],
+  // C4 sub-accounts: the owner (BUYER / SELLER, own account) and staff create-on-behalf (ADMIN / SUPER_ADMIN, ALL: no approval route exists)
+  [Permission.CREATE_SUB_ACCOUNT, [N, S, S, N, N, N, N, N]],
+  [Permission.VIEW_SUB_ACCOUNTS, [N, S, S, N, N, N, N, N]],
+  [Permission.CREATE_SUB_ACCOUNT_FOR, [N, N, N, N, N, N, A, A]],
 ];
 
 describe('refund case permissions', () => {
