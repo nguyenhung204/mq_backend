@@ -84,6 +84,12 @@ export enum Permission {
   OVERRIDE_REFUND_CASE = 'OVERRIDE_REFUND_CASE',
   /** C2: accounting CSV exports and reconciliation summaries. */
   EXPORT_ACCOUNTING = 'EXPORT_ACCOUNTING',
+  /** C4: the owner (BUYER / SELLER, SELF) creates sub-accounts and invite links under his own account. */
+  CREATE_SUB_ACCOUNT = 'CREATE_SUB_ACCOUNT',
+  /** C4: the owner lists his own direct sub-accounts and invites. */
+  VIEW_SUB_ACCOUNTS = 'VIEW_SUB_ACCOUNTS',
+  /** C4: ADMIN / SUPER_ADMIN create a sub-account on behalf of any account (reason required). */
+  CREATE_SUB_ACCOUNT_FOR = 'CREATE_SUB_ACCOUNT_FOR',
 }
 
 export enum PermissionScope {
@@ -169,4 +175,8 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   [Permission.OVERRIDE_REFUND_CASE]:
     'Override a refund case on behalf of buyer or seller (reason required)',
   [Permission.EXPORT_ACCOUNTING]: 'Export accounting CSV (refund cases, commission ledger, wallet)',
+  [Permission.CREATE_SUB_ACCOUNT]: 'Create sub-accounts and invite links under my own account',
+  [Permission.VIEW_SUB_ACCOUNTS]: 'View my own sub-accounts and invites',
+  [Permission.CREATE_SUB_ACCOUNT_FOR]:
+    'Create a sub-account on behalf of any account (staff, reason required)',
 };

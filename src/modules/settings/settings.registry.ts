@@ -73,7 +73,7 @@ export const SETTING_DEFS = {
     // C1-6 (client D1): 100 slots per account unless a SUPER_ADMIN changes it. A stored
     // null (set explicitly) still means no cap; the cap binds NEW writes only.
     default: 100,
-    description: 'Maximum dividend slots one root account may hold (default 100).',
+    description: 'Maximum dividend slots one account may hold (default 100). Each account counts on its own, a sub-account like any other (client D1).',
     nullMeaning: 'No cap.',
   },
   maxTotalSlots: {
@@ -94,6 +94,24 @@ export const SETTING_DEFS = {
     description:
       'C2-2: a refund case that is not CLOSED after this many days (counted from when it was opened) is flagged overdue in the refund tracking screen and its summary.',
     nullMeaning: 'No case is flagged overdue (aging days are still shown).',
+  },
+  maxSubAccountsPerAccount: {
+    kind: 'int',
+    min: 1,
+    max: 100_000,
+    nullable: false,
+    // C4 (client D4): each account (root or sub-account) may own up to 100 sub-accounts. Lowering it binds NEW creations only.
+    default: 100,
+    description: 'C4: maximum live sub-accounts one account may own directly (default 100, counted per account, nested accounts have their own 100).',
+  },
+  maxSubAccountDepth: {
+    kind: 'int',
+    min: 1,
+    max: 100,
+    nullable: false,
+    // D-C4-5: matches MLM_NETWORK_MAX_DEPTH (20), the depth the tree views and the commission walks are tuned for.
+    default: 20,
+    description: 'C4: how deep sub-accounts may be nested (a sub-account of a sub-account is depth 2). Default 20.',
   },
   taxEnabled: {
     kind: 'bool',

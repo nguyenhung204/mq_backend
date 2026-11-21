@@ -1229,3 +1229,95 @@ export class RegionInvalidException extends DomainException {
     );
   }
 }
+
+/** C4: the parent already holds the maximum number of live sub-accounts (setting maxSubAccountsPerAccount). */
+export class SubAccountLimitException extends DomainException {
+  constructor(details: { cap: number }) {
+    super(
+      ErrorCode.SUB_ACCOUNT_LIMIT,
+      'This account already has the maximum number of sub-accounts',
+      HttpStatus.CONFLICT,
+      details,
+    );
+  }
+}
+
+/** C4: the new sub-account would sit deeper than setting maxSubAccountDepth. */
+export class SubAccountDepthLimitException extends DomainException {
+  constructor(details: { maxDepth: number }) {
+    super(
+      ErrorCode.SUB_ACCOUNT_DEPTH_LIMIT,
+      'Sub-accounts cannot be nested any deeper',
+      HttpStatus.CONFLICT,
+      details,
+    );
+  }
+}
+
+/** C4: the account cannot own sub-accounts right now (not active, or a staff account). */
+export class SubAccountParentInvalidException extends DomainException {
+  constructor(reason: string) {
+    super(
+      ErrorCode.SUB_ACCOUNT_PARENT_INVALID,
+      'This account cannot own sub-accounts',
+      HttpStatus.CONFLICT,
+      { reason },
+    );
+  }
+}
+
+/** C4 (D-C4-4): an account that still has live sub-accounts cannot be deleted. */
+export class SubAccountHasChildrenException extends DomainException {
+  constructor(details: { subAccountCount: number }) {
+    super(
+      ErrorCode.SUB_ACCOUNT_HAS_CHILDREN,
+      'Delete or detach the sub-accounts of this account first',
+      HttpStatus.CONFLICT,
+      details,
+    );
+  }
+}
+
+/** C4 (D-C4-6): the owner of a sub-account never changes. */
+export class SubAccountReparentForbiddenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SUB_ACCOUNT_REPARENT_FORBIDDEN,
+      'The referrer of a sub-account is its owner and cannot be changed',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+/** C4: unknown, used, revoked or expired invite token (one answer for all, so the token state is not an oracle). */
+export class SubAccountInviteInvalidException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SUB_ACCOUNT_INVITE_INVALID,
+      'This invite link is not valid any more',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class SubAccountInviteNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SUB_ACCOUNT_INVITE_NOT_FOUND,
+      'Invite not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+/** C4: too many open invites for one account (bounds the table, an invite is not a reserved slot). */
+export class SubAccountInviteLimitException extends DomainException {
+  constructor(details: { cap: number }) {
+    super(
+      ErrorCode.SUB_ACCOUNT_INVITE_LIMIT,
+      'Too many open invites: revoke one or wait for them to expire',
+      HttpStatus.CONFLICT,
+      details,
+    );
+  }
+}

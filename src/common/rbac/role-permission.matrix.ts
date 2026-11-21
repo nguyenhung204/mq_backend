@@ -139,6 +139,10 @@ export const ROLE_PERMISSION_MATRIX: Record<Permission, RoleScopeMap> = {
   [Permission.VIEW_REFUND_CASES]: row(N, N, N, N, A, A, A, A),
   [Permission.OVERRIDE_REFUND_CASE]: row(N, N, N, N, N, N, A, A),
   [Permission.EXPORT_ACCOUNTING]: row(N, N, N, N, N, A, A, A),
+  // C4: owner routes (BUYER / SELLER, own account only), staff create on behalf (ALL, no approval route)
+  [Permission.CREATE_SUB_ACCOUNT]: row(N, S, S, N, N, N, N, N),
+  [Permission.VIEW_SUB_ACCOUNTS]: row(N, S, S, N, N, N, N, N),
+  [Permission.CREATE_SUB_ACCOUNT_FOR]: row(N, N, N, N, N, N, A, A),
 };
 
 const SCOPE_RANK: Record<PermissionScope, number> = {
