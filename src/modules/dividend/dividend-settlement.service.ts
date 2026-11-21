@@ -15,8 +15,11 @@ import { DividendLockService } from './dividend-lock.service';
 import { currentQuarter, quartersBetween } from './dividend-quarter';
 import { DividendReportService } from './dividend-report.service';
 import { buildSnapshotItems, isBalanced, snapshotHash } from './dividend-settlement-calc';
+import { fromQuarterCodeToKey, isValidFromQuarterCode } from './dividend-from-quarter';
 import {
   dividendAutoCreditDisabled,
+  dividendAutoCreditFromRequired,
+  dividendQuarterBeforeStart,
   dividendInvalid,
   dividendQuarterNotLocked,
   dividendSettlementFailed,
@@ -24,12 +27,21 @@ import {
 
 /** the one setting that arms the whole feature */
 export const AUTO_CREDIT_SETTING = 'dividendAutoCreditEnabled';
+/** the guard: first quarter the automatic credit may settle (YYYYQ code); empty = nothing is settled */
+export const AUTO_CREDIT_FROM_SETTING = 'dividendAutoCreditFromQuarter';
 export const ITEM_REF_TYPE = 'dividend_settlement_item';
 const PAGE = 200;
 const INSERT_CHUNK = 1000;
 
+/** Result of the arming check: OK, or why nothing may be written. */
+export type Gate = 'OK' | 'DISABLED' | 'FROM_REQUIRED' | 'BEFORE_START';
+
 export type SettlementOutcome =
   | 'DISABLED'
+  /** switch on but dividendAutoCreditFromQuarter is not set */
+  | 'FROM_REQUIRED'
+  /** the quarter is earlier than dividendAutoCreditFromQuarter */
+  | 'BEFORE_START'
   | 'NOT_LOCKED'
   | 'COMPLETED'
   | 'ALREADY_COMPLETED'
@@ -107,10 +119,43 @@ export class DividendSettlementService {
     return rows[0]?.value === true;
   }
 
-  /** Quarters the hourly job looks at, oldest first: from the first quarter that ever had a slot entry to the current one, minus the finished ones. */
+  /** The guard, straight from the database (never a cache): the switch AND the first quarter, and whether `quarter` may be settled. */
+  async gate(db: Pick<DataSource, 'query'> | EntityManager = this.dataSource, quarter?: string): Promise<Gate> {
+    const rows: Array<{ key: string; value: unknown }> = await db.query(`SELECT key, value FROM system_settings WHERE key = ANY($1::text[])`, [
+      [AUTO_CREDIT_SETTING, AUTO_CREDIT_FROM_SETTING],
+    ]);
+    if (rows.find((r) => r.key === AUTO_CREDIT_SETTING)?.value !== true) return 'DISABLED';
+    const code = rows.find((r) => r.key === AUTO_CREDIT_FROM_SETTING)?.value;
+    if (!isValidFromQuarterCode(code)) return 'FROM_REQUIRED';
+    if (quarter && quarter < fromQuarterCodeToKey(code)) return 'BEFORE_START';
+    return 'OK';
+  }
+
+  /** What the admin screen shows: the switch, the first quarter, and whether anything can be settled at all. */
+  async autoCreditState() {
+    const rows: Array<{ key: string; value: unknown }> = await this.dataSource.query(`SELECT key, value FROM system_settings WHERE key = ANY($1::text[])`, [
+      [AUTO_CREDIT_SETTING, AUTO_CREDIT_FROM_SETTING],
+    ]);
+    const enabled = rows.find((r) => r.key === AUTO_CREDIT_SETTING)?.value === true;
+    const code = rows.find((r) => r.key === AUTO_CREDIT_FROM_SETTING)?.value;
+    const valid = isValidFromQuarterCode(code);
+    return {
+      enabled,
+      fromQuarter: valid ? fromQuarterCodeToKey(code) : null,
+      fromQuarterCode: valid ? code : null,
+      /** the job / run route can settle something: switch on AND first quarter set */
+      armed: enabled && valid,
+    };
+  }
+
+  /** Quarters the hourly job looks at, oldest first: from the later of (first quarter with a slot entry, dividendAutoCreditFromQuarter) to the current one, minus the finished ones. */
   async candidateQuarters(): Promise<string[]> {
     const [first]: Array<{ q: string | null }> = await this.dataSource.query(`SELECT MIN(quarter) AS q FROM dividend_slot_entries`);
     if (!first?.q) return [];
+    const [fromRow]: Array<{ value: unknown }> = await this.dataSource.query(`SELECT value FROM system_settings WHERE key = $1`, [AUTO_CREDIT_FROM_SETTING]);
+    if (!isValidFromQuarterCode(fromRow?.value)) return [];
+    const fromKey = fromQuarterCodeToKey(fromRow.value);
+    if (fromKey > first.q) first.q = fromKey;
     const done: Array<{ quarter: string }> = await this.dataSource.query(
       `SELECT quarter FROM dividend_settlements WHERE status IN ('COMPLETED', 'FAILED')`,
     );
@@ -121,14 +166,14 @@ export class DividendSettlementService {
 
   /** The hourly job: every locked, unfinished quarter, oldest first. A failing quarter never stops the next ones. */
   async runAll(): Promise<SettlementRunResult[]> {
-    if (!(await this.isEnabled())) return [];
+    if ((await this.gate()) !== 'OK') return [];
     const out: SettlementRunResult[] = [];
     for (const quarter of await this.candidateQuarters()) {
-      if (!(await this.isEnabled())) break;
+      if ((await this.gate(this.dataSource, quarter)) !== 'OK') break;
       try {
         const r = await this.runQuarter(quarter);
-        if (r.outcome === 'DISABLED') break;
-        if (r.outcome !== 'NOT_LOCKED') out.push(r);
+        if (r.outcome === 'DISABLED' || r.outcome === 'FROM_REQUIRED') break;
+        if (r.outcome !== 'NOT_LOCKED' && r.outcome !== 'BEFORE_START') out.push(r);
       } catch (err) {
         this.audit.error({
           action: 'admin.dividend.settlement.run',
@@ -145,7 +190,8 @@ export class DividendSettlementService {
   /** Settle one quarter now (job, or the SUPER_ADMIN run route). Never throws for the expected refusals: see `outcome`. */
   async runQuarter(quarter: string, actor?: Pick<AuthUser, 'id' | 'email'>): Promise<SettlementRunResult> {
     if (!isQuarterPeriodKey(quarter)) throw dividendInvalid('quarter must look like 2026Q4', { field: 'quarter' });
-    if (!(await this.isEnabled())) return emptyResult(quarter, 'DISABLED');
+    const g = await this.gate(this.dataSource, quarter);
+    if (g !== 'OK') return emptyResult(quarter, g);
     const lock = await this.locks.state(quarter, this.now());
     if (!lock.locked) return emptyResult(quarter, 'NOT_LOCKED');
 
@@ -156,7 +202,7 @@ export class DividendSettlementService {
     let snapshotCreated = false;
     if (!existing) {
       const made = await this.createSnapshot(quarter, lock.lockAt, actor);
-      if (made === 'DISABLED') return emptyResult(quarter, 'DISABLED');
+      if (typeof made === 'string') return emptyResult(quarter, made);
       existing = made.row;
       snapshotCreated = made.created;
       if (existing.status === 'FAILED') return { ...emptyResult(quarter, 'FAILED'), settlementId: existing.id, snapshotCreated };
@@ -241,7 +287,7 @@ export class DividendSettlementService {
     quarter: string,
     lockAt: Date,
     actor?: Pick<AuthUser, 'id' | 'email'>,
-  ): Promise<{ row: SettlementRow; created: boolean } | 'DISABLED'> {
+  ): Promise<{ row: SettlementRow; created: boolean } | Exclude<Gate, 'OK'>> {
     const rep = await this.report.report(quarter);
     if (rep.quarter !== quarter || rep.locked !== true) throw dividendQuarterNotLocked(quarter, lockAt);
     const latest = await this.fx.getLatestRates();
@@ -266,7 +312,8 @@ export class DividendSettlementService {
 
     const made = await this.dataSource.transaction(async (em) => {
       await em.query(`SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':dividend-settlement:' || $1))`, [quarter]);
-      if (!(await this.isEnabled(em))) return 'DISABLED' as const;
+      const g = await this.gate(em, quarter);
+      if (g !== 'OK') return g;
       const again = await this.findSettlement(quarter, em);
       if (again) return { row: again, created: false };
       // a snapshot that does not balance is recorded as FAILED with no items: nothing can ever be credited from it
@@ -315,7 +362,7 @@ export class DividendSettlementService {
       }
       return { row: (await this.findSettlement(quarter, em))!, created: true };
     });
-    if (made === 'DISABLED') return made;
+    if (typeof made === 'string') return made;
     if (made.created) {
       this.audit.info({
         action: 'admin.dividend.settlement.start',
@@ -356,7 +403,8 @@ export class DividendSettlementService {
    */
   private async payItem(itemId: string): Promise<ItemResult> {
     const outcome = await this.dataSource.transaction(async (em): Promise<{ r: ItemResult; credited?: CreditedInfo }> => {
-      if (!(await this.isEnabled(em))) return { r: 'DISABLED' };
+      // the switch AND the first quarter are re-read for every account: raising the first quarter past this one stops it at once
+      if ((await this.gate(em)) !== 'OK') return { r: 'DISABLED' };
       const items: Array<{ id: string; quarter: string; user_id: string; amount: string; points: string; fx: number; peg: number; sstatus: string }> =
         await em.query(
           `SELECT i.id, i.quarter, i.user_id, i.amount_twd_cents::text AS amount, i.points::text AS points,
@@ -368,6 +416,7 @@ export class DividendSettlementService {
       const item = items[0];
       if (!item) return { r: 'GONE' };
       if (item.sstatus !== 'RUNNING') return { r: 'HALTED' };
+      if ((await this.gate(em, item.quarter)) !== 'OK') return { r: 'DISABLED' }; // raised first quarter: this quarter is now before it
 
       const users: Array<{ status: string }> = await em.query(`SELECT status FROM users WHERE id = $1`, [item.user_id]);
       const wallets: Array<{ id: string }> = await em.query(`SELECT id FROM wallets WHERE user_id = $1 FOR UPDATE`, [item.user_id]);
@@ -469,7 +518,7 @@ export class DividendSettlementService {
   private async complete(quarter: string): Promise<'COMPLETED' | 'FAILED' | 'PARTIAL' | 'ALREADY_COMPLETED'> {
     const res = await this.dataSource.transaction(async (em) => {
       await em.query(`SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':dividend-settlement:' || $1))`, [quarter]);
-      if (!(await this.isEnabled(em))) return 'PARTIAL' as const;
+      if ((await this.gate(em, quarter)) !== 'OK') return 'PARTIAL' as const;
       const [locked]: Array<{ id: string; status: string }> = await em.query(
         `SELECT id, status FROM dividend_settlements WHERE quarter = $1 FOR UPDATE`,
         [quarter],
@@ -538,14 +587,20 @@ export class DividendSettlementService {
     }
   }
 
+  private refuseGate(g: Gate | SettlementOutcome, quarter: string, state: { fromQuarter: string | null }): void {
+    if (g === 'DISABLED') throw dividendAutoCreditDisabled();
+    if (g === 'FROM_REQUIRED') throw dividendAutoCreditFromRequired();
+    if (g === 'BEFORE_START') throw dividendQuarterBeforeStart(quarter, state.fromQuarter ?? '?');
+  }
+
   /** The run route: the same run, but every refusal is an HTTP error (409 switch off / quarter not locked / settlement FAILED). */
   async runQuarterStrict(quarter: string, actor: Pick<AuthUser, 'id' | 'email'>): Promise<SettlementRunResult> {
     if (!isQuarterPeriodKey(quarter)) throw dividendInvalid('quarter must look like 2026Q4', { field: 'quarter' });
-    if (!(await this.isEnabled())) throw dividendAutoCreditDisabled();
+    this.refuseGate(await this.gate(this.dataSource, quarter), quarter, await this.autoCreditState());
     const lock = await this.locks.state(quarter, this.now());
     if (!lock.locked) throw dividendQuarterNotLocked(quarter, lock.lockAt);
     const result = await this.runQuarter(quarter, actor);
-    if (result.outcome === 'DISABLED') throw dividendAutoCreditDisabled();
+    this.refuseGate(result.outcome, quarter, await this.autoCreditState());
     if (result.outcome === 'FAILED') throw dividendSettlementFailed(quarter);
     return result;
   }

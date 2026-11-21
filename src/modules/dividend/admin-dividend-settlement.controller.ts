@@ -30,9 +30,11 @@ export class AdminDividendSettlementController {
 
   @Get()
   @RequirePermissions(Permission.VIEW_MLM_COMSN)
-  @ApiOperation({ summary: 'Dividend settlements, newest quarter first (snapshot totals, status, item counts), paginated' })
+  @ApiOperation({ summary: 'Dividend settlements, newest quarter first (snapshot totals, status, item counts), paginated. meta.autoCredit = {enabled, fromQuarter, fromQuarterCode, armed}: the switch and the first quarter the automatic credit may settle' })
   async list(@Query() q: PaginationQueryDto) {
-    return { message: 'OK', data: await this.queries.list(normalizePagination(q.page, q.pageSize)) };
+    const r = await this.queries.list(normalizePagination(q.page, q.pageSize));
+    // extra keys must live INSIDE meta: the interceptor flattens {items, meta}
+    return { message: 'OK', data: r.items, meta: { ...r.meta, autoCredit: await this.settlements.autoCreditState() } };
   }
 
   @Get(':quarter')

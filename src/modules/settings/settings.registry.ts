@@ -136,6 +136,16 @@ export const SETTING_DEFS = {
     description:
       'C5: when on, a locked dividend quarter is settled automatically (hourly job, or the run route): the pool is frozen once into dividend_settlements / items and each account is credited to its wallet in its own transaction. Off (default) = nothing is written and nothing is credited. WARNING: do NOT turn on in a real environment before the client confirms Q1 (parallel with or replacing the GLOBAL fund) and C3b (per-region dividend); turning it on settles every locked quarter that has slots and is not settled yet.',
   },
+  dividendAutoCreditFromQuarter: {
+    kind: 'int',
+    min: 20001,
+    max: 21004,
+    nullable: true,
+    default: null,
+    description:
+      'C5 guard: the FIRST dividend quarter the automatic credit may settle, encoded YYYYQ (20264 = 2026 Q4; year 2000..2100, last digit 1..4). While it is empty NOTHING is settled even if dividendAutoCreditEnabled is on; quarters before it are never settled (the client may already have paid them by hand). Set it BEFORE turning the switch on. A COMPLETED or FAILED settlement is never touched by a later change.',
+    nullMeaning: 'Not set: the automatic credit settles nothing (the run route answers 409 DIVIDEND_AUTO_CREDIT_FROM_REQUIRED).',
+  },
   taxRatePercent: {
     kind: 'decimal',
     min: 0,
@@ -183,6 +193,10 @@ export function validateSettingValue(key: SettingKey, value: unknown): string | 
   }
   if (value < def.min || value > def.max) {
     return `${key} must be between ${def.min} and ${def.max}`;
+  }
+  // C5: YYYYQ encoding, the last digit is the quarter
+  if (key === 'dividendAutoCreditFromQuarter' && (value % 10 < 1 || value % 10 > 4)) {
+    return `${key} must end in a quarter digit 1..4 (e.g. 20264 = 2026 Q4)`;
   }
   return null;
 }

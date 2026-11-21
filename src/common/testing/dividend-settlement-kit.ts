@@ -134,6 +134,11 @@ export async function openDividendSettlementDb(base: string) {
     await ds.query(`DELETE FROM system_settings WHERE key = 'dividendAutoCreditEnabled'`);
     if (on !== null) await ds.query(`INSERT INTO system_settings (key, value) VALUES ('dividendAutoCreditEnabled', $1::jsonb)`, [JSON.stringify(on)]);
   };
+  /** dividendAutoCreditFromQuarter as its YYYYQ code (null = not set); the kit default is 20261 (2026 Q1) */
+  const setFrom = async (code: number | null) => {
+    await ds.query(`DELETE FROM system_settings WHERE key = 'dividendAutoCreditFromQuarter'`);
+    if (code !== null) await ds.query(`INSERT INTO system_settings (key, value) VALUES ('dividendAutoCreditFromQuarter', $1::jsonb)`, [JSON.stringify(code)]);
+  };
   const setXX = async (days: number | null) => {
     await ds.query(`DELETE FROM system_settings WHERE key = 'dividendEditWindowDays'`);
     await ds.query(`ALTER TABLE system_settings_history DISABLE TRIGGER trg_system_settings_history_append_only`);
@@ -196,9 +201,10 @@ export async function openDividendSettlementDb(base: string) {
     await ds.query('DELETE FROM audit_logs');
     await ds.query(`DELETE FROM system_settings WHERE key IN ('dividendAutoCreditEnabled', 'taxEnabled', 'taxRatePercent')`);
     await ds.query(`ALTER TABLE system_settings_history DISABLE TRIGGER trg_system_settings_history_append_only`);
-    await ds.query(`DELETE FROM system_settings_history WHERE key IN ('taxEnabled', 'taxRatePercent', 'dividendAutoCreditEnabled')`);
+    await ds.query(`DELETE FROM system_settings_history WHERE key IN ('taxEnabled', 'taxRatePercent', 'dividendAutoCreditEnabled', 'dividendAutoCreditFromQuarter')`);
     await ds.query(`ALTER TABLE system_settings_history ENABLE TRIGGER trg_system_settings_history_append_only`);
     await setXX(null);
+    await setFrom(20261);
     ctx.fx.rate = KIT_FX;
     ctx.fx.calls = 0;
     ctx.peg.value = KIT_PEG;
@@ -222,7 +228,7 @@ export async function openDividendSettlementDb(base: string) {
     return c;
   };
 
-  return { ...stack, ctx, U, sibling, setSwitch, setXX, mkUser, addSlots, mkOrder, cleanSlate, count, auditRows, close: () => dropScratchDb(ds, base) };
+  return { ...stack, ctx, U, sibling, setSwitch, setFrom, setXX, mkUser, addSlots, mkOrder, cleanSlate, count, auditRows, close: () => dropScratchDb(ds, base) };
 }
 
 export type DividendSettlementKit = Awaited<ReturnType<typeof openDividendSettlementDb>>;

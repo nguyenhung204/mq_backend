@@ -69,7 +69,7 @@ describe('settings registry', () => {
 
   it('declares exactly the phase-A keys plus the C1-8 tax keys and the C4 sub-account keys', () => {
     expect([...SETTING_KEYS].sort()).toEqual(
-      ['dividendAutoCreditEnabled', 'dividendEditWindowDays', 'maxSlotsPerAccount', 'maxSubAccountDepth', 'maxSubAccountsPerAccount', 'maxTotalSlots', 'proofStaleAutoCancelDays', 'refundOverdueDays', 'subAccountCreationsPerHour', 'taxEnabled', 'taxRatePercent'],
+      ['dividendAutoCreditEnabled', 'dividendAutoCreditFromQuarter', 'dividendEditWindowDays', 'maxSlotsPerAccount', 'maxSubAccountDepth', 'maxSubAccountsPerAccount', 'maxTotalSlots', 'proofStaleAutoCancelDays', 'refundOverdueDays', 'subAccountCreationsPerHour', 'taxEnabled', 'taxRatePercent'],
     );
     expect(isSettingKey('toString')).toBe(false);
     expect(isSettingKey('__proto__')).toBe(false);
@@ -95,6 +95,19 @@ describe('settings registry', () => {
     ['maxTotalSlots', 0, 'between'],
     ['maxTotalSlots', null, null],
     // C1-8 bool + decimal kinds
+    ['dividendAutoCreditFromQuarter', 20264, null],
+    ['dividendAutoCreditFromQuarter', 20001, null],
+    ['dividendAutoCreditFromQuarter', 21004, null],
+    ['dividendAutoCreditFromQuarter', null, null],
+    ['dividendAutoCreditFromQuarter', 20265, 'quarter digit'],
+    ['dividendAutoCreditFromQuarter', 20260, 'quarter digit'],
+    ['dividendAutoCreditFromQuarter', 20269, 'quarter digit'],
+    ['dividendAutoCreditFromQuarter', 19994, 'between'],
+    ['dividendAutoCreditFromQuarter', 21011, 'between'],
+    ['dividendAutoCreditFromQuarter', 2026, 'between'],
+    ['dividendAutoCreditFromQuarter', 20264.5, 'integer'],
+    ['dividendAutoCreditFromQuarter', '20264', 'integer'],
+    ['dividendAutoCreditFromQuarter', true, 'integer'],
     ['dividendAutoCreditEnabled', true, null],
     ['dividendAutoCreditEnabled', false, null],
     ['dividendAutoCreditEnabled', 'true', 'true or false'],

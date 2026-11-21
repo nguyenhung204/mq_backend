@@ -145,6 +145,33 @@ const URL = process.env.TEST_DB_URL;
       expect(a).toEqual({ actor_id: ADMIN.id, actor_email: ADMIN.email });
     });
 
+    it('run: switch ON but the first quarter NOT SET is 409 DIVIDEND_AUTO_CREDIT_FROM_REQUIRED; a quarter before it is 409 DIVIDEND_QUARTER_BEFORE_START (details); nothing is written either way', async () => {
+      await world([5, 95]);
+      await kit.setFrom(null);
+      const a = await http().post(`/admin/dividend/settlements/${Q3}/run`).send();
+      expect([a.status, a.body.data.code]).toEqual([409, 'DIVIDEND_AUTO_CREDIT_FROM_REQUIRED']);
+      await kit.setFrom(20264);
+      const b = await http().post(`/admin/dividend/settlements/${Q3}/run`).send();
+      expect([b.status, b.body.data.code]).toEqual([409, 'DIVIDEND_QUARTER_BEFORE_START']);
+      expect(b.body.data.details).toEqual({ quarter: Q3, fromQuarter: '2026Q4' });
+      expect(await kit.count('dividend_settlements')).toBe(0);
+      expect(await kit.count('wallet_transactions')).toBe(0);
+      await kit.setFrom(20263);
+      expect((await http().post(`/admin/dividend/settlements/${Q3}/run`).send()).body.data.outcome).toBe('COMPLETED');
+    });
+
+    it('list: meta.autoCredit shows the switch, the first quarter (key and code) and whether anything can be settled', async () => {
+      await kit.setFrom(null);
+      const off = await http().get('/admin/dividend/settlements');
+      expect(off.body.meta.autoCredit).toEqual({ enabled: false, fromQuarter: null, fromQuarterCode: null, armed: false });
+      await kit.setSwitch(true);
+      expect((await http().get('/admin/dividend/settlements')).body.meta.autoCredit).toEqual({ enabled: true, fromQuarter: null, fromQuarterCode: null, armed: false });
+      await kit.setFrom(20264);
+      const on = await http().get('/admin/dividend/settlements');
+      expect(on.body.meta).toMatchObject({ page: 1, total: 0, autoCredit: { enabled: true, fromQuarter: '2026Q4', fromQuarterCode: 20264, armed: true } });
+      expect(on.body.data).toEqual([]);
+    });
+
     it('run on a FAILED settlement is a 409 DIVIDEND_SETTLEMENT_FAILED', async () => {
       await world([5, 95]);
       const real = await kit.report.report(Q3);

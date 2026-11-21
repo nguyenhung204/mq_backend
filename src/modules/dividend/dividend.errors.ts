@@ -62,3 +62,20 @@ export const dividendSettlementNotFound = (quarter: string) =>
 
 export const dividendCreditNotFound = () =>
   new DomainException(ErrorCode.DIVIDEND_CREDIT_NOT_FOUND, 'Dividend credit not found', HttpStatus.NOT_FOUND);
+
+/** C5 guard: the switch is on but dividendAutoCreditFromQuarter is not set: nothing may be settled. */
+export const dividendAutoCreditFromRequired = () =>
+  new DomainException(
+    ErrorCode.DIVIDEND_AUTO_CREDIT_FROM_REQUIRED,
+    'Set the first quarter to settle (setting dividendAutoCreditFromQuarter) before the automatic dividend credit can run',
+    HttpStatus.CONFLICT,
+  );
+
+/** C5 guard: the quarter is earlier than dividendAutoCreditFromQuarter. */
+export const dividendQuarterBeforeStart = (quarter: string, fromQuarter: string) =>
+  new DomainException(
+    ErrorCode.DIVIDEND_QUARTER_BEFORE_START,
+    `Quarter ${quarter} is before the first quarter the automatic credit may settle (${fromQuarter})`,
+    HttpStatus.CONFLICT,
+    { quarter, fromQuarter },
+  );
