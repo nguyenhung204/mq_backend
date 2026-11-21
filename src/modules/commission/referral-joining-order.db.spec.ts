@@ -42,6 +42,7 @@ const URL = process.env.TEST_DB_URL;
         [U(n), `j${n}@x.io`],
       );
       await ds.getRepository(Order).insert({
+        regionCode: 'TW',
         id: U(1000 + n),
         code: `J${n}`,
         buyerId: U(n),

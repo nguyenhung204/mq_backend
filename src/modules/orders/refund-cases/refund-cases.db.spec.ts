@@ -128,6 +128,7 @@ const URL = process.env.TEST_DB_URL;
     seq += 1;
     const id = U(1000 + seq);
     await ds.getRepository(Order).insert({
+      regionCode: 'TW',
       id,
       code: `RC${seq}`,
       buyerId: BUYER,
@@ -1132,6 +1133,7 @@ const URL = process.env.TEST_DB_URL;
         seq += 1;
         const oid = U(2000 + seq);
         await ds.getRepository(Order).insert({
+          regionCode: 'TW',
           id: oid,
           code: `TR-${key}`,
           buyerId: B,

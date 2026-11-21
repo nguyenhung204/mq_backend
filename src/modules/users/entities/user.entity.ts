@@ -105,6 +105,10 @@ export class User {
   @Column({ name: 'joining_order_id', type: 'uuid', nullable: true })
   joiningOrderId: string | null;
 
+  /** C3a: the region the user has CHOSEN now (FK regions.code in the migration; changeable, each change audited). */
+  @Column({ name: 'region_code', type: 'varchar', length: 8, default: 'TW' })
+  regionCode: string;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

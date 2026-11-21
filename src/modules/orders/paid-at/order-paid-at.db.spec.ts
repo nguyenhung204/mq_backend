@@ -44,6 +44,7 @@ const URL = process.env.TEST_DB_URL;
     seq += 1;
     const id = U(1000 + seq);
     await ds.getRepository(Order).insert({
+      regionCode: 'TW',
       id, code: `P${seq}`, buyerId: U(1), shopId: U(2), status: 'DELIVERED',
       subtotal: '100.00', shippingFee: '0.00', total: '100.00',
       paymentMethod: 'OFF_PLATFORM', shippingAddress: { fullName: 'a' },

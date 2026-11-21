@@ -953,7 +953,7 @@ async function seed(): Promise<void> {
     }
 
     const order = await ordersRepo.save(ordersRepo.create({
-      code: opts.code, buyerId: opts.buyerId, shopId: approvedShop.id,
+      regionCode: 'TW', code: opts.code, buyerId: opts.buyerId, shopId: approvedShop.id,
       status: opts.status, subtotal: money(subtotal), shippingFee: sf, total: money(total),
       currency: 'TWD', paymentMethod: opts.pm, shippingAddress: seedAddr, note: opts.note,
       cancelReason: null,
@@ -1174,7 +1174,7 @@ async function seed(): Promise<void> {
     if (!order) {
       const lt = money(Number(variant.sellingPrice));
       order = await ordersRepo.save(ordersRepo.create({
-        code: rs.orderCode, buyerId: revBuyer.id, shopId: approvedShop.id,
+        regionCode: 'TW', code: rs.orderCode, buyerId: revBuyer.id, shopId: approvedShop.id,
         status: OrderStatus.DELIVERED, subtotal: lt, shippingFee: '50.00', total: money(Number(lt)+50),
         currency: 'TWD', paymentMethod: PaymentMethod.OFF_PLATFORM, shippingAddress: seedAddr,
         note: '[SEED] review eligibility order', cancelReason: null, paidAt: new Date(), deliveredAt: new Date(),

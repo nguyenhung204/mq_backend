@@ -49,6 +49,8 @@ import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
 import { Order } from './modules/orders/entities/order.entity';
 import { OrderProofFile } from './modules/orders/entities/order-proof-file.entity';
 import { OrderRefundObligation } from './modules/orders/entities/order-refund-obligation.entity';
+import { RegionsModule } from './modules/regions/regions.module';
+import { Region } from './modules/regions/entities/region.entity';
 import { RefundCase } from './modules/orders/refund-cases/entities/refund-case.entity';
 import { RefundCaseEvent } from './modules/orders/refund-cases/entities/refund-case-event.entity';
 import { SystemSettingHistory } from './modules/settings/entities/system-setting-history.entity';
@@ -151,6 +153,7 @@ import { FxModule } from './modules/fx/fx.module';
           OrderProofFile,
           OrderRefundObligation,
           RefundCase,
+          Region,
           RefundCaseEvent,
           WashTradingFlag,
           SystemSetting,
@@ -252,6 +255,7 @@ import { FxModule } from './modules/fx/fx.module';
     SettingsModule,
     AccountingExportModule,
     DividendModule,
+    RegionsModule,
   ],
   controllers: [HealthController],
   providers: [

@@ -206,6 +206,7 @@ async function upsertDeliveredOrder(
   const shippingFee = '0.00';
   const order = await orders.save(
     orders.create({
+      regionCode: 'TW',
       code: input.code,
       buyerId: input.buyerId,
       shopId: input.shopId,

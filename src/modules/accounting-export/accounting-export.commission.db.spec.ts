@@ -92,6 +92,7 @@ const URL = process.env.TEST_DB_URL;
     const mkOrder = async (total: string) => {
       const id = randomUUID();
       await ds.getRepository(Order).insert({
+        regionCode: 'TW',
         id,
         code: `O${id.slice(0, 8)}`,
         buyerId: randomUUID(),

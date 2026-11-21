@@ -455,6 +455,7 @@ const URL = process.env.TEST_DB_URL;
 
     async function order(n: number, o: { total: string; shipping: string; status?: string; eligibleAt: string | null }) {
       await ds.getRepository(Order).insert({
+        regionCode: 'TW',
         id: U(1000 + n), code: `R${n}`, buyerId: U(1), shopId: U(2), status: o.status ?? 'DELIVERED',
         subtotal: o.total, shippingFee: o.shipping, total: o.total,
         paymentMethod: 'OFF_PLATFORM', shippingAddress: { fullName: 'a' },

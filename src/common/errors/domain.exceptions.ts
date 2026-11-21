@@ -1217,3 +1217,15 @@ export class FxRateChangedException extends DomainException {
     );
   }
 }
+
+/** C3a: a region code that is unknown, or known but switched off (400). */
+export class RegionInvalidException extends DomainException {
+  constructor(regionCode: unknown) {
+    super(
+      ErrorCode.REGION_INVALID,
+      'Region is not valid or is not enabled',
+      HttpStatus.BAD_REQUEST,
+      { regionCode },
+    );
+  }
+}

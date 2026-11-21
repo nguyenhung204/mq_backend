@@ -65,6 +65,7 @@ const URL = process.env.TEST_DB_URL;
   async function mkOrder(buyerId: string, subtotal: string, o: { status?: string; eligible?: Date | null; before?: Date | null } = {}) {
     const id = randomUUID();
     await ds.getRepository(Order).insert({
+      regionCode: 'TW',
       id, code: `O${id.slice(0, 8)}`, buyerId, shopId: randomUUID(), status: o.status ?? 'DELIVERED',
       subtotal, shippingFee: '0.00', total: subtotal,
       paymentMethod: 'BANK_TRANSFER', shippingAddress: { fullName: 'x', phone: '1', line1: 'a', city: 'c' },

@@ -29,6 +29,7 @@ const URL = process.env.TEST_DB_URL;
 
   async function seed(n: number, over: Record<string, unknown> = {}) {
     await ds.getRepository(Order).insert({
+      regionCode: 'TW',
       id: U(n), code: `T${n}`, buyerId: U(1), shopId: U(2), status: 'PENDING',
       subtotal: '10.00', shippingFee: '0.00', total: '10.00',
       paymentMethod: 'OFF_PLATFORM', shippingAddress: { fullName: 'a' },

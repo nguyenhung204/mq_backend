@@ -91,6 +91,7 @@ const URL = process.env.TEST_DB_URL;
       seq += 1;
       const oid = U(100 + seq);
       await ds.getRepository(Order).insert({
+        regionCode: 'TW',
         id: oid,
         code: `SLA${seq}`,
         buyerId: U(1),

@@ -81,6 +81,10 @@ export class Order {
   @Column({ name: 'shipping_address', type: 'simple-json' })
   shippingAddress: OrderShippingAddress;
 
+  /** C3a: region the order was placed in (stamped at checkout, immutable: DB trigger; no DB default on purpose). */
+  @Column({ name: 'region_code', type: 'varchar', length: 8 })
+  regionCode: string;
+
   @Column({ name: 'cancel_reason', type: 'varchar', length: 500, nullable: true })
   cancelReason: string | null;
 
