@@ -160,6 +160,14 @@ export class DividendSettlements1724830000000 implements MigrationInterface {
           RAISE EXCEPTION 'the amount of dividend item % is immutable', OLD.id;
         END IF;
         IF OLD.status = 'PENDING' THEN
+          IF NEW.status <> 'PENDING' THEN
+            -- an item is paid / skipped only while its settlement is RUNNING; the share lock makes a concurrent
+            -- RUNNING -> FAILED wait for this transaction, so nothing is credited after a FAILED is visible
+            SELECT status INTO st FROM dividend_settlements WHERE quarter = OLD.quarter FOR SHARE;
+            IF st IS DISTINCT FROM 'RUNNING' THEN
+              RAISE EXCEPTION 'dividend settlement % is %: its items can no longer be paid', OLD.quarter, st;
+            END IF;
+          END IF;
           RETURN NEW;
         END IF;
         -- a CREDITED item may get its wallet transaction once, in the transaction that credited it

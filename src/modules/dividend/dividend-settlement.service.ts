@@ -383,8 +383,9 @@ export class DividendSettlementService {
               : null;
       if (skipReason) {
         const [rows] = (await em.query(
-          `UPDATE dividend_settlement_items SET status = 'SKIPPED_NO_WALLET', meta = $2::jsonb, updated_at = now()
-            WHERE id = $1 AND status = 'PENDING' RETURNING id`,
+          `UPDATE dividend_settlement_items i SET status = 'SKIPPED_NO_WALLET', meta = $2::jsonb, updated_at = now()
+            WHERE i.id = $1 AND i.status = 'PENDING'
+              AND EXISTS (SELECT 1 FROM dividend_settlements s WHERE s.quarter = i.quarter AND s.status = 'RUNNING') RETURNING i.id`,
           [itemId, JSON.stringify({ reason: skipReason })],
         )) as [Array<{ id: string }>, number];
         return rows.length === 1 ? { r: 'SKIPPED', credited: { skipReason, item } } : { r: 'GONE' };
@@ -393,8 +394,9 @@ export class DividendSettlementService {
       const points = Number(item.points);
       if (!Number.isFinite(points) || points <= 0) throw new Error(`dividend item ${itemId} has no payable points`);
       const [claimed] = (await em.query(
-        `UPDATE dividend_settlement_items SET status = 'CREDITED', credited_at = now(), updated_at = now()
-          WHERE id = $1 AND status = 'PENDING' RETURNING id`,
+        `UPDATE dividend_settlement_items i SET status = 'CREDITED', credited_at = now(), updated_at = now()
+          WHERE i.id = $1 AND i.status = 'PENDING'
+            AND EXISTS (SELECT 1 FROM dividend_settlements s WHERE s.quarter = i.quarter AND s.status = 'RUNNING') RETURNING i.id`,
         [itemId],
       )) as [Array<{ id: string }>, number];
       if (claimed.length !== 1) return { r: 'GONE' };

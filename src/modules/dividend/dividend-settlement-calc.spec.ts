@@ -79,6 +79,7 @@ describe('dividend settlement money (BigInt oracle, INV-D3)', () => {
     const base = { quarter: '2026Q3', poolCents: 3000n, remainderCents: 0n, taxBps: 0, rateIntervals: [{ rateBps: 1000 }], fxRate: 0.03, pointUsdValue: 1, items };
     const h = snapshotHash(base);
     expect(h).toMatch(/^[0-9a-f]{64}$/);
+    expect(snapshotHash({ ...base, rateIntervals: [{ rateBps: 1000 }].map((o) => Object.fromEntries(Object.entries(o).reverse())) })).toBe(h); // key order inside the intervals does not matter (jsonb reorders keys)
     expect(snapshotHash({ ...base, items: [...items].reverse().sort((x, y) => (x.userId < y.userId ? -1 : 1)) })).toBe(h);
     for (const change of [
       { quarter: '2026Q2' },

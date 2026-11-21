@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { openDividendSettlementDb, DividendSettlementKit, Q3, KIT_FX, KIT_PEG } from '../../common/testing/dividend-settlement-kit';
 import { NotificationType } from '../../common/constants/notification-type';
+import { snapshotHash } from './dividend-settlement-calc';
 import { DividendSettlements1724830000000 } from '../../database/migrations/1724830000000-DividendSettlements';
 
 /**
@@ -150,6 +151,73 @@ const URL = process.env.TEST_DB_URL;
     });
   });
 
+  describe('no credit once a settlement is FAILED, and a snapshot race', () => {
+    it('the database refuses to pay or skip an item of a settlement that is not RUNNING (trigger), even if the application checked too early', async () => {
+      await world([5, 95]);
+      let n = 0;
+      kit.service.beforeItem = async () => {
+        n += 1;
+        if (n === 2) await kit.setSwitch(false);
+      };
+      await kit.service.runQuarter(Q3); // one paid, one pending
+      kit.service.beforeItem = null;
+      await kit.ds.query(`UPDATE dividend_settlements SET status = 'FAILED', finished_at = now() WHERE quarter = $1`, [Q3]);
+      await expect(kit.ds.query(`UPDATE dividend_settlement_items SET status = 'CREDITED' WHERE status = 'PENDING'`)).rejects.toThrow(/can no longer be paid/);
+      await expect(kit.ds.query(`UPDATE dividend_settlement_items SET status = 'SKIPPED_NO_WALLET' WHERE status = 'PENDING'`)).rejects.toThrow(/can no longer be paid/);
+      // and through the service, with the switch on: HALTED, no transaction
+      await kit.setSwitch(true);
+      const before = await kit.count('wallet_transactions');
+      expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'FAILED', credited: 0 });
+      expect(await kit.count('wallet_transactions')).toBe(before);
+    });
+
+    it('switch turned off while the report is being computed: the snapshot transaction sees it and writes nothing', async () => {
+      await world([5, 95]);
+      const real = await kit.report.report(Q3);
+      const spy = jest.spyOn(kit.report, 'report').mockImplementation(async () => {
+        await kit.setSwitch(false);
+        return real;
+      });
+      expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'DISABLED' });
+      spy.mockRestore();
+      expect(await kit.count('dividend_settlements')).toBe(0);
+      expect(await kit.count('dividend_settlement_items')).toBe(0);
+      expect(await kit.count('wallet_transactions')).toBe(0);
+      expect(await kit.count('audit_logs')).toBe(0);
+    });
+
+    it('two instances compute different reports at the same time: the one that inserts first wins, the other keeps the stored snapshot and its own numbers are dropped', async () => {
+      await world([3, 7]);
+      const slow = await kit.sibling();
+      try {
+        const real = await slow.report.report(Q3);
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((r) => {
+          release = r;
+        });
+        // the slow instance has already read a (bigger, stale) report when the fast one settles the quarter
+        jest.spyOn(slow.report, 'report').mockImplementation(async () => {
+          await gate;
+          return { ...real, totals: { ...real.totals, poolCents: real.totals.poolCents * 2 }, byAccount: real.byAccount.map((a) => ({ ...a, shareNtd: a.shareNtd * 2 })) } as never;
+        });
+        const slowRun = slow.service.runQuarter(Q3);
+        await new Promise((r) => setTimeout(r, 200));
+        expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'COMPLETED', snapshotCreated: true });
+        const frozen = await items();
+        release();
+        const r = await slowRun;
+        expect(r.snapshotCreated).toBe(false);
+        expect(await items()).toEqual(frozen);
+        expect(await kit.count('dividend_settlements')).toBe(1);
+        expect((await settlement()).pool).toBe('10000000');
+        expect(await dividendTxs()).toHaveLength(2);
+      } finally {
+        jest.restoreAllMocks();
+        await slow.close();
+      }
+    });
+  });
+
   describe('INV-D1: switch off writes nothing', () => {
     it('cron path and run path with the switch off (never set, and set to false) leave every C5 table, the wallets and the audit log untouched', async () => {
       await kit.mkOrder('1000000.00');
@@ -208,6 +276,25 @@ const URL = process.env.TEST_DB_URL;
     });
   });
 
+  describe('INV-D1 (completion)', () => {
+    it('switched off right after the last account was paid: the books are not closed (RUNNING, no completed audit) until it is switched on again', async () => {
+      await world([5, 95]);
+      kit.service.afterCredit = async (id, em) => {
+        const [left] = await em.query(`SELECT COUNT(*)::int AS n FROM dividend_settlement_items WHERE status = 'PENDING' AND id <> $1`, [id]);
+        if (left.n === 0) await kit.ds.query(`UPDATE system_settings SET value = 'false'::jsonb WHERE key = 'dividendAutoCreditEnabled'`).catch(() => undefined);
+      };
+      // the UPDATE above runs on another connection and commits at once: visible to the completion step
+      const r = await kit.service.runQuarter(Q3);
+      kit.service.afterCredit = null;
+      expect(r).toMatchObject({ outcome: 'PARTIAL', credited: 2, pending: 0 });
+      expect((await settlement()).status).toBe('RUNNING');
+      expect(await kit.auditRows('admin.dividend.settlement.completed', 1)).toBe(0);
+      await kit.setSwitch(true);
+      expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'COMPLETED', credited: 0 });
+      expect(await dividendTxs()).toHaveLength(2);
+    });
+  });
+
   describe('happy path, oracle, reconciliation (INV-D3, D5, D8)', () => {
     it('doc example: 1,000,000 TWD x 10% = 100,000; 5 of 100 slots = 5,000 TWD; wallet credited with the derived points, one DIVIDEND transaction per account', async () => {
       await world([5, 95]);
@@ -216,6 +303,19 @@ const URL = process.env.TEST_DB_URL;
       const s = await settlement();
       expect(s).toMatchObject({ status: 'COMPLETED', pool: '10000000', rem: '0', paid: '10000000', item_count: 2, total_slots: 100, tax_bps: 0, fx_rate: KIT_FX, point_usd_value: KIT_PEG });
       expect(s.report_hash).toMatch(/^[0-9a-f]{64}$/);
+      const stored = await items();
+      expect(
+        snapshotHash({
+          quarter: Q3,
+          poolCents: BigInt(s.pool),
+          remainderCents: BigInt(s.rem),
+          taxBps: s.tax_bps,
+          rateIntervals: s.rate_intervals,
+          fxRate: s.fx_rate,
+          pointUsdValue: s.point_usd_value,
+          items: stored.map((x) => ({ userId: x.user_id, slots: x.slots, amountTwdCents: BigInt(x.cents), points: x.points, status: 'PENDING' as const })),
+        }),
+      ).toBe(s.report_hash); // the hash really covers the stored figures
       expect(new Date(s.lock_at).toISOString()).toBe('2026-09-30T16:01:00.000Z'); // 00:01 Taipei (UTC+8) of the day after the quarter
       const rows = await items();
       expect(rows.map((x) => [x.slots, x.cents, x.points, x.status])).toEqual([

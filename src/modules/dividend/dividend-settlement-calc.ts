@@ -64,6 +64,15 @@ export function isBalanced(poolCents: bigint, remainderCents: bigint, itemCents:
   return sum + remainderCents === poolCents;
 }
 
+/** JSON with the keys of every object sorted: the same figures hash the same whatever order jsonb gives them back in */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map((k) => [k, canonical((value as Record<string, unknown>)[k])]));
+  }
+  return value;
+}
+
 /** sha256 over a canonical (key order fixed) rendering of everything the snapshot froze. */
 export function snapshotHash(s: {
   quarter: string;
@@ -80,7 +89,7 @@ export function snapshotHash(s: {
     poolCents: s.poolCents.toString(),
     remainderCents: s.remainderCents.toString(),
     taxBps: s.taxBps,
-    rateIntervals: s.rateIntervals,
+    rateIntervals: canonical(s.rateIntervals),
     fxRate: s.fxRate,
     pointUsdValue: s.pointUsdValue,
     items: s.items.map((i) => [i.userId, i.slots, i.amountTwdCents.toString(), i.points, i.status]),

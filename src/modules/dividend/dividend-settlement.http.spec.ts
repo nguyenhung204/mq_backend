@@ -264,7 +264,9 @@ const URL = process.env.TEST_DB_URL;
     it('streams BOM + header + one row per item + TOTAL lines, equal to the database and to the wallet transactions (INV-D8); the lease is released', async () => {
       await world([1, 2, 3, 4, 5, 6, 7]);
       await kit.ds.query(`UPDATE users SET full_name = '=HYPERLINK("x")' WHERE id = $1`, [kit.U(10)]);
-      await kit.service.runQuarter(Q3);
+      await kit.addSlots(kit.U(10), 2, '2026Q2');
+      await kit.mkOrder('5000.00', { eligibleAt: '2026-05-10T04:00:00.000Z' });
+      await kit.service.runAll(); // 2026Q2 and 2026Q3: the quarter filter must keep Q2 out
       const res = await csv(`/admin/accounting-export/dividend-settlements?quarter=${Q3}`);
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toBe('text/csv; charset=utf-8');
@@ -298,7 +300,10 @@ const URL = process.env.TEST_DB_URL;
       const totals = lines.filter((l) => l.startsWith('TOTAL') || l.startsWith('"TOTAL'));
       const credited = totals.find((l) => l.includes('TOTAL CREDITED'))!.split(',');
       const [sums] = await kit.ds.query(
-        `SELECT SUM(i.amount_twd_cents)::text AS c, SUM(i.points)::text AS p, (SELECT SUM(t.amount)::text FROM wallet_transactions t WHERE t.reason = 'DIVIDEND') AS tx FROM dividend_settlement_items i WHERE i.status = 'CREDITED'`,
+        `SELECT SUM(i.amount_twd_cents)::text AS c, SUM(i.points)::text AS p,
+                (SELECT SUM(t.amount)::text FROM wallet_transactions t JOIN dividend_settlement_items x ON x.id = t.ref_id AND t.ref_type = 'dividend_settlement_item' WHERE t.reason = 'DIVIDEND' AND x.quarter = $1) AS tx
+           FROM dividend_settlement_items i WHERE i.status = 'CREDITED' AND i.quarter = $1`,
+        [Q3],
       );
       expect(credited[h.indexOf('points')]).toBe(sums.p);
       expect(sums.p).toBe(sums.tx);
