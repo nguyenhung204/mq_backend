@@ -669,6 +669,14 @@ const URL = process.env.TEST_DB_URL;
       expect((await row(id)).password_hash).toBe('x');
       // the conditional write itself: a row that is not ACTIVE is never written
       expect(await kit.users.updatePasswordHashIfActive(id, 'h:late')).toBe(false);
+      // the row stops being ACTIVE between the read and the write: the answer is a refusal, the code is not consumed
+      await kit.ds.query(`UPDATE users SET status = 'ACTIVE' WHERE id = $1`, [id]);
+      await auth.requestPasswordResetOtp(e);
+      const lost = jest.spyOn(kit.users, 'updatePasswordHashIfActive').mockResolvedValueOnce(false);
+      await expect(auth.resetPassword(e, code, 'Another-pw-1')).rejects.toMatchObject({ code: ErrorCode.INVALID_OTP });
+      lost.mockRestore();
+      expect(redis.store.has(`otp:password-reset:${e}`)).toBe(true);
+      await kit.ds.query(`UPDATE users SET status = 'LOCKED' WHERE id = $1`, [id]);
       await kit.ds.query(`UPDATE users SET status = 'ACTIVE' WHERE id = $1`, [id]);
       await auth.requestPasswordResetOtp(e);
       await auth.resetPassword(e, code, 'Another-pw-1');
