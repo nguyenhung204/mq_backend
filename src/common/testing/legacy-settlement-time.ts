@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unused-vars -- frozen verbatim copy: two constants it declares are not read here */
 /**
  * C3a INV-G9: the oracle of the regression spec region-clock.spec.ts: the helpers as they were before C3a. The block `legacy()` below is a FROZEN VERBATIM COPY of those two files at
  * a84fe54 (only `export` removed): do not edit it, it is the oracle.
