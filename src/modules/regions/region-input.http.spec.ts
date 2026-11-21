@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import { listenLoopback } from '../../common/testing/loopback';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AdminOrdersController } from '../orders/admin-orders.controller';
@@ -42,6 +43,7 @@ describe('hostile regionCode over HTTP (C3a)', () => {
   );
   const regions = new RegionsService({ findOne } as never);
   let app: INestApplication;
+  let baseUrl: string;
   const allowAll = {
     canActivate: (ctx: { switchToHttp: () => { getRequest: () => { user?: unknown } } }) => {
       ctx.switchToHttp().getRequest().user = { id: 'u1', roles: [UserRole.BUYER, UserRole.ADMIN] };
@@ -84,6 +86,7 @@ describe('hostile regionCode over HTTP (C3a)', () => {
     // the exact pipe options of src/http-setup.ts
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
     await app.init();
+    baseUrl = await listenLoopback(app);
   });
   afterAll(async () => {
     await app.close();
@@ -105,27 +108,27 @@ describe('hostile regionCode over HTTP (C3a)', () => {
   };
 
   it.each(CODES)('PATCH /users/me/region: %s -> 400 REGION_INVALID, no database lookup', async (_n, v) => {
-    expectRegionInvalid(await request(app.getHttpServer()).patch('/users/me/region').send({ regionCode: v }));
+    expectRegionInvalid(await request(baseUrl).patch('/users/me/region').send({ regionCode: v }));
   });
 
   it.each(CODES)('POST /orders/checkout: %s -> 400 REGION_INVALID, no database lookup', async (_n, v) => {
-    expectRegionInvalid(await request(app.getHttpServer()).post('/orders/checkout').send({ ...cart, regionCode: v }));
+    expectRegionInvalid(await request(baseUrl).post('/orders/checkout').send({ ...cart, regionCode: v }));
   });
 
   it.each(CODES)('POST /admin/orders/checkout: %s -> 400 REGION_INVALID, no database lookup', async (_n, v) => {
     expectRegionInvalid(
-      await request(app.getHttpServer()).post('/admin/orders/checkout').send({ ...cart, buyerId: '00000000-0000-4000-8000-000000000002', regionCode: v }),
+      await request(baseUrl).post('/admin/orders/checkout').send({ ...cart, buyerId: '00000000-0000-4000-8000-000000000002', regionCode: v }),
     );
   });
 
   it.each(CODES)('POST /auth/register: %s -> 400 REGION_INVALID, no database lookup', async (_n, v) => {
     expectRegionInvalid(
-      await request(app.getHttpServer()).post('/auth/register').send({ email: 'a@b.co', password: 'Password1', regionCode: v }),
+      await request(baseUrl).post('/auth/register').send({ email: 'a@b.co', password: 'Password1', regionCode: v }),
     );
   });
 
   it('an unknown but well-formed code reaches the lookup and is refused with REGION_INVALID', async () => {
-    const res = await request(app.getHttpServer()).patch('/users/me/region').send({ regionCode: 'us' });
+    const res = await request(baseUrl).patch('/users/me/region').send({ regionCode: 'us' });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('REGION_INVALID');
     expect(findOne).toHaveBeenCalledWith({ where: { code: 'US' } });
@@ -133,7 +136,7 @@ describe('hostile regionCode over HTTP (C3a)', () => {
 
   it('too long or empty is refused by the pipe (400) before any service runs', async () => {
     for (const v of ['TWTWTWTWT', '']) {
-      const res = await request(app.getHttpServer()).patch('/users/me/region').send({ regionCode: v });
+      const res = await request(baseUrl).patch('/users/me/region').send({ regionCode: v });
       expect(res.status).toBe(400);
     }
     expect(findOne).not.toHaveBeenCalled();
@@ -141,13 +144,13 @@ describe('hostile regionCode over HTTP (C3a)', () => {
 
   it('a wrong JSON type is a validation 400 from the pipe (not a 500)', async () => {
     for (const v of [5, {}, [], true]) {
-      const res = await request(app.getHttpServer()).patch('/users/me/region').send({ regionCode: v });
+      const res = await request(baseUrl).patch('/users/me/region').send({ regionCode: v });
       expect(res.status).toBe(400);
     }
   });
 
   it('a valid region in any case passes the lookup (control)', async () => {
-    const res = await request(app.getHttpServer()).patch('/users/me/region').send({ regionCode: ' vn ' });
+    const res = await request(baseUrl).patch('/users/me/region').send({ regionCode: ' vn ' });
     expect(res.status).toBe(200);
     expect(findOne).toHaveBeenCalledWith({ where: { code: 'VN' } });
   });
@@ -162,8 +165,8 @@ describe('hostile regionCode over HTTP (C3a)', () => {
         forwarded(a[3]);
         return { message: 'ok', data: {} };
       }) as never);
-      await request(app.getHttpServer()).post('/orders/checkout').send({ ...cart, regionCode: 'VN' }).expect(201);
-      await request(app.getHttpServer())
+      await request(baseUrl).post('/orders/checkout').send({ ...cart, regionCode: 'VN' }).expect(201);
+      await request(baseUrl)
         .post('/admin/orders/checkout')
         .send({ ...cart, buyerId: '00000000-0000-4000-8000-000000000002', regionCode: 'SG' })
         .expect(201);

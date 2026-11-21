@@ -4,6 +4,7 @@ import { Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import request from 'supertest';
+import { listenLoopback } from '../../../common/testing/loopback';
 import { PaymentMethod } from '../../../common/constants/payment-method';
 import { UserRole } from '../../../common/constants/user-role';
 import { RmaEscalationRequiredException } from '../../../common/errors/domain.exceptions';
@@ -34,6 +35,7 @@ const URL = process.env.TEST_DB_URL;
   jest.setTimeout(120000);
   let ds: DataSource;
   let app: INestApplication;
+  let baseUrl: string;
   let recorder: RefundCaseRecorder;
   const markRefundSent = jest.fn();
   const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -43,7 +45,7 @@ const URL = process.env.TEST_DB_URL;
   let seq = 0;
 
   const as = (id: string, role: UserRole) => ({ 'x-uid': id, 'x-roles': role });
-  const get = (path: string, h: Record<string, string>) => request(app.getHttpServer()).get(path).set(h);
+  const get = (path: string, h: Record<string, string>) => request(baseUrl).get(path).set(h);
 
   async function rmaCase(opts: { proof: boolean; rmaStatus?: string }) {
     seq += 1;
@@ -106,6 +108,7 @@ const URL = process.env.TEST_DB_URL;
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
     app.useGlobalInterceptors(new ResponseInterceptor(new Reflector(), { signPrivateUrlsIn: async (d: unknown) => d } as never));
     await app.init();
+    baseUrl = await listenLoopback(app);
   });
   afterAll(async () => {
     await app.close();
@@ -183,7 +186,7 @@ const URL = process.env.TEST_DB_URL;
   it('the override refusal "needs SLA escalation" has its own error code over HTTP; the proof refusal keeps RMA_NOT_PENDING', async () => {
     const id = await rmaCase({ proof: false });
     markRefundSent.mockRejectedValueOnce(new RmaEscalationRequiredException());
-    const res = await request(app.getHttpServer())
+    const res = await request(baseUrl)
       .post(`/admin/refund-cases/${id}/override`)
       .set(as(STAFF, UserRole.ADMIN))
       .send({ toStatus: 'SELLER_MARKED_PAID', reason: 'support decided' });

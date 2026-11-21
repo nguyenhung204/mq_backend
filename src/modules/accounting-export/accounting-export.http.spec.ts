@@ -6,6 +6,7 @@ import { Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import request from 'supertest';
+import { listenLoopback } from '../../common/testing/loopback';
 import { ResponseInterceptor } from '../../common/interceptors/response.interceptor';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
@@ -36,6 +37,7 @@ const URL = process.env.TEST_DB_URL;
   jest.setTimeout(180000);
   let ds: DataSource;
   let app: INestApplication;
+  let baseUrl: string;
   let limiter: InMemoryExportLimiter;
   let exp: AccountingExportService;
   const audit = { info: jest.fn(), error: jest.fn(), warn: jest.fn() };
@@ -61,7 +63,7 @@ const URL = process.env.TEST_DB_URL;
   };
   /** raw bytes of a response: the BOM must be exactly EF BB BF */
   const get = (path: string) =>
-    request(app.getHttpServer())
+    request(baseUrl)
       .get(`/api/x${path}${range}`.replace('/api/x', ''))
       .buffer(true)
       .parse((res, cb) => {
@@ -129,6 +131,7 @@ const URL = process.env.TEST_DB_URL;
     app = mod.createNestApplication();
     app.useGlobalInterceptors(new ResponseInterceptor(new Reflector(), { signPrivateUrlsIn: async (d: unknown) => d } as never));
     await app.init();
+    baseUrl = await listenLoopback(app);
   });
   afterAll(async () => {
     await app.close();
@@ -164,9 +167,9 @@ const URL = process.env.TEST_DB_URL;
   });
 
   it('the lease is released when the client aborts mid-download, and the next download works', async () => {
-    const addr = app.getHttpServer().listen(0).address() as { port: number };
+    const port = Number(baseUrl.split(':').pop());
     await new Promise<void>((resolve) => {
-      const req = http.get({ port: addr.port, path: `/admin/accounting-export/wallet-transactions${range}` }, (res) => {
+      const req = http.get({ host: '127.0.0.1', port, path: `/admin/accounting-export/wallet-transactions${range}` }, (res) => {
         res.once('data', () => {
           req.destroy(); // gone after the first chunk
           resolve();
@@ -177,7 +180,6 @@ const URL = process.env.TEST_DB_URL;
     await poll(() => limiter.size === 0);
     expect(limiter.size).toBe(0);
     expect((await get('/admin/accounting-export/wallet-transactions')).status).toBe(200);
-    app.getHttpServer().close();
   });
 
   it('the new self_dealing column is reachable over HTTP: last column, true only on the marked row, 40 credits in all', async () => {

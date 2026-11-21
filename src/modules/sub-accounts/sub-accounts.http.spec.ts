@@ -3,6 +3,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import { listenLoopback } from '../../common/testing/loopback';
 import { Permission } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import { IDEMPOTENT_KEY } from '../../common/decorators/idempotent.decorator';
@@ -32,6 +33,7 @@ describe('sub-account routes (C4)', () => {
     rootOf: jest.fn(async () => ({ message: 'ok', data: {} })),
   };
   let app: INestApplication;
+  let baseUrl: string;
 
   beforeAll(async () => {
     const mod = await Test.createTestingModule({
@@ -51,13 +53,14 @@ describe('sub-account routes (C4)', () => {
     app = mod.createNestApplication();
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
     await app.init();
+    baseUrl = await listenLoopback(app);
   });
   afterAll(async () => {
     await app.close();
   });
   beforeEach(() => jest.clearAllMocks());
 
-  const http = () => request(app.getHttpServer());
+  const http = () => request(baseUrl);
 
   it('every write route is @Idempotent and the real interceptor refuses it without Idempotency-Key', () => {
     const writes: Array<[new (...args: never[]) => object, string, string]> = [

@@ -4,6 +4,7 @@ import { Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
+import { listenLoopback } from '../../common/testing/loopback';
 import { UserRole } from '../../common/constants/user-role';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
@@ -26,6 +27,7 @@ const URL = process.env.TEST_DB_URL;
   jest.setTimeout(120000);
   let kit: SubAccountsKit;
   let app: INestApplication;
+  let baseUrl: string;
   let redis: any;
   let owner: string;
   const auth = { sendResetOtp: jest.fn(async () => true) };
@@ -73,6 +75,7 @@ const URL = process.env.TEST_DB_URL;
       new IdempotencyInterceptor(reflector, redis),
     );
     await app.init();
+    baseUrl = await listenLoopback(app);
   });
   beforeEach(async () => {
     owner = await kit.mkUser(); // a fresh owner per test: counters are asserted exactly
@@ -88,12 +91,12 @@ const URL = process.env.TEST_DB_URL;
       await kit.core.createUnder(owner, { email: `a${i}${randomUUID().slice(0, 6)}@x.io`, passwordHash: 'h' }, 'ADMIN', { id: owner });
     }
     await kit.core.createUnder(owner, { email: `p${randomUUID().slice(0, 6)}@x.io`, passwordHash: 'h' }, 'OWNER', { id: owner });
-    const res = await request(app.getHttpServer()).get('/sub-accounts?page=1&pageSize=2').set(h());
+    const res = await request(baseUrl).get('/sub-accounts?page=1&pageSize=2').set(h());
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body.data)).toBe(true);
     expect(res.body.data).toHaveLength(2);
     expect(res.body.meta).toEqual({ page: 1, pageSize: 2, total: 3, totalPages: 2, subAccountCount: 3, cap: 100, pendingCount: 1 });
-    const second = await request(app.getHttpServer()).get('/sub-accounts?page=2&pageSize=2').set(h());
+    const second = await request(baseUrl).get('/sub-accounts?page=2&pageSize=2').set(h());
     expect(second.body.data).toHaveLength(1);
     expect(second.body.data[0].status).toBe('PENDING_ACTIVATION');
     expect(Object.keys(second.body.data[0]).sort()).toEqual(['createdAt', 'email', 'fullName', 'id', 'regionCode', 'status', 'subAccountCount']);
@@ -101,21 +104,21 @@ const URL = process.env.TEST_DB_URL;
 
   it('the one-time invite token is returned once and is NOT kept in the idempotency store; a replay returns null for it', async () => {
     const key = { 'Idempotency-Key': `inv-${randomUUID()}` };
-    const first = await request(app.getHttpServer()).post('/sub-accounts/invites').set(h()).set(key);
+    const first = await request(baseUrl).post('/sub-accounts/invites').set(h()).set(key);
     expect(first.status).toBe(201);
     const token: string = first.body.data.token;
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const stored = [...redis.store.values()].join('|');
     expect(stored).toContain(first.body.data.id); // the record exists...
     expect(stored).not.toContain(token); // ...without the secret
-    const replay = await request(app.getHttpServer()).post('/sub-accounts/invites').set(h()).set(key);
+    const replay = await request(baseUrl).post('/sub-accounts/invites').set(h()).set(key);
     expect(replay.status).toBe(201);
     expect(replay.body.data.id).toBe(first.body.data.id);
     expect(replay.body.data.token).toBeNull();
   });
 
   it('create over HTTP: PENDING_ACTIVATION in the response, no code or password anywhere in it', async () => {
-    const res = await request(app.getHttpServer())
+    const res = await request(baseUrl)
       .post('/sub-accounts')
       .set(h())
       .set({ 'Idempotency-Key': `c-${randomUUID()}` })
@@ -128,7 +131,7 @@ const URL = process.env.TEST_DB_URL;
 
   it('staff roles are still refused on the owner routes (real guard against the real matrix)', async () => {
     for (const role of [UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.CS]) {
-      const res = await request(app.getHttpServer()).get('/sub-accounts').set({ 'x-uid': owner, 'x-roles': role });
+      const res = await request(baseUrl).get('/sub-accounts').set({ 'x-uid': owner, 'x-roles': role });
       expect(res.status).toBe(403);
     }
   });
