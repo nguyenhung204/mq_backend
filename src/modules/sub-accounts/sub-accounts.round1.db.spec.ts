@@ -127,6 +127,17 @@ const URL = process.env.TEST_DB_URL;
       expect(call[0].meta).toMatchObject({ previousReferrerId: r1, referrerId: r2 });
     });
 
+    it('H04: ten concurrent moves on a 4-connection pool all finish (a move holding the lock never needs a second connection)', async () => {
+      const targets = await Promise.all(Array.from({ length: 3 }, () => kit.mkUser()));
+      const movers = await Promise.all(Array.from({ length: 10 }, () => kit.mkUser()));
+      const { o } = ops();
+      const res = await Promise.all(movers.map((m, i) => o.setReferrer(adminUser, m, targets[i % 3])));
+      expect(res).toHaveLength(10);
+      for (const [i, m] of movers.entries()) {
+        expect((await kit.ds.query('SELECT referrer_id FROM users WHERE id = $1', [m]))[0].referrer_id).toBe(targets[i % 3]);
+      }
+    });
+
     it('a cycle is a 400 REFERRER_INVALID; a target deleted inside the window is REFERRER_NOT_FOUND; a deadlock or lost connection is NOT mapped to a client error', async () => {
       const a = await kit.mkUser();
       const b = await kit.mkUser({ referrerId: a });
