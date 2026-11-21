@@ -20,6 +20,7 @@ import { MlmClosureService } from '../mlm/mlm-closure.service';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
+import { RegionsService } from '../regions/regions.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { OtpService } from './otp.service';
 import { PasswordService } from './password.service';
@@ -46,6 +47,7 @@ export class AuthService {
     private readonly walletLedger: WalletLedgerService,
     private readonly mlmClosure: MlmClosureService,
     private readonly walletNotify: WalletNotifyService,
+    private readonly regions: RegionsService,
   ) {}
 
   /** Throttled OTP requests are audited once per window (deduped by the caller). */
@@ -66,8 +68,14 @@ export class AuthService {
     password: string,
     fullName?: string,
     referrerCode?: string,
+    regionCode?: string,
   ) {
     const normalizedEmail = email.toLowerCase();
+    // C3a: a region that is unknown or switched off is refused before anything is stored or sent
+    const region =
+      regionCode === undefined
+        ? null
+        : (await this.regions.assertEnabled(regionCode)).code;
     const exists = await this.usersService.existsByEmail(normalizedEmail);
     if (exists) {
       this.audit.warn({
@@ -99,6 +107,7 @@ export class AuthService {
         passwordHash,
         fullName,
         referrerCode,
+        region,
       );
       this.auditThrottled('auth.register.start', normalizedEmail, cap.firstThrottle);
       return { message: 'OTP has been sent to your email', data: null };
@@ -110,6 +119,7 @@ export class AuthService {
       otp,
       fullName,
       referrerCode,
+      region,
     );
 
     await this.mailService.send({
@@ -126,7 +136,10 @@ export class AuthService {
       outcome: 'success',
       actorEmail: normalizedEmail,
       resourceType: 'registration',
-      meta: { otpTtlMinutes: this.otpService.getTtlMinutes() },
+      meta: {
+        otpTtlMinutes: this.otpService.getTtlMinutes(),
+        regionCode: region,
+      },
     });
 
     return {
@@ -156,6 +169,12 @@ export class AuthService {
       referrerId = referrer.id;
     }
 
+    // C3a: the region may have been switched off since the registration started: refuse (the user starts again)
+    const regionCode =
+      pending.regionCode == null
+        ? undefined
+        : (await this.regions.assertEnabled(pending.regionCode)).code;
+
     const referralCode = await this.generateUniqueReferralCode();
 
     let user: Awaited<ReturnType<typeof this.usersService.createBuyer>>;
@@ -167,6 +186,7 @@ export class AuthService {
         fullName: pending.fullName,
         referrerId,
         referralCode,
+        regionCode,
       });
     } catch (err: unknown) {
       // Handle race condition: email taken between startRegistration and verifyOtp
@@ -233,6 +253,7 @@ export class AuthService {
       otp,
       pending.fullName,
       pending.referrerCode,
+      pending.regionCode,
     );
 
     await this.mailService.send({

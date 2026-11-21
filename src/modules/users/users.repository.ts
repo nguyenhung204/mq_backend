@@ -22,6 +22,7 @@ export interface InsertUserData {
   referrerId?: string | null;
   referralCode?: string | null;
   mlmRank?: number;
+  regionCode?: string;
 }
 
 export interface ListUsersFilter extends PaginationInput {
@@ -89,8 +90,36 @@ export class UsersRepository {
       walletPinHash: null,
       mlmRank: data.mlmRank ?? 0,
       consecutiveQualifyingMonths: 0,
+      ...(data.regionCode ? { regionCode: data.regionCode } : {}),
     });
     return this.orm.save(user);
+  }
+
+  /**
+   * C3a: change the region the user has chosen. One transaction with a row lock, so concurrent changes are
+   * serialised and each one reports the value it really replaced (`from`); only that column is written (no
+   * stale save of the whole entity). Returns null when the user does not exist.
+   */
+  async changeRegion(
+    userId: string,
+    to: string,
+  ): Promise<{ from: string; to: string; changed: boolean } | null> {
+    return this.orm.manager.transaction(async (m) => {
+      const locked = await m
+        .getRepository(User)
+        .createQueryBuilder('u')
+        .setLock('pessimistic_write')
+        .where('u.id = :id AND u.status <> :deleted', {
+          id: userId,
+          deleted: UserStatus.DELETED,
+        })
+        .getOne();
+      if (!locked) return null;
+      const from = locked.regionCode;
+      if (from === to) return { from, to, changed: false };
+      await m.getRepository(User).update({ id: userId }, { regionCode: to });
+      return { from, to, changed: true };
+    });
   }
 
   async findByReferralCode(code: string): Promise<User | null> {

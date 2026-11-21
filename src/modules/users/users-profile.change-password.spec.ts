@@ -32,6 +32,7 @@ describe('M-6: changePassword attempt counter', () => {
       {} as never,
       { info: jest.fn() } as never,
       limiter,
+      {} as never,
     );
     return { svc, password, usersService };
   };

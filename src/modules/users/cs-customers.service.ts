@@ -175,6 +175,7 @@ export class CsCustomersService {
       avatarUrl: user.avatarUrl,
       status: user.status,
       roles: user.roles,
+      regionCode: user.regionCode,
       createdAt: user.createdAt,
     };
   }

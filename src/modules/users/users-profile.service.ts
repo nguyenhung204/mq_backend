@@ -14,6 +14,7 @@ import { StorageService } from '../../infra/storage/storage.service';
 import { OtpService } from '../auth/otp.service';
 import { PasswordService } from '../auth/password.service';
 import { TokenService } from '../auth/token.service';
+import { RegionsService } from '../regions/regions.service';
 import { AvatarImageService } from './avatar-image.service';
 import { AVATAR_MAX_BYTES } from './avatar.constants';
 import { UsersService } from './users.service';
@@ -31,6 +32,7 @@ export class UsersProfileService {
     private readonly events: EventEmitter2,
     private readonly audit: AuditLogger,
     private readonly attempts: AttemptLimiterService,
+    private readonly regions: RegionsService,
   ) {}
 
   async getProfile(userId: string) {
@@ -52,6 +54,31 @@ export class UsersProfileService {
     });
     return {
       message: 'Profile updated successfully',
+      data: this.usersService.toOwnProfile(user),
+    };
+  }
+
+  /**
+   * C3a: the user picks the region he is in. The region must exist and be enabled. Orders already placed never
+   * change (orders.region_code is immutable). Every real change is audited with the old and the new value; asking
+   * for the region the user already has changes nothing and writes no audit row.
+   */
+  async updateRegion(userId: string, regionCode: string) {
+    const region = await this.regions.assertEnabled(regionCode);
+    const change = await this.usersService.changeRegion(userId, region.code);
+    if (change.changed) {
+      this.audit.info({
+        action: 'user.region.change',
+        outcome: 'success',
+        actorId: userId,
+        resourceType: 'user',
+        resourceId: userId,
+        meta: { from: change.from, to: change.to },
+      });
+    }
+    const user = await this.usersService.findByIdOrFail(userId);
+    return {
+      message: change.changed ? 'Region updated successfully' : 'Region unchanged',
       data: this.usersService.toOwnProfile(user),
     };
   }

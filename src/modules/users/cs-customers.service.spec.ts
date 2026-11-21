@@ -99,6 +99,12 @@ describe('CsCustomersService (N2: seller sees only own-shop customers)', () => {
     );
   });
 
+  it('C3a: the staff customer detail shows the region the customer has chosen', async () => {
+    usersOrm.findOne.mockResolvedValue({ ...buyerUser, regionCode: 'VN' });
+    const res = (await service.getDetail(cs, 'b1')) as { data: { regionCode?: string } };
+    expect(res.data.regionCode).toBe('VN');
+  });
+
   it('roles without VIEW_CUST_DATA are rejected; seller without a shop too', async () => {
     await expect(
       service.search({ id: 'x', roles: [UserRole.BUYER] }, {}),

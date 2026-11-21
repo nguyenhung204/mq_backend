@@ -94,6 +94,14 @@ describe('AuthService', () => {
     toUser: jest.fn().mockResolvedValue(undefined),
   };
 
+  const regions = {
+    assertEnabled: jest.fn(async (code: unknown) => {
+      const c = String(code).toUpperCase();
+      if (!['TW', 'VN', 'MY', 'SG'].includes(c)) throw new Error('REGION_INVALID');
+      return { code: c };
+    }),
+  };
+
   let service: AuthService;
 
   beforeEach(() => {
@@ -111,6 +119,7 @@ describe('AuthService', () => {
       walletLedger as never,
       mlmClosure as never,
       walletNotify as never,
+      regions as never,
     );
   });
 
@@ -333,7 +342,7 @@ describe('AuthService', () => {
       const r = await service.startRegistration('new@x.io', 'Passw0rd!', 'Name');
       expect(r.message).toBe('OTP has been sent to your email');
       expect(otpService.saveRegistrationOtp).not.toHaveBeenCalled();
-      expect(otpService.updatePendingRegistrationData).toHaveBeenCalledWith('new@x.io', 'new-hash', 'Name', undefined);
+      expect(otpService.updatePendingRegistrationData).toHaveBeenCalledWith('new@x.io', 'new-hash', 'Name', undefined, null);
       expect(mailService.send).not.toHaveBeenCalled();
     });
 

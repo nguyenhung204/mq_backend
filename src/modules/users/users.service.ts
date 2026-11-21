@@ -18,6 +18,8 @@ export interface CreateUserInput {
   referrerId?: string | null;
   referralCode?: string | null;
   mlmRank?: number;
+  /** C3a: chosen region (default TW). */
+  regionCode?: string;
 }
 
 export interface UpdateProfileInput {
@@ -51,6 +53,13 @@ export class UsersService {
 
   async findByReferralCode(code: string): Promise<User | null> {
     return this.usersRepository.findByReferralCode(code);
+  }
+
+  /** C3a: see UsersRepository.changeRegion. */
+  async changeRegion(userId: string, to: string) {
+    const result = await this.usersRepository.changeRegion(userId, to);
+    if (!result) throw new UserNotFoundException();
+    return result;
   }
 
   async updateWalletPinHash(userId: string, walletPinHash: string): Promise<void> {
@@ -120,6 +129,7 @@ export class UsersService {
       referrerId: input.referrerId ?? null,
       referralCode: input.referralCode ?? null,
       mlmRank: input.mlmRank ?? 0,
+      regionCode: input.regionCode,
     });
   }
 
@@ -243,6 +253,7 @@ export class UsersService {
       mlmRank: user.mlmRank,
       referralRateOverride: user.referralRateOverride,
       hasWalletPin: Boolean(user.walletPinHash),
+      regionCode: user.regionCode,
     };
   }
 

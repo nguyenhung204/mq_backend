@@ -406,6 +406,8 @@ describe('route authorization enumeration', () => {
     ['GET /admin/accounting-export/commission-ledger/summary', T, T, T, F, F, F, F],
     ['GET /admin/accounting-export/wallet-transactions', T, T, T, F, F, F, F],
     ['GET /admin/accounting-export/wallet-transactions/summary', T, T, T, F, F, F, F],
+    // C3a: every signed-in role may choose the region it is in, about itself only (the route takes no user id)
+    ['PATCH /users/me/region', T, T, T, T, T, T, T],
   ];
 
   it.each(TRUTH)('truth table: %s', (key, acc, adm, sup, wh, cs, sel, buy) => {

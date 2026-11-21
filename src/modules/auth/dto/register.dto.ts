@@ -32,4 +32,15 @@ export class RegisterDto {
   @IsString()
   @MaxLength(16)
   referrerCode?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Region the user registers in (TW, VN, MY, SG; any case). Default TW. Unknown or disabled: 400 REGION_INVALID.',
+    maxLength: 8,
+    example: 'VN',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(8)
+  regionCode?: string;
 }

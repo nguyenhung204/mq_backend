@@ -18,6 +18,8 @@ export interface PendingRegistration {
   otpHash: string;
   fullName: string | null;
   referrerCode: string | null;
+  /** C3a: region chosen at registration (validated when the registration started); null = default region. */
+  regionCode?: string | null;
 }
 
 export interface PendingPasswordReset {
@@ -75,6 +77,7 @@ export class OtpService {
     otp: string,
     fullName?: string | null,
     referrerCode?: string | null,
+    regionCode?: string | null,
   ): Promise<void> {
     const otpHash = await this.passwordService.hash(otp);
     await this.redis.setJson(
@@ -84,6 +87,7 @@ export class OtpService {
         otpHash,
         fullName: fullName?.trim() || null,
         referrerCode: referrerCode?.trim().toUpperCase() || null,
+        regionCode: regionCode || null,
       } satisfies PendingRegistration,
       this.ttlSeconds,
     );
@@ -105,7 +109,9 @@ export class OtpService {
     email: string,
     otp: string,
   ): Promise<
-    Pick<PendingRegistration, 'passwordHash' | 'fullName' | 'referrerCode'>
+    Pick<PendingRegistration, 'passwordHash' | 'fullName' | 'referrerCode'> & {
+      regionCode: string | null;
+    }
   > {
     const pending = await this.getPendingRegistration(email);
     await this.assertPublicOtp(
@@ -119,6 +125,7 @@ export class OtpService {
       passwordHash: pending.passwordHash,
       fullName: pending.fullName ?? null,
       referrerCode: pending.referrerCode ?? null,
+      regionCode: pending.regionCode ?? null,
     };
   }
 
@@ -320,6 +327,7 @@ export class OtpService {
     passwordHash: string,
     fullName?: string | null,
     referrerCode?: string | null,
+    regionCode?: string | null,
   ): Promise<void> {
     const key = RedisKeys.registerOtp(email);
     const pending = await this.redis.getJson<PendingRegistration>(key);
@@ -332,6 +340,7 @@ export class OtpService {
         otpHash: pending.otpHash,
         fullName: fullName?.trim() || null,
         referrerCode: referrerCode?.trim().toUpperCase() || null,
+        regionCode: regionCode || null,
       } satisfies PendingRegistration,
       remaining > 0 ? remaining : this.ttlSeconds,
     );

@@ -2,6 +2,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { MlmModule } from '../mlm/mlm.module';
+import { RegionsModule } from '../regions/regions.module';
 import { UsersModule } from '../users/users.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { AuthCookieService } from './auth-cookie.service';
@@ -17,6 +18,7 @@ import { TokenService } from './token.service';
     forwardRef(() => UsersModule),
     forwardRef(() => WalletModule),
     MlmModule,
+    RegionsModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.register({}),
   ],
