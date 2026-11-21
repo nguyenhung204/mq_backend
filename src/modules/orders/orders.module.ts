@@ -56,6 +56,7 @@ import { SellerSettlementRepository } from './settlements/seller-settlement.repo
 import { SellerSettlementService } from './settlements/seller-settlement.service';
 import { SettlementsController } from './settlements/settlements.controller';
 import { ShippingQuoteService } from './checkout/shipping-quote.service';
+import { RegionsModule } from '../regions/regions.module';
 import { FxModule } from '../fx/fx.module';
 import { RefundCase } from './refund-cases/entities/refund-case.entity';
 import { RefundCaseEvent } from './refund-cases/entities/refund-case-event.entity';
@@ -89,6 +90,7 @@ import { RefundCasesService } from './refund-cases/refund-cases.service';
     RbacModule,
     LoggingModule,
     FxModule,
+    RegionsModule,
   ],
   controllers: [
     OrdersController,

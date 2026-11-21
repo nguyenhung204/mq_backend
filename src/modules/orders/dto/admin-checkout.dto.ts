@@ -64,6 +64,17 @@ export class AdminCheckoutDto {
   @IsString()
   @MaxLength(40)
   fxAsOf?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Region the order is placed in (TW, VN, MY, SG; any case). Default: the buyer\'s chosen region (users.region_code). Unknown or disabled: 400 REGION_INVALID. The order keeps this region forever.',
+    maxLength: 8,
+    example: 'VN',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(8)
+  regionCode?: string;
 }
 
 /** Admin preview shipping for a buyer cart. */
