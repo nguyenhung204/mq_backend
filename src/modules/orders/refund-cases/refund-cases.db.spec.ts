@@ -1306,7 +1306,7 @@ const URL = process.env.TEST_DB_URL;
     });
 
     it('detail has the event history with who/when/from/to', async () => {
-      const d = (await svc.getAdmin(ids.c)).data;
+      const d = (await svc.getAdmin(ids.c, [UserRole.ADMIN])).data;
       expect(d.events.map((e) => [e.kind, e.from, e.to])).toEqual([
         ['CREATED', null, 'OPEN'],
         ['SELLER_MARK_PAID', 'OPEN', 'SELLER_MARKED_PAID'],
@@ -1314,6 +1314,7 @@ const URL = process.env.TEST_DB_URL;
       ]);
       expect(d.shop).toEqual({ id: U(9003), name: 'Track Shop' });
       expect(d.actions).toEqual(['OVERRIDE']);
+      expect((await svc.getAdmin(ids.c, [UserRole.CS])).data.actions).toEqual([]); // CS / ACCOUNTANT read, they cannot override
       await expectCode(svc.getAdmin(U(999998)), 404, 'REFUND_CASE_NOT_FOUND');
     });
 

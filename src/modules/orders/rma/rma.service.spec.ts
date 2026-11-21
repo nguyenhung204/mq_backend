@@ -7,6 +7,7 @@ import {
   ForbiddenActionException,
   RmaAlreadyExistsException,
   RmaNotAllowedException,
+  RmaEscalationRequiredException,
   RmaNotPendingException,
   RmaWindowExpiredException,
 } from '../../../common/errors/domain.exceptions';
@@ -625,7 +626,22 @@ describe('RmaService (seller-first)', () => {
         undefined,
         { force: true },
       ),
-    ).rejects.toBeInstanceOf(RmaNotPendingException);
+    ).rejects.toMatchObject({ code: 'RMA_ESCALATION_REQUIRED' });
+  });
+
+  it('a force refund-sent without escalation has its own code; the missing refund proof keeps RMA_NOT_PENDING', async () => {
+    rmaRepo.findById.mockResolvedValue({
+      ...baseRma,
+      status: RmaStatus.REFUND_PENDING,
+      escalatedAt: null,
+      refundProofUrl: null,
+    });
+    await expect(
+      service.markRefundSent('admin-1', [UserRole.ADMIN], 'rma-1', undefined, { force: true }),
+    ).rejects.toMatchObject({ code: 'RMA_ESCALATION_REQUIRED' });
+    await expect(
+      service.markRefundSent('seller-1', [UserRole.SELLER], 'rma-1', undefined),
+    ).rejects.toMatchObject({ code: 'RMA_NOT_PENDING' });
   });
 
   it('escalateStale stamps ONLY escalated_at, guarded by the status it saw and "not escalated yet" (never a full stale save)', async () => {
@@ -1161,7 +1177,7 @@ describe('RmaService (seller-first)', () => {
     });
     await expect(
       service.forceComplete('admin-1', [UserRole.ADMIN], 'rma-1', 'note'),
-    ).rejects.toBeInstanceOf(RmaNotPendingException);
+    ).rejects.toBeInstanceOf(RmaEscalationRequiredException);
 
     rmaRepo.findById.mockResolvedValue({
       ...baseRma,
@@ -1208,7 +1224,7 @@ describe('RmaService (seller-first)', () => {
     });
     await expect(
       service.forceCloseAbandoned('admin-1', [UserRole.ADMIN], 'rma-1'),
-    ).rejects.toBeInstanceOf(RmaNotPendingException);
+    ).rejects.toBeInstanceOf(RmaEscalationRequiredException);
 
     rmaRepo.findById.mockResolvedValue({
       ...baseRma,

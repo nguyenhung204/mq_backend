@@ -50,10 +50,11 @@ export class AdminRefundCasesController {
     summary:
       'Refund tracking list: status, shop, buyer, date range, amount range, overdue, partial/full',
   })
-  list(@Query() q: ListRefundCasesQueryDto) {
+  list(@CurrentUser() user: AuthUser, @Query() q: ListRefundCasesQueryDto) {
     return this.cases.listAdmin(
       parseRefundCaseFilter(q),
       normalizePagination(q.page, q.pageSize),
+      user.roles,
     );
   }
 
@@ -70,8 +71,8 @@ export class AdminRefundCasesController {
   @Get(':id')
   @RequirePermissions(Permission.VIEW_REFUND_CASES)
   @ApiOperation({ summary: 'Refund case detail with the full event history' })
-  get(@Param('id', ParseUUIDPipe) id: string) {
-    return this.cases.getAdmin(id);
+  get(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.cases.getAdmin(id, user.roles);
   }
 
   @Post(':id/override')

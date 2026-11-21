@@ -622,6 +622,13 @@ export class RmaNotPendingException extends DomainException {
   }
 }
 
+/** A force action on an RMA needs the SLA escalation first (own code: it is not a "wrong status" problem). */
+export class RmaEscalationRequiredException extends DomainException {
+  constructor(message = 'Force action requires prior SLA escalation') {
+    super(ErrorCode.RMA_ESCALATION_REQUIRED, message, HttpStatus.CONFLICT);
+  }
+}
+
 export class RmaRefundAmountInvalidException extends DomainException {
   constructor(message: string, details?: unknown) {
     super(ErrorCode.RMA_REFUND_AMOUNT_INVALID, message, HttpStatus.BAD_REQUEST, details);

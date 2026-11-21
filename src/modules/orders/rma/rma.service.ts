@@ -26,6 +26,7 @@ import {
   RmaAlreadyExistsException,
   RmaNotAllowedException,
   RmaNotFoundException,
+  RmaEscalationRequiredException,
   RmaNotPendingException,
   RmaRefundAmountInvalidException,
   RmaWindowExpiredException,
@@ -1487,7 +1488,7 @@ export class RmaService {
       existing.status !== RmaStatus.REFUND_SENT &&
       !existing.escalatedAt
     ) {
-      throw new RmaNotPendingException(
+      throw new RmaEscalationRequiredException(
         'Force complete from this status requires prior SLA escalation',
       );
     }
@@ -1532,7 +1533,7 @@ export class RmaService {
       throw new RmaNotPendingException('Only APPROVED RMA can be abandoned-closed');
     }
     if (!existing.escalatedAt) {
-      throw new RmaNotPendingException('Requires prior SLA escalation');
+      throw new RmaEscalationRequiredException('Requires prior SLA escalation');
     }
 
     const rma = await this.dataSource.transaction(async (manager) => {
@@ -1998,7 +1999,7 @@ export class RmaService {
   ): void {
     this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
     if (!rma.escalatedAt) {
-      throw new RmaNotPendingException(
+      throw new RmaEscalationRequiredException(
         'Force action requires prior SLA escalation',
       );
     }

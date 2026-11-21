@@ -108,13 +108,18 @@ export class RefundCasesService {
   private static readonly SELECT = `
     SELECT c.*, o.code AS order_code, s.name AS shop_name, s.owner_id AS shop_owner_id,
            b.full_name AS buyer_name, b.email AS buyer_email,
-           ${DISPUTES_SQL('c.id')} AS dispute_count`;
+           ${DISPUTES_SQL('c.id')} AS dispute_count,
+           CASE WHEN c.source_type = 'RMA'
+                THEN COALESCE((SELECT rr.refund_proof_url IS NOT NULL FROM rma_requests rr WHERE rr.id = c.source_id), false)
+           END AS has_refund_proof`;
 
   private toView(
     r: Row,
     audience: Audience,
     now: Date,
     overdueDays: number | null,
+    /** STAFF view only: the viewer holds OVERRIDE_REFUND_CASE (ADMIN / SUPER_ADMIN), never CS / ACCOUNTANT */
+    canOverride = false,
   ) {
     const created = new Date(r.created_at as string);
     const closedAt = r.closed_at ? new Date(r.closed_at as string) : null;
@@ -130,9 +135,14 @@ export class RefundCasesService {
       now.getTime() - created.getTime() >= overdueDays * DAY_MS;
     const source = r.source_type as RefundCaseSource;
     const actions: string[] = [];
+    // an RMA refund can only be marked sent once the seller uploaded the transfer proof (RmaService.markRefundSent):
+    // until then the action is withheld (the UI shows the "upload the proof on the RMA" hint from hasRefundProof)
+    const hasRefundProof =
+      source === RefundCaseSource.RMA ? Boolean(r.has_refund_proof) : null;
     if (
       audience === 'SELLER' &&
-      (status === S.OPEN || status === S.BUYER_DISPUTED)
+      (status === S.OPEN || status === S.BUYER_DISPUTED) &&
+      !(source === RefundCaseSource.RMA && status === S.OPEN && !hasRefundProof)
     )
       actions.push('MARK_PAID');
     const selfDealing = r.buyer_id === r.shop_owner_id;
@@ -143,7 +153,7 @@ export class RefundCasesService {
       // after the dispute cap the buyer goes to support: the action is not offered
       if (Number(r.dispute_count ?? 0) < MAX_DISPUTES) actions.push('DISPUTE');
     }
-    if (audience === 'STAFF') actions.push('OVERRIDE');
+    if (audience === 'STAFF' && canOverride) actions.push('OVERRIDE');
     return {
       id: r.id as string,
       orderId: r.order_id as string,
@@ -185,6 +195,8 @@ export class RefundCasesService {
       ageDays,
       overdue,
       actions,
+      /** RMA cases: has the seller uploaded the refund transfer proof (null for cancel cases and in the buyer view) */
+      ...(audience === 'BUYER' ? {} : { hasRefundProof }),
       /** the buyer is also the owner of the shop: only support can complete this refund */
       selfDealing,
     };
@@ -208,10 +220,14 @@ export class RefundCasesService {
     return { message: 'Refund cases retrieved successfully', data };
   }
 
-  async listAdmin(filter: RefundCaseFilter, page: PaginationInput) {
+  async listAdmin(
+    filter: RefundCaseFilter,
+    page: PaginationInput,
+    roles: readonly UserRole[] = [],
+  ) {
     return {
       message: 'Refund cases retrieved successfully',
-      data: await this.page(filter, page, 'STAFF'),
+      data: await this.page(filter, page, 'STAFF', adminRoleOf([...roles]) != null),
     };
   }
 
@@ -219,6 +235,7 @@ export class RefundCasesService {
     f: RefundCaseFilter,
     page: PaginationInput,
     audience: Audience,
+    canOverride = false,
   ) {
     const now = this.now();
     const overdueDays = await this.overdueDays();
@@ -243,7 +260,7 @@ export class RefundCasesService {
     );
     return {
       ...toPaginatedData(
-        rows.map((r) => this.toView(r, audience, now, overdueDays)),
+        rows.map((r) => this.toView(r, audience, now, overdueDays, canOverride)),
         total,
         page,
       ),
@@ -275,7 +292,7 @@ export class RefundCasesService {
     };
   }
 
-  async getAdmin(id: string) {
+  async getAdmin(id: string, roles: readonly UserRole[] = []) {
     const now = this.now();
     const overdueDays = await this.overdueDays();
     const row = await this.loadRow(id);
@@ -284,7 +301,7 @@ export class RefundCasesService {
     return {
       message: 'Refund case retrieved successfully',
       data: {
-        ...this.toView(row, 'STAFF', now, overdueDays),
+        ...this.toView(row, 'STAFF', now, overdueDays, adminRoleOf([...roles]) != null),
         rma: await this.rmaInfo(row),
         events,
       },
@@ -672,9 +689,9 @@ export class RefundCasesService {
   private async reply(
     id: string,
     audience: Audience,
-    actor: Pick<AuthUser, 'id'>,
+    actor: Pick<AuthUser, 'id'> & { roles?: readonly UserRole[] },
   ) {
-    if (audience === 'STAFF') return this.getAdmin(id);
+    if (audience === 'STAFF') return this.getAdmin(id, actor.roles ?? []);
     return this.getOwn(actor, id);
   }
 }
