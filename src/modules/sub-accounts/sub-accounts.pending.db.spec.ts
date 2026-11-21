@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { ErrorCode } from '../../common/errors/error-codes';
 import { fakeRedis } from '../../common/testing/fake-redis';
 import { openSubAccountsDb, SubAccountsKit } from '../../common/testing/sub-accounts-kit';
@@ -56,12 +56,12 @@ const URL = process.env.TEST_DB_URL;
     kit.ds.query(`UPDATE users SET created_at = now() - ($2 || ' days')::interval WHERE id = $1`, [id, String(days)]);
   /** argon2 work for the random account password (64 hex chars); OTP hashing is not counted */
   const pwHashes = () => hashed.filter((h) => /^[0-9a-f]{64}$/.test(h));
-  const pendingKeys = () => [...redis.store.keys()].filter((k) => k.startsWith('otp:register:'));
   const resetKeys = () => [...redis.store.keys()].filter((k) => k.startsWith('otp:password-reset:'));
   const settle = async (cond: () => Promise<boolean>) => {
     for (let i = 0; i < 100 && !(await cond()); i += 1) await new Promise((r) => setTimeout(r, 30));
   };
   const login = (e: string, p: string) => auth.login(e, p);
+  const sha = (t: string) => createHash('sha256').update(t).digest('hex');
 
   beforeAll(async () => {
     kit = await openSubAccountsDb('t_pending');
@@ -345,14 +345,14 @@ const URL = process.env.TEST_DB_URL;
     const ib = (await svc.createInvite(b as never)).data;
     await kit.users.setStatus(a.id, 'LOCKED' as never);
     expect((await kit.ds.query('SELECT status FROM sub_account_invites WHERE id = $1', [ia.id]))[0].status).toBe('REVOKED');
-    await expect(kit.core.assertInviteUsable(require('crypto').createHash('sha256').update(ia.token).digest('hex'))).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_INVITE_INVALID });
+    await expect(kit.core.assertInviteUsable(sha(ia.token))).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_INVITE_INVALID });
     await kit.users.softDelete(b.id);
     expect((await kit.ds.query('SELECT status FROM sub_account_invites WHERE id = $1', [ib.id]))[0].status).toBe('REVOKED');
     // an owner that is merely not ACTIVE any more (not revoked through those paths) also fails the start check
     const c = await mkOwner();
     const ic = (await svc.createInvite(c as never)).data;
     await kit.ds.query(`UPDATE users SET status = 'LOCKED' WHERE id = $1`, [c.id]);
-    await expect(kit.core.assertInviteUsable(require('crypto').createHash('sha256').update(ic.token).digest('hex'))).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_INVITE_INVALID });
+    await expect(kit.core.assertInviteUsable(sha(ic.token))).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_INVITE_INVALID });
   });
 
   it('the closure of a reserved account is exactly the owner chain (so a claim needs no tree change) and MlmClosure rows exist for it', async () => {

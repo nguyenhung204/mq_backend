@@ -85,7 +85,7 @@ const URL = process.env.TEST_DB_URL;
     expect(await kit.ds.query('SELECT 1 FROM mlm_closure WHERE descendant_id = $1 AND ancestor_id = $2', [c, a])).toHaveLength(0);
     expect(await kit.ds.query('SELECT 1 FROM mlm_closure WHERE descendant_id = $1 AND ancestor_id = $2', [d, a])).toHaveLength(0);
     // the listener takes the exclusive tree lock: it waits for a creation that holds the shared one
-    const m = await kit.ds.createQueryRunner();
+    const m = kit.ds.createQueryRunner();
     await m.connect();
     await m.startTransaction();
     await m.query(`SELECT pg_advisory_xact_lock_shared(hashtext('mlm_tree'))`);
