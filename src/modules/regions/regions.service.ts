@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { RegionInvalidException } from '../../common/errors/domain.exceptions';
 import { Region } from './entities/region.entity';
-import { RegionClock } from './region-clock';
+import { RegionClock, SEED_REGIONS, seedRegionClock } from './region-clock';
 
 /** Region codes are upper case; the client may send them in any case ('tw'). Anything else is left to fail the lookup. */
 export function normaliseRegionCode(input: unknown): string {
@@ -48,8 +48,14 @@ export class RegionsService {
     return region;
   }
 
+  /**
+   * Calendar of a region. A launch region whose row still carries its launch zone gets its FIXED-offset clock (the
+   * contract constant, same as the TW helpers); any other row gets an IANA-zone clock.
+   */
   async clockFor(code: unknown): Promise<RegionClock> {
     const region = await this.assertKnown(code);
+    const seed = SEED_REGIONS.find((r) => r.code === region.code);
+    if (seed && seed.ianaTz === region.ianaTz) return seedRegionClock(seed.code);
     return new RegionClock(region.code, region.ianaTz);
   }
 }

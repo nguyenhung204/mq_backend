@@ -23,10 +23,13 @@ function prng(seed: number) {
 const HOUR = 3_600_000;
 const iso = (d: Date) => d.toISOString();
 
-/** Instants: month / quarter / year boundaries of 1990..2100 at +-1 ms and +-1 h (TW local midnight), plus seeded randoms. */
+/**
+ * Instants: month boundaries of 1900..2200 at +-1 ms and +-1 h (TW local midnight), EVERY day start (+-1 ms) of the years
+ * where the tz database has Taiwan DST (1937..1961, 1974, 1975, 1979: the old helpers were a fixed +8 there too), plus seeded randoms.
+ */
 function instants(): Date[] {
   const out: Date[] = [];
-  for (let y = 1990; y <= 2100; y++) {
+  for (let y = 1900; y <= 2200; y++) {
     for (let m = 0; m < 12; m++) {
       const boundary = Date.UTC(y, m, 1) - 8 * HOUR; // local 00:00 of the 1st in TW
       for (const d of [-HOUR, -1, 0, 1, HOUR]) out.push(new Date(boundary + d));
@@ -34,9 +37,16 @@ function instants(): Date[] {
       for (const d of [-1, 0, 1]) out.push(new Date(dayStart + d));
     }
   }
+  const dstYears = [...Array.from({ length: 25 }, (_, i) => 1937 + i), 1974, 1975, 1979];
+  for (const y of dstYears) {
+    for (let d = 0; d < 366; d++) {
+      const start = Date.UTC(y, 0, 1 + d) - 8 * HOUR;
+      for (const o of [-1, 0, 1, 12 * HOUR]) out.push(new Date(start + o));
+    }
+  }
   const rnd = prng(20261121);
-  const lo = Date.UTC(1990, 0, 1);
-  const span = Date.UTC(2100, 0, 1) - lo;
+  const lo = Date.UTC(1900, 0, 1);
+  const span = Date.UTC(2200, 0, 1) - lo;
   for (let i = 0; i < 6000; i++) out.push(new Date(lo + Math.floor(rnd() * span)));
   return out;
 }
@@ -94,8 +104,8 @@ describe('RegionClock(TW) equals the helpers as they were before C3a (INV-G9)', 
     }
   });
 
-  it('month / quarter ranges, cutoff, fx lock date: the same for every year-month and quarter 1990..2100', () => {
-    for (let y = 1990; y <= 2100; y++) {
+  it('month / quarter ranges, cutoff, fx lock date: the same for every year-month and quarter 1900..2200', () => {
+    for (let y = 1900; y <= 2200; y++) {
       for (let m = 1; m <= 12; m++) {
         const ym = `${y}-${String(m).padStart(2, '0')}`;
         const a = cur.monthRangeSettlement(ym);
@@ -126,7 +136,7 @@ describe('RegionClock(TW) equals the helpers as they were before C3a (INV-G9)', 
   });
 
   it('isQuarterClosed is the same at the +-1 ms edge of every quarter end', () => {
-    for (let y = 2020; y <= 2040; y++) {
+    for (let y = 1930; y <= 2100; y++) {
       for (let q = 1; q <= 4; q++) {
         const key = `${y}Q${q}`;
         const end = LEGACY.quarterRangeSettlement(key).end.getTime();
@@ -167,6 +177,42 @@ describe('RegionClock(TW) equals the helpers as they were before C3a (INV-G9)', 
     );
   });
 
+  it('the TW seed clock is a FIXED +08:00: no IANA history (Taiwan DST of 1974/75/79 never shifts a period)', () => {
+    expect(TW_CLOCK.fixedOffsetMinutes).toBe(480);
+    for (const at of ['1974-04-01T04:00:00Z', '1975-06-01T00:00:00Z', '1979-07-15T00:00:00Z', '1950-08-01T00:00:00Z']) {
+      expect(TW_CLOCK.offsetMs(new Date(at))).toBe(8 * HOUR);
+    }
+    // the IANA zone itself DOES differ there: that is exactly what the fixed clock must not follow
+    expect(new RegionClock('X', 'Asia/Taipei').offsetMs(new Date('1974-07-01T00:00:00Z'))).toBe(9 * HOUR);
+  });
+
+  it('garbage input behaves as before: Invalid Date results, no new RangeError (F7)', () => {
+    const bad = new Date(NaN);
+    const same = (f: () => unknown, g: () => unknown) => {
+      const run = (h: () => unknown) => {
+        try {
+          return { v: JSON.stringify(h()) };
+        } catch (e) {
+          return { e: (e as Error).constructor.name + ':' + (e as Error).message };
+        }
+      };
+      expect(run(f)).toEqual(run(g));
+    };
+    same(() => cur.wallClockSettlement(bad), () => LEGACY.wallClockSettlement(bad));
+    same(() => cur.periodKeyForInstant(bad), () => LEGACY.periodKeyForInstant(bad));
+    same(() => cur.previousQuarterPeriodKey(bad), () => LEGACY.previousQuarterPeriodKey(bad));
+    same(() => cur.endOfSettlementDay(bad), () => LEGACY.endOfSettlementDay(bad));
+    same(() => cur.previousCalendarDaySettlement(bad), () => LEGACY.previousCalendarDaySettlement(bad));
+    same(() => curTaipei.taipeiDateString(bad), () => LEGACY.taipeiDateString(bad));
+    same(() => curTaipei.taipeiDayStart(bad), () => LEGACY.taipeiDayStart(bad));
+    for (const ym of ['abc', '', '2026', '2026-13', 'x-y', '2026-00']) {
+      same(() => cur.monthRangeSettlement(ym), () => LEGACY.monthRangeSettlement(ym));
+    }
+    for (const k of ['abc', '2026Q5', '', '2026']) {
+      same(() => cur.quarterRangeSettlement(k), () => LEGACY.quarterRangeSettlement(k));
+    }
+  });
+
   it('constants and an invalid key keep their old behaviour', () => {
     expect(cur.SETTLEMENT_TIMEZONE).toBe('GMT+8');
     expect(cur.SETTLEMENT_IANA_TZ).toBe('Asia/Taipei');
@@ -193,6 +239,13 @@ describe('RegionClock for the other regions', () => {
       ['SG', 'Asia/Singapore'],
     ]);
     expect(() => seedRegionClock('US')).toThrow();
+  });
+
+  it('the VN seed clock is a FIXED +07:00 (also where the IANA zone had +08:00 in the 1960s/70s); MY and SG +08:00', () => {
+    expect(VN.fixedOffsetMinutes).toBe(420);
+    expect(MY.fixedOffsetMinutes).toBe(480);
+    expect(SG.fixedOffsetMinutes).toBe(480);
+    expect(VN.offsetMs(new Date('1970-01-01T00:00:00Z'))).toBe(7 * HOUR);
   });
 
   it('VN is exactly +7h from UTC, the others +8h, all year', () => {
@@ -233,6 +286,25 @@ describe('RegionClock for the other regions', () => {
         expect(b.end.getTime() - a.end.getTime()).toBe(HOUR);
       }
     }
+  });
+
+  it('VN date string and previous-quarter key use the VN calendar and wrap the year (F8)', () => {
+    const at = new Date('2026-09-30T17:30:00Z'); // 00:30 on 10-01 in VN, 01:30 in TW
+    expect(VN.dateString(new Date('2026-09-30T16:30:00Z'))).toBe('2026-09-30');
+    expect(TW_CLOCK.dateString(new Date('2026-09-30T16:30:00Z'))).toBe('2026-10-01');
+    expect(VN.dateString(at)).toBe('2026-10-01');
+    expect(VN.previousQuarterKey(new Date('2026-01-15T00:00:00Z'))).toBe('2025Q4');
+    expect(VN.previousQuarterKey(new Date('2026-05-15T00:00:00Z'))).toBe('2026Q1');
+    expect(VN.previousQuarterKey(new Date('2026-12-31T16:30:00Z'))).toBe('2026Q3'); // 23:30 on 12-31 in VN: still Q4
+    expect(VN.yearMonthOf(new Date('2026-12-31T17:30:00Z'))).toBe('2027-01');
+    expect(TW_CLOCK.yearMonthOf(new Date('2026-12-31T16:30:00Z'))).toBe('2027-01');
+  });
+
+  it('isQuarterClosed flips exactly at the quarter end of the region (>=)', () => {
+    const end = VN.quarterRange('2026Q3').end.getTime();
+    expect(VN.isQuarterClosed('2026Q3', new Date(end - 1))).toBe(false);
+    expect(VN.isQuarterClosed('2026Q3', new Date(end))).toBe(true);
+    expect(TW_CLOCK.isQuarterClosed('2026Q3', new Date(end - HOUR))).toBe(true);
   });
 
   it('SG and MY calendars equal TW (same zone offset)', () => {

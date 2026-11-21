@@ -2,18 +2,22 @@
  * C3a: the calendar of one region. Pure (no Nest, no database): it is built from an IANA zone name and answers
  * "which local day / month / quarter is this instant in" and "which instants bound that period".
  *
- * The four launch regions (TW, VN, MY, SG) have no daylight saving, but the offset is read from the zone for the
- * instant in question, so a region added later with a DST zone also works (local midnight is found by one refinement).
- * `settlement-time.ts` and `taipei-date.ts` call the TW clock, so their results do not change.
+ * Two kinds of clock:
+ *  - FIXED offset (the four launch regions: TW +08:00, VN +07:00, MY +08:00, SG +08:00). The client contract is a signed
+ *    constant (TW = GMT+8, TIME-001), not "whatever the tz database says", so these clocks do not follow IANA history
+ *    (Taiwan had DST in 1974/75/79) and give exactly the old fixed-offset helpers' results on EVERY instant. No Intl call.
+ *  - IANA zone (a region added later by inserting a row, `new RegionClock(code, 'Area/City')`): the offset is read from the
+ *    zone for the instant in question and local midnight is found by one refinement, so DST zones work.
+ * `settlement-time.ts` and `taipei-date.ts` call the TW fixed clock, so their results do not change.
  */
 
 /** Region catalog used when no database is at hand (the same four rows the migration seeds). */
 export const DEFAULT_REGION_CODE = 'TW' as const;
 export const SEED_REGIONS = [
-  { code: 'TW', name: 'Taiwan', ianaTz: 'Asia/Taipei' },
-  { code: 'VN', name: 'Vietnam', ianaTz: 'Asia/Ho_Chi_Minh' },
-  { code: 'MY', name: 'Malaysia', ianaTz: 'Asia/Kuala_Lumpur' },
-  { code: 'SG', name: 'Singapore', ianaTz: 'Asia/Singapore' },
+  { code: 'TW', name: 'Taiwan', ianaTz: 'Asia/Taipei', utcOffsetMinutes: 480 },
+  { code: 'VN', name: 'Vietnam', ianaTz: 'Asia/Ho_Chi_Minh', utcOffsetMinutes: 420 },
+  { code: 'MY', name: 'Malaysia', ianaTz: 'Asia/Kuala_Lumpur', utcOffsetMinutes: 480 },
+  { code: 'SG', name: 'Singapore', ianaTz: 'Asia/Singapore', utcOffsetMinutes: 480 },
 ] as const;
 
 const FORMATTERS = new Map<string, Intl.DateTimeFormat>();
@@ -38,15 +42,21 @@ function formatterFor(ianaTz: string): Intl.DateTimeFormat {
 const QUARTER_RE = /^(\d{4})Q([1-4])$/;
 
 export class RegionClock {
+  /**
+   * @param fixedOffsetMinutes when given the clock is a constant offset (no Intl, no history); otherwise the offset
+   *   follows the IANA zone.
+   */
   constructor(
     readonly code: string,
     readonly ianaTz: string,
+    readonly fixedOffsetMinutes?: number,
   ) {
-    formatterFor(ianaTz); // throws RangeError for an unknown zone, at construction
+    if (fixedOffsetMinutes === undefined) formatterFor(ianaTz); // throws RangeError for an unknown zone, at construction
   }
 
-  /** Offset of the zone from UTC at `at`, in ms (Asia/Taipei: +8h). */
+  /** Offset from UTC at `at`, in ms (TW: always +8h). */
   offsetMs(at: Date): number {
+    if (this.fixedOffsetMinutes !== undefined) return this.fixedOffsetMinutes * 60_000;
     const parts = formatterFor(this.ianaTz).formatToParts(at);
     const get = (t: string) =>
       Number(parts.find((p) => p.type === t)?.value ?? 0);
@@ -170,7 +180,7 @@ export class RegionClock {
 
 /** Clocks of the seed regions, for code that has no database (the TW clock backs the legacy helpers). */
 const SEED_CLOCKS = new Map<string, RegionClock>(
-  SEED_REGIONS.map((r) => [r.code, new RegionClock(r.code, r.ianaTz)]),
+  SEED_REGIONS.map((r) => [r.code, new RegionClock(r.code, r.ianaTz, r.utcOffsetMinutes)]),
 );
 
 /** Clock of a seed region (TW, VN, MY, SG); throws for any other code (those come from RegionsService). */
