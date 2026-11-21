@@ -61,7 +61,7 @@ describe('hostile regionCode over HTTP (C3a)', () => {
   );
   const auth = new AuthService(
     {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never,
-    {} as never, {} as never, {} as never, regions,
+    {} as never, {} as never, {} as never, regions, {} as never,
   );
   const forwarded = jest.fn();
 

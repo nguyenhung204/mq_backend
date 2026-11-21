@@ -20,6 +20,8 @@ export interface PendingRegistration {
   referrerCode: string | null;
   /** C3a: region chosen at registration (validated when the registration started); null = default region. */
   regionCode?: string | null;
+  /** C4: sha256 of the sub-account invite token this registration was started with (absent = a normal registration). */
+  inviteTokenHash?: string;
 }
 
 export interface PendingPasswordReset {
@@ -78,6 +80,7 @@ export class OtpService {
     fullName?: string | null,
     referrerCode?: string | null,
     regionCode?: string | null,
+    inviteTokenHash?: string | null,
   ): Promise<void> {
     const otpHash = await this.passwordService.hash(otp);
     await this.redis.setJson(
@@ -88,6 +91,7 @@ export class OtpService {
         fullName: fullName?.trim() || null,
         referrerCode: referrerCode?.trim().toUpperCase() || null,
         regionCode: regionCode || null,
+        ...(inviteTokenHash ? { inviteTokenHash } : {}),
       } satisfies PendingRegistration,
       this.ttlSeconds,
     );
@@ -111,6 +115,7 @@ export class OtpService {
   ): Promise<
     Pick<PendingRegistration, 'passwordHash' | 'fullName' | 'referrerCode'> & {
       regionCode: string | null;
+      inviteTokenHash: string | null;
     }
   > {
     const pending = await this.getPendingRegistration(email);
@@ -126,6 +131,7 @@ export class OtpService {
       fullName: pending.fullName ?? null,
       referrerCode: pending.referrerCode ?? null,
       regionCode: pending.regionCode ?? null,
+      inviteTokenHash: pending.inviteTokenHash ?? null,
     };
   }
 
@@ -328,6 +334,7 @@ export class OtpService {
     fullName?: string | null,
     referrerCode?: string | null,
     regionCode?: string | null,
+    inviteTokenHash?: string | null,
   ): Promise<void> {
     const key = RedisKeys.registerOtp(email);
     const pending = await this.redis.getJson<PendingRegistration>(key);
@@ -341,6 +348,7 @@ export class OtpService {
         fullName: fullName?.trim() || null,
         referrerCode: referrerCode?.trim().toUpperCase() || null,
         regionCode: regionCode || null,
+        ...(inviteTokenHash ? { inviteTokenHash } : {}),
       } satisfies PendingRegistration,
       remaining > 0 ? remaining : this.ttlSeconds,
     );

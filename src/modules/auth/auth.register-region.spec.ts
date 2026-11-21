@@ -47,6 +47,7 @@ function build(enabled: string[] = ['TW', 'VN', 'MY', 'SG']) {
     { syncOnRegister: jest.fn() } as never,
     { toUser: jest.fn() } as never,
     regions as never,
+    {} as never,
   );
   const verify = (email = 'new@x.io') => svc.verifyRegistrationOtp(email, code);
   return { svc, otp, users, regions, audit, verify, redis, setEnabled: (e: string[]) => { enabled.length = 0; enabled.push(...e); } };

@@ -25,6 +25,7 @@ import { Order } from '../modules/orders/entities/order.entity';
 import { OrderProofFile } from '../modules/orders/entities/order-proof-file.entity';
 import { OrderRefundObligation } from '../modules/orders/entities/order-refund-obligation.entity';
 import { Region } from '../modules/regions/entities/region.entity';
+import { SubAccountInvite } from '../modules/sub-accounts/entities/sub-account-invite.entity';
 import { RefundCase } from '../modules/orders/refund-cases/entities/refund-case.entity';
 import { RefundCaseEvent } from '../modules/orders/refund-cases/entities/refund-case-event.entity';
 import { SystemSettingHistory } from '../modules/settings/entities/system-setting-history.entity';
@@ -115,6 +116,7 @@ async function main(): Promise<void> {
       Region,
       RefundCaseEvent,
       WashTradingFlag,
+      SubAccountInvite,
       SystemSetting,
       SystemSettingHistory,
       DividendRate,

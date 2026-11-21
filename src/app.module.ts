@@ -50,7 +50,10 @@ import { Order } from './modules/orders/entities/order.entity';
 import { OrderProofFile } from './modules/orders/entities/order-proof-file.entity';
 import { OrderRefundObligation } from './modules/orders/entities/order-refund-obligation.entity';
 import { regionsAfterSync, regionsBeforeSync } from './database/region-sync-guard';
+import { subAccountsAfterSync } from './database/sub-accounts-sync-guard';
 import { RegionsModule } from './modules/regions/regions.module';
+import { SubAccountInvite } from './modules/sub-accounts/entities/sub-account-invite.entity';
+import { SubAccountsModule } from './modules/sub-accounts/sub-accounts.module';
 import { Region } from './modules/regions/entities/region.entity';
 import { RefundCase } from './modules/orders/refund-cases/entities/refund-case.entity';
 import { RefundCaseEvent } from './modules/orders/refund-cases/entities/refund-case-event.entity';
@@ -157,6 +160,7 @@ import { FxModule } from './modules/fx/fx.module';
           Region,
           RefundCaseEvent,
           WashTradingFlag,
+          SubAccountInvite,
           SystemSetting,
           SystemSettingHistory,
           DividendRate,
@@ -218,6 +222,7 @@ import { FxModule } from './modules/fx/fx.module';
           await regionsBeforeSync(dataSource); // C3a: backfill before the sync can fail on existing orders
           await dataSource.synchronize();
           await regionsAfterSync(dataSource); // C3a: the sync drops the region FKs: put them back
+          await subAccountsAfterSync(dataSource); // C4: the sync drops the self FKs of users: put them back
         }
         await dataSource.runMigrations({ transaction: 'each' });
         return dataSource;
@@ -259,6 +264,7 @@ import { FxModule } from './modules/fx/fx.module';
     AccountingExportModule,
     DividendModule,
     RegionsModule,
+    SubAccountsModule,
   ],
   controllers: [HealthController],
   providers: [

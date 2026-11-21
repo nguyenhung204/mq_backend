@@ -44,6 +44,7 @@ export class AuthController {
       dto.fullName,
       dto.referrerCode,
       dto.regionCode,
+      dto.inviteToken,
     );
   }
 

@@ -21,6 +21,10 @@ import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { RegionsService } from '../regions/regions.service';
+import {
+  hashInviteToken,
+  SubAccountsCoreService,
+} from '../sub-accounts/sub-accounts-core.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { OtpService } from './otp.service';
 import { PasswordService } from './password.service';
@@ -48,6 +52,7 @@ export class AuthService {
     private readonly mlmClosure: MlmClosureService,
     private readonly walletNotify: WalletNotifyService,
     private readonly regions: RegionsService,
+    private readonly subAccounts: SubAccountsCoreService,
   ) {}
 
   /** Throttled OTP requests are audited once per window (deduped by the caller). */
@@ -69,6 +74,7 @@ export class AuthService {
     fullName?: string,
     referrerCode?: string,
     regionCode?: string,
+    inviteToken?: string,
   ) {
     const normalizedEmail = email.toLowerCase();
     // C3a: a region that is unknown or switched off is refused before anything is stored or sent
@@ -97,6 +103,17 @@ export class AuthService {
       }
     }
 
+    // C4: an invite token makes the new account a sub-account of the inviting owner. Checked now (not used): the token is
+    // consumed at verify, in the creation transaction. The owner IS the referrer, so a referral code cannot be mixed in.
+    let inviteTokenHash: string | undefined;
+    if (inviteToken?.trim()) {
+      if (referrerCode?.trim()) {
+        throw new ReferrerInvalidException('inviteToken and referrerCode cannot be combined');
+      }
+      inviteTokenHash = hashInviteToken(inviteToken.trim());
+      await this.subAccounts.assertInviteUsable(inviteTokenHash);
+    }
+
     const passwordHash = await this.passwordService.hash(password);
     const cap = await this.otpService.allowCodeRequest('registration', normalizedEmail);
     if (!cap.allowed) {
@@ -108,6 +125,7 @@ export class AuthService {
         fullName,
         referrerCode,
         region,
+        inviteTokenHash,
       );
       this.auditThrottled('auth.register.start', normalizedEmail, cap.firstThrottle);
       return { message: 'OTP has been sent to your email', data: null };
@@ -120,6 +138,7 @@ export class AuthService {
       fullName,
       referrerCode,
       region,
+      inviteTokenHash,
     );
 
     await this.mailService.send({
@@ -139,6 +158,7 @@ export class AuthService {
       meta: {
         otpTtlMinutes: this.otpService.getTtlMinutes(),
         regionCode: region,
+        ...(inviteTokenHash ? { subAccountInvite: true } : {}),
       },
     });
 
@@ -157,6 +177,10 @@ export class AuthService {
       normalizedEmail,
       otp,
     );
+
+    if (pending.inviteTokenHash) {
+      return this.completeInviteRegistration(normalizedEmail, pending);
+    }
 
     let referrerId: string | null = null;
     if (pending.referrerCode) {
@@ -225,6 +249,41 @@ export class AuthService {
     );
   }
 
+  /**
+   * C4: registration started with a sub-account invite. One transaction (SubAccountsCoreService): the token is consumed by a
+   * conditional UPDATE, the owner's counter is claimed, the user, closure rows and wallet are written. Any failure (cap,
+   * duplicate email, token used meanwhile) rolls everything back, the invite stays usable, and the pending OTP is kept.
+   */
+  private async completeInviteRegistration(
+    normalizedEmail: string,
+    pending: {
+      passwordHash: string;
+      fullName: string | null;
+      regionCode: string | null;
+      inviteTokenHash: string | null;
+    },
+  ): Promise<AuthSessionResult> {
+    const created = await this.subAccounts.createFromInvite(pending.inviteTokenHash!, {
+      email: normalizedEmail,
+      passwordHash: pending.passwordHash,
+      fullName: pending.fullName,
+      regionCode: pending.regionCode ?? undefined,
+    });
+    await this.walletNotify.toUser(
+      created.parentId,
+      'New sub-account joined',
+      `${created.user.fullName ?? created.user.email} joined your account through your invite link.`,
+      NotificationType.REFERRAL_DOWNLINE_JOINED,
+      { downlineUserId: created.user.id },
+    );
+    await this.otpService.clearRegistrationOtp(normalizedEmail);
+    return this.buildSessionResult(
+      created.user,
+      'Registration successful',
+      'auth.register.complete',
+    );
+  }
+
   private async generateUniqueReferralCode(): Promise<string> {
     for (let i = 0; i < 10; i++) {
       const code = randomBytes(Math.ceil(REFERRAL_CODE_LENGTH / 2))
@@ -254,6 +313,7 @@ export class AuthService {
       pending.fullName,
       pending.referrerCode,
       pending.regionCode,
+      pending.inviteTokenHash,
     );
 
     await this.mailService.send({

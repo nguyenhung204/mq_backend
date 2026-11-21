@@ -43,4 +43,14 @@ export class RegisterDto {
   @IsString()
   @MaxLength(8)
   regionCode?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'C4: one-time sub-account invite token (from the account owner). The new account becomes that owner\'s sub-account. Cannot be combined with referrerCode. Invalid / used / expired / revoked: 400 SUB_ACCOUNT_INVITE_INVALID.',
+    maxLength: 64,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  inviteToken?: string;
 }

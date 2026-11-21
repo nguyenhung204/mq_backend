@@ -102,6 +102,8 @@ describe('AuthService', () => {
     }),
   };
 
+  const subAccountsCore = { assertInviteUsable: jest.fn(), createFromInvite: jest.fn() };
+
   let service: AuthService;
 
   beforeEach(() => {
@@ -120,6 +122,7 @@ describe('AuthService', () => {
       mlmClosure as never,
       walletNotify as never,
       regions as never,
+      subAccountsCore as never,
     );
   });
 
@@ -342,7 +345,7 @@ describe('AuthService', () => {
       const r = await service.startRegistration('new@x.io', 'Passw0rd!', 'Name');
       expect(r.message).toBe('OTP has been sent to your email');
       expect(otpService.saveRegistrationOtp).not.toHaveBeenCalled();
-      expect(otpService.updatePendingRegistrationData).toHaveBeenCalledWith('new@x.io', 'new-hash', 'Name', undefined, null);
+      expect(otpService.updatePendingRegistrationData).toHaveBeenCalledWith('new@x.io', 'new-hash', 'Name', undefined, null, undefined);
       expect(mailService.send).not.toHaveBeenCalled();
     });
 
