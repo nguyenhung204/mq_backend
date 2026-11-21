@@ -133,6 +133,8 @@ const URL = process.env.TEST_DB_URL;
   it('the constraints come from the MIGRATION alone (down then up removes every entity-made copy first): unique token hash, no own parent, CHECK counter, restricted owner FK', async () => {
     await down(); // drops the columns, the table and every constraint the entity sync had made
     await up();
+    // the sweep's partial index is the migration's own (the entity declares the same name, which the down removed)
+    expect(await indexes()).toEqual(EXPECTED_INDEXES);
     const id = randomUUID();
     const ins = (uid: string, parent: string | null) =>
       ds.query(`INSERT INTO users (id, email, password_hash, roles, parent_account_id) VALUES ($1, $2, 'x', 'BUYER', $3)`, [uid, `${uid}@x.io`, parent]);
