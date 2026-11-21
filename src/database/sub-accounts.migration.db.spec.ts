@@ -129,6 +129,28 @@ const URL = process.env.TEST_DB_URL;
     expect(await indexes()).toEqual(EXPECTED_INDEXES);
   });
 
+  it('the constraints come from the MIGRATION alone (down then up removes every entity-made copy first): unique token hash, no own parent, CHECK counter, restricted owner FK', async () => {
+    await down(); // drops the columns, the table and every constraint the entity sync had made
+    await up();
+    const id = randomUUID();
+    const ins = (uid: string, parent: string | null) =>
+      ds.query(`INSERT INTO users (id, email, password_hash, roles, parent_account_id) VALUES ($1, $2, 'x', 'BUYER', $3)`, [uid, `${uid}@x.io`, parent]);
+    await expect(ins(id, id)).rejects.toThrow(/chk_users_not_own_parent/);
+    const owner = randomUUID();
+    await ins(owner, null);
+    const kid = randomUUID();
+    await ins(kid, owner);
+    await expect(ds.query('DELETE FROM users WHERE id = $1', [owner])).rejects.toThrow(/fk_users_parent_account|fk_users_root_account|foreign key/);
+    await expect(ds.query('UPDATE users SET sub_account_count = -1 WHERE id = $1', [owner])).rejects.toThrow(/chk_users_sub_account_count/);
+    const inv = (h: string) =>
+      ds.query(`INSERT INTO sub_account_invites (parent_id, token_hash, created_by, expires_at) VALUES ($1, $2, $1, now() + interval '1 day')`, [owner, h]);
+    await inv('a'.repeat(64));
+    await expect(inv('a'.repeat(64))).rejects.toThrow(/uq_sub_account_invites_token_hash|duplicate key/);
+    await expect(
+      ds.query(`INSERT INTO sub_account_invites (parent_id, token_hash, created_by, expires_at, status) VALUES ($1, 'b', $1, now(), 'NOPE')`, [owner]),
+    ).rejects.toThrow(/chk_sub_account_invites_status/);
+  });
+
   it('after the migration: FKs refuse a missing owner / root; the invite status is checked; a user insert gets a root', async () => {
     await up();
     await expect(

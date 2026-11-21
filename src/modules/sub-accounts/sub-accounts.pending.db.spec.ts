@@ -11,7 +11,7 @@ import { MlmRankPromotionService } from '../mlm/mlm-rank-promotion.service';
 import { MlmUserDeletedListener } from '../mlm/mlm-user-deleted.listener';
 import { User } from '../users/entities/user.entity';
 import { SubAccountBudgetService } from './sub-account-budget.service';
-import { SubAccountClaimExpiryJob } from './sub-account-claim-expiry.job';
+import { SUB_ACCOUNT_EXPIRY_LOCK_KEY, SubAccountClaimExpiryJob } from './sub-account-claim-expiry.job';
 import { checkSubAccountConsistency, consistencyViolations } from './sub-accounts-consistency';
 import { SubAccountsService } from './sub-accounts.service';
 import { MlmClosure } from '../mlm/entities/mlm-closure.entity';
@@ -252,6 +252,36 @@ const URL = process.env.TEST_DB_URL;
     await expect(reserve(owner)).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_LIMIT });
     await kit.settings.set({ id: randomUUID() } as never, 'maxSubAccountsPerAccount', 4, 't');
     await reserve(owner);
+  });
+
+  it('a claim only ever acts on a still-pending account: a discarded (deleted) or already claimed account is never resurrected or re-passworded', async () => {
+    const owner = await mkOwner();
+    const gone = (await reserve(owner)).id;
+    expect(await kit.core.discardPending(gone, 'DECLINED')).toBe(true);
+    expect(await kit.core.discardPending(gone, 'DECLINED')).toBe(false); // twice: no second slot release
+    expect(await kit.core.claimPending(gone, 'h:late', 'RESET_OTP')).toBeNull();
+    expect((await row(gone)).status).toBe('DELETED');
+    const kept = (await reserve(owner)).id;
+    expect(await kit.core.claimPending(kept, 'h:first', 'RESET_OTP')).not.toBeNull();
+    expect(await kit.core.claimPending(kept, 'h:second', 'RESET_OTP')).toBeNull();
+    expect((await row(kept)).password_hash).toBe('h:first');
+    expect(await kit.core.discardPending(kept, 'EXPIRED')).toBe(false); // an active account is never discarded
+    expect(await counter(owner.id)).toBe(1);
+  });
+
+  it('two instances never sweep at once: while another session holds the sweep lock nothing is released, afterwards it is', async () => {
+    const owner = await mkOwner();
+    const id = (await reserve(owner)).id;
+    await age(id, 9);
+    const other = kit.ds.createQueryRunner();
+    await other.connect();
+    await other.query('SELECT pg_advisory_lock($1)', [SUB_ACCOUNT_EXPIRY_LOCK_KEY]);
+    expect(await job.sweep()).toBe(0);
+    expect((await row(id)).status).toBe('PENDING_ACTIVATION');
+    await other.query('SELECT pg_advisory_unlock($1)', [SUB_ACCOUNT_EXPIRY_LOCK_KEY]);
+    await other.release();
+    expect(await job.sweep()).toBe(1);
+    expect((await row(id)).status).toBe('DELETED');
   });
 
   it('race: a claim, an expiry sweep and an admin delete on the same unclaimed account: exactly one wins, the counter always equals the live children', async () => {

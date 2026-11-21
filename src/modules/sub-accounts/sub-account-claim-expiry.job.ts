@@ -9,7 +9,8 @@ import { SubAccountsCoreService } from './sub-accounts-core.service';
 export const SUB_ACCOUNT_CLAIM_TTL_DAYS = 7;
 const BATCH = 500;
 /** a fixed key for the session-level lock (one expiry sweep at a time across all API instances) */
-const LOCK_KEY = 7_730_041;
+export const SUB_ACCOUNT_EXPIRY_LOCK_KEY = 7_730_041;
+const LOCK_KEY = SUB_ACCOUNT_EXPIRY_LOCK_KEY;
 
 /**
  * C4: frees the e-mail and gives the owner's slot back for sub-accounts nobody claimed within 7 days. Hourly. Safe to repeat

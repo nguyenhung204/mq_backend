@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { EventEmitter } from 'events';
 import { Readable } from 'stream';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { RefundCaseFilterDto } from '../orders/refund-cases/dto/refund-case.dto';
@@ -202,5 +203,30 @@ describe('export / tracking query DTOs', () => {
         kind: 'partial',
       }),
     ).toBe(false);
+  });
+});
+
+describe('AccountingExportController lease (C2 fix)', () => {
+  it('the export lease is freed when the RESPONSE closes or errors, even if the stream was never consumed', async () => {
+    for (const ev of ['close', 'error']) {
+      const dispose = jest.fn();
+      const exports = {
+        commissionLedgerPlan: jest.fn().mockReturnValue({ kind: 'commission_ledger' }),
+        open: jest.fn().mockResolvedValue({
+          filename: 'x.csv',
+          chunks: (async function* () {
+            yield 'a\r\n';
+          })(),
+          dispose,
+        }),
+      };
+      const ctrl = new AccountingExportController(exports as never, { assertKnown: jest.fn() } as never);
+      const res = new EventEmitter() as EventEmitter & { set: jest.Mock };
+      res.set = jest.fn();
+      await ctrl.commission({ id: 'u1' } as AuthUser, { from: '2026-10-01', to: '2026-10-31' } as CommissionExportDto, res as never);
+      expect(dispose).not.toHaveBeenCalled();
+      res.emit(ev);
+      expect(dispose).toHaveBeenCalledTimes(1);
+    }
   });
 });
