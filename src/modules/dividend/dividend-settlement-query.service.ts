@@ -29,6 +29,7 @@ interface SettlementDbRow {
   n_credited?: number;
   n_skipped_zero?: number;
   n_skipped_no_wallet?: number;
+  n_failing?: number;
 }
 
 const SETTLEMENT_COLUMNS = `s.id, s.quarter, s.status, s.pool_cents::text AS pool_cents, s.remainder_cents::text AS remainder_cents,
@@ -39,7 +40,8 @@ const COUNTS = `LEFT JOIN LATERAL (
     SELECT COUNT(*) FILTER (WHERE status = 'PENDING')::int AS n_pending,
            COUNT(*) FILTER (WHERE status = 'CREDITED')::int AS n_credited,
            COUNT(*) FILTER (WHERE status = 'SKIPPED_ZERO')::int AS n_skipped_zero,
-           COUNT(*) FILTER (WHERE status = 'SKIPPED_NO_WALLET')::int AS n_skipped_no_wallet
+           COUNT(*) FILTER (WHERE status = 'SKIPPED_NO_WALLET')::int AS n_skipped_no_wallet,
+           COUNT(*) FILTER (WHERE status = 'PENDING' AND attempts > 0)::int AS n_failing
       FROM dividend_settlement_items WHERE quarter = s.quarter) c ON TRUE`;
 
 /** money on the wire: the cents as a string plus the decimal text (never a float) */
@@ -63,7 +65,7 @@ export function toSettlementView(r: SettlementDbRow) {
     counts:
       r.n_pending === undefined
         ? null
-        : { pending: r.n_pending, credited: r.n_credited, skippedZero: r.n_skipped_zero, skippedNoWallet: r.n_skipped_no_wallet },
+        : { pending: r.n_pending, credited: r.n_credited, skippedZero: r.n_skipped_zero, skippedNoWallet: r.n_skipped_no_wallet, failing: r.n_failing },
     taxBps: r.tax_bps,
     rateIntervals: r.rate_intervals,
     fxRateTwdUsd: r.fx_rate,
@@ -91,6 +93,8 @@ interface ItemDbRow {
   credited_at: Date | null;
   meta: Record<string, unknown> | null;
   settlement_status?: string;
+  attempts?: number;
+  last_error?: string | null;
 }
 
 const toItem = (r: ItemDbRow, admin: boolean) => ({
@@ -104,6 +108,7 @@ const toItem = (r: ItemDbRow, admin: boolean) => ({
   walletTxId: r.wallet_tx_id,
   creditedAt: r.credited_at ? r.credited_at.toISOString() : null,
   meta: r.meta,
+  ...(admin ? { attempts: r.attempts ?? 0, lastError: r.last_error ?? null } : {}),
   ...(r.settlement_status ? { settlementStatus: r.settlement_status } : {}),
 });
 
@@ -116,7 +121,7 @@ export class DividendSettlementQueryService {
     const { skip, take } = getSkipTake(page);
     const [{ n }] = (await this.dataSource.query(`SELECT COUNT(*)::int AS n FROM dividend_settlements`)) as Array<{ n: number }>;
     const rows: SettlementDbRow[] = await this.dataSource.query(
-      `SELECT ${SETTLEMENT_COLUMNS}, c.n_pending, c.n_credited, c.n_skipped_zero, c.n_skipped_no_wallet
+      `SELECT ${SETTLEMENT_COLUMNS}, c.n_pending, c.n_credited, c.n_skipped_zero, c.n_skipped_no_wallet, c.n_failing
          FROM dividend_settlements s ${COUNTS} ORDER BY s.quarter DESC LIMIT $1 OFFSET $2`,
       [take, skip],
     );
@@ -126,7 +131,7 @@ export class DividendSettlementQueryService {
   async detail(quarter: string, page: PaginationInput, status?: string) {
     if (!isQuarterPeriodKey(quarter)) throw dividendInvalid('quarter must look like 2026Q4', { field: 'quarter' });
     const [s]: SettlementDbRow[] = await this.dataSource.query(
-      `SELECT ${SETTLEMENT_COLUMNS}, c.n_pending, c.n_credited, c.n_skipped_zero, c.n_skipped_no_wallet
+      `SELECT ${SETTLEMENT_COLUMNS}, c.n_pending, c.n_credited, c.n_skipped_zero, c.n_skipped_no_wallet, c.n_failing
          FROM dividend_settlements s ${COUNTS} WHERE s.quarter = $1`,
       [quarter],
     );
@@ -142,7 +147,7 @@ export class DividendSettlementQueryService {
     params.push(take, skip);
     const rows: ItemDbRow[] = await this.dataSource.query(
       `SELECT i.id, i.quarter, i.user_id, u.email, u.full_name, i.slots, i.amount_twd_cents::text AS amount_twd_cents, i.points::text AS points,
-              i.status, i.wallet_tx_id, i.credited_at, i.meta
+              i.status, i.wallet_tx_id, i.credited_at, i.meta, i.attempts, i.last_error
          FROM dividend_settlement_items i LEFT JOIN users u ON u.id = i.user_id
         WHERE ${where} ORDER BY i.amount_twd_cents DESC, i.user_id LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params,

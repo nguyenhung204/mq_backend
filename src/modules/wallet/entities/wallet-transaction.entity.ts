@@ -10,6 +10,8 @@ import {
   WalletTxReason,
 } from '../../../common/constants/wallet.constants';
 
+/** C5: the database itself allows ONE dividend credit per settlement item (partial unique index; created by the C5 migration too) */
+@Index('uq_wallet_transactions_dividend_ref', ['refType', 'refId'], { unique: true, where: `"reason" = 'DIVIDEND'` })
 @Entity({ name: 'wallet_transactions' })
 export class WalletTransaction {
   @PrimaryGeneratedColumn('uuid')

@@ -6,6 +6,7 @@ import { FinanceModule } from '../finance/finance.module';
 import { FxModule } from '../fx/fx.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { AdminDividendSettlementController } from './admin-dividend-settlement.controller';
+import { DividendArmingListener } from './dividend-arming.listener';
 import { DividendAutoCreditJob } from './dividend-auto-credit.job';
 import { DividendCreditsController } from './dividend-credits.controller';
 import { DividendSettlementQueryService } from './dividend-settlement-query.service';
@@ -29,6 +30,6 @@ import { DividendSettlementItem } from './entities/dividend-settlement-item.enti
     LoggingModule,
   ],
   controllers: [AdminDividendSettlementController, DividendCreditsController],
-  providers: [DividendSettlementService, DividendSettlementQueryService, DividendAutoCreditJob],
+  providers: [DividendSettlementService, DividendSettlementQueryService, DividendAutoCreditJob, DividendArmingListener],
 })
 export class DividendSettlementModule {}

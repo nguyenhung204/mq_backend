@@ -68,12 +68,20 @@ export class DividendSettlements1724830000000 implements MigrationInterface {
         "wallet_tx_id" uuid NULL,
         "credited_at" TIMESTAMPTZ NULL,
         "meta" jsonb NULL,
+        "attempts" integer NOT NULL DEFAULT 0,
+        "last_error" text NULL,
+        "last_attempt_at" TIMESTAMPTZ NULL,
         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
         CONSTRAINT "pk_dividend_settlement_items" PRIMARY KEY ("id")
       )
     `);
     const I = 'dividend_settlement_items';
+    // failed-payment bookkeeping (fix round 2): a table built by the entity sync or by the first version of this migration gets them too
+    await queryRunner.query(`ALTER TABLE "${I}" ADD COLUMN IF NOT EXISTS "attempts" integer NOT NULL DEFAULT 0`);
+    await queryRunner.query(`ALTER TABLE "${I}" ADD COLUMN IF NOT EXISTS "last_error" text NULL`);
+    await queryRunner.query(`ALTER TABLE "${I}" ADD COLUMN IF NOT EXISTS "last_attempt_at" TIMESTAMPTZ NULL`);
+    await this.addConstraint(queryRunner, 'ck_dividend_settlement_items_attempts', `CHECK ("attempts" >= 0)`, I);
     await queryRunner.query(
       `CREATE UNIQUE INDEX IF NOT EXISTS "uq_dividend_settlement_items_quarter_user" ON "${I}" ("quarter", "user_id")`,
     );
@@ -100,6 +108,19 @@ export class DividendSettlements1724830000000 implements MigrationInterface {
       BEGIN
         IF TG_OP = 'DELETE' THEN
           RAISE EXCEPTION 'dividend_settlements rows are never deleted (quarter %)', OLD.quarter;
+        END IF;
+        IF TG_OP = 'INSERT' THEN
+          -- born RUNNING (items follow), or FAILED with no items; COMPLETED only for an empty quarter whose books balance trivially
+          IF NEW.paid_total_twd_cents <> 0 THEN
+            RAISE EXCEPTION 'a new dividend settlement (quarter %) cannot start with a paid total', NEW.quarter;
+          END IF;
+          IF NEW.status = 'COMPLETED' AND (NEW.item_count <> 0 OR NEW.remainder_cents <> NEW.pool_cents) THEN
+            RAISE EXCEPTION 'dividend settlement % cannot be inserted as COMPLETED: it has items or does not balance', NEW.quarter;
+          END IF;
+          IF NEW.status = 'FAILED' AND NEW.item_count <> 0 THEN
+            RAISE EXCEPTION 'dividend settlement % cannot be inserted as FAILED with items', NEW.quarter;
+          END IF;
+          RETURN NEW;
         END IF;
         IF NEW.quarter <> OLD.quarter OR NEW.pool_cents <> OLD.pool_cents OR NEW.remainder_cents <> OLD.remainder_cents
            OR NEW.total_slots <> OLD.total_slots OR NEW.item_count <> OLD.item_count OR NEW.tax_bps <> OLD.tax_bps
@@ -136,7 +157,7 @@ export class DividendSettlements1724830000000 implements MigrationInterface {
     await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_dividend_settlements_guard" ON "${S}"`);
     await queryRunner.query(`
       CREATE TRIGGER "trg_dividend_settlements_guard"
-      BEFORE UPDATE OR DELETE ON "${S}"
+      BEFORE INSERT OR UPDATE OR DELETE ON "${S}"
       FOR EACH ROW EXECUTE FUNCTION dividend_settlements_guard()
     `);
 
@@ -152,6 +173,10 @@ export class DividendSettlements1724830000000 implements MigrationInterface {
           SELECT status INTO st FROM dividend_settlements WHERE quarter = NEW.quarter;
           IF st IS DISTINCT FROM 'RUNNING' THEN
             RAISE EXCEPTION 'no item can be added to dividend settlement % (status %)', NEW.quarter, st;
+          END IF;
+          -- an item is born PENDING (or SKIPPED_ZERO): nothing can be inserted as already paid
+          IF NEW.status NOT IN ('PENDING', 'SKIPPED_ZERO') OR NEW.wallet_tx_id IS NOT NULL OR NEW.credited_at IS NOT NULL THEN
+            RAISE EXCEPTION 'dividend item for % cannot be inserted as %', NEW.quarter, NEW.status;
           END IF;
           RETURN NEW;
         END IF;
@@ -190,6 +215,18 @@ export class DividendSettlements1724830000000 implements MigrationInterface {
       FOR EACH ROW EXECUTE FUNCTION dividend_settlement_items_guard()
     `);
     await this.addTruncateGuards(queryRunner);
+
+    // the wallet side: one DIVIDEND credit per item, enforced by the database (the wallet table has no idempotency column of its own)
+    await queryRunner.query(`
+      DO $$
+      BEGIN
+        IF to_regclass('wallet_transactions') IS NOT NULL THEN
+          CREATE UNIQUE INDEX IF NOT EXISTS "uq_wallet_transactions_dividend_ref"
+            ON "wallet_transactions" ("ref_type", "ref_id") WHERE "reason" = 'DIVIDEND';
+        END IF;
+      END
+      $$
+    `);
   }
 
   private async addTruncateGuards(queryRunner: QueryRunner): Promise<void> {
@@ -225,7 +262,9 @@ export class DividendSettlements1724830000000 implements MigrationInterface {
     `);
   }
 
+  /** WARNING: drops the dividend ledger tables (items and settlements, i.e. the record of what was paid). Never run in production. */
   public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`DROP INDEX IF EXISTS "uq_wallet_transactions_dividend_ref"`);
     await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_dividend_settlement_items_guard" ON "dividend_settlement_items"`);
     await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_dividend_settlements_guard" ON "dividend_settlements"`);
     await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_dividend_settlement_items_no_truncate" ON "dividend_settlement_items"`);

@@ -106,14 +106,20 @@ const URL = process.env.TEST_DB_URL;
         kit.ds.query(`INSERT INTO dividend_settlement_items (quarter, user_id, slots, amount_twd_cents, points${extra.split('|')[0]}) VALUES ('2026Q2', '${kit.U(u)}', 1, 100, 1${extra.split('|')[1] ?? ''})`);
       await expect(kit.ds.query(`INSERT INTO dividend_settlement_items (quarter, user_id, slots, amount_twd_cents, points) VALUES ('2026Q2', '${kit.U(3)}', 1, -1, 1)`)).rejects.toThrow(/ck_dividend_settlement_items_amounts/);
       await expect(kit.ds.query(`INSERT INTO dividend_settlement_items (quarter, user_id, slots, amount_twd_cents, points) VALUES ('2026Q2', '${kit.U(3)}', 0, 1, 1)`)).rejects.toThrow(/ck_dividend_settlement_items_amounts/);
+      // the insert guard answers first; with it off (a DBA session) the CHECKs are the second line
+      await expect(one(', status|, \'NOPE\'')).rejects.toThrow(/cannot be inserted/);
+      await kit.ds.query(`ALTER TABLE dividend_settlement_items DISABLE TRIGGER USER`);
       await expect(one(', status|, \'NOPE\'')).rejects.toThrow(/ck_dividend_settlement_items_status/);
       await expect(one(', wallet_tx_id|, gen_random_uuid()')).rejects.toThrow(/ck_dividend_settlement_items_tx/);
+      await kit.ds.query(`ALTER TABLE dividend_settlement_items ENABLE TRIGGER USER`);
       await one('|');
       await expect(one('|')).rejects.toThrow(/uq_dividend_settlement_items_quarter_user/);
       const [credited] = await items();
-      await expect(
-        kit.ds.query(`INSERT INTO dividend_settlement_items (quarter, user_id, slots, amount_twd_cents, points, status, wallet_tx_id) VALUES ('2026Q2', '${kit.U(4)}', 1, 100, 1, 'CREDITED', '${credited.wallet_tx_id}')`),
-      ).rejects.toThrow(/uq_dividend_settlement_items_wallet_tx/);
+      const asCredited = `INSERT INTO dividend_settlement_items (quarter, user_id, slots, amount_twd_cents, points, status, wallet_tx_id) VALUES ('2026Q2', '${kit.U(4)}', 1, 100, 1, 'CREDITED', '${credited.wallet_tx_id}')`;
+      await expect(kit.ds.query(asCredited)).rejects.toThrow(/cannot be inserted as CREDITED/); // nothing is born paid
+      await kit.ds.query(`ALTER TABLE dividend_settlement_items DISABLE TRIGGER USER`);
+      await expect(kit.ds.query(asCredited)).rejects.toThrow(/uq_dividend_settlement_items_wallet_tx/);
+      await kit.ds.query(`ALTER TABLE dividend_settlement_items ENABLE TRIGGER USER`);
       const orphan = `INSERT INTO dividend_settlement_items (quarter, user_id, slots, amount_twd_cents, points) VALUES ('2026Q1', '${kit.U(4)}', 1, 100, 1)`;
       await expect(kit.ds.query(orphan)).rejects.toThrow(/no item can be added/);
       await kit.ds.query(`ALTER TABLE dividend_settlement_items DISABLE TRIGGER USER`);
@@ -644,7 +650,7 @@ const URL = process.env.TEST_DB_URL;
       expect(s.paid).toBe('4000000'); // 2 x 20,000 TWD
       const view = await kit.queries.detail(Q3, { page: 1, pageSize: 50 });
       expect(view.settlement.companyRetained).toEqual({ cents: '6000000', amount: '60000.00' });
-      expect(view.settlement.counts).toEqual({ pending: 0, credited: 2, skippedZero: 0, skippedNoWallet: 3 });
+      expect(view.settlement.counts).toEqual({ pending: 0, credited: 2, skippedZero: 0, skippedNoWallet: 3, failing: 0 });
       expect(await kit.auditRows('admin.dividend.settlement.item_skipped', 3)).toBe(3);
     });
 

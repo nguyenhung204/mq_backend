@@ -1,4 +1,5 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { DomainException } from '../../common/errors/domain.exceptions';
@@ -42,6 +43,18 @@ export interface SettingUpdateResult {
   changed: boolean;
 }
 
+/** settings whose change can arm or disarm an automatic payout (C5): announced as `settings.changed` */
+export const PAYOUT_ARMING_KEYS = new Set<string>(['dividendAutoCreditEnabled', 'dividendAutoCreditFromQuarter']);
+export const SETTING_CHANGED_EVENT = 'settings.changed';
+export interface SettingChangedEvent {
+  key: string;
+  oldValue: SettingValue;
+  newValue: SettingValue;
+  reason: string;
+  actorId: string;
+  actorEmail: string | null;
+}
+
 function settingNotFound(key: string): DomainException {
   return new DomainException(
     ErrorCode.SETTING_NOT_FOUND,
@@ -59,6 +72,8 @@ export class SettingsService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly audit: AuditLogger,
+    /** optional: announces a change of the settings that arm a payout (`settings.changed`) */
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   /** Stored value of `key`, or the registry default when nothing is stored. */
@@ -200,6 +215,21 @@ export class SettingsService {
         before: { value: outcome.old },
         after: { value: next },
       });
+      if (PAYOUT_ARMING_KEYS.has(key)) {
+        // announced AFTER the commit; a listener can never fail or undo the settings write
+        try {
+          await this.events?.emitAsync(SETTING_CHANGED_EVENT, {
+            key,
+            oldValue: outcome.old,
+            newValue: next,
+            reason,
+            actorId: actor.id,
+            actorEmail: actor.email ?? null,
+          } satisfies SettingChangedEvent);
+        } catch {
+          /* best effort */
+        }
+      }
     }
     return { setting: this.view(key, outcome.row), changed: outcome.changed };
   }

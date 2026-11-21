@@ -792,6 +792,13 @@ export const NOTIFICATION_CATALOG: Record<
     'Dividend settlement failed',
     'A quarterly dividend settlement failed its reconciliation check and needs a manual review.',
   ),
+  [NotificationType.DIVIDEND_SETTLEMENT_BLOCKED]: sys(
+    'commission',
+    'commission',
+    [PAYOUT_OPS],
+    'Dividend settlement blocked',
+    'A quarterly dividend settlement cannot proceed (an account keeps failing, or the fx rate is unusable) and needs a review.',
+  ),
   [NotificationType.MLM_RANK_UPDATED]: sys(
     'mlm',
     'mlm',

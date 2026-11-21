@@ -79,3 +79,12 @@ export const dividendQuarterBeforeStart = (quarter: string, fromQuarter: string)
     HttpStatus.CONFLICT,
     { quarter, fromQuarter },
   );
+
+/** C5 (fix round 2): the fx rate that would convert the quarter to points is missing, invalid or stale: no snapshot is made. */
+export const dividendFxRateUnusable = (details?: unknown) =>
+  new DomainException(
+    ErrorCode.DIVIDEND_FX_RATE_UNUSABLE,
+    'The TWD to USD rate is missing, invalid or older than the allowed age: the dividend cannot be converted to points until a fresh rate is set',
+    HttpStatus.CONFLICT,
+    details,
+  );

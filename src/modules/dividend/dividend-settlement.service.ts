@@ -19,6 +19,7 @@ import { fromQuarterCodeToKey, isValidFromQuarterCode } from './dividend-from-qu
 import {
   dividendAutoCreditDisabled,
   dividendAutoCreditFromRequired,
+  dividendFxRateUnusable,
   dividendQuarterBeforeStart,
   dividendInvalid,
   dividendQuarterNotLocked,
@@ -31,6 +32,13 @@ export const AUTO_CREDIT_SETTING = 'dividendAutoCreditEnabled';
 export const AUTO_CREDIT_FROM_SETTING = 'dividendAutoCreditFromQuarter';
 export const ITEM_REF_TYPE = 'dividend_settlement_item';
 const PAGE = 200;
+/** consecutive failed runs of one item after which the admins are alerted (the settlement stays RUNNING, a fix can resume it) */
+export const MAX_ITEM_ATTEMPTS = 5;
+/** the fx rate used for the points conversion may be at most this old at the snapshot instant */
+export const FX_MAX_AGE_DAYS = 7;
+type ActorLike = { id: string | null; email?: string | null } | undefined;
+/** audit actor: the signed-in user of the run route, or SYSTEM for the cron */
+const actorOf = (a: ActorLike) => ({ actorId: a?.id ?? null, actorEmail: a?.email ?? 'SYSTEM' });
 const INSERT_CHUNK = 1000;
 
 /** Result of the arming check: OK, or why nothing may be written. */
@@ -42,6 +50,8 @@ export type SettlementOutcome =
   | 'FROM_REQUIRED'
   /** the quarter is earlier than dividendAutoCreditFromQuarter */
   | 'BEFORE_START'
+  /** the fx rate is missing, invalid or stale: no snapshot is made */
+  | 'FX_REFUSED'
   | 'NOT_LOCKED'
   | 'COMPLETED'
   | 'ALREADY_COMPLETED'
@@ -172,7 +182,7 @@ export class DividendSettlementService {
       if ((await this.gate(this.dataSource, quarter)) !== 'OK') break;
       try {
         const r = await this.runQuarter(quarter);
-        if (r.outcome === 'DISABLED' || r.outcome === 'FROM_REQUIRED') break;
+        if (r.outcome === 'DISABLED' || r.outcome === 'FROM_REQUIRED' || r.outcome === 'FX_REFUSED') break;
         if (r.outcome !== 'NOT_LOCKED' && r.outcome !== 'BEFORE_START') out.push(r);
       } catch (err) {
         this.audit.error({
@@ -211,7 +221,7 @@ export class DividendSettlementService {
     const result: SettlementRunResult = { ...emptyResult(quarter, 'PARTIAL'), settlementId: existing.id, snapshotCreated };
     // never credit into books that do not balance (a corrupted snapshot): FAILED, no further credit
     if (!(await this.reconcile(quarter)).balanced) {
-      await this.failSettlement(quarter, 'items + remainder do not equal the pool before paying');
+      await this.failSettlement(quarter, 'items + remainder do not equal the pool before paying', actor);
       return { ...result, outcome: 'FAILED' };
     }
 
@@ -226,21 +236,24 @@ export class DividendSettlementService {
       for (const { id } of ids) {
         try {
           await this.beforeItem?.(id);
-          const r = await this.payItem(id);
+          const r = await this.payItem(id, actor);
           if (r === 'CREDITED') result.credited += 1;
           else if (r === 'SKIPPED') result.skipped += 1;
           else if (r === 'DISABLED' || r === 'HALTED') halted = true;
         } catch (err) {
           result.errors += 1;
           stuck.add(id);
+          const message = err instanceof Error ? err.message : String(err);
           this.audit.warn({
             action: 'admin.dividend.settlement.item_failed',
             outcome: 'failure',
+            ...actorOf(actor),
             resourceType: 'dividend_settlement_item',
             resourceId: id,
-            reason: err instanceof Error ? err.message : String(err),
+            reason: message,
             meta: { quarter },
           });
+          await this.recordItemFailure(id, quarter, message, actor);
         }
         if (halted) break;
       }
@@ -253,15 +266,14 @@ export class DividendSettlementService {
     )) as Array<{ n: number }>;
     result.pending = n;
     if (n === 0 && !halted) {
-      const done = await this.complete(quarter);
+      const done = await this.complete(quarter, actor);
       result.outcome = done;
     }
-    if (result.outcome === 'COMPLETED' || result.credited > 0 || result.skipped > 0 || snapshotCreated) {
+    if (actor || result.outcome === 'COMPLETED' || result.credited > 0 || result.skipped > 0 || snapshotCreated) {
       this.audit.info({
         action: 'admin.dividend.settlement.run',
         outcome: 'success',
-        actorId: actor?.id ?? null,
-        actorEmail: actor?.email ?? null,
+        ...actorOf(actor),
         resourceType: 'dividend_settlement',
         resourceId: existing.id,
         meta: { trigger: actor ? 'manual' : 'job', ...result },
@@ -287,13 +299,26 @@ export class DividendSettlementService {
     quarter: string,
     lockAt: Date,
     actor?: Pick<AuthUser, 'id' | 'email'>,
-  ): Promise<{ row: SettlementRow; created: boolean } | Exclude<Gate, 'OK'>> {
+  ): Promise<{ row: SettlementRow; created: boolean } | Exclude<Gate, 'OK'> | 'FX_REFUSED'> {
+    // the fx rate FIRST: an unusable rate refuses the snapshot before anything is computed or written
+    let fxRate = Number.NaN;
+    let fxAsOf = new Date(Number.NaN);
+    try {
+      const latest = await this.fx.getLatestRates();
+      fxRate = Number(latest.rates.USD);
+      fxAsOf = new Date(latest.asOf);
+    } catch {
+      /* missing rows: judged below */
+    }
+    const fxProblem = this.fxProblem(fxRate, fxAsOf);
+    if (fxProblem) {
+      await this.refuseFx(quarter, fxProblem, fxRate, fxAsOf, actor);
+      return 'FX_REFUSED';
+    }
     const rep = await this.report.report(quarter);
     if (rep.quarter !== quarter || rep.locked !== true) throw dividendQuarterNotLocked(quarter, lockAt);
-    const latest = await this.fx.getLatestRates();
-    const fxRate = Number(latest.rates.USD);
     const pointUsdValue = await this.financeConfig.getPointUsdValue();
-    if (!(fxRate > 0) || !(pointUsdValue > 0)) throw new Error('Missing FX rate or point value for the dividend snapshot');
+    if (!(pointUsdValue > 0)) throw new Error('Missing point value for the dividend snapshot');
 
     const poolCents = BigInt(rep.totals.poolCents);
     const remainderCents = BigInt(rep.remainder.cents);
@@ -367,13 +392,12 @@ export class DividendSettlementService {
       this.audit.info({
         action: 'admin.dividend.settlement.start',
         outcome: 'success',
-        actorId: actor?.id ?? null,
-        actorEmail: actor?.email ?? null,
+        ...actorOf(actor),
         resourceType: 'dividend_settlement',
         resourceId: made.row.id,
         meta: { quarter, poolCents: poolCents.toString(), remainderCents: remainderCents.toString(), items: items.length, fxRate, pointUsdValue, lockAt: lockAt.toISOString(), reportHash: hash },
       });
-      if (!balanced) await this.alertFailed(made.row.id, quarter, 'snapshot does not balance: items + remainder <> pool');
+      if (!balanced) await this.alertFailed(made.row.id, quarter, 'snapshot does not balance: items + remainder <> pool', actor);
     }
     return made;
   }
@@ -401,7 +425,7 @@ export class DividendSettlementService {
    * wallet), then claim the item with a conditional UPDATE (zero rows = somebody else already did it), then credit, then record
    * the wallet transaction id. Anything thrown rolls all of it back.
    */
-  private async payItem(itemId: string): Promise<ItemResult> {
+  private async payItem(itemId: string, actor?: ActorLike): Promise<ItemResult> {
     const outcome = await this.dataSource.transaction(async (em): Promise<{ r: ItemResult; credited?: CreditedInfo }> => {
       // the switch AND the first quarter are re-read for every account: raising the first quarter past this one stops it at once
       if ((await this.gate(em)) !== 'OK') return { r: 'DISABLED' };
@@ -485,6 +509,7 @@ export class DividendSettlementService {
       this.audit.info({
         action: 'admin.dividend.settlement.item_credited',
         outcome: 'success',
+        ...actorOf(actor),
         resourceType: 'dividend_settlement_item',
         resourceId: item.id,
         meta: { quarter: item.quarter, userId: item.user_id, amountTwdCents: item.amount, points: item.points, walletTxId },
@@ -505,6 +530,7 @@ export class DividendSettlementService {
       this.audit.warn({
         action: 'admin.dividend.settlement.item_skipped',
         outcome: 'success',
+        ...actorOf(actor),
         resourceType: 'dividend_settlement_item',
         resourceId: item.id,
         reason: skipReason,
@@ -515,7 +541,7 @@ export class DividendSettlementService {
   }
 
   /** Every item is done: verify the books in BigInt, then COMPLETED (the trigger checks again) or FAILED. */
-  private async complete(quarter: string): Promise<'COMPLETED' | 'FAILED' | 'PARTIAL' | 'ALREADY_COMPLETED'> {
+  private async complete(quarter: string, actor?: ActorLike): Promise<'COMPLETED' | 'FAILED' | 'PARTIAL' | 'ALREADY_COMPLETED'> {
     const res = await this.dataSource.transaction(async (em) => {
       await em.query(`SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':dividend-settlement:' || $1))`, [quarter]);
       if ((await this.gate(em, quarter)) !== 'OK') return 'PARTIAL' as const;
@@ -536,13 +562,14 @@ export class DividendSettlementService {
       )) as [Array<{ id: string }>, number];
       return rows.length === 1 ? ('COMPLETED' as const) : ('PARTIAL' as const);
     });
-    if (res === 'FAILED') await this.failSettlement(quarter, 'items + remainder do not equal the pool at completion');
+    if (res === 'FAILED') await this.failSettlement(quarter, 'items + remainder do not equal the pool at completion', actor);
     if (res === 'COMPLETED') {
       const s = await this.findSettlement(quarter);
       const rec = await this.reconcile(quarter);
       this.audit.info({
         action: 'admin.dividend.settlement.completed',
         outcome: 'success',
+        ...actorOf(actor),
         resourceType: 'dividend_settlement',
         resourceId: s?.id ?? quarter,
         meta: { quarter, paidTotalTwdCents: rec.paidCents.toString(), poolCents: s?.pool_cents, remainderCents: s?.remainder_cents },
@@ -552,7 +579,7 @@ export class DividendSettlementService {
   }
 
   /** RUNNING -> FAILED (conditional, once), with an admin alert; no credit can follow (the claim needs RUNNING). */
-  private async failSettlement(quarter: string, reason: string): Promise<void> {
+  private async failSettlement(quarter: string, reason: string, actor?: ActorLike): Promise<void> {
     const rows = await this.dataSource.transaction(async (em) => {
       await em.query(`SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':dividend-settlement:' || $1))`, [quarter]);
       const [r] = (await em.query(
@@ -563,13 +590,14 @@ export class DividendSettlementService {
       )) as [Array<{ id: string }>, number];
       return r;
     });
-    if (rows.length === 1) await this.alertFailed(rows[0].id, quarter, reason);
+    if (rows.length === 1) await this.alertFailed(rows[0].id, quarter, reason, actor);
   }
 
-  private async alertFailed(id: string, quarter: string, reason: string): Promise<void> {
+  private async alertFailed(id: string, quarter: string, reason: string, actor?: ActorLike): Promise<void> {
     this.audit.error({
       action: 'admin.dividend.settlement.failed',
       outcome: 'failure',
+      ...actorOf(actor),
       resourceType: 'dividend_settlement',
       resourceId: id,
       reason,
@@ -587,21 +615,143 @@ export class DividendSettlementService {
     }
   }
 
+  /** Why the fx rate cannot be used, or null when it is fine: missing / invalid, or older than FX_MAX_AGE_DAYS at the snapshot instant. */
+  private fxProblem(rate: number, asOf: Date): 'MISSING_OR_INVALID' | 'STALE' | null {
+    if (!Number.isFinite(rate) || !(rate > 0)) return 'MISSING_OR_INVALID';
+    if (Number.isNaN(asOf.getTime()) || asOf.getTime() <= 0) return 'MISSING_OR_INVALID'; // epoch 0 = no rate row at all
+    if (this.now().getTime() - asOf.getTime() > FX_MAX_AGE_DAYS * 86_400_000) return 'STALE';
+    return null;
+  }
+
+  /** The snapshot is refused: nothing is written; audit + admin alert once per quarter per Asia/Taipei day (the audit row is the dedupe key). */
+  private async refuseFx(quarter: string, problem: string, rate: number, asOf: Date, actor?: ActorLike): Promise<void> {
+    try {
+      const dayStart = new Date(Math.floor((this.now().getTime() + 8 * 3_600_000) / 86_400_000) * 86_400_000 - 8 * 3_600_000);
+      const seen: unknown[] = await this.dataSource.query(
+        `SELECT 1 FROM audit_logs WHERE action = 'admin.dividend.settlement.fx_refused' AND resource_id = $1 AND ts >= $2 LIMIT 1`,
+        [quarter, dayStart],
+      );
+      if (seen.length > 0) return;
+      this.audit.error({
+        action: 'admin.dividend.settlement.fx_refused',
+        outcome: 'denied',
+        ...actorOf(actor),
+        resourceType: 'dividend_settlement',
+        resourceId: quarter,
+        reason: problem,
+        meta: { quarter, rate: Number.isFinite(rate) ? rate : null, rateAsOf: Number.isNaN(asOf.getTime()) ? null : asOf.toISOString(), maxAgeDays: FX_MAX_AGE_DAYS },
+      });
+      await this.notify.toPayoutStaff(
+        'Dividend settlement blocked',
+        `The ${quarter} dividend cannot be settled: the TWD to USD rate is ${problem === 'STALE' ? `older than ${FX_MAX_AGE_DAYS} days` : 'missing or invalid'}. Set a fresh rate; the next hourly run retries.`,
+        NotificationType.DIVIDEND_SETTLEMENT_BLOCKED,
+        { quarter, reason: `FX_${problem}` },
+      );
+    } catch {
+      /* the refusal itself (nothing written) is what matters; the alert is best effort */
+    }
+  }
+
+  /** One more failed run for an item (persisted). At MAX_ITEM_ATTEMPTS the admins are alerted ONCE per settlement; the settlement stays RUNNING. */
+  private async recordItemFailure(itemId: string, quarter: string, message: string, actor?: ActorLike): Promise<void> {
+    try {
+      const [rows] = (await this.dataSource.query(
+        `UPDATE dividend_settlement_items SET attempts = attempts + 1, last_error = $2, last_attempt_at = now(), updated_at = now()
+          WHERE id = $1 AND status = 'PENDING' RETURNING attempts`,
+        [itemId, message.slice(0, 500)],
+      )) as [Array<{ attempts: number }>, number];
+      if (!rows[0] || rows[0].attempts < MAX_ITEM_ATTEMPTS) return;
+      const [marked] = (await this.dataSource.query(
+        `UPDATE dividend_settlements SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('stuckAlertedAt', now()::text, 'stuckItemId', $2::text), updated_at = now()
+          WHERE quarter = $1 AND status = 'RUNNING' AND (meta->>'stuckAlertedAt') IS NULL RETURNING id`,
+        [quarter, itemId],
+      )) as [Array<{ id: string }>, number];
+      if (marked.length !== 1) return;
+      this.audit.error({
+        action: 'admin.dividend.settlement.blocked',
+        outcome: 'failure',
+        ...actorOf(actor),
+        resourceType: 'dividend_settlement',
+        resourceId: marked[0].id,
+        reason: message,
+        meta: { quarter, itemId, attempts: rows[0].attempts },
+      });
+      await this.notify.toPayoutStaff(
+        'Dividend settlement blocked',
+        `An account of the ${quarter} dividend failed ${rows[0].attempts} runs in a row (${message}). The settlement stays RUNNING and is retried every hour; it resumes once the cause is fixed.`,
+        NotificationType.DIVIDEND_SETTLEMENT_BLOCKED,
+        { quarter, reason: 'ITEM_STUCK', itemId },
+      );
+    } catch {
+      /* bookkeeping must never fail the run */
+    }
+  }
+
+  /** Quarters a switch-on would settle right now: candidates that are already locked. */
+  async eligibleQuarters(): Promise<string[]> {
+    const out: string[] = [];
+    for (const q of await this.candidateQuarters()) {
+      if ((await this.locks.state(q, this.now())).locked) out.push(q);
+    }
+    return out;
+  }
+
+  private async auditManualRefusal(quarter: string, actor: ActorLike, code: string, extra: Record<string, unknown> = {}): Promise<void> {
+    this.audit.warn({
+      action: 'admin.dividend.settlement.run',
+      outcome: 'denied',
+      ...actorOf(actor),
+      resourceType: 'dividend_settlement',
+      resourceId: quarter,
+      reason: code,
+      meta: { quarter, trigger: 'manual', ...extra },
+    });
+  }
+
   private refuseGate(g: Gate | SettlementOutcome, quarter: string, state: { fromQuarter: string | null }): void {
     if (g === 'DISABLED') throw dividendAutoCreditDisabled();
     if (g === 'FROM_REQUIRED') throw dividendAutoCreditFromRequired();
     if (g === 'BEFORE_START') throw dividendQuarterBeforeStart(quarter, state.fromQuarter ?? '?');
   }
 
-  /** The run route: the same run, but every refusal is an HTTP error (409 switch off / quarter not locked / settlement FAILED). */
+  /**
+   * The run route: the same run, but every refusal is an HTTP error (409 switch off / first quarter missing / quarter before it / not
+   * locked / fx unusable / settlement FAILED). A refused or no-op manual run leaves an audit row, except while the switch is OFF
+   * (INV-D1: nothing at all is persisted then; only an ordinary log line).
+   */
   async runQuarterStrict(quarter: string, actor: Pick<AuthUser, 'id' | 'email'>): Promise<SettlementRunResult> {
     if (!isQuarterPeriodKey(quarter)) throw dividendInvalid('quarter must look like 2026Q4', { field: 'quarter' });
-    this.refuseGate(await this.gate(this.dataSource, quarter), quarter, await this.autoCreditState());
+    const g = await this.gate(this.dataSource, quarter);
+    if (g !== 'OK') {
+      const state = await this.autoCreditState();
+      if (g === 'DISABLED') {
+        this.audit.warn({ action: 'dividend.settlement.run_refused', outcome: 'denied', ...actorOf(actor), resourceId: quarter, reason: 'DISABLED' });
+      } else {
+        await this.auditManualRefusal(quarter, actor, g === 'FROM_REQUIRED' ? 'DIVIDEND_AUTO_CREDIT_FROM_REQUIRED' : 'DIVIDEND_QUARTER_BEFORE_START', { fromQuarter: state.fromQuarter });
+      }
+      this.refuseGate(g, quarter, state);
+    }
     const lock = await this.locks.state(quarter, this.now());
-    if (!lock.locked) throw dividendQuarterNotLocked(quarter, lock.lockAt);
+    if (!lock.locked) {
+      await this.auditManualRefusal(quarter, actor, 'DIVIDEND_QUARTER_NOT_LOCKED', { lockAt: lock.lockAt.toISOString() });
+      throw dividendQuarterNotLocked(quarter, lock.lockAt);
+    }
     const result = await this.runQuarter(quarter, actor);
-    this.refuseGate(result.outcome, quarter, await this.autoCreditState());
-    if (result.outcome === 'FAILED') throw dividendSettlementFailed(quarter);
+    if (result.outcome === 'ALREADY_COMPLETED') {
+      this.audit.info({ action: 'admin.dividend.settlement.run', outcome: 'success', ...actorOf(actor), resourceType: 'dividend_settlement', resourceId: result.settlementId ?? quarter, meta: { trigger: 'manual', ...result } });
+    }
+    if (result.outcome === 'FX_REFUSED') {
+      await this.auditManualRefusal(quarter, actor, 'DIVIDEND_FX_RATE_UNUSABLE');
+      throw dividendFxRateUnusable();
+    }
+    if (result.outcome === 'DISABLED' || result.outcome === 'FROM_REQUIRED' || result.outcome === 'BEFORE_START') {
+      await this.auditManualRefusal(quarter, actor, `GATE_${result.outcome}`);
+      this.refuseGate(result.outcome, quarter, await this.autoCreditState());
+    }
+    if (result.outcome === 'FAILED') {
+      await this.auditManualRefusal(quarter, actor, 'DIVIDEND_SETTLEMENT_FAILED');
+      throw dividendSettlementFailed(quarter);
+    }
     return result;
   }
 }
