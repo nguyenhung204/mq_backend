@@ -32,6 +32,9 @@ import { SystemSettingHistory } from '../modules/settings/entities/system-settin
 import { SystemSetting } from '../modules/settings/entities/system-setting.entity';
 import { DividendRate } from '../modules/dividend/entities/dividend-rate.entity';
 import { DividendSlotEntry } from '../modules/dividend/entities/dividend-slot-entry.entity';
+import { DividendSettlement } from '../modules/dividend/entities/dividend-settlement.entity';
+import { DividendSettlementItem } from '../modules/dividend/entities/dividend-settlement-item.entity';
+import { dividendSettlementsAfterSync } from './dividend-settlement-sync-guard';
 import { WashTradingFlag } from '../modules/orders/wash-trading/wash-trading-flag.entity';
 import { OrderFulfillmentComplaint } from '../modules/orders/entities/order-fulfillment-complaint.entity';
 import { RmaRequest } from '../modules/orders/entities/rma-request.entity';
@@ -121,6 +124,8 @@ async function main(): Promise<void> {
       SystemSettingHistory,
       DividendRate,
       DividendSlotEntry,
+      DividendSettlement,
+      DividendSettlementItem,
       OrderItem,
       OrderStatusHistory,
       OrderPaidAtHistory,
@@ -146,6 +151,7 @@ async function main(): Promise<void> {
   });
 
   await dataSource.initialize();
+  await dividendSettlementsAfterSync(dataSource); // C5: the sync drops the CHECKs, the partial index and the guard triggers
   console.log('Schema synchronized successfully.');
 
   const checks = await dataSource.query(`
