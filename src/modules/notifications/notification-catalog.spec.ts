@@ -101,4 +101,13 @@ describe('NOTIFICATION_CATALOG', () => {
       expect(NOTIFICATION_CATALOG[type].mode).toBe('system');
     }
   });
+
+  it('C5: the dividend credit goes to the account owner only; the failed-settlement alert goes to the payout staff, never to a user', () => {
+    const credited = NOTIFICATION_CATALOG[NotificationType.DIVIDEND_CREDITED];
+    expect(credited.mode).toBe('system');
+    expect(credited.audience).toEqual([{ kind: 'actor', actor: 'userId' }]);
+    const failed = NOTIFICATION_CATALOG[NotificationType.DIVIDEND_SETTLEMENT_FAILED];
+    expect(failed.mode).toBe('system');
+    expect(catalogRolesForEntry(failed)).toEqual([UserRole.ACCOUNTANT, UserRole.ADMIN, UserRole.SUPER_ADMIN]);
+  });
 });
