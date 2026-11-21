@@ -69,7 +69,7 @@ describe('settings registry', () => {
 
   it('declares exactly the phase-A keys plus the C1-8 tax keys and the C4 sub-account keys', () => {
     expect([...SETTING_KEYS].sort()).toEqual(
-      ['dividendEditWindowDays', 'maxSlotsPerAccount', 'maxSubAccountDepth', 'maxSubAccountsPerAccount', 'maxTotalSlots', 'proofStaleAutoCancelDays', 'refundOverdueDays', 'subAccountCreationsPerHour', 'taxEnabled', 'taxRatePercent'],
+      ['dividendAutoCreditEnabled', 'dividendEditWindowDays', 'maxSlotsPerAccount', 'maxSubAccountDepth', 'maxSubAccountsPerAccount', 'maxTotalSlots', 'proofStaleAutoCancelDays', 'refundOverdueDays', 'subAccountCreationsPerHour', 'taxEnabled', 'taxRatePercent'],
     );
     expect(isSettingKey('toString')).toBe(false);
     expect(isSettingKey('__proto__')).toBe(false);
@@ -95,6 +95,10 @@ describe('settings registry', () => {
     ['maxTotalSlots', 0, 'between'],
     ['maxTotalSlots', null, null],
     // C1-8 bool + decimal kinds
+    ['dividendAutoCreditEnabled', true, null],
+    ['dividendAutoCreditEnabled', false, null],
+    ['dividendAutoCreditEnabled', 'true', 'true or false'],
+    ['dividendAutoCreditEnabled', null, 'cannot be null'],
     ['taxEnabled', true, null],
     ['taxEnabled', false, null],
     ['taxEnabled', 1, 'true or false'],
@@ -136,6 +140,7 @@ describe('SettingsService', () => {
     expect(list.every((s) => s.isDefault && s.value === SETTING_DEFS[s.key].default)).toBe(true);
     // C1-6: maxSlotsPerAccount defaults to 100; tax is off (C1-8); everything else stays null
     expect(list.filter((s) => s.value !== null).map((s) => [s.key, s.value]).sort()).toEqual([
+      ['dividendAutoCreditEnabled', false],
       ['maxSlotsPerAccount', 100],
       ['maxSubAccountDepth', 20],
       ['maxSubAccountsPerAccount', 100],

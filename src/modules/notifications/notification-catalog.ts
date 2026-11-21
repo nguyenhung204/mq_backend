@@ -778,6 +778,20 @@ export const NOTIFICATION_CATALOG: Record<
     'Commission job failed',
     'A commission job failed.',
   ),
+  [NotificationType.DIVIDEND_CREDITED]: sys(
+    'commission',
+    'commission',
+    [USER],
+    'Dividend credited',
+    'Your quarterly dividend was credited to your wallet.',
+  ),
+  [NotificationType.DIVIDEND_SETTLEMENT_FAILED]: sys(
+    'commission',
+    'commission',
+    [PAYOUT_OPS],
+    'Dividend settlement failed',
+    'A quarterly dividend settlement failed its reconciliation check and needs a manual review.',
+  ),
   [NotificationType.MLM_RANK_UPDATED]: sys(
     'mlm',
     'mlm',

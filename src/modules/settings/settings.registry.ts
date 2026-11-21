@@ -129,6 +129,13 @@ export const SETTING_DEFS = {
     description:
       'C1-8 (client Q7): when on, the dividend sales base excludes tax, assuming order prices are tax-INCLUSIVE: base = floor(base_before_tax x 10000 / (10000 + rate bps)) per order. Off = unchanged (prices include tax, nothing is removed). Only the dividend report uses it; commission formulas are not affected.',
   },
+  dividendAutoCreditEnabled: {
+    kind: 'bool',
+    nullable: false,
+    default: false,
+    description:
+      'C5: when on, a locked dividend quarter is settled automatically (hourly job, or the run route): the pool is frozen once into dividend_settlements / items and each account is credited to its wallet in its own transaction. Off (default) = nothing is written and nothing is credited. WARNING: do NOT turn on in a real environment before the client confirms Q1 (parallel with or replacing the GLOBAL fund) and C3b (per-region dividend); turning it on settles every locked quarter that has slots and is not settled yet.',
+  },
   taxRatePercent: {
     kind: 'decimal',
     min: 0,
