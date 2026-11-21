@@ -11,6 +11,10 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *    rejects any UPDATE that changes it (INV-G2).
  *  - quarterly_rank_snapshots.region_code: the user's region when the snapshot was taken (written only, not used to pay yet).
  *
+ * Also robust on a database the ENTITY SYNC touched first (TYPEORM_SYNC / specs): the table may already exist with a
+ * TypeORM-named primary key and no CHECK, so the PK name, the CHECK, the FKs and the index are each (re)created when
+ * missing. `src/database/region-sync-guard.ts` re-applies this after a sync (the sync drops the FKs: entities carry no relation).
+ *
  * NOTE (not deployed yet, edited in place): a dev database that already ran an EARLIER version of this migration must
  * revert and re-run it (or be recreated). Additive and idempotent: IF NOT EXISTS / CREATE OR REPLACE / DROP ... IF EXISTS
  * + CREATE / a pg_constraint check before each FK. A migration must not import application code: the seed is literal SQL.
@@ -29,6 +33,24 @@ export class CountryRegions1724810000000 implements MigrationInterface {
         CONSTRAINT "pk_regions" PRIMARY KEY ("code"),
         CONSTRAINT "chk_regions_code" CHECK ("code" ~ '^[A-Z]{2,8}$')
       )
+    `);
+    // the table may come from the entity sync (other PK name, check maybe present under the same name): normalise
+    await queryRunner.query(`
+      DO $$
+      DECLARE pk text;
+      BEGIN
+        SELECT conname INTO pk FROM pg_constraint
+          WHERE conrelid = 'regions'::regclass AND contype = 'p';
+        IF pk IS NOT NULL AND pk <> 'pk_regions' THEN
+          EXECUTE format('ALTER TABLE "regions" RENAME CONSTRAINT %I TO "pk_regions"', pk);
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conname = 'chk_regions_code' AND conrelid = 'regions'::regclass
+        ) THEN
+          ALTER TABLE "regions" ADD CONSTRAINT "chk_regions_code" CHECK ("code" ~ '^[A-Z]{2,8}$');
+        END IF;
+      END
+      $$
     `);
     await queryRunner.query(`
       INSERT INTO "regions" ("code", "name", "iana_tz") VALUES

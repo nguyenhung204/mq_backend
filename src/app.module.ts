@@ -49,6 +49,7 @@ import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
 import { Order } from './modules/orders/entities/order.entity';
 import { OrderProofFile } from './modules/orders/entities/order-proof-file.entity';
 import { OrderRefundObligation } from './modules/orders/entities/order-refund-obligation.entity';
+import { regionsAfterSync, regionsBeforeSync } from './database/region-sync-guard';
 import { RegionsModule } from './modules/regions/regions.module';
 import { Region } from './modules/regions/entities/region.entity';
 import { RefundCase } from './modules/orders/refund-cases/entities/refund-case.entity';
@@ -214,7 +215,9 @@ import { FxModule } from './modules/fx/fx.module';
         });
         await dataSource.initialize();
         if (shouldSync) {
+          await regionsBeforeSync(dataSource); // C3a: backfill before the sync can fail on existing orders
           await dataSource.synchronize();
+          await regionsAfterSync(dataSource); // C3a: the sync drops the region FKs: put them back
         }
         await dataSource.runMigrations({ transaction: 'each' });
         return dataSource;

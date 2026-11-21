@@ -29,6 +29,7 @@ export type OrderShippingAddress = {
 };
 
 @Entity({ name: 'orders' })
+@Index('idx_orders_region_code', ['regionCode'])
 export class Order {
   @PrimaryGeneratedColumn('uuid')
   id: string;
