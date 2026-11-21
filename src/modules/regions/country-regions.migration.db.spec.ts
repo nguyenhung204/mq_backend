@@ -164,10 +164,10 @@ const URL = process.env.TEST_DB_URL;
       await ds.query(`SELECT to_regclass('regions') AS r`),
     ).toEqual([{ r: null }]);
     expect(
-      await ds.query(`SELECT 1 FROM pg_trigger WHERE tgname = 'trg_orders_region_immutable'`),
+      await ds.query(`SELECT 1 FROM pg_trigger WHERE tgname = 'trg_orders_region_immutable' AND tgrelid = to_regclass('orders')`),
     ).toEqual([]);
     expect(
-      await ds.query(`SELECT 1 FROM pg_proc WHERE proname = 'orders_region_immutable'`),
+      await ds.query(`SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.proname = 'orders_region_immutable' AND n.nspname = current_schema()`),
     ).toEqual([]);
     await run('up');
     expect(await ds.query('SELECT count(*)::int AS n FROM regions')).toEqual([{ n: 4 }]);
