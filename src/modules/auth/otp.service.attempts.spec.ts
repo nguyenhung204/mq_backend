@@ -257,24 +257,6 @@ describe('code request cap: per (email, IP bucket) and per email (N3-01, R21, R2
     expect((await ask(svc, '1.1.1.1', 'a@x.io', 'registration')).allowed).toBe(true);
     expect((await ask(svc, '1.1.1.1', 'b@x.io')).allowed).toBe(true);
   });
-
-  it('N8: updatePendingRegistrationData keeps the emailed code and its expiry, replaces the data', async () => {
-    const { svc, redis } = build();
-    await svc.saveRegistrationOtp('o@x.io', 'old-hash', '123456', 'Old', 'REF1');
-    const key = [...redis.store.keys()].find((k) => k.includes('o@x.io') && !k.startsWith('attempts:'))!;
-    redis.ttl.set(key, 42);
-    await svc.updatePendingRegistrationData('o@x.io', 'new-hash', ' New ', 'ref2');
-    const stored = JSON.parse(redis.store.get(key)!);
-    expect(stored).toMatchObject({ passwordHash: 'new-hash', fullName: 'New', referrerCode: 'REF2', otpHash: 'h:123456' });
-    expect(redis.ttl.get(key)).toBe(42);
-    await expect(fromIp('1.1.1.1', () => svc.verifyRegistrationOtp('o@x.io', '123456'))).resolves.toMatchObject({ passwordHash: 'new-hash' });
-  });
-
-  it('N8: with no pending registration nothing is created', async () => {
-    const { svc, redis } = build();
-    await svc.updatePendingRegistrationData('none@x.io', 'h');
-    expect(redis.store.size).toBe(0);
-  });
 });
 
 describe('burn guard boundaries (R03, R08)', () => {

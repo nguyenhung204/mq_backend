@@ -59,7 +59,6 @@ describe('AuthService', () => {
     verifyPasswordResetOtp: jest.fn(),
     clearPasswordResetOtp: jest.fn(),
     allowCodeRequest: jest.fn(async () => ({ allowed: true, firstThrottle: false })),
-    updatePendingRegistrationData: jest.fn(),
   };
 
   const tokenService = {
@@ -108,7 +107,6 @@ describe('AuthService', () => {
 
   beforeEach(() => {
     otpService.allowCodeRequest.mockResolvedValue({ allowed: true, firstThrottle: false });
-    otpService.updatePendingRegistrationData.mockReset();
     jest.clearAllMocks();
     service = new AuthService(
       usersService as unknown as UsersService,
@@ -338,14 +336,13 @@ describe('AuthService', () => {
       expect(otpService.allowCodeRequest).not.toHaveBeenCalled();
     });
 
-    it('N8: registration start over the cap stores the NEW data against the old code, sends nothing', async () => {
+    it('N8: registration start over the cap sends nothing and writes NOTHING (the pending record belongs to the mailed code)', async () => {
       usersService.existsBlockingRegistration.mockResolvedValue(false);
       passwordService.hash.mockResolvedValue('new-hash');
       otpService.allowCodeRequest.mockResolvedValue(over);
       const r = await service.startRegistration('new@x.io', 'Passw0rd!', 'Name');
       expect(r.message).toBe('OTP has been sent to your email');
       expect(otpService.saveRegistrationOtp).not.toHaveBeenCalled();
-      expect(otpService.updatePendingRegistrationData).toHaveBeenCalledWith('new@x.io', 'new-hash', 'Name', undefined, null, undefined);
       expect(mailService.send).not.toHaveBeenCalled();
     });
 

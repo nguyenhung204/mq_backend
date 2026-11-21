@@ -118,16 +118,9 @@ export class AuthService {
     const passwordHash = await this.passwordService.hash(password);
     const cap = await this.otpService.allowCodeRequest('registration', normalizedEmail);
     if (!cap.allowed) {
-      // Over the cap: no new code, but keep the latest submitted data against
-      // the code already sent so verify never completes with a stale hash.
-      await this.otpService.updatePendingRegistrationData(
-        normalizedEmail,
-        passwordHash,
-        fullName,
-        referrerCode,
-        region,
-        inviteTokenHash,
-      );
+      // Over the cap: no new code and NO write. The pending record belongs to the code that was already mailed: rewriting its
+      // password hash / referral code here would let whoever re-submits for an address (the cap is per e-mail, an attacker can
+      // exhaust it first) choose the password the mailbox holder's code creates the account with.
       this.auditThrottled('auth.register.start', normalizedEmail, cap.firstThrottle);
       return { message: 'OTP has been sent to your email', data: null };
     }

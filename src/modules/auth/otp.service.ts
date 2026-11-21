@@ -322,38 +322,6 @@ export class OtpService {
     return { allowed, firstThrottle };
   }
 
-  /**
-   * A registration re-submit that the request cap swallowed (no new code is
-   * sent): still store the NEW password/name/referrer against the code that
-   * was already emailed, so the user who verifies that code gets the data
-   * they last submitted, not a stale hash. The code and its expiry are kept.
-   */
-  async updatePendingRegistrationData(
-    email: string,
-    passwordHash: string,
-    fullName?: string | null,
-    referrerCode?: string | null,
-    regionCode?: string | null,
-    inviteTokenHash?: string | null,
-  ): Promise<void> {
-    const key = RedisKeys.registerOtp(email);
-    const pending = await this.redis.getJson<PendingRegistration>(key);
-    if (!pending) return;
-    const remaining = await this.redis.raw.ttl(key);
-    await this.redis.setJson(
-      key,
-      {
-        passwordHash,
-        otpHash: pending.otpHash,
-        fullName: fullName?.trim() || null,
-        referrerCode: referrerCode?.trim().toUpperCase() || null,
-        regionCode: regionCode || null,
-        ...(inviteTokenHash ? { inviteTokenHash } : {}),
-      } satisfies PendingRegistration,
-      remaining > 0 ? remaining : this.ttlSeconds,
-    );
-  }
-
   private async assertOtp(otpHash: string, otp: string): Promise<void> {
     const ok = await this.passwordService.verify(otpHash, otp);
     if (!ok) {

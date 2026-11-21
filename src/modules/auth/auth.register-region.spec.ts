@@ -84,22 +84,13 @@ describe('registration with a region (C3a)', () => {
     expect(t.users.createBuyer).toHaveBeenCalledWith(expect.objectContaining({ regionCode: 'SG' }));
   });
 
-  it('a re-submit swallowed by the request cap still stores the NEW region against the old code', async () => {
+  it('a re-submit swallowed by the request cap changes nothing: the pending region stays the one of the mailed code', async () => {
     const t = build();
     await t.svc.startRegistration('new@x.io', 'Password1', 'N', undefined, 'MY');
     jest.spyOn(t.otp, 'allowCodeRequest').mockResolvedValue({ allowed: false, firstThrottle: false } as never);
     await t.svc.startRegistration('new@x.io', 'Password2', 'N', undefined, 'VN');
     await t.verify();
-    expect(t.users.createBuyer).toHaveBeenCalledWith(expect.objectContaining({ regionCode: 'VN' }));
-  });
-
-  it('a capped re-submit WITHOUT a region resets the pending region to the default (same as a fresh registration)', async () => {
-    const t = build();
-    await t.svc.startRegistration('new@x.io', 'Password1', 'N', undefined, 'MY');
-    jest.spyOn(t.otp, 'allowCodeRequest').mockResolvedValue({ allowed: false, firstThrottle: false } as never);
-    await t.svc.startRegistration('new@x.io', 'Password2', 'N');
-    await t.verify();
-    expect(t.users.createBuyer.mock.calls[0][0].regionCode).toBeUndefined();
+    expect(t.users.createBuyer).toHaveBeenCalledWith(expect.objectContaining({ regionCode: 'MY', passwordHash: 'h:Password1' }));
   });
 
   it('a region switched off between start and verify is refused at verify, no user is created', async () => {
