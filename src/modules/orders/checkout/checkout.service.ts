@@ -260,6 +260,8 @@ export class CheckoutService {
     );
 
     const order = await this.inTxWithOrderCodeRetry(async (manager) => {
+      // C3a: the region must still be enabled when the order is written (the early check ran before this transaction)
+      await this.regions.assertEnabledLocked(regionCode, manager);
       await this.stock.reserve(
         lineRows.map((r) => ({
           variantId: r.variantId,

@@ -159,6 +159,46 @@ const URL = process.env.TEST_DB_URL;
     expect(await regionOfOrder(early.data.id)).toBe('MY');
   });
 
+  it('F5: a region switched off AFTER the early check but before the insert is refused inside the transaction: no order, no stock reserved for it', async () => {
+    const buyer = await mkUser('TW');
+    const regions = new RegionsService(ds.getRepository(Region));
+    const real = regions.assertEnabled.bind(regions);
+    const spy = jest.spyOn(regions, 'assertEnabled').mockImplementation(async (...a: Parameters<RegionsService['assertEnabled']>) => {
+      const r = await real(...a);
+      await ds.query(`UPDATE regions SET enabled = false WHERE code = 'MY'`); // the admin acts in the window
+      return r;
+    });
+    (svc as unknown as { regions: RegionsService }).regions = regions;
+    const before = await orderCount();
+    try {
+      await expect(place(buyer, 'MY')).rejects.toMatchObject({ code: ErrorCode.REGION_INVALID });
+      expect(await orderCount()).toBe(before);
+      expect(stock.reserve).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+      await ds.query(`UPDATE regions SET enabled = true WHERE code = 'MY'`);
+    }
+  });
+
+  it('F5: the in-transaction check holds the region row (FOR SHARE): a concurrent switch-off waits for the order to commit', async () => {
+    const regions = new RegionsService(ds.getRepository(Region));
+    const qr = ds.createQueryRunner();
+    await qr.connect();
+    await qr.startTransaction();
+    try {
+      await regions.assertEnabledLocked('SG', qr.manager);
+      const other = ds.createQueryRunner();
+      await other.connect();
+      await other.query(`SET lock_timeout = '300ms'`);
+      await expect(other.query(`UPDATE regions SET enabled = false WHERE code = 'SG'`)).rejects.toThrow(/lock timeout|lock_timeout|canceling statement/i);
+      await other.release();
+    } finally {
+      await qr.rollbackTransaction();
+      await qr.release();
+    }
+    expect((await ds.query(`SELECT enabled FROM regions WHERE code = 'SG'`))[0].enabled).toBe(true);
+  });
+
   it('INV-G8: no order row can exist without a valid region, whatever path wrote it', async () => {
     expect(
       (await ds.query(`SELECT count(*)::int AS n FROM orders o LEFT JOIN regions r ON r.code = o.region_code WHERE r.code IS NULL`))[0].n,

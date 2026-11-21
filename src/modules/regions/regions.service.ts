@@ -47,6 +47,24 @@ export class RegionsService {
     return region;
   }
 
+  /**
+   * Inside a transaction: the region must be enabled AND stays so until the transaction ends (the row is read with
+   * FOR SHARE, so a concurrent switch-off waits for the commit). Closes the window between the early check and the insert.
+   */
+  async assertEnabledLocked(code: unknown, manager: EntityManager): Promise<Region> {
+    const normalised = normaliseRegionCode(code);
+    const region = normalised
+      ? await manager
+          .getRepository(Region)
+          .createQueryBuilder('r')
+          .setLock('pessimistic_read')
+          .where('r.code = :code', { code: normalised })
+          .getOne()
+      : null;
+    if (!region || !region.enabled) throw new RegionInvalidException(code);
+    return region;
+  }
+
   /** The region, or 400 REGION_INVALID when it is unknown (a switched-off region is fine: reading history). */
   async assertKnown(code: unknown, manager?: EntityManager): Promise<Region> {
     const region = await this.find(code, manager);

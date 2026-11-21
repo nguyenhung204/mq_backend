@@ -64,6 +64,7 @@ describe('CheckoutService', () => {
   };
 
   const regions = {
+    assertEnabledLocked: jest.fn(async (code: unknown) => ({ code })),
     assertEnabled: jest.fn(async (code: unknown) => {
       const c = typeof code === 'string' ? code.trim().toUpperCase() : '';
       if (!['TW', 'VN', 'MY', 'SG'].includes(c)) throw new RegionInvalidException(code);
