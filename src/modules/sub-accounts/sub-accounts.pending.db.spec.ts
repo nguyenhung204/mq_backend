@@ -787,9 +787,11 @@ const URL = process.env.TEST_DB_URL;
         expect({ ctx, counter: await counter(owner.id) }).toEqual({ ctx, counter: liveKids });
       }
       expect(tally.claimFirst + tally.discardFirst).toBe(320);
-      // both orders really happened (a forced 25 ms head start is enough for the other side to finish)
-      expect(tally.claimFirst).toBeGreaterThan(100);
-      expect(tally.discardFirst).toBeGreaterThan(100);
+      // both orders really happened. The 25 ms head start is only a hint (under CPU load the other side can slip into the same
+      // window, which is itself a legal outcome the per-round oracle above judges exactly), so the tally only has to show that
+      // each order was seen a few times: a hard share of the 320 rounds would make this test depend on the machine's load.
+      expect(tally.claimFirst).toBeGreaterThanOrEqual(5);
+      expect(tally.discardFirst).toBeGreaterThanOrEqual(5);
     });
 
     it('the exact sequence the old oracle misjudged is legal: the claim wins first, then the expiry finds nothing and answers false (no discard, no error)', async () => {
@@ -907,6 +909,28 @@ const URL = process.env.TEST_DB_URL;
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ action: 'user.sub_account.cooldown_failed' }));
     expect((await row(id)).status).toBe('DELETED');
     expect(redis.store.has(`otp:password-reset:${e}`)).toBe(false);
+    expect(await counter(owner.id)).toBe(0);
+  });
+
+  it('a FAILING user.deleted listener does not turn a committed discard into an error and does not skip the cooldown (reported as a warning)', async () => {
+    const owner = await mkOwner();
+    const { id } = await reserve(owner);
+    const h = (async () => {
+      throw new Error('listener blew up');
+    }) as never;
+    kit.events.on('user.deleted', h);
+    const cooldown = jest.spyOn(kit.core, 'markDeclined');
+    const warn = jest.spyOn(kit.audit, 'warn');
+    warn.mockClear();
+    try {
+      await svc.withdraw(owner as never, id); // must not throw
+    } finally {
+      kit.events.off('user.deleted', h);
+    }
+    expect(cooldown).toHaveBeenCalledTimes(1); // the cooldown still ran
+    cooldown.mockRestore();
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ action: 'user.sub_account.discard_listener_failed', reason: 'listener blew up' }));
+    expect((await row(id)).status).toBe('DELETED');
     expect(await counter(owner.id)).toBe(0);
   });
 

@@ -289,7 +289,20 @@ export class SubAccountsCoreService {
     // must not start hundreds of listener transactions at once
     // FIRST the closure / referrer clean-up and the claim-code drop (`email` lets the OTP service drop the code that was mailed for the
     // discarded reservation): they must not depend on anything that can fail after the commit
-    await this.events.emitAsync('user.deleted', { userId, email, actorId: actor?.id ?? null });
+    // best effort for the CALLER: the discard is committed; a failing listener must neither skip the cooldown below nor turn the
+    // committed discard into a 500. It is reported (the consistency check and the next sweep see what a listener missed).
+    try {
+      await this.events.emitAsync('user.deleted', { userId, email, actorId: actor?.id ?? null });
+    } catch (err) {
+      this.audit.warn({
+        action: 'user.sub_account.discard_listener_failed',
+        outcome: 'failure',
+        resourceType: 'user',
+        resourceId: userId,
+        reason: err instanceof Error ? err.message : String(err),
+        meta: { parentAccountId: parentId, reason },
+      });
+    }
     // owner-side outcomes (declined, withdrawn, discarded by an admin) keep THIS owner from reserving the same address again at once.
     // Best effort: a Redis failure here must not turn a committed discard into an error (the cooldown is a convenience, not a rule of money)
     if (reason === 'DECLINED' || reason === 'WITHDRAWN' || reason === 'ADMIN_DISCARD') {
