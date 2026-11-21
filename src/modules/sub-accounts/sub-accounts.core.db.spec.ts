@@ -458,6 +458,7 @@ const URL = process.env.TEST_DB_URL;
       const b = await mkOwner();
       const first = await invite(a);
       const bs = await invite(b);
+      expect(await auditRows('user.sub_account.invite.create', first.id)).toHaveLength(1); // every invite is audited
       await expect(svc.revokeInvite(a as never, bs.id)).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_INVITE_NOT_FOUND });
       const list = await svc.listInvites(a as never, { page: 1, pageSize: 20 });
       expect(list.data.items).toHaveLength(1);
