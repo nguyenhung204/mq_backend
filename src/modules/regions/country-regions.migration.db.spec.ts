@@ -18,6 +18,7 @@ const URL = process.env.TEST_DB_URL;
   const m = new CountryRegions1724810000000();
 
   const legacyColumns = async () => {
+    await run('down'); // tests run in random order: start from a clean slate (down is idempotent)
     // the schema as it was before C3a: entity tables without the region columns
     for (const t of ['users', 'orders', 'quarterly_rank_snapshots'])
       await ds.query(`ALTER TABLE "${t}" DROP COLUMN IF EXISTS "region_code"`);
@@ -78,18 +79,19 @@ const URL = process.env.TEST_DB_URL;
       { code: 'TW', iana_tz: 'Asia/Taipei', enabled: true },
       { code: 'VN', iana_tz: 'Asia/Ho_Chi_Minh', enabled: true },
     ]);
-    expect(await ds.query('SELECT region_code FROM users')).toEqual([
+    expect(await ds.query('SELECT region_code FROM users WHERE id = $1', [buyer])).toEqual([
       { region_code: 'TW' },
     ]);
-    expect(await ds.query('SELECT region_code FROM orders')).toEqual([
+    expect(await ds.query('SELECT region_code FROM orders WHERE id = $1', [orderId])).toEqual([
       { region_code: 'TW' },
     ]);
     expect(
-      await ds.query('SELECT region_code FROM quarterly_rank_snapshots'),
+      await ds.query('SELECT region_code FROM quarterly_rank_snapshots WHERE user_id = $1', [buyer]),
     ).toEqual([{ region_code: 'TW' }]);
   });
 
   it('users default to TW, an order has NO default (a forgotten creation path fails: INV-G8), unknown regions are refused by the FK', async () => {
+    await run('up'); // idempotent
     const u = randomUUID();
     await ds.query(
       `INSERT INTO users (id, email, password_hash, roles) VALUES ($1, 'new@example.com', 'x', 'BUYER')`,
@@ -117,6 +119,7 @@ const URL = process.env.TEST_DB_URL;
   });
 
   it('INV-G2: orders.region_code cannot be changed (any value, even through a no-op-looking path), other columns still update', async () => {
+    await run('up'); // idempotent
     const u = randomUUID();
     await ds.query(
       `INSERT INTO users (id, email, password_hash, roles) VALUES ($1, 'g2@example.com', 'x', 'BUYER')`,
@@ -174,6 +177,7 @@ const URL = process.env.TEST_DB_URL;
   });
 
   it('keeps an already enabled / disabled flag when the migration runs again (seed does not overwrite)', async () => {
+    await run('up'); // idempotent
     await ds.query(`UPDATE regions SET enabled = false WHERE code = 'SG'`);
     await run('up');
     expect(
