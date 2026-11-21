@@ -64,6 +64,10 @@ import { AccountingExportModule } from './modules/accounting-export/accounting-e
 import { DividendModule } from './modules/dividend/dividend.module';
 import { DividendRate } from './modules/dividend/entities/dividend-rate.entity';
 import { DividendSlotEntry } from './modules/dividend/entities/dividend-slot-entry.entity';
+import { DividendSettlement } from './modules/dividend/entities/dividend-settlement.entity';
+import { DividendSettlementItem } from './modules/dividend/entities/dividend-settlement-item.entity';
+import { DividendSettlementModule } from './modules/dividend/dividend-settlement.module';
+import { dividendSettlementsAfterSync } from './database/dividend-settlement-sync-guard';
 import { WashTradingFlag } from './modules/orders/wash-trading/wash-trading-flag.entity';
 import { OrderItem } from './modules/orders/entities/order-item.entity';
 import { CommissionBaseOrder } from './modules/commission/entities/commission-base-order.entity';
@@ -166,6 +170,8 @@ import { FxModule } from './modules/fx/fx.module';
           SystemSettingHistory,
           DividendRate,
           DividendSlotEntry,
+          DividendSettlement,
+          DividendSettlementItem,
           OrderItem,
           OrderFulfillmentComplaint,
           OrderStatusHistory,
@@ -225,6 +231,7 @@ import { FxModule } from './modules/fx/fx.module';
           await dataSource.synchronize();
           await regionsAfterSync(dataSource); // C3a: the sync drops the region FKs: put them back
           await subAccountsAfterSync(dataSource); // C4: the sync drops the self FKs of users: put them back
+          await dividendSettlementsAfterSync(dataSource); // C5: the sync drops the CHECKs, the partial index and the guard triggers
         }
         await dataSource.runMigrations({ transaction: 'each' });
         return dataSource;
@@ -265,6 +272,7 @@ import { FxModule } from './modules/fx/fx.module';
     SettingsModule,
     AccountingExportModule,
     DividendModule,
+    DividendSettlementModule,
     RegionsModule,
     SubAccountsModule,
   ],

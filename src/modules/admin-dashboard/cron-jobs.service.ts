@@ -150,6 +150,17 @@ const CRON_JOBS_REGISTRY: CronJobRegistryEntry[] = [
     timezoneLabel: SETTLEMENT_TIMEZONE,
   },
   {
+    id: 'dividend-auto-credit',
+    name: 'Credit quarterly dividends',
+    description:
+      'Hourly at minute 11 (Taiwan time), only while the setting dividendAutoCreditEnabled is on: for every locked dividend quarter that is not settled yet, freeze the report once and credit each franchise owner wallet in its own transaction. Does nothing while the switch is off.',
+    category: 'commission',
+    cronExpression: '11 * * * *',
+    schedule: `Every hour at :11 ${SETTLEMENT_TIMEZONE}`,
+    timezone: CRON_TZ,
+    timezoneLabel: SETTLEMENT_TIMEZONE,
+  },
+  {
     id: 'rank-reconcile',
     name: 'Catch missed rank promotions',
     description:

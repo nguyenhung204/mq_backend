@@ -348,6 +348,10 @@ describe('route authorization enumeration', () => {
     ['POST /admin/dividend/rates', F, F, T, F, F, F, F],
     ['POST /admin/dividend/slots', F, F, T, F, F, F, F],
     ['POST /admin/dividend/slots/transfer', F, F, T, F, F, F, F],
+    // C5 dividend settlements: reads = VIEW_MLM_COMSN; the run route = CONFIG_MLM without approval marker (SUPER_ADMIN only)
+    ['GET /admin/dividend/settlements', T, T, T, F, F, F, F],
+    ['GET /admin/dividend/settlements/:quarter', T, T, T, F, F, F, F],
+    ['POST /admin/dividend/settlements/:quarter/run', F, F, T, F, F, F, F],
     // direct config writes
     ['PUT /admin/fx/rates', F, F, T, F, F, F, F],
     ['POST /admin/backups', F, F, T, F, F, F, F],
@@ -406,6 +410,8 @@ describe('route authorization enumeration', () => {
     ['GET /admin/accounting-export/commission-ledger/summary', T, T, T, F, F, F, F],
     ['GET /admin/accounting-export/wallet-transactions', T, T, T, F, F, F, F],
     ['GET /admin/accounting-export/wallet-transactions/summary', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/dividend-settlements', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/dividend-settlements/summary', T, T, T, F, F, F, F],
     // C3a: every signed-in role may choose the region it is in, about itself only (the route takes no user id)
     ['PATCH /users/me/region', T, T, T, T, T, T, T],
     // C4 sub-accounts: the owner routes are BUYER / SELLER only (SELF, no id in the route); staff cannot use them, they use /admin/accounts

@@ -1,0 +1,556 @@
+import { Injectable } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, EntityManager } from 'typeorm';
+import { NotificationType } from '../../common/constants/notification-type';
+import { WalletTxReason } from '../../common/constants/wallet.constants';
+import { AuditLogger } from '../../infra/logging/audit-logger';
+import { isQuarterPeriodKey } from '../commission/settlement-time';
+import { FinanceConfigService } from '../finance/config/finance-config.service';
+import { FxService } from '../fx/fx.service';
+import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { WalletLedgerService } from '../wallet/wallet-ledger.service';
+import { WalletNotifyService } from '../wallet/wallet-notify.service';
+import { centsToDecimal } from '../orders/refund-cases/refund-case-money';
+import { DividendLockService } from './dividend-lock.service';
+import { currentQuarter, quartersBetween } from './dividend-quarter';
+import { DividendReportService } from './dividend-report.service';
+import { buildSnapshotItems, isBalanced, snapshotHash } from './dividend-settlement-calc';
+import {
+  dividendAutoCreditDisabled,
+  dividendInvalid,
+  dividendQuarterNotLocked,
+  dividendSettlementFailed,
+} from './dividend.errors';
+
+/** the one setting that arms the whole feature */
+export const AUTO_CREDIT_SETTING = 'dividendAutoCreditEnabled';
+export const ITEM_REF_TYPE = 'dividend_settlement_item';
+const PAGE = 200;
+const INSERT_CHUNK = 1000;
+
+export type SettlementOutcome =
+  | 'DISABLED'
+  | 'NOT_LOCKED'
+  | 'COMPLETED'
+  | 'ALREADY_COMPLETED'
+  /** switch turned off mid-run, or items another run still holds / that failed: the settlement stays RUNNING */
+  | 'PARTIAL'
+  | 'FAILED';
+
+export interface SettlementRunResult {
+  quarter: string;
+  outcome: SettlementOutcome;
+  settlementId: string | null;
+  /** created by THIS call (false when it found an existing snapshot) */
+  snapshotCreated: boolean;
+  credited: number;
+  skipped: number;
+  /** items still PENDING when the call ended */
+  pending: number;
+  /** items whose transaction threw (they stay PENDING and are retried by the next run) */
+  errors: number;
+}
+
+interface SettlementRow {
+  id: string;
+  quarter: string;
+  status: 'RUNNING' | 'COMPLETED' | 'FAILED';
+  pool_cents: string;
+  remainder_cents: string;
+  item_count: number;
+}
+
+type ItemResult = 'CREDITED' | 'SKIPPED' | 'GONE' | 'DISABLED' | 'HALTED';
+
+const emptyResult = (quarter: string, outcome: SettlementOutcome): SettlementRunResult => ({
+  quarter,
+  outcome,
+  settlementId: null,
+  snapshotCreated: false,
+  credited: 0,
+  skipped: 0,
+  pending: 0,
+  errors: 0,
+});
+
+/**
+ * C5: automatic dividend credit. For a LOCKED quarter the report is frozen ONCE into dividend_settlements / items (BigInt
+ * TWD cents; points derived with the fx rate and peg captured at that moment), then every account is credited in its OWN
+ * transaction: claim the PENDING item with a conditional UPDATE, credit the wallet through WalletLedgerService, set the wallet
+ * transaction id. A crash anywhere rolls the whole account back, so a rerun neither pays twice nor skips an account.
+ *
+ * The switch is read straight from the database (never the 15 s settings cache) at the start and before every account.
+ * While it is off NOTHING is written (no table, no audit row, no wallet transaction): INV-D1.
+ */
+@Injectable()
+export class DividendSettlementService {
+  /** Test seams. */
+  now: () => Date = () => new Date();
+  /** runs inside the account transaction after the wallet credit, before the item gets its wallet transaction id */
+  afterCredit: ((itemId: string) => void | Promise<void>) | null = null;
+  /** runs before an account transaction starts (switch-toggled-mid-run tests) */
+  beforeItem: ((itemId: string) => void | Promise<void>) | null = null;
+
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly report: DividendReportService,
+    private readonly locks: DividendLockService,
+    private readonly wallet: WalletLedgerService,
+    private readonly fx: FxService,
+    private readonly financeConfig: FinanceConfigService,
+    private readonly notify: WalletNotifyService,
+    private readonly audit: AuditLogger,
+  ) {}
+
+  async isEnabled(db: Pick<DataSource, 'query'> | EntityManager = this.dataSource): Promise<boolean> {
+    const rows: Array<{ value: unknown }> = await db.query(`SELECT value FROM system_settings WHERE key = $1`, [AUTO_CREDIT_SETTING]);
+    return rows[0]?.value === true;
+  }
+
+  /** Quarters the hourly job looks at, oldest first: from the first quarter that ever had a slot entry to the current one, minus the finished ones. */
+  async candidateQuarters(): Promise<string[]> {
+    const [first]: Array<{ q: string | null }> = await this.dataSource.query(`SELECT MIN(quarter) AS q FROM dividend_slot_entries`);
+    if (!first?.q) return [];
+    const done: Array<{ quarter: string }> = await this.dataSource.query(
+      `SELECT quarter FROM dividend_settlements WHERE status IN ('COMPLETED', 'FAILED')`,
+    );
+    const skip = new Set(done.map((d) => d.quarter));
+    const now = this.now();
+    return quartersBetween(first.q, currentQuarter(now)).filter((q) => !skip.has(q));
+  }
+
+  /** The hourly job: every locked, unfinished quarter, oldest first. A failing quarter never stops the next ones. */
+  async runAll(): Promise<SettlementRunResult[]> {
+    if (!(await this.isEnabled())) return [];
+    const out: SettlementRunResult[] = [];
+    for (const quarter of await this.candidateQuarters()) {
+      if (!(await this.isEnabled())) break;
+      try {
+        const r = await this.runQuarter(quarter);
+        if (r.outcome === 'DISABLED') break;
+        if (r.outcome !== 'NOT_LOCKED') out.push(r);
+      } catch (err) {
+        this.audit.error({
+          action: 'admin.dividend.settlement.run',
+          outcome: 'failure',
+          resourceType: 'dividend_settlement',
+          resourceId: quarter,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Settle one quarter now (job, or the SUPER_ADMIN run route). Never throws for the expected refusals: see `outcome`. */
+  async runQuarter(quarter: string, actor?: Pick<AuthUser, 'id' | 'email'>): Promise<SettlementRunResult> {
+    if (!isQuarterPeriodKey(quarter)) throw dividendInvalid('quarter must look like 2026Q4', { field: 'quarter' });
+    if (!(await this.isEnabled())) return emptyResult(quarter, 'DISABLED');
+    const lock = await this.locks.state(quarter, this.now());
+    if (!lock.locked) return emptyResult(quarter, 'NOT_LOCKED');
+
+    let existing = await this.findSettlement(quarter);
+    if (existing?.status === 'COMPLETED') return { ...emptyResult(quarter, 'ALREADY_COMPLETED'), settlementId: existing.id };
+    if (existing?.status === 'FAILED') return { ...emptyResult(quarter, 'FAILED'), settlementId: existing.id };
+
+    let snapshotCreated = false;
+    if (!existing) {
+      const made = await this.createSnapshot(quarter, lock.lockAt, actor);
+      if (made === 'DISABLED') return emptyResult(quarter, 'DISABLED');
+      existing = made.row;
+      snapshotCreated = made.created;
+      if (existing.status === 'FAILED') return { ...emptyResult(quarter, 'FAILED'), settlementId: existing.id, snapshotCreated };
+    }
+
+    const result: SettlementRunResult = { ...emptyResult(quarter, 'PARTIAL'), settlementId: existing.id, snapshotCreated };
+    // never credit into books that do not balance (a corrupted snapshot): FAILED, no further credit
+    if (!(await this.reconcile(quarter)).balanced) {
+      await this.failSettlement(quarter, 'items + remainder do not equal the pool before paying');
+      return { ...result, outcome: 'FAILED' };
+    }
+
+    const stuck = new Set<string>();
+    let halted = false;
+    for (;;) {
+      const ids: Array<{ id: string }> = await this.dataSource.query(
+        `SELECT id FROM dividend_settlement_items WHERE quarter = $1 AND status = 'PENDING' AND id <> ALL($2::uuid[]) ORDER BY id LIMIT ${PAGE}`,
+        [quarter, [...stuck]],
+      );
+      if (ids.length === 0) break;
+      for (const { id } of ids) {
+        try {
+          await this.beforeItem?.(id);
+          const r = await this.payItem(id);
+          if (r === 'CREDITED') result.credited += 1;
+          else if (r === 'SKIPPED') result.skipped += 1;
+          else if (r === 'DISABLED' || r === 'HALTED') halted = true;
+        } catch (err) {
+          result.errors += 1;
+          stuck.add(id);
+          this.audit.warn({
+            action: 'admin.dividend.settlement.item_failed',
+            outcome: 'failure',
+            resourceType: 'dividend_settlement_item',
+            resourceId: id,
+            reason: err instanceof Error ? err.message : String(err),
+            meta: { quarter },
+          });
+        }
+        if (halted) break;
+      }
+      if (halted) break;
+    }
+
+    const [{ n }] = (await this.dataSource.query(
+      `SELECT COUNT(*)::int AS n FROM dividend_settlement_items WHERE quarter = $1 AND status = 'PENDING'`,
+      [quarter],
+    )) as Array<{ n: number }>;
+    result.pending = n;
+    if (n === 0 && !halted) {
+      const done = await this.complete(quarter);
+      result.outcome = done;
+    }
+    if (result.outcome === 'COMPLETED' || result.credited > 0 || result.skipped > 0 || snapshotCreated) {
+      this.audit.info({
+        action: 'admin.dividend.settlement.run',
+        outcome: 'success',
+        actorId: actor?.id ?? null,
+        actorEmail: actor?.email ?? null,
+        resourceType: 'dividend_settlement',
+        resourceId: existing.id,
+        meta: { trigger: actor ? 'manual' : 'job', ...result },
+      });
+    }
+    return result;
+  }
+
+  private async findSettlement(quarter: string, db: Pick<DataSource, 'query'> | EntityManager = this.dataSource): Promise<SettlementRow | null> {
+    const rows: SettlementRow[] = await db.query(
+      `SELECT id, quarter, status, pool_cents::text AS pool_cents, remainder_cents::text AS remainder_cents, item_count
+         FROM dividend_settlements WHERE quarter = $1`,
+      [quarter],
+    );
+    return rows[0] ?? null;
+  }
+
+  /**
+   * The ONE snapshot of a quarter: report -> BigInt cents -> settlement row + every item (PENDING) in one transaction under
+   * a per-quarter advisory lock. Whoever loses the race re-reads the stored snapshot and never uses its own numbers.
+   */
+  private async createSnapshot(
+    quarter: string,
+    lockAt: Date,
+    actor?: Pick<AuthUser, 'id' | 'email'>,
+  ): Promise<{ row: SettlementRow; created: boolean } | 'DISABLED'> {
+    const rep = await this.report.report(quarter);
+    if (rep.quarter !== quarter || rep.locked !== true) throw dividendQuarterNotLocked(quarter, lockAt);
+    const latest = await this.fx.getLatestRates();
+    const fxRate = Number(latest.rates.USD);
+    const pointUsdValue = await this.financeConfig.getPointUsdValue();
+    if (!(fxRate > 0) || !(pointUsdValue > 0)) throw new Error('Missing FX rate or point value for the dividend snapshot');
+
+    const poolCents = BigInt(rep.totals.poolCents);
+    const remainderCents = BigInt(rep.remainder.cents);
+    const items = buildSnapshotItems(rep.byAccount, fxRate, pointUsdValue);
+    const balanced = isBalanced(poolCents, remainderCents, items.map((i) => i.amountTwdCents));
+    const hash = snapshotHash({
+      quarter,
+      poolCents,
+      remainderCents,
+      taxBps: rep.tax.rateBps,
+      rateIntervals: rep.byRateInterval,
+      fxRate,
+      pointUsdValue,
+      items,
+    });
+
+    const made = await this.dataSource.transaction(async (em) => {
+      await em.query(`SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':dividend-settlement:' || $1))`, [quarter]);
+      if (!(await this.isEnabled(em))) return 'DISABLED' as const;
+      const again = await this.findSettlement(quarter, em);
+      if (again) return { row: again, created: false };
+      // a snapshot that does not balance is recorded as FAILED with no items: nothing can ever be credited from it
+      const status = balanced ? 'RUNNING' : 'FAILED';
+      const inserted: Array<{ id: string }> = await em.query(
+        `INSERT INTO dividend_settlements (quarter, status, pool_cents, remainder_cents, total_slots, item_count, tax_bps, rate_intervals,
+                                           fx_rate, point_usd_value, lock_at, snapshot_at, report_hash, finished_at, meta)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15::jsonb)
+         ON CONFLICT (quarter) DO NOTHING RETURNING id`,
+        [
+          quarter,
+          status,
+          poolCents.toString(),
+          remainderCents.toString(),
+          rep.totals.totalSlots,
+          balanced ? items.length : 0,
+          rep.tax.rateBps,
+          JSON.stringify(rep.byRateInterval),
+          fxRate,
+          pointUsdValue,
+          lockAt,
+          this.now(),
+          hash,
+          balanced ? null : this.now(),
+          JSON.stringify(balanced ? { source: 'report' } : { source: 'report', failedReason: 'snapshot does not balance: items + remainder <> pool' }),
+        ],
+      );
+      if (inserted.length === 0) return { row: (await this.findSettlement(quarter, em))!, created: false };
+      if (balanced) {
+        for (let i = 0; i < items.length; i += INSERT_CHUNK) {
+          const chunk = items.slice(i, i + INSERT_CHUNK);
+          await em.query(
+            `INSERT INTO dividend_settlement_items (quarter, user_id, slots, amount_twd_cents, points, status)
+             SELECT $1, t.u, t.s, t.a::bigint, t.p::numeric, t.st
+               FROM unnest($2::uuid[], $3::int[], $4::text[], $5::text[], $6::text[]) AS t(u, s, a, p, st)`,
+            [
+              quarter,
+              chunk.map((c) => c.userId),
+              chunk.map((c) => c.slots),
+              chunk.map((c) => c.amountTwdCents.toString()),
+              chunk.map((c) => c.points),
+              chunk.map((c) => c.status),
+            ],
+          );
+        }
+      }
+      return { row: (await this.findSettlement(quarter, em))!, created: true };
+    });
+    if (made === 'DISABLED') return made;
+    if (made.created) {
+      this.audit.info({
+        action: 'admin.dividend.settlement.start',
+        outcome: 'success',
+        actorId: actor?.id ?? null,
+        actorEmail: actor?.email ?? null,
+        resourceType: 'dividend_settlement',
+        resourceId: made.row.id,
+        meta: { quarter, poolCents: poolCents.toString(), remainderCents: remainderCents.toString(), items: items.length, fxRate, pointUsdValue, lockAt: lockAt.toISOString(), reportHash: hash },
+      });
+      if (!balanced) await this.alertFailed(made.row.id, quarter, 'snapshot does not balance: items + remainder <> pool');
+    }
+    return made;
+  }
+
+  /** INV-D3 in BigInt: read the stored amounts back and compare. */
+  async reconcile(quarter: string, db: Pick<DataSource, 'query'> | EntityManager = this.dataSource) {
+    const [s]: Array<{ pool: string; remainder: string; sum_all: string; n_all: string; item_count: number; sum_paid: string; pending: string }> = await db.query(
+      `SELECT s.pool_cents::text AS pool, s.remainder_cents::text AS remainder, s.item_count,
+              COALESCE(SUM(i.amount_twd_cents), 0)::text AS sum_all,
+              COALESCE(SUM(i.amount_twd_cents) FILTER (WHERE i.status = 'CREDITED'), 0)::text AS sum_paid,
+              COUNT(i.id)::text AS n_all,
+              COUNT(i.id) FILTER (WHERE i.status = 'PENDING')::text AS pending
+         FROM dividend_settlements s LEFT JOIN dividend_settlement_items i ON i.quarter = s.quarter
+        WHERE s.quarter = $1 GROUP BY s.id`,
+      [quarter],
+    );
+    if (!s) return { balanced: false, paidCents: 0n, pending: 0 };
+    const balanced =
+      isBalanced(BigInt(s.pool), BigInt(s.remainder), [s.sum_all]) && Number(s.n_all) === s.item_count;
+    return { balanced, paidCents: BigInt(s.sum_paid), pending: Number(s.pending) };
+  }
+
+  /**
+   * One account, one transaction. Order matters: look at the user and lock the wallet row first (credit() would CREATE a missing
+   * wallet), then claim the item with a conditional UPDATE (zero rows = somebody else already did it), then credit, then record
+   * the wallet transaction id. Anything thrown rolls all of it back.
+   */
+  private async payItem(itemId: string): Promise<ItemResult> {
+    const outcome = await this.dataSource.transaction(async (em): Promise<{ r: ItemResult; credited?: CreditedInfo }> => {
+      if (!(await this.isEnabled(em))) return { r: 'DISABLED' };
+      const items: Array<{ id: string; quarter: string; user_id: string; amount: string; points: string; fx: number; peg: number; sstatus: string }> =
+        await em.query(
+          `SELECT i.id, i.quarter, i.user_id, i.amount_twd_cents::text AS amount, i.points::text AS points,
+                  s.fx_rate AS fx, s.point_usd_value AS peg, s.status AS sstatus
+             FROM dividend_settlement_items i JOIN dividend_settlements s ON s.quarter = i.quarter
+            WHERE i.id = $1 AND i.status = 'PENDING'`,
+          [itemId],
+        );
+      const item = items[0];
+      if (!item) return { r: 'GONE' };
+      if (item.sstatus !== 'RUNNING') return { r: 'HALTED' };
+
+      const users: Array<{ status: string }> = await em.query(`SELECT status FROM users WHERE id = $1`, [item.user_id]);
+      const wallets: Array<{ id: string }> = await em.query(`SELECT id FROM wallets WHERE user_id = $1 FOR UPDATE`, [item.user_id]);
+      const user = users[0];
+      const skipReason = !user
+        ? 'NO_USER'
+        : user.status === 'DELETED'
+          ? 'DELETED'
+          : user.status === 'PENDING_ACTIVATION'
+            ? 'PENDING_ACTIVATION'
+            : wallets.length === 0
+              ? 'NO_WALLET'
+              : null;
+      if (skipReason) {
+        const [rows] = (await em.query(
+          `UPDATE dividend_settlement_items SET status = 'SKIPPED_NO_WALLET', meta = $2::jsonb, updated_at = now()
+            WHERE id = $1 AND status = 'PENDING' RETURNING id`,
+          [itemId, JSON.stringify({ reason: skipReason })],
+        )) as [Array<{ id: string }>, number];
+        return rows.length === 1 ? { r: 'SKIPPED', credited: { skipReason, item } } : { r: 'GONE' };
+      }
+
+      const points = Number(item.points);
+      if (!Number.isFinite(points) || points <= 0) throw new Error(`dividend item ${itemId} has no payable points`);
+      const [claimed] = (await em.query(
+        `UPDATE dividend_settlement_items SET status = 'CREDITED', credited_at = now(), updated_at = now()
+          WHERE id = $1 AND status = 'PENDING' RETURNING id`,
+        [itemId],
+      )) as [Array<{ id: string }>, number];
+      if (claimed.length !== 1) return { r: 'GONE' };
+
+      const tx = await this.wallet.credit(
+        {
+          userId: item.user_id,
+          amount: item.points,
+          reason: WalletTxReason.DIVIDEND,
+          refType: ITEM_REF_TYPE,
+          refId: item.id,
+          meta: {
+            currency: 'PTS',
+            quarter: item.quarter,
+            payoutAmountTwd: Number(BigInt(item.amount)) / 100,
+            amountTwdCents: item.amount,
+            points,
+            fxRateTwdUsd: item.fx,
+            pointUsdValue: item.peg,
+          },
+        },
+        em,
+      );
+      await this.afterCredit?.(itemId);
+      const [linked] = (await em.query(
+        `UPDATE dividend_settlement_items SET wallet_tx_id = $2, updated_at = now()
+          WHERE id = $1 AND status = 'CREDITED' AND wallet_tx_id IS NULL RETURNING id`,
+        [itemId, tx.id],
+      )) as [Array<{ id: string }>, number];
+      if (linked.length !== 1) throw new Error(`dividend item ${itemId} could not record its wallet transaction`);
+      return { r: 'CREDITED', credited: { walletTxId: tx.id, item } };
+    });
+
+    // after the commit: audit and notification can never undo or block a payment
+    if (outcome.r === 'CREDITED' && outcome.credited?.walletTxId) {
+      const { item, walletTxId } = outcome.credited;
+      this.audit.info({
+        action: 'admin.dividend.settlement.item_credited',
+        outcome: 'success',
+        resourceType: 'dividend_settlement_item',
+        resourceId: item.id,
+        meta: { quarter: item.quarter, userId: item.user_id, amountTwdCents: item.amount, points: item.points, walletTxId },
+      });
+      try {
+        await this.notify.toUser(
+          item.user_id,
+          'Dividend credited',
+          `Your ${item.quarter} dividend of ${centsToDecimal(item.amount)} TWD (${item.points} points) was credited to your wallet.`,
+          NotificationType.DIVIDEND_CREDITED,
+          { quarter: item.quarter, amountTwd: centsToDecimal(item.amount), points: item.points, itemId: item.id },
+        );
+      } catch {
+        /* a notice that failed must not matter to the payment */
+      }
+    } else if (outcome.r === 'SKIPPED' && outcome.credited?.skipReason) {
+      const { item, skipReason } = outcome.credited;
+      this.audit.warn({
+        action: 'admin.dividend.settlement.item_skipped',
+        outcome: 'success',
+        resourceType: 'dividend_settlement_item',
+        resourceId: item.id,
+        reason: skipReason,
+        meta: { quarter: item.quarter, userId: item.user_id, amountTwdCents: item.amount },
+      });
+    }
+    return outcome.r;
+  }
+
+  /** Every item is done: verify the books in BigInt, then COMPLETED (the trigger checks again) or FAILED. */
+  private async complete(quarter: string): Promise<'COMPLETED' | 'FAILED' | 'PARTIAL' | 'ALREADY_COMPLETED'> {
+    const res = await this.dataSource.transaction(async (em) => {
+      await em.query(`SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':dividend-settlement:' || $1))`, [quarter]);
+      if (!(await this.isEnabled(em))) return 'PARTIAL' as const;
+      const [locked]: Array<{ id: string; status: string }> = await em.query(
+        `SELECT id, status FROM dividend_settlements WHERE quarter = $1 FOR UPDATE`,
+        [quarter],
+      );
+      if (!locked) return 'PARTIAL' as const;
+      if (locked.status === 'COMPLETED') return 'ALREADY_COMPLETED' as const;
+      if (locked.status === 'FAILED') return 'FAILED' as const;
+      const rec = await this.reconcile(quarter, em);
+      if (rec.pending > 0) return 'PARTIAL' as const;
+      if (!rec.balanced) return 'FAILED' as const;
+      const [rows] = (await em.query(
+        `UPDATE dividend_settlements SET status = 'COMPLETED', paid_total_twd_cents = $2, finished_at = now(), updated_at = now()
+          WHERE quarter = $1 AND status = 'RUNNING' RETURNING id`,
+        [quarter, rec.paidCents.toString()],
+      )) as [Array<{ id: string }>, number];
+      return rows.length === 1 ? ('COMPLETED' as const) : ('PARTIAL' as const);
+    });
+    if (res === 'FAILED') await this.failSettlement(quarter, 'items + remainder do not equal the pool at completion');
+    if (res === 'COMPLETED') {
+      const s = await this.findSettlement(quarter);
+      const rec = await this.reconcile(quarter);
+      this.audit.info({
+        action: 'admin.dividend.settlement.completed',
+        outcome: 'success',
+        resourceType: 'dividend_settlement',
+        resourceId: s?.id ?? quarter,
+        meta: { quarter, paidTotalTwdCents: rec.paidCents.toString(), poolCents: s?.pool_cents, remainderCents: s?.remainder_cents },
+      });
+    }
+    return res;
+  }
+
+  /** RUNNING -> FAILED (conditional, once), with an admin alert; no credit can follow (the claim needs RUNNING). */
+  private async failSettlement(quarter: string, reason: string): Promise<void> {
+    const rows = await this.dataSource.transaction(async (em) => {
+      await em.query(`SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':dividend-settlement:' || $1))`, [quarter]);
+      const [r] = (await em.query(
+        `UPDATE dividend_settlements SET status = 'FAILED', finished_at = now(), updated_at = now(),
+                meta = COALESCE(meta, '{}'::jsonb) || $2::jsonb
+          WHERE quarter = $1 AND status = 'RUNNING' RETURNING id`,
+        [quarter, JSON.stringify({ failedReason: reason })],
+      )) as [Array<{ id: string }>, number];
+      return r;
+    });
+    if (rows.length === 1) await this.alertFailed(rows[0].id, quarter, reason);
+  }
+
+  private async alertFailed(id: string, quarter: string, reason: string): Promise<void> {
+    this.audit.error({
+      action: 'admin.dividend.settlement.failed',
+      outcome: 'failure',
+      resourceType: 'dividend_settlement',
+      resourceId: id,
+      reason,
+      meta: { quarter },
+    });
+    try {
+      await this.notify.toPayoutStaff(
+        'Dividend settlement failed',
+        `The ${quarter} dividend settlement failed its reconciliation check (${reason}). No further credit is made; please review.`,
+        NotificationType.DIVIDEND_SETTLEMENT_FAILED,
+        { quarter },
+      );
+    } catch {
+      /* the audit row above is the durable alert */
+    }
+  }
+
+  /** The run route: the same run, but every refusal is an HTTP error (409 switch off / quarter not locked / settlement FAILED). */
+  async runQuarterStrict(quarter: string, actor: Pick<AuthUser, 'id' | 'email'>): Promise<SettlementRunResult> {
+    if (!isQuarterPeriodKey(quarter)) throw dividendInvalid('quarter must look like 2026Q4', { field: 'quarter' });
+    if (!(await this.isEnabled())) throw dividendAutoCreditDisabled();
+    const lock = await this.locks.state(quarter, this.now());
+    if (!lock.locked) throw dividendQuarterNotLocked(quarter, lock.lockAt);
+    const result = await this.runQuarter(quarter, actor);
+    if (result.outcome === 'DISABLED') throw dividendAutoCreditDisabled();
+    if (result.outcome === 'FAILED') throw dividendSettlementFailed(quarter);
+    return result;
+  }
+}
+
+interface CreditedInfo {
+  walletTxId?: string;
+  skipReason?: string;
+  item: { id: string; quarter: string; user_id: string; amount: string; points: string };
+}

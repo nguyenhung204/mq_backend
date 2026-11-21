@@ -35,6 +35,13 @@ describe('isMutatingAction', () => {
     }
   });
 
+  it('C5: every dividend settlement action is persisted and a money action', () => {
+    for (const a of ['start', 'item_credited', 'item_skipped', 'item_failed', 'completed', 'failed', 'run']) {
+      expect(isMutatingAction(`admin.dividend.settlement.${a}`)).toBe(true);
+      expect(isMoneyAction(`admin.dividend.settlement.${a}`)).toBe(true);
+    }
+  });
+
   it('classifies money vs non-money actions for retention', () => {
     expect(isMoneyAction('admin.wallet.payout.approve')).toBe(true);
     expect(isMoneyAction('order.refund_obligation.open')).toBe(true);
