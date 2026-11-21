@@ -139,6 +139,26 @@ describe('ReferralCommissionListener notifications', () => {
       expect(events.emit).toHaveBeenCalledWith('commission.referral.sub_account_owner', expect.objectContaining({ orderId: 'order-1', buyerId: 'buyer-1' }));
     });
 
+    it('INV-S7: a LOCKED referrer is paid exactly like an ACTIVE one (unchanged behaviour), a PENDING_ACTIVATION one is not', async () => {
+      const credit = async (status: UserStatus) => {
+        commissions.creditIdempotent.mockClear();
+        users.findById.mockImplementation(async (id: string) =>
+          id === 'buyer-1'
+            ? { id: 'buyer-1', referrerId: 'ref-1', joiningOrderId: 'order-1' }
+            : { id: 'ref-1', status, roles: [UserRole.SELLER], mlmRank: 0 },
+        );
+        rankConfig.getRateTable.mockResolvedValue(undefined);
+        commissions.creditIdempotent.mockResolvedValue({});
+        await listener.handle(payload);
+        return commissions.creditIdempotent.mock.calls.map((c) => c[0] as { payoutAmount: number; beneficiaryUserId: string; idempotencyKey: string });
+      };
+      const active = await credit(UserStatus.ACTIVE);
+      const locked = await credit(UserStatus.LOCKED);
+      expect(active).toHaveLength(1);
+      expect(locked).toEqual(active); // same amount, beneficiary and idempotency key
+      expect(await credit(UserStatus.PENDING_ACTIVATION)).toEqual([]);
+    });
+
     it('an unclaimed (PENDING_ACTIVATION) referrer is never paid a REFERRAL, whatever its roles', async () => {
       users.findById.mockImplementation(async (id: string) =>
         id === 'buyer-1'

@@ -103,7 +103,7 @@ const URL = process.env.TEST_DB_URL;
     await down();
     expect(await constraints()).toEqual([]);
     expect(await triggers()).toEqual([]);
-    expect(await indexes().then((x) => x.filter((n) => n !== 'idx_users_parent_account_id' && n !== 'idx_users_root_account_id' && n !== 'idx_users_pending_activation_created'))).toEqual([]);
+    expect(await indexes()).toEqual([]); // down removes every index it added (the partial sweep index included), also the ones the entity sync had made
     expect(await ds.query(`SELECT to_regclass('sub_account_invites') AS t`)).toEqual([{ t: null }]);
     const cols = await ds.query(
       `SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'users' AND column_name IN ('parent_account_id','root_account_id','sub_account_count')`,

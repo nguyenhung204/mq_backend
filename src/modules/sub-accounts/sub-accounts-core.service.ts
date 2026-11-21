@@ -193,7 +193,7 @@ export class SubAccountsCoreService {
   ): Promise<boolean> {
     const r = await this.dataSource.transaction((m) => this.discardInTx(m, userId, reason));
     if (!r) return false;
-    await this.afterDiscard(userId, r.parentId, reason, actor, note);
+    await this.afterDiscard(userId, r.parentId, r.email, reason, actor, note);
     return true;
   }
 
@@ -207,12 +207,11 @@ export class SubAccountsCoreService {
       // somebody else's account, an unknown id and a non-sub-account are all the same 404 (no existence oracle)
       if (!row || row.parent_account_id !== ownerId || row.status === UserStatus.DELETED) return 'NOT_FOUND' as const;
       if (row.status !== UserStatus.PENDING_ACTIVATION) return 'NOT_PENDING' as const;
-      await this.discardInTx(m, userId, 'WITHDRAWN');
-      return 'DONE' as const;
+      return (await this.discardInTx(m, userId, 'WITHDRAWN')) ?? ('NOT_PENDING' as const);
     });
     if (outcome === 'NOT_FOUND') throw new UserNotFoundException();
     if (outcome === 'NOT_PENDING') throw new SubAccountNotPendingException();
-    await this.afterDiscard(userId, ownerId, 'WITHDRAWN', actor);
+    await this.afterDiscard(userId, ownerId, outcome.email, 'WITHDRAWN', actor);
   }
 
   /**
@@ -224,14 +223,14 @@ export class SubAccountsCoreService {
     email: string,
     work: (m: EntityManager) => Promise<T>,
   ): Promise<T> {
-    let discarded: { id: string; parentId: string } | null = null;
+    let discarded: { id: string; parentId: string; email: string } | null = null;
     const out = await this.dataSource.transaction(async (m) => {
       discarded = await this.discardReservedEmailInTx(m, email);
       return work(m);
     });
     if (discarded) {
-      const d = discarded as { id: string; parentId: string };
-      await this.afterDiscard(d.id, d.parentId, 'REPLACED_BY_REGISTRATION');
+      const d = discarded as { id: string; parentId: string; email: string };
+      await this.afterDiscard(d.id, d.parentId, d.email, 'REPLACED_BY_REGISTRATION');
     }
     return out;
   }
@@ -239,34 +238,39 @@ export class SubAccountsCoreService {
   private async discardReservedEmailInTx(
     m: EntityManager,
     email: string,
-  ): Promise<{ id: string; parentId: string } | null> {
+  ): Promise<{ id: string; parentId: string; email: string } | null> {
     const [row] = (await m.query(
       `SELECT id FROM users WHERE email = $1 AND status = 'PENDING_ACTIVATION'`,
       [email.trim().toLowerCase()],
     )) as Array<{ id: string }>;
     if (!row) return null;
     const r = await this.discardInTx(m, row.id, 'REPLACED_BY_REGISTRATION');
-    return r ? { id: row.id, parentId: r.parentId } : null;
+    return r ? { id: row.id, parentId: r.parentId, email: r.email } : null;
   }
 
   /** Inside a transaction: the row lock, the status check, the anonymised e-mail, the slot back. */
-  private async discardInTx(m: EntityManager, userId: string, _reason: DiscardReason): Promise<{ parentId: string } | null> {
+  private async discardInTx(
+    m: EntityManager,
+    userId: string,
+    _reason: DiscardReason,
+  ): Promise<{ parentId: string; email: string } | null> {
     const [row] = (await m.query(
-      `SELECT status, parent_account_id FROM users WHERE id = $1 FOR NO KEY UPDATE`,
+      `SELECT status, parent_account_id, email FROM users WHERE id = $1 FOR NO KEY UPDATE`,
       [userId],
-    )) as Array<{ status: UserStatus; parent_account_id: string | null }>;
+    )) as Array<{ status: UserStatus; parent_account_id: string | null; email: string }>;
     if (!row || row.status !== UserStatus.PENDING_ACTIVATION) return null;
     await m.query(
       `UPDATE users SET email = $2, status = 'DELETED' WHERE id = $1 AND status = 'PENDING_ACTIVATION'`,
       [userId, `deleted_${userId}@anon.local`],
     );
     if (row.parent_account_id) await releaseSubAccountSlot(m, row.parent_account_id);
-    return { parentId: row.parent_account_id ?? '' };
+    return { parentId: row.parent_account_id ?? '', email: row.email };
   }
 
   private async afterDiscard(
     userId: string,
     parentId: string,
+    email: string,
     reason: DiscardReason,
     actor?: { id: string; email?: string | null },
     note?: string,
@@ -283,7 +287,12 @@ export class SubAccountsCoreService {
     });
     // the closure / referrer clean-up of every deleted user (under the tree lock); awaited: a sweep that discards many rows
     // must not start hundreds of listener transactions at once
-    await this.events.emitAsync('user.deleted', { userId, actorId: actor?.id ?? null });
+    // owner-side outcomes (declined, withdrawn, discarded by an admin) keep THIS owner from reserving the same address again at once
+    if (reason === 'DECLINED' || reason === 'WITHDRAWN' || reason === 'ADMIN_DISCARD') {
+      await this.markDeclined(parentId, email);
+    }
+    // `email` lets the OTP service drop the claim code that was mailed for the discarded reservation
+    await this.events.emitAsync('user.deleted', { userId, email, actorId: actor?.id ?? null });
   }
 
   /** Redis marker: the person at this e-mail declined THIS owner's reservation (blocks an instant re-creation + mail). */
@@ -303,7 +312,7 @@ export class SubAccountsCoreService {
     input: CreateSubAccountCore,
   ): Promise<CreatedSubAccount> {
     const pre = await this.prepare(input.regionCode);
-    let discarded: { id: string; parentId: string } | null = null;
+    let discarded: { id: string; parentId: string; email: string } | null = null;
     const created = await this.run(async (m) => {
       // the token is consumed by a conditional UPDATE: of two concurrent uses one waits for the other and then finds no PENDING row
       const [rows] = (await m.query(
@@ -326,8 +335,8 @@ export class SubAccountsCoreService {
     });
     this.auditCreate(created, 'INVITE', { id: created.user.id, email: created.user.email });
     if (discarded) {
-      const d = discarded as { id: string; parentId: string };
-      await this.afterDiscard(d.id, d.parentId, 'REPLACED_BY_REGISTRATION');
+      const d = discarded as { id: string; parentId: string; email: string };
+      await this.afterDiscard(d.id, d.parentId, d.email, 'REPLACED_BY_REGISTRATION');
     }
     return created;
   }

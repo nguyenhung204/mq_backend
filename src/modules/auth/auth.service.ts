@@ -464,7 +464,7 @@ export class AuthService {
     }
     if (user && allowed) {
       const otp = this.otpService.generateCode();
-      await this.otpService.savePasswordResetOtp(normalizedEmail, otp);
+      await this.otpService.savePasswordResetOtp(normalizedEmail, otp, user.id);
       const variables = {
         code: otp,
         ttlMinutes: String(this.otpService.getTtlMinutes()),
@@ -499,7 +499,8 @@ export class AuthService {
       throw new InvalidOtpException();
     }
 
-    await this.otpService.verifyPasswordResetOtp(normalizedEmail, code);
+    // the code must have been issued for THIS account (a stale claim code does not work on the account that replaced the reservation)
+    await this.otpService.verifyPasswordResetOtp(normalizedEmail, code, user.id);
     const passwordHash = await this.passwordService.hash(newPassword);
     if (user.status === UserStatus.PENDING_ACTIVATION) {
       // C4: the mailbox holder claims the sub-account an owner reserved for this e-mail, choosing a password
@@ -517,7 +518,8 @@ export class AuthService {
       }
       return { message: 'Password has been updated', data: null };
     }
-    await this.usersService.updatePasswordHash(user.id, passwordHash);
+    // status check and write in one conditional UPDATE: a row that stopped being ACTIVE meanwhile is never written
+    if (!(await this.usersService.updatePasswordHashIfActive(user.id, passwordHash))) throw new InvalidOtpException();
     await this.otpService.clearPasswordResetOtp(normalizedEmail);
     await this.tokenService.revokeAllUserRefreshTokens(user.id);
 
@@ -552,12 +554,10 @@ export class AuthService {
     const normalizedEmail = email.toLowerCase();
     const reserved = await this.subAccounts.findPendingByEmail(normalizedEmail);
     if (!reserved) throw new InvalidOtpException();
-    await this.otpService.verifyPasswordResetOtp(normalizedEmail, code);
+    await this.otpService.verifyPasswordResetOtp(normalizedEmail, code, reserved.id);
     await this.otpService.clearPasswordResetOtp(normalizedEmail);
     const done = await this.subAccounts.discardPending(reserved.id, 'DECLINED');
     if (!done) throw new InvalidOtpException();
-    // this owner may not reserve the same address again at once (no instant re-creation + mail)
-    await this.subAccounts.markDeclined(reserved.parentId, normalizedEmail);
     return { message: 'The sub-account was declined', data: null };
   }
 

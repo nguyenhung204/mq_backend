@@ -179,6 +179,10 @@ export class UsersService {
     return this.findByIdOrFail(userId);
   }
 
+  async updatePasswordHashIfActive(userId: string, passwordHash: string): Promise<boolean> {
+    return this.usersRepository.updatePasswordHashIfActive(userId, passwordHash);
+  }
+
   async updatePasswordHash(userId: string, passwordHash: string): Promise<void> {
     await this.usersRepository.updatePasswordHash(userId, passwordHash);
   }

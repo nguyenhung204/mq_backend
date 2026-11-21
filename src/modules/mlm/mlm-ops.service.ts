@@ -41,7 +41,7 @@ export class MlmOpsService {
     }
     if (referrerId) {
       const referrer = await this.users.findById(referrerId);
-      if (!referrer) throw new ReferrerNotFoundException();
+      if (!referrer || referrer.status === UserStatus.DELETED) throw new ReferrerNotFoundException();
       // C4: a target must be an ACTIVE account: an unclaimed sub-account nobody can log in to must never earn from a downline
       if (referrer.status !== UserStatus.ACTIVE) {
         throw new ReferrerInvalidException('The referrer must be an active account');

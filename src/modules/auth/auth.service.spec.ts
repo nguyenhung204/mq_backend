@@ -23,6 +23,7 @@ describe('AuthService', () => {
     findActiveByEmail: jest.fn(),
     findByReferralCode: jest.fn(),
     updatePasswordHash: jest.fn(),
+    updatePasswordHashIfActive: jest.fn().mockResolvedValue(true),
     toProfile: jest.fn((user) => ({
       id: user.id,
       email: user.email,
@@ -291,7 +292,7 @@ describe('AuthService', () => {
         'NewPass12',
       );
 
-      expect(usersService.updatePasswordHash).toHaveBeenCalledWith(
+      expect(usersService.updatePasswordHashIfActive).toHaveBeenCalledWith(
         'user-1',
         'new-hash',
       );

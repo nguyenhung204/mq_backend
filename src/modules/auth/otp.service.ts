@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
 import { ConfigService } from '@nestjs/config';
 import { randomInt } from 'crypto';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
@@ -26,6 +27,11 @@ export interface PendingRegistration {
 
 export interface PendingPasswordReset {
   otpHash: string;
+  /**
+   * C4: the account this code was issued for. A code issued for an unclaimed sub-account is useless on any other account that
+   * later holds the same e-mail (a registration that replaced the reservation); absent on records written before C4.
+   */
+  userId?: string;
 }
 
 export interface PendingEmailChange {
@@ -139,11 +145,11 @@ export class OtpService {
     await this.redis.del(RedisKeys.registerOtp(email));
   }
 
-  async savePasswordResetOtp(email: string, otp: string): Promise<void> {
+  async savePasswordResetOtp(email: string, otp: string, userId?: string): Promise<void> {
     const otpHash = await this.passwordService.hash(otp);
     await this.redis.setJson(
       RedisKeys.passwordResetOtp(email),
-      { otpHash } satisfies PendingPasswordReset,
+      { otpHash, ...(userId ? { userId } : {}) } satisfies PendingPasswordReset,
       this.ttlSeconds,
     );
     // a fresh code starts a fresh burn budget
@@ -151,11 +157,15 @@ export class OtpService {
     this.logDevOtp(email, otp, 'password-reset');
   }
 
-  async verifyPasswordResetOtp(email: string, otp: string): Promise<void> {
+  async verifyPasswordResetOtp(email: string, otp: string, userId?: string): Promise<void> {
     const pending = await this.redis.getJson<PendingPasswordReset>(
       RedisKeys.passwordResetOtp(email),
     );
     if (!pending) {
+      throw new InvalidOtpException();
+    }
+    // a code issued for another account (e.g. the reservation that a registration replaced) is not valid here
+    if (userId && pending.userId && pending.userId !== userId) {
       throw new InvalidOtpException();
     }
     await this.assertPublicOtp(
@@ -165,6 +175,15 @@ export class OtpService {
       otp,
       () => this.clearPasswordResetOtp(email),
     );
+  }
+
+  /**
+   * C4: a reservation that is discarded (declined, withdrawn, expired, replaced by a registration, deleted by an admin) takes the
+   * claim code that was mailed for it with it. Emitted as `user.deleted` with the e-mail the account had.
+   */
+  @OnEvent('user.deleted')
+  async onUserDeleted(payload: { email?: string }): Promise<void> {
+    if (payload?.email) await this.clearPasswordResetOtp(payload.email);
   }
 
   async clearPasswordResetOtp(email: string): Promise<void> {

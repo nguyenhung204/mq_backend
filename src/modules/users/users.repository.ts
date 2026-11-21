@@ -198,6 +198,15 @@ export class UsersRepository {
     await this.orm.update({ id: userId }, { passwordHash });
   }
 
+  /**
+   * Forgot-password write: ONE conditional UPDATE (status must still be ACTIVE when the row is written), so a reset that races a
+   * discard / delete of the row, or that arrives with a code meant for another account, can never change a password. False = nothing written.
+   */
+  async updatePasswordHashIfActive(userId: string, passwordHash: string): Promise<boolean> {
+    const res = await this.orm.update({ id: userId, status: UserStatus.ACTIVE }, { passwordHash });
+    return (res.affected ?? 0) > 0;
+  }
+
   async updateEmail(userId: string, email: string): Promise<void> {
     await this.orm.update({ id: userId }, { email: email.toLowerCase() });
   }
