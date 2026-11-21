@@ -181,6 +181,25 @@ export class DividendSettlements1724830000000 implements MigrationInterface {
       BEFORE INSERT OR UPDATE OR DELETE ON "${I}"
       FOR EACH ROW EXECUTE FUNCTION dividend_settlement_items_guard()
     `);
+    await this.addTruncateGuards(queryRunner);
+  }
+
+  private async addTruncateGuards(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`
+      CREATE OR REPLACE FUNCTION dividend_settlements_no_truncate() RETURNS trigger AS $$
+      BEGIN
+        RAISE EXCEPTION '% is never truncated (dividend settlement ledger)', TG_TABLE_NAME;
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    for (const t of ['dividend_settlements', 'dividend_settlement_items']) {
+      await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_${t}_no_truncate" ON "${t}"`);
+      await queryRunner.query(`
+        CREATE TRIGGER "trg_${t}_no_truncate"
+        BEFORE TRUNCATE ON "${t}"
+        FOR EACH STATEMENT EXECUTE FUNCTION dividend_settlements_no_truncate()
+      `);
+    }
   }
 
   private async addConstraint(queryRunner: QueryRunner, name: string, definition: string, table: string): Promise<void> {
@@ -201,9 +220,12 @@ export class DividendSettlements1724830000000 implements MigrationInterface {
   public async down(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_dividend_settlement_items_guard" ON "dividend_settlement_items"`);
     await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_dividend_settlements_guard" ON "dividend_settlements"`);
+    await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_dividend_settlement_items_no_truncate" ON "dividend_settlement_items"`);
+    await queryRunner.query(`DROP TRIGGER IF EXISTS "trg_dividend_settlements_no_truncate" ON "dividend_settlements"`);
     await queryRunner.query(`DROP TABLE IF EXISTS "dividend_settlement_items"`);
     await queryRunner.query(`DROP TABLE IF EXISTS "dividend_settlements"`);
     await queryRunner.query(`DROP FUNCTION IF EXISTS dividend_settlement_items_guard()`);
     await queryRunner.query(`DROP FUNCTION IF EXISTS dividend_settlements_guard()`);
+    await queryRunner.query(`DROP FUNCTION IF EXISTS dividend_settlements_no_truncate()`);
   }
 }

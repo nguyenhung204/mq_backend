@@ -87,7 +87,7 @@ export class DividendSettlementService {
   /** Test seams. */
   now: () => Date = () => new Date();
   /** runs inside the account transaction after the wallet credit, before the item gets its wallet transaction id */
-  afterCredit: ((itemId: string) => void | Promise<void>) | null = null;
+  afterCredit: ((itemId: string, em: EntityManager) => void | Promise<void>) | null = null;
   /** runs before an account transaction starts (switch-toggled-mid-run tests) */
   beforeItem: ((itemId: string) => void | Promise<void>) | null = null;
 
@@ -418,7 +418,7 @@ export class DividendSettlementService {
         },
         em,
       );
-      await this.afterCredit?.(itemId);
+      await this.afterCredit?.(itemId, em);
       const [linked] = (await em.query(
         `UPDATE dividend_settlement_items SET wallet_tx_id = $2, updated_at = now()
           WHERE id = $1 AND status = 'CREDITED' AND wallet_tx_id IS NULL RETURNING id`,
