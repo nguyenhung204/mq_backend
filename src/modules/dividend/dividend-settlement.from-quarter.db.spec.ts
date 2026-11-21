@@ -55,6 +55,7 @@ const URL = process.env.TEST_DB_URL;
     for (const raw of ['20265', '5', '"20264"', 'true', '20264.5', '19994']) {
       await kit.ds.query(`DELETE FROM system_settings WHERE key = 'dividendAutoCreditFromQuarter'`);
       await kit.ds.query(`INSERT INTO system_settings (key, value) VALUES ('dividendAutoCreditFromQuarter', $1::jsonb)`, [raw]);
+      expect(await kit.service.candidateQuarters()).toEqual([]);
       expect(await kit.service.runAll()).toEqual([]);
       expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'FROM_REQUIRED' });
     }
