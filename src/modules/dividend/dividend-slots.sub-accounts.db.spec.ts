@@ -40,7 +40,7 @@ const URL = process.env.TEST_DB_URL;
     return id;
   };
   const sub = async (parent: string) =>
-    (await core.createUnder(parent, { email: `${randomUUID()}@x.io`, passwordHash: 'h' }, 'OWNER', { id: parent })).user.id;
+    (await core.createUnder(parent, { email: `${randomUUID()}@x.io`, passwordHash: 'h' }, 'ADMIN', { id: parent })).user.id;
   const set = (userId: string, n: number) => slots.setSlots(ADMIN, { userId, slots: n, reason: 'test' });
   const held = async (userId: string) =>
     Number((await ds.query(`SELECT slots FROM dividend_slot_entries WHERE user_id = $1 ORDER BY seq DESC LIMIT 1`, [userId]))[0]?.slots ?? 0);
@@ -103,5 +103,15 @@ const URL = process.env.TEST_DB_URL;
     } finally {
       caps.maxSubAccountsPerAccount = 100;
     }
+  });
+
+  it('an unclaimed (PENDING_ACTIVATION) sub-account is not offered slots; after its holder claims it, it is', async () => {
+    const root = await mkRoot();
+    const pending = (await core.createUnder(root, { email: `${randomUUID()}@x.io`, passwordHash: 'h' }, 'OWNER', { id: root })).user.id;
+    await expect(set(pending, 5)).rejects.toMatchObject({ code: ErrorCode.DIVIDEND_USER_NOT_FOUND });
+    expect(await held(pending)).toBe(0);
+    await core.claimPending(pending, 'h:own', 'RESET_OTP');
+    await set(pending, 5);
+    expect(await held(pending)).toBe(5);
   });
 });

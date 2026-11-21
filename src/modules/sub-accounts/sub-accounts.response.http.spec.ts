@@ -73,7 +73,10 @@ const URL = process.env.TEST_DB_URL;
       new IdempotencyInterceptor(reflector, redis),
     );
     await app.init();
-    owner = await kit.mkUser();
+  });
+  beforeEach(async () => {
+    owner = await kit.mkUser(); // a fresh owner per test: counters are asserted exactly
+    auth.requestPasswordResetOtp.mockClear();
   });
   afterAll(async () => {
     await app.close();

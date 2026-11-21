@@ -408,6 +408,18 @@ describe('CheckoutService', () => {
     ).rejects.toBeInstanceOf(UserNotFoundException);
   });
 
+  it('C4: an unclaimed sub-account (PENDING_ACTIVATION) cannot be checked out for, not even by an admin', async () => {
+    usersService.findById.mockResolvedValue({ id: 'buyer-99', status: UserStatus.PENDING_ACTIVATION, roles: [UserRole.BUYER] });
+
+    await expect(
+      service.checkoutAsAdmin('admin-1', [UserRole.ADMIN], 'buyer-99', {
+        items: [{ variantId: 'v1', quantity: 1 }],
+        shippingAddress: address,
+        paymentMethod: PaymentMethod.MOCK,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenActionException);
+  });
+
   it('OFF_PLATFORM rejects checkout when shop has no bankInfo', async () => {
     shopsRepo.findById.mockResolvedValue({
       id: 'shop-1',

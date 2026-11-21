@@ -213,6 +213,20 @@ describe('WalletService — P2P Transfer', () => {
     ).rejects.toBeInstanceOf(WalletRecipientNotFoundException);
   });
 
+  it('C4: an unclaimed sub-account (PENDING_ACTIVATION) cannot receive points, by e-mail or by id', async () => {
+    users.findActiveByEmail.mockResolvedValue(null); // the by-email lookup only finds ACTIVE accounts
+    await expect(
+      service.transfer(sender, { email: 'pending@example.com', amount: 100, pin: '123456' }),
+    ).rejects.toBeInstanceOf(WalletRecipientNotFoundException);
+    users.findByIdOrFail
+      .mockResolvedValueOnce({ ...sender, walletPinHash: 'hashed-pin' }) // assertPin
+      .mockResolvedValueOnce({ ...recipient, status: UserStatus.PENDING_ACTIVATION }); // resolveRecipient
+    closure.isDescendantOf.mockResolvedValue(true);
+    await expect(
+      service.transfer(sender, { userId: 'user-B', amount: 100, pin: '123456' }),
+    ).rejects.toBeInstanceOf(WalletRecipientNotFoundException);
+  });
+
   it('rejects userId recipient when not in network', async () => {
     users.findByIdOrFail
       .mockResolvedValueOnce({ ...sender, walletPinHash: 'hashed-pin' }) // assertPin
