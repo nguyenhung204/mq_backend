@@ -480,6 +480,8 @@ export class QuarterlyGlobalFundJob {
         userId: u.id,
         mlmRank: u.mlmRank,
         accountStatus: u.status,
+        // C3a: the user's chosen region at capture time (written only, not used to split funds yet)
+        regionCode: u.regionCode,
         capturedAt: cutoff,
       }),
     );
