@@ -64,6 +64,9 @@ export class AccountingExportController {
     });
     const stream = Readable.from(chunks, { objectMode: false });
     stream.on('close', () => void dispose()); // client gone before the end: free the snapshot connection
+    // the response ending, failing or being aborted frees the lease too, whatever happened to the stream (dispose is idempotent)
+    res.once('close', () => void dispose());
+    res.once('error', () => void dispose());
     return new StreamableFile(stream);
   }
 

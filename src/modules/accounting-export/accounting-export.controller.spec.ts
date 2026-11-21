@@ -51,7 +51,7 @@ describe('AccountingExportController', () => {
   const ctrl = new AccountingExportController(exports as never, regions as never);
 
   it('streams a UTF-8 CSV attachment with no-store caching', async () => {
-    const res = { set: jest.fn() };
+    const res = { set: jest.fn(), once: jest.fn() };
     const file = await ctrl.commission(
       user,
       { from: '2026-10-01', to: '2026-10-31' } as CommissionExportDto,
@@ -74,7 +74,7 @@ describe('AccountingExportController', () => {
   });
 
   it('refund-case and wallet exports and the summaries delegate to the same plans', async () => {
-    const res = { set: jest.fn() };
+    const res = { set: jest.fn(), once: jest.fn() };
     await ctrl.refundCases(
       user,
       { from: '2026-11-01', to: '2026-11-30' } as RefundCaseExportFilterDto,
@@ -118,7 +118,7 @@ describe('region filter of the exports (C3a)', () => {
 
   it('every export and summary route refuses an unknown region (400 REGION_INVALID) before opening anything', async () => {
     const { ctrl, exports } = make();
-    const res = { set: jest.fn() } as never;
+    const res = { set: jest.fn(), once: jest.fn() } as never;
     const calls: Array<() => Promise<unknown>> = [
       () => ctrl.refundCases(user, { ...range, region: 'US' } as RefundCaseExportFilterDto, res),
       () => ctrl.refundCasesSummary({ ...range, region: 'US' } as RefundCaseExportFilterDto),
