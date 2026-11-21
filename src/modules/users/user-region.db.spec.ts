@@ -176,6 +176,28 @@ const URL = process.env.TEST_DB_URL;
     expect(await snap()).toEqual(before);
   });
 
+  it('code review minor 1: a stale whole-entity save (loaded before the PATCH, saved after) does NOT revert the region, and still saves its own change', async () => {
+    const id = await mkUser();
+    const users = ds.getRepository(User);
+    const stale = await users.findOneByOrFail({ id }); // region TW in memory
+    await svc.updateRegion(id, 'VN'); // the user moves meanwhile
+    stale.fullName = 'Changed by an admin flow';
+    stale.status = 'LOCKED' as never;
+    await users.save(stale); // what users.repository.save / admin-staff / platform-staff do
+    const row = (await ds.query('SELECT region_code, full_name, status FROM users WHERE id = $1', [id]))[0];
+    expect(row).toEqual({ region_code: 'VN', full_name: 'Changed by an admin flow', status: 'LOCKED' });
+    // the repository-level save used by the admin flows behaves the same
+    const repo = new UsersRepository(users);
+    const stale2 = await users.findOneByOrFail({ id });
+    await svc.updateRegion(id, 'SG');
+    stale2.fullName = 'again';
+    await repo.save(stale2);
+    expect(await regionOf(id)).toBe('SG');
+    // and a brand-new user can still be inserted in a chosen region
+    const created = await repo.insert({ email: 'new-sg@example.com', passwordHash: 'x', roles: ['BUYER' as never], regionCode: 'MY' });
+    expect(await regionOf(created.id)).toBe('MY');
+  });
+
   it('race: 24 concurrent changes of one user end at the stored value and the audit rows form one unbroken chain', async () => {
     const id = await mkUser();
     const targets = ['VN', 'MY', 'SG', 'TW'];

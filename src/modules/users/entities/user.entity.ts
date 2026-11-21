@@ -105,8 +105,12 @@ export class User {
   @Column({ name: 'joining_order_id', type: 'uuid', nullable: true })
   joiningOrderId: string | null;
 
-  /** C3a: the region the user has CHOSEN now (FK regions.code in the migration; changeable, each change audited). */
-  @Column({ name: 'region_code', type: 'varchar', length: 8, default: 'TW' })
+  /**
+   * C3a: the region the user has CHOSEN now (FK regions.code in the migration; changeable, each change audited).
+   * `update: false`: an entity save() never writes this column, so a stale whole-entity save (status / role / profile
+   * edits) cannot revert a region the user changed meanwhile. The ONLY writer is UsersRepository.changeRegion (raw UPDATE).
+   */
+  @Column({ name: 'region_code', type: 'varchar', length: 8, default: 'TW', update: false })
   regionCode: string;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })

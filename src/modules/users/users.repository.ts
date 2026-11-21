@@ -117,7 +117,7 @@ export class UsersRepository {
       if (!locked) return null;
       const from = locked.regionCode;
       if (from === to) return { from, to, changed: false };
-      await m.getRepository(User).update({ id: userId }, { regionCode: to });
+      await m.query('UPDATE users SET region_code = $1 WHERE id = $2', [to, userId]); // the only writer (see User.regionCode)
       return { from, to, changed: true };
     });
   }
