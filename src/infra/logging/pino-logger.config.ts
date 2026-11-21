@@ -21,6 +21,13 @@ export const LOG_REDACT_OPTIONS = {
       'req.body.refreshToken',
       'req.body.accessToken',
       'req.body.pin',
+      // C4: a one-time sub-account invite token is a bearer credential (register body, create response, query)
+      'req.body.inviteToken',
+      'req.query.invite',
+      'req.query.inviteToken',
+      'inviteToken',
+      '*.inviteToken',
+      'data.token',
       'otp',
       'password',
       'passwordHash',

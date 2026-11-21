@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
 import { DataSource, EntityManager } from 'typeorm';
@@ -17,7 +18,7 @@ import { MLM_TREE_LOCK_KEY, MlmClosureService } from '../mlm/mlm-closure.service
 import { RegionsService } from '../regions/regions.service';
 import { SettingsService } from '../settings/settings.service';
 import { User } from '../users/entities/user.entity';
-import { claimSubAccountSlot } from '../users/sub-account-counter';
+import { claimSubAccountSlot, releaseSubAccountSlot } from '../users/sub-account-counter';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 
 export type SubAccountCreationPath = 'ADMIN' | 'OWNER' | 'INVITE';
@@ -71,6 +72,7 @@ export class SubAccountsCoreService {
     private readonly wallet: WalletLedgerService,
     private readonly regions: RegionsService,
     private readonly audit: AuditLogger,
+    private readonly events: EventEmitter2,
   ) {}
 
   /** Admin / owner path: the parent is known. */
@@ -82,11 +84,112 @@ export class SubAccountsCoreService {
     reason?: string,
   ): Promise<CreatedSubAccount> {
     const pre = await this.prepare(input.regionCode);
+    // an OWNER names an e-mail he may not control: the account waits (PENDING_ACTIVATION) until the mailbox holder
+    // claims it. Staff (reason required, audited) and invite registrations (the OTP already proved the mailbox) are ACTIVE.
+    const status = path === 'OWNER' ? UserStatus.PENDING_ACTIVATION : UserStatus.ACTIVE;
     const created = await this.run((m) =>
-      this.insertUnder(m, parentId, input, pre, null),
+      this.insertUnder(m, parentId, input, pre, null, status),
     );
     this.auditCreate(created, path, actor, reason);
     return created;
+  }
+
+  /**
+   * The cheap refusals, read BEFORE the expensive password hash and before any write: owner state, the cap, a taken e-mail.
+   * Racy by design (the transaction repeats every check under the lock); it only spares argon2 work on doomed requests.
+   */
+  async precheck(parentId: string, email: string): Promise<void> {
+    const cap = await this.settings.get<number>('maxSubAccountsPerAccount');
+    const [p] = (await this.dataSource.query(
+      `SELECT status, roles, sub_account_count FROM users WHERE id = $1`,
+      [parentId],
+    )) as Array<{ status: UserStatus; roles: string; sub_account_count: number }>;
+    if (!p || p.status === UserStatus.DELETED) throw new UserNotFoundException();
+    if (p.status !== UserStatus.ACTIVE) throw new SubAccountParentInvalidException('parent_not_active');
+    if (p.roles.split(',').some((r) => STAFF_ROLES.has(r))) throw new SubAccountParentInvalidException('staff_account');
+    if (p.sub_account_count >= cap) throw new SubAccountLimitException({ cap });
+    const taken: unknown[] = await this.dataSource.query(
+      `SELECT 1 FROM users WHERE email = $1 LIMIT 1`,
+      [email.trim().toLowerCase()],
+    );
+    if (taken.length > 0) throw new EmailAlreadyInUseException();
+  }
+
+  /** The unclaimed sub-account of an e-mail, if any. */
+  async findPendingByEmail(email: string): Promise<{ id: string; parentId: string } | null> {
+    const rows: Array<{ id: string; parent_account_id: string }> = await this.dataSource.query(
+      `SELECT id, parent_account_id FROM users WHERE email = $1 AND status = 'PENDING_ACTIVATION'`,
+      [email.trim().toLowerCase()],
+    );
+    return rows[0] ? { id: rows[0].id, parentId: rows[0].parent_account_id } : null;
+  }
+
+  /**
+   * The mailbox holder proved control (reset code or registration OTP) and chose a password: PENDING_ACTIVATION -> ACTIVE.
+   * One conditional UPDATE, so of a claim, an expiry and a delete racing on the row exactly one wins; the owner's counter
+   * is untouched (the slot was held all along). Returns the active user, or null when it was no longer pending.
+   */
+  async claimPending(
+    userId: string,
+    passwordHash: string,
+    via: 'RESET_OTP' | 'REGISTRATION',
+    fullName?: string | null,
+  ): Promise<User | null> {
+    const [rows] = (await this.dataSource.query(
+      `UPDATE users SET password_hash = $2, status = 'ACTIVE', full_name = COALESCE($3, full_name)
+        WHERE id = $1 AND status = 'PENDING_ACTIVATION'
+        RETURNING id, parent_account_id`,
+      [userId, passwordHash, fullName?.trim() || null],
+    )) as [Array<{ id: string; parent_account_id: string }>, number];
+    if (rows.length === 0) return null;
+    const user = await this.dataSource.getRepository(User).findOneByOrFail({ id: userId });
+    this.audit.info({
+      action: 'user.sub_account.claim',
+      outcome: 'success',
+      actorId: userId,
+      actorEmail: user.email,
+      resourceType: 'user',
+      resourceId: userId,
+      meta: { parentAccountId: rows[0].parent_account_id, via },
+    });
+    return user;
+  }
+
+  /**
+   * Gives an UNCLAIMED sub-account up: the e-mail holder declined, the 7 days passed, or the same person registered
+   * normally with another referrer. One transaction under the row lock: the status must still be PENDING_ACTIVATION
+   * (a claim that won the race wins), the e-mail is anonymised (frees it), the owner's slot comes back. Returns false when
+   * the row was no longer pending.
+   */
+  async discardPending(
+    userId: string,
+    reason: 'DECLINED' | 'EXPIRED' | 'REPLACED_BY_REGISTRATION',
+  ): Promise<boolean> {
+    const parentId = await this.dataSource.transaction(async (m) => {
+      const [row] = (await m.query(
+        `SELECT status, parent_account_id FROM users WHERE id = $1 FOR NO KEY UPDATE`,
+        [userId],
+      )) as Array<{ status: UserStatus; parent_account_id: string | null }>;
+      if (!row || row.status !== UserStatus.PENDING_ACTIVATION) return null;
+      await m.query(
+        `UPDATE users SET email = $2, status = 'DELETED' WHERE id = $1 AND status = 'PENDING_ACTIVATION'`,
+        [userId, `deleted_${userId}@anon.local`],
+      );
+      if (row.parent_account_id) await releaseSubAccountSlot(m, row.parent_account_id);
+      return row.parent_account_id ?? '';
+    });
+    if (parentId === null) return false;
+    this.audit.info({
+      action: 'user.sub_account.discard',
+      outcome: 'success',
+      actorId: null,
+      resourceType: 'user',
+      resourceId: userId,
+      meta: { parentAccountId: parentId, reason, subAccountSlotReleased: true },
+    });
+    // the closure / referrer clean-up of every deleted user (under the tree lock)
+    this.events.emit('user.deleted', { userId, actorId: null });
+    return true;
   }
 
   /** Invite path: a valid token decides the parent; a registration that fails leaves the token usable. */
@@ -119,8 +222,8 @@ export class SubAccountsCoreService {
   /** Validates an invite token without using it (register start): same single error for every bad state. */
   async assertInviteUsable(tokenHash: string): Promise<void> {
     const rows: unknown[] = await this.dataSource.query(
-      `SELECT 1 FROM sub_account_invites
-        WHERE token_hash = $1 AND status = 'PENDING' AND expires_at > now()`,
+      `SELECT 1 FROM sub_account_invites i JOIN users p ON p.id = i.parent_id
+        WHERE i.token_hash = $1 AND i.status = 'PENDING' AND i.expires_at > now() AND p.status = 'ACTIVE'`,
       [tokenHash],
     );
     if (rows.length === 0) throw new SubAccountInviteInvalidException();
@@ -166,6 +269,7 @@ export class SubAccountsCoreService {
     input: CreateSubAccountCore,
     { region, cap, maxDepth }: Prepared,
     inviteId: string | null,
+    status: UserStatus = UserStatus.ACTIVE,
   ): Promise<CreatedSubAccount> {
     // the parent row lock serialises every creation / deletion under this parent (NO KEY: FK checks of other rows still pass)
     const parents: Array<{
@@ -209,7 +313,7 @@ export class SubAccountsCoreService {
         passwordHash: input.passwordHash,
         fullName: input.fullName?.trim() || null,
         avatarUrl: null,
-        status: UserStatus.ACTIVE,
+        status,
         roles: [UserRole.BUYER],
         shopId: null,
         referrerId: parentId,
@@ -246,6 +350,7 @@ export class SubAccountsCoreService {
         path,
         depth: c.depth,
         regionCode: c.user.regionCode,
+        status: c.user.status,
         ...(c.inviteId ? { inviteId: c.inviteId } : {}),
       },
     });

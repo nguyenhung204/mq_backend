@@ -1,3 +1,4 @@
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { randomUUID } from 'crypto';
 import { SubAccounts1724820000000 } from '../../database/migrations/1724820000000-SubAccounts';
 import { AuditLog } from '../../infra/logging/audit-log.entity';
@@ -56,7 +57,8 @@ export async function openSubAccountsDb(base: string) {
     ds.getRepository(WalletTransaction),
   );
   const regions = new RegionsService(ds.getRepository(Region));
-  const core = new SubAccountsCoreService(ds, settings, closure, wallet, regions, audit);
+  const events = new EventEmitter2();
+  const core = new SubAccountsCoreService(ds, settings, closure, wallet, regions, audit, events);
   const usersRepo = new UsersRepository(ds.getRepository(User));
   const users = new UsersService(usersRepo);
 
@@ -82,6 +84,7 @@ export async function openSubAccountsDb(base: string) {
   return {
     ds,
     audit,
+    events,
     settings,
     closure,
     wallet,

@@ -35,6 +35,7 @@ const URL = process.env.TEST_DB_URL;
   let ds: DataSource;
   let core: SubAccountsCoreService;
   let dsar: DsarService;
+  const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   const actor = randomUUID();
 
   const mkRoot = async () => {
@@ -63,7 +64,6 @@ const URL = process.env.TEST_DB_URL;
     await new SubAccounts1724820000000().up(qr);
     await qr.release();
     await ds.query(`INSERT INTO regions (code, name, iana_tz) VALUES ('TW','Taiwan','Asia/Taipei') ON CONFLICT DO NOTHING`);
-    const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
     core = new SubAccountsCoreService(
       ds,
       new SettingsService(ds, audit as never),
@@ -71,6 +71,7 @@ const URL = process.env.TEST_DB_URL;
       new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction)),
       new RegionsService(ds.getRepository(Region)),
       audit as never,
+      { emit: jest.fn() } as never,
     );
     dsar = new DsarService(
       ds.getRepository(DsarRequest), ds.getRepository(User), ds.getRepository(Order), ds.getRepository(RmaRequest),
@@ -94,7 +95,15 @@ const URL = process.env.TEST_DB_URL;
     expect(o.status).toBe('ACTIVE');
     expect((await ds.query('SELECT status FROM dsar_requests WHERE id = $1', [ownerReq]))[0].status).toBe('APPROVED');
 
+    audit.info.mockClear();
     await dsar.execute(actor, await approved(kid));
+    // I01: the erasure audit says whose slot was given back
+    expect(audit.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'admin.dsar.execute',
+        meta: expect.objectContaining({ targetUserId: kid, parentAccountId: owner, subAccountSlotReleased: true }),
+      }),
+    );
     expect(await counter(owner)).toBe(1);
     expect((await ds.query('SELECT status, email FROM users WHERE id = $1', [kid]))[0]).toMatchObject({ status: 'DELETED' });
     await dsar.execute(actor, await approved(kid2));

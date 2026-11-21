@@ -17,6 +17,7 @@ import {
   CreateSubAccountDto,
   AdminCreateSubAccountDto,
 } from './dto/sub-account.dto';
+import { SubAccountBudgetService } from './sub-account-budget.service';
 import { hashInviteToken, SubAccountsCoreService } from './sub-accounts-core.service';
 
 /** An invite lives 7 days (D-C4-7). */
@@ -55,6 +56,7 @@ export class SubAccountsService {
     private readonly passwords: PasswordService,
     private readonly auth: AuthService,
     private readonly audit: AuditLogger,
+    private readonly budget: SubAccountBudgetService,
   ) {}
 
   /** Owner (BUYER / SELLER, SELF) creates a sub-account under his own account. */
@@ -70,9 +72,12 @@ export class SubAccountsService {
   }
 
   /**
-   * No password is chosen, returned or logged: the account gets an unguessable random password (never shown) and the
-   * existing forgot-password flow emails a code, so the person sets his own password (narrowest: no new auth model).
-   * A mail failure does not undo the creation: the person can use "forgot password" with the email at any time.
+   * Order: per-actor budget -> the cheap refusals (owner state, cap, taken e-mail) -> only then the password hash (argon2) ->
+   * the one creation transaction. No password is chosen, returned or logged: the row gets an unguessable random password hash
+   * that nobody sees. For an OWNER-created account (PENDING_ACTIVATION) the person at that e-mail receives a code through the
+   * existing forgot-password flow, proves control with it and picks a password (or declines); the owner never sees the code.
+   * An admin-created account is ACTIVE at once (reason audited) and the same mail lets the person set a password.
+   * A mail failure does not undo the creation: the person can request a code at any time.
    */
   private async createUnder(
     parentId: string,
@@ -81,6 +86,8 @@ export class SubAccountsService {
     actor: AuthUser,
     reason?: string,
   ) {
+    await this.budget.consume(actor.id);
+    await this.core.precheck(parentId, dto.email);
     const passwordHash = await this.passwords.hash(randomBytes(32).toString('hex'));
     const created = await this.core.createUnder(
       parentId,
@@ -105,15 +112,19 @@ export class SubAccountsService {
 
   private created(
     id: string,
-    c: { user: { email: string; fullName: string | null; regionCode: string; rootAccountId: string | null; createdAt: Date }; parentId: string; depth: number; setupMailSent: boolean },
+    c: { user: { email: string; fullName: string | null; regionCode: string; rootAccountId: string | null; createdAt: Date; status: string }; parentId: string; depth: number; setupMailSent: boolean },
   ) {
     return {
-      message: 'Sub-account created. A code to set the password was emailed to it.',
+      message:
+        c.user.status === 'PENDING_ACTIVATION'
+          ? 'Sub-account created and waiting: the person at that e-mail must confirm it with the code that was e-mailed to them (it expires after 7 days).'
+          : 'Sub-account created. A code to set the password was emailed to it.',
       data: {
         id,
         email: c.user.email,
         fullName: c.user.fullName,
         regionCode: c.user.regionCode,
+        status: c.user.status,
         parentAccountId: c.parentId,
         rootAccountId: c.user.rootAccountId,
         depth: c.depth,
@@ -139,12 +150,17 @@ export class SubAccountsService {
       [actor.id, take, skip],
     );
     const cap = await this.settings.get<number>('maxSubAccountsPerAccount');
+    const [{ pending }] = (await this.dataSource.query(
+      `SELECT COUNT(*)::int AS pending FROM users WHERE parent_account_id = $1 AND status = 'PENDING_ACTIVATION'`,
+      [actor.id],
+    )) as Array<{ pending: number }>;
+    const paged = toPaginatedData(rows.map(toChild), counts.sub_account_count, page);
+    // `data` is the plain list and `meta` carries the counters: the global ResponseInterceptor flattens `{ items, meta }`
+    // and would drop any other key, so the counters must live INSIDE meta to reach the client
     return {
       message: 'Sub-accounts retrieved successfully',
-      data: {
-        ...toPaginatedData(rows.map(toChild), counts.sub_account_count, page),
-        summary: { subAccountCount: counts.sub_account_count, cap },
-      },
+      data: paged.items,
+      meta: { ...paged.meta, subAccountCount: counts.sub_account_count, cap, pendingCount: pending },
     };
   }
 

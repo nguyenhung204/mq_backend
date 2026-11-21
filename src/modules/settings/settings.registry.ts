@@ -113,6 +113,15 @@ export const SETTING_DEFS = {
     default: 20,
     description: 'C4: how deep sub-accounts may be nested (a sub-account of a sub-account is depth 2). Default 20.',
   },
+  subAccountCreationsPerHour: {
+    kind: 'int',
+    min: 1,
+    max: 10_000,
+    nullable: false,
+    default: 30,
+    description:
+      'C4: how many sub-account creations (owner or admin path, failed attempts included) one ACTOR may start per clock hour. Counted per actor in Redis, on top of the per-IP rate limit. It does not cap the size of a tree (100 per account is the business rule).',
+  },
   taxEnabled: {
     kind: 'bool',
     nullable: false,

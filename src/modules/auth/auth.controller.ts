@@ -17,6 +17,7 @@ import { UnauthorizedAccessException } from '../../common/errors/domain.exceptio
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { AuthCookieService } from './auth-cookie.service';
 import { AuthService } from './auth.service';
+import { DeclineSubAccountDto } from './dto/decline-sub-account.dto';
 import { ForgotPasswordRequestDto } from './dto/forgot-password-request.dto';
 import { ForgotPasswordResetDto } from './dto/forgot-password-reset.dto';
 import { RegisterDto } from './dto/register.dto';
@@ -81,6 +82,17 @@ export class AuthController {
   @ApiOperation({ summary: 'Request password-reset OTP' })
   requestPasswordReset(@Body() dto: ForgotPasswordRequestDto) {
     return this.authService.requestPasswordResetOtp(dto.email);
+  }
+
+  @Post('sub-account/decline')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'C4: decline the sub-account an owner reserved for this e-mail (code from the e-mail; the claim itself is forgot-password/reset, which also sets the password)',
+  })
+  declineSubAccount(@Body() dto: DeclineSubAccountDto) {
+    return this.authService.declineSubAccount(dto.email, dto.code);
   }
 
   @Post('forgot-password/reset')

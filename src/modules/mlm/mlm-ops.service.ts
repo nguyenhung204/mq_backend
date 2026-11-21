@@ -7,12 +7,13 @@ import {
   ReferrerInvalidException,
   ReferrerNotFoundException,
   SubAccountReparentForbiddenException,
+  UserNotFoundException,
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { UsersService } from '../users/users.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
-import { MLM_TREE_LOCK_KEY, MlmClosureService } from './mlm-closure.service';
+import { ClosureCycleError, MLM_TREE_LOCK_KEY, MlmClosureService } from './mlm-closure.service';
 
 @Injectable()
 export class MlmOpsService {
@@ -47,13 +48,23 @@ export class MlmOpsService {
       }
     }
 
-    const previous = user.referrerId;
-    let updated: Awaited<ReturnType<UsersService['updateReferrerId']>>;
+    let previous: string | null = null;
+    // C4: one transaction under the exclusive tree lock. The cycle check, the target check and the "previous referrer" of
+    // the audit line are all read INSIDE it, so concurrent moves cannot pass each other or report a stale value.
+    // Only a cycle is the caller's mistake (400); a deadlock, timeout or lost connection is rethrown as it is.
     try {
-      // C4: one transaction under the exclusive tree lock; the cycle check is repeated inside it, so two moves that
-      // would form a cycle together cannot both pass, and the closure and users.referrer_id change together
       await this.dataSource.transaction(async (m) => {
         await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [MLM_TREE_LOCK_KEY]);
+        const [cur] = (await m.query('SELECT referrer_id, status FROM users WHERE id = $1', [userId])) as Array<{
+          referrer_id: string | null;
+          status: string;
+        }>;
+        if (!cur || cur.status === 'DELETED') throw new UserNotFoundException();
+        previous = cur.referrer_id;
+        if (referrerId) {
+          const [ref] = (await m.query('SELECT status FROM users WHERE id = $1', [referrerId])) as Array<{ status: string }>;
+          if (!ref || ref.status === 'DELETED') throw new ReferrerNotFoundException();
+        }
         if (referrerId && (await this.closure.isDescendantOf(userId, referrerId, m))) {
           throw new ReferrerInvalidException(
             'Cannot set referrer inside this user downline (cycle)',
@@ -62,13 +73,11 @@ export class MlmOpsService {
         await this.closure.reparent(userId, referrerId, m);
         await m.query('UPDATE users SET referrer_id = $2 WHERE id = $1', [userId, referrerId]);
       });
-      updated = await this.users.findByIdOrFail(userId);
     } catch (err) {
-      if (err instanceof ReferrerInvalidException) throw err;
-      throw new ReferrerInvalidException(
-        err instanceof Error ? err.message : 'Invalid referrer change',
-      );
+      if (err instanceof ClosureCycleError) throw new ReferrerInvalidException(err.message);
+      throw err;
     }
+    const updated = await this.users.findByIdOrFail(userId);
 
     this.audit.info({
       action: 'admin.mlm.referrer.set',

@@ -4,6 +4,7 @@ import { ErrorCode } from '../../common/errors/error-codes';
 import { fakeRedis } from '../../common/testing/fake-redis';
 import { openSubAccountsDb, SubAccountsKit } from '../../common/testing/sub-accounts-kit';
 import { AttemptLimiterService } from '../../infra/redis/attempt-limiter.service';
+import { SubAccountBudgetService } from '../sub-accounts/sub-account-budget.service';
 import { SubAccountsService } from '../sub-accounts/sub-accounts.service';
 import { checkSubAccountConsistency, consistencyViolations } from '../sub-accounts/sub-accounts-consistency';
 import { AuthService } from './auth.service';
@@ -45,7 +46,7 @@ const URL = process.env.TEST_DB_URL;
     otp = new OtpService(redis, password, { get: () => undefined } as never, audit as never, limiter);
     jest.spyOn(otp, 'generateCode').mockReturnValue(code);
     const usersService = {
-      existsByEmail: (e: string) => kit.ds.query(`SELECT 1 FROM users WHERE email = $1 AND status <> 'DELETED'`, [e]).then((r: unknown[]) => r.length > 0),
+      existsBlockingRegistration: (e: string) => kit.ds.query(`SELECT 1 FROM users WHERE email = $1 AND status <> 'DELETED'`, [e]).then((r: unknown[]) => r.length > 0),
       findByReferralCode: async () => null,
       createBuyer: jest.fn(async (input: { email: string }) => {
         const id = randomUUID();
@@ -59,7 +60,7 @@ const URL = process.env.TEST_DB_URL;
       { ensureWallet: jest.fn() } as never, { syncOnRegister: jest.fn() } as never, notify as never,
       kit.regions, kit.core,
     );
-    invites = new SubAccountsService(kit.ds, kit.core, kit.settings, password, { requestPasswordResetOtp: jest.fn() } as never, kit.audit);
+    invites = new SubAccountsService(kit.ds, kit.core, kit.settings, password, { requestPasswordResetOtp: jest.fn() } as never, kit.audit, new SubAccountBudgetService(fakeRedis() as never, kit.settings));
   });
   afterAll(async () => {
     await kit.close();
@@ -142,6 +143,17 @@ const URL = process.env.TEST_DB_URL;
     // a fresh start without the token: no invite in the record, a normal account at verify
     await auth.startRegistration('r@x.io', 'Password3', 'R3');
     expect(JSON.parse(redis.store.get(key)!).inviteTokenHash).toBeUndefined();
+  });
+
+  it('C02: a resent code keeps the invite: verifying with the SECOND code still creates the sub-account', async () => {
+    const owner = await mkOwner();
+    const { token } = (await invites.createInvite(owner as never)).data;
+    await auth.startRegistration('resent@x.io', 'Password1', 'Resent', undefined, undefined, token);
+    await auth.resendRegistrationOtp('resent@x.io');
+    await verify('resent@x.io');
+    const [kid] = await kit.ds.query(`SELECT parent_account_id, status FROM users WHERE email = 'resent@x.io'`);
+    expect(kid).toEqual({ parent_account_id: owner.id, status: 'ACTIVE' });
+    expect((await kit.ds.query('SELECT status FROM sub_account_invites'))[0].status).toBe('USED');
   });
 
   it('a registration without a token is untouched by C4: no invite field, no sub-account columns set', async () => {

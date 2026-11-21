@@ -18,7 +18,7 @@ import {
   SubAccountHasChildrenException,
   UserNotFoundException,
 } from '../../common/errors/domain.exceptions';
-import { releaseSubAccountSlot } from './sub-account-counter';
+import { releaseSubAccountSlot, revokePendingInvites } from './sub-account-counter';
 import { getSkipTake, PaginatedResult } from '../../common/pagination';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { NotificationCenter } from '../notifications/notification-center.service';
@@ -337,6 +337,7 @@ export class DsarService {
         if (user.parentAccountId) {
           await releaseSubAccountSlot(manager, user.parentAccountId);
         }
+        await revokePendingInvites(manager, user.id);
 
         const reviewRepo = manager.getRepository(ProductReview);
         const reviews = await reviewRepo.find({

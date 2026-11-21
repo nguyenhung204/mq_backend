@@ -69,7 +69,7 @@ describe('settings registry', () => {
 
   it('declares exactly the phase-A keys plus the C1-8 tax keys and the C4 sub-account keys', () => {
     expect([...SETTING_KEYS].sort()).toEqual(
-      ['dividendEditWindowDays', 'maxSlotsPerAccount', 'maxSubAccountDepth', 'maxSubAccountsPerAccount', 'maxTotalSlots', 'proofStaleAutoCancelDays', 'refundOverdueDays', 'taxEnabled', 'taxRatePercent'],
+      ['dividendEditWindowDays', 'maxSlotsPerAccount', 'maxSubAccountDepth', 'maxSubAccountsPerAccount', 'maxTotalSlots', 'proofStaleAutoCancelDays', 'refundOverdueDays', 'subAccountCreationsPerHour', 'taxEnabled', 'taxRatePercent'],
     );
     expect(isSettingKey('toString')).toBe(false);
     expect(isSettingKey('__proto__')).toBe(false);
@@ -139,6 +139,7 @@ describe('SettingsService', () => {
       ['maxSlotsPerAccount', 100],
       ['maxSubAccountDepth', 20],
       ['maxSubAccountsPerAccount', 100],
+      ['subAccountCreationsPerHour', 30],
       ['taxEnabled', false],
       ['taxRatePercent', 0],
     ]);

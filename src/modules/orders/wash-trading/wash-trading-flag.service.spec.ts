@@ -123,38 +123,47 @@ describe('WashTradingFlagService (N3, flags only)', () => {
     expect(audit.warn).not.toHaveBeenCalled();
   });
 
-  it('(c) C4: an order of a sub-account is flagged SUB_ACCOUNT_REFERRAL (owner earns the referral), nothing is blocked', async () => {
+  it('(c) C4: nothing is flagged for a sub-account when the order only becomes sales-eligible (the flag follows a PAID referral)', async () => {
+    const { svc, inserted } = setup({
+      subAccounts: [{ id: 'buyer', parentAccountId: 'owner', rootAccountId: 'root' }],
+    });
+    expect(await svc.check(payload)).toEqual([]);
+    expect(inserted).toEqual([]);
+  });
+
+  it('(c) C4: the credited sub-account referral raises SUB_ACCOUNT_REFERRAL + audit, once per order, nothing is blocked', async () => {
     const { svc, audit, inserted } = setup({
       subAccounts: [{ id: 'buyer', parentAccountId: 'owner', rootAccountId: 'root' }],
     });
-    const out = await svc.check(payload);
-    expect(out).toHaveLength(1);
+    await svc.handleSubAccountReferral(payload);
+    await svc.handleSubAccountReferral(payload); // a replay adds nothing
+    expect(inserted).toHaveLength(1);
     expect(inserted[0].values).toMatchObject({
       orderId: 'o1',
       buyerId: 'buyer',
+      sellerId: 'seller',
       rule: 'SUB_ACCOUNT_REFERRAL',
       details: { ownerAccountId: 'owner', rootAccountId: 'root' },
     });
+    expect(audit.warn).toHaveBeenCalledTimes(1);
     expect(audit.warn).toHaveBeenCalledWith(
       expect.objectContaining({ meta: expect.objectContaining({ rule: 'SUB_ACCOUNT_REFERRAL' }) }),
     );
   });
 
-  it('(c) C4: a sub-account buying from its own shop is still flagged, and the other rules still run after it', async () => {
+  it('(c) C4: a buyer that is not a sub-account, an unknown shop and a failing lookup raise nothing and never throw', async () => {
+    const plain = setup({});
+    await plain.svc.handleSubAccountReferral(payload);
+    expect(plain.inserted).toEqual([]);
+    const noShop = setup({ shops: [], subAccounts: [{ id: 'buyer', parentAccountId: 'owner', rootAccountId: null }] });
+    await noShop.svc.handleSubAccountReferral(payload);
+    expect(noShop.inserted).toEqual([]);
     const own = setup({
       shops: [{ id: 'shop-1', ownerId: 'buyer' }],
       subAccounts: [{ id: 'buyer', parentAccountId: 'owner', rootAccountId: null }],
     });
-    expect((await own.svc.check(payload)).map((f) => f.rule)).toEqual(['SUB_ACCOUNT_REFERRAL']);
+    await own.svc.handleSubAccountReferral(payload); // buying from its own shop is still flagged
     expect(own.inserted[0].values.details).toEqual({ ownerAccountId: 'owner', rootAccountId: 'owner' });
-    const both = setup({
-      closure: [link('seller', 'buyer', 1)],
-      subAccounts: [{ id: 'buyer', parentAccountId: 'owner', rootAccountId: 'root' }],
-    });
-    expect((await both.svc.check(payload)).map((f) => f.rule).sort()).toEqual([
-      'REFERRAL_CHAIN_LINK',
-      'SUB_ACCOUNT_REFERRAL',
-    ]);
   });
 
   it('(a) seller is in the buyer upline: REFERRAL_CHAIN_LINK flag + audit', async () => {

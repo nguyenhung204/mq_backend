@@ -17,7 +17,7 @@ import {
 
 describe('AuthService', () => {
   const usersService = {
-    existsByEmail: jest.fn(),
+    existsBlockingRegistration: jest.fn(),
     createBuyer: jest.fn(),
     findByEmail: jest.fn(),
     findActiveByEmail: jest.fn(),
@@ -102,7 +102,7 @@ describe('AuthService', () => {
     }),
   };
 
-  const subAccountsCore = { assertInviteUsable: jest.fn(), createFromInvite: jest.fn() };
+  const subAccountsCore = { assertInviteUsable: jest.fn(), createFromInvite: jest.fn(), findPendingByEmail: jest.fn().mockResolvedValue(null) };
 
   let service: AuthService;
 
@@ -128,7 +128,7 @@ describe('AuthService', () => {
 
   describe('Flow 01 registration', () => {
     it('startRegistration sends OTP when email is free', async () => {
-      usersService.existsByEmail.mockResolvedValue(false);
+      usersService.existsBlockingRegistration.mockResolvedValue(false);
       passwordService.hash.mockResolvedValue('hashed-password');
       otpService.generateCode.mockReturnValue('123456');
 
@@ -143,7 +143,7 @@ describe('AuthService', () => {
     });
 
     it('startRegistration rejects duplicate email', async () => {
-      usersService.existsByEmail.mockResolvedValue(true);
+      usersService.existsBlockingRegistration.mockResolvedValue(true);
       await expect(
         service.startRegistration('buyer@example.com', 'Password1'),
       ).rejects.toBeInstanceOf(EmailAlreadyInUseException);
@@ -339,7 +339,7 @@ describe('AuthService', () => {
     });
 
     it('N8: registration start over the cap stores the NEW data against the old code, sends nothing', async () => {
-      usersService.existsByEmail.mockResolvedValue(false);
+      usersService.existsBlockingRegistration.mockResolvedValue(false);
       passwordService.hash.mockResolvedValue('new-hash');
       otpService.allowCodeRequest.mockResolvedValue(over);
       const r = await service.startRegistration('new@x.io', 'Passw0rd!', 'Name');

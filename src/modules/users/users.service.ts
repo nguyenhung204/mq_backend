@@ -76,14 +76,6 @@ export class UsersService {
     return this.findByIdOrFail(userId);
   }
 
-  async updateReferrerId(
-    userId: string,
-    referrerId: string | null,
-  ): Promise<User> {
-    await this.usersRepository.updateReferrerId(userId, referrerId);
-    return this.findByIdOrFail(userId);
-  }
-
   async updateReferralRateOverride(
     userId: string,
     referralRateOverride: string | null,
@@ -115,6 +107,11 @@ export class UsersService {
       UserStatus.DELETED,
     );
     return count > 0;
+  }
+
+  /** True when a NEW registration with this e-mail must be refused (C4: an unclaimed sub-account does not block it). */
+  async existsBlockingRegistration(email: string): Promise<boolean> {
+    return (await this.usersRepository.countEmailBlockingRegistration(email)) > 0;
   }
 
   async createBuyer(input: CreateUserInput): Promise<User> {

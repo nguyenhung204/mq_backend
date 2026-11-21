@@ -31,3 +31,12 @@ export async function releaseSubAccountSlot(
     [parentId],
   );
 }
+
+/** C4: an owner who is deleted or suspended can no longer take new sub-accounts: his open invite links die with that. */
+export async function revokePendingInvites(m: EntityManager, parentId: string): Promise<void> {
+  await m.query(
+    `UPDATE sub_account_invites SET status = 'REVOKED', revoked_at = now()
+      WHERE parent_id = $1 AND status = 'PENDING'`,
+    [parentId],
+  );
+}

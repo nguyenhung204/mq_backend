@@ -11,6 +11,7 @@ describe('ReferralCommissionListener notifications', () => {
   const rankConfig = { getRateTable: jest.fn() };
   const audit = { info: jest.fn(), error: jest.fn() };
   const notify = { toUser: jest.fn(), toPayoutStaff: jest.fn() };
+  const events = { emit: jest.fn() };
 
   const listener = new ReferralCommissionListener(
     orders as never,
@@ -20,6 +21,7 @@ describe('ReferralCommissionListener notifications', () => {
     rankConfig as never,
     audit as never,
     notify as never,
+    events as never,
   );
 
   const order = {
@@ -126,6 +128,28 @@ describe('ReferralCommissionListener notifications', () => {
       expect(selfDealing).toBe(true);
       expect(selfDealingKind).toBe('SUB_ACCOUNT_OWNER');
       expect(normal.meta).not.toHaveProperty('selfDealing');
+    });
+
+    it('announces the credited sub-account referral (for the wash-trading warning) only when one was really paid', async () => {
+      await credit({ id: 'buyer-1', referrerId: 'ref-1', joiningOrderId: 'order-1' });
+      expect(events.emit).not.toHaveBeenCalled(); // an ordinary referee: no announcement
+      commissions.creditIdempotent.mockClear();
+      await credit({ id: 'buyer-1', referrerId: 'ref-1', parentAccountId: 'ref-1', joiningOrderId: 'order-1' });
+      expect(events.emit).toHaveBeenCalledTimes(1);
+      expect(events.emit).toHaveBeenCalledWith('commission.referral.sub_account_owner', expect.objectContaining({ orderId: 'order-1', buyerId: 'buyer-1' }));
+    });
+
+    it('no credit (referrer is not a seller, order below the minimum) = no announcement, no flag', async () => {
+      users.findById.mockImplementation(async (id: string) =>
+        id === 'buyer-1'
+          ? { id: 'buyer-1', referrerId: 'ref-1', parentAccountId: 'ref-1', joiningOrderId: 'order-1' }
+          : { id: 'ref-1', status: UserStatus.ACTIVE, roles: [UserRole.BUYER] },
+      );
+      await listener.handle(payload);
+      orders.findOne.mockResolvedValueOnce({ ...order, subtotal: 1500 });
+      await listener.handle(payload);
+      expect(commissions.creditIdempotent).not.toHaveBeenCalled();
+      expect(events.emit).not.toHaveBeenCalled();
     });
 
     it('no mark when the referrer is not the owner (an ordinary referee of the owner, or a user with another referrer)', async () => {

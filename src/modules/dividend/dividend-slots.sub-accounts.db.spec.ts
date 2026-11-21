@@ -59,6 +59,7 @@ const URL = process.env.TEST_DB_URL;
       new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction)),
       new RegionsService(ds.getRepository(Region)),
       audit as never,
+      { emit: jest.fn() } as never,
     );
     slots = new DividendSlotsService(ds, settings, new DividendLockService(ds), audit as never);
     slots.now = () => NOW;

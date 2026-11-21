@@ -3,6 +3,7 @@ import { RbacModule } from '../../common/rbac/rbac.module';
 import { AuthModule } from '../auth/auth.module';
 import { SettingsModule } from '../settings/settings.module';
 import { AdminSubAccountsController } from './admin-sub-accounts.controller';
+import { SubAccountBudgetService } from './sub-account-budget.service';
 import { SubAccountsCoreModule } from './sub-accounts-core.module';
 import { SubAccountsController } from './sub-accounts.controller';
 import { SubAccountsService } from './sub-accounts.service';
@@ -11,6 +12,6 @@ import { SubAccountsService } from './sub-accounts.service';
 @Module({
   imports: [SubAccountsCoreModule, AuthModule, SettingsModule, RbacModule],
   controllers: [SubAccountsController, AdminSubAccountsController],
-  providers: [SubAccountsService],
+  providers: [SubAccountsService, SubAccountBudgetService],
 })
 export class SubAccountsModule {}

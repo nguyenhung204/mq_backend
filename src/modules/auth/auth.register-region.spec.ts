@@ -17,7 +17,7 @@ function build(enabled: string[] = ['TW', 'VN', 'MY', 'SG']) {
   const code = '123456';
   jest.spyOn(otp, 'generateCode').mockReturnValue(code);
   const users = {
-    existsByEmail: jest.fn(async () => false),
+    existsBlockingRegistration: jest.fn(async () => false),
     findByReferralCode: jest.fn(async () => null),
     createBuyer: jest.fn(async (input: { email: string; regionCode?: string }) => ({
       id: 'u1',
@@ -47,7 +47,7 @@ function build(enabled: string[] = ['TW', 'VN', 'MY', 'SG']) {
     { syncOnRegister: jest.fn() } as never,
     { toUser: jest.fn() } as never,
     regions as never,
-    {} as never,
+    { findPendingByEmail: async () => null } as never,
   );
   const verify = (email = 'new@x.io') => svc.verifyRegistrationOtp(email, code);
   return { svc, otp, users, regions, audit, verify, redis, setEnabled: (e: string[]) => { enabled.length = 0; enabled.push(...e); } };

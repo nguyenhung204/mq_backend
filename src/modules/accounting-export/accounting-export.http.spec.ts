@@ -96,6 +96,14 @@ const URL = process.env.TEST_DB_URL;
         // the first row carries the C4 mark
         ...(i === 0 ? { meta: { selfDealing: true, selfDealingKind: 'SUB_ACCOUNT_OWNER' } } : {}),
       });
+      if (i === 0 || i === 1) {
+        // the first (marked) and the second (unmarked) row are fully refunded: a REVERSAL row for each
+        await ds.getRepository(RmaRequest).insert({
+          id: randomUUID(), orderId: o, buyerId: randomUUID(), shopId: randomUUID(), status: 'COMPLETED', reason: 'r',
+          bankInfo: { bankName: 'b', accountNumber: '1', accountName: 'a' }, refundAmount: '1000.00',
+        } as never);
+        await ledger.reconcileRefundForOrder(o);
+      }
     }
     limiter = new InMemoryExportLimiter();
     exp = new AccountingExportService(ds, audit as never, { get: async () => null } as never, limiter);
@@ -179,8 +187,18 @@ const URL = process.env.TEST_DB_URL;
     expect(h[h.length - 1]).toBe('self_dealing');
     expect(h[h.length - 2]).toBe('region');
     const rows = lines.slice(1).filter((l) => !l.startsWith('TOTAL') && !l.startsWith('"TOTAL')).map((l) => l.split(','));
-    expect(rows).toHaveLength(40);
-    expect(rows.filter((r) => r[h.length - 1] === 'true')).toHaveLength(1);
-    expect(rows.filter((r) => r[h.length - 1] === '')).toHaveLength(39);
+    const col = (r: string[], n: string) => r[h.indexOf(n)];
+    const credits = rows.filter((r) => col(r, 'movement') === 'CREDIT');
+    const reversals = rows.filter((r) => col(r, 'movement') === 'REVERSAL');
+    expect(credits).toHaveLength(40);
+    expect(reversals).toHaveLength(2);
+    expect(credits.filter((r) => col(r, 'self_dealing') === 'true')).toHaveLength(1);
+    expect(credits.filter((r) => col(r, 'self_dealing') === '')).toHaveLength(39);
+    // G01: a reversal row reads the mark from its ORIGINAL row (the reversal row itself carries none)
+    const marked = credits.find((r) => col(r, 'self_dealing') === 'true')!;
+    const markedReversal = reversals.find((r) => col(r, 'original_ledger_id') === col(marked, 'movement_id'))!;
+    expect(col(markedReversal, 'self_dealing')).toBe('true');
+    const plainReversal = reversals.find((r) => r !== markedReversal)!;
+    expect(col(plainReversal, 'self_dealing')).toBe('');
   });
 });

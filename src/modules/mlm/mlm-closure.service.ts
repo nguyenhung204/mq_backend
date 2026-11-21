@@ -10,6 +10,9 @@ import { MlmClosure } from './entities/mlm-closure.entity';
  */
 export const MLM_TREE_LOCK_KEY = 'mlm_tree';
 
+/** A reparent that would make a user their own ancestor (self or inside the own downline). */
+export class ClosureCycleError extends Error {}
+
 @Injectable()
 export class MlmClosureService {
   constructor(
@@ -146,14 +149,14 @@ export class MlmClosureService {
       : this.closure;
 
     if (newReferrerId === userId) {
-      throw new Error('Cannot set self as referrer');
+      throw new ClosureCycleError('Cannot set self as referrer');
     }
     if (newReferrerId) {
       const cycle = await repo.count({
         where: { ancestorId: userId, descendantId: newReferrerId },
       });
       if (cycle > 0) {
-        throw new Error('Referrer is in user downline (cycle)');
+        throw new ClosureCycleError('Referrer is in user downline (cycle)');
       }
     }
 

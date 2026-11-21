@@ -55,7 +55,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     if (user.status === UserStatus.LOCKED) {
       throw new AccountLockedException();
     }
-    if (user.status === UserStatus.PENDING) {
+    if (user.status === UserStatus.PENDING || user.status === UserStatus.PENDING_ACTIVATION) {
       throw new AccountPendingException();
     }
     return {

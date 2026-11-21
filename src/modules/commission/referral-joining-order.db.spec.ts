@@ -30,6 +30,7 @@ const URL = process.env.TEST_DB_URL;
         {} as never,
         { info: jest.fn(), error: jest.fn() } as never,
         {} as never,
+        { emit: jest.fn() } as never,
       );
     });
     afterAll(async () => {

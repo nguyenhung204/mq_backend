@@ -15,7 +15,7 @@ import { ApiCookieAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger
 import { Throttle } from '@nestjs/throttler';
 import { Permission } from '../../common/constants/permissions';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { Idempotent } from '../../common/decorators/idempotent.decorator';
+import { Idempotent, IdempotentRedact } from '../../common/decorators/idempotent.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -61,6 +61,7 @@ export class SubAccountsController {
   @Post('invites')
   @HttpCode(HttpStatus.CREATED)
   @Idempotent()
+  @IdempotentRedact('data.token') // the one-time token is never kept in the idempotency store
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @RequirePermissions(Permission.CREATE_SUB_ACCOUNT)
   @ApiHeader({ name: 'Idempotency-Key', required: true })

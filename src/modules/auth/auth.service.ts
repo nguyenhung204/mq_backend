@@ -93,7 +93,8 @@ export class AuthService {
       await this.subAccounts.assertInviteUsable(inviteTokenHash);
     }
 
-    const exists = await this.usersService.existsByEmail(normalizedEmail);
+    // C4: an unclaimed sub-account does not block this e-mail: the registration (after OTP proof) claims or replaces it
+    const exists = await this.usersService.existsBlockingRegistration(normalizedEmail);
     if (exists) {
       this.audit.warn({
         action: 'auth.register.start',
@@ -180,6 +181,24 @@ export class AuthService {
 
     if (pending.inviteTokenHash) {
       return this.completeInviteRegistration(normalizedEmail, pending);
+    }
+
+    // C4: the mailbox holder just proved control. If an owner had reserved this e-mail as a sub-account (unclaimed), this
+    // registration claims it (no referral code given) or, when a referral code says the person came another way,
+    // replaces it (the reservation is discarded and its slot returned): never a hard 409 for the real holder.
+    const reserved = await this.subAccounts.findPendingByEmail(normalizedEmail);
+    if (reserved) {
+      if (!pending.referrerCode) {
+        const claimed = await this.subAccounts.claimPending(
+          reserved.id,
+          pending.passwordHash,
+          'REGISTRATION',
+          pending.fullName,
+        );
+        if (claimed) return this.finishClaim(normalizedEmail, claimed, reserved.parentId, 'Registration successful');
+      } else {
+        await this.subAccounts.discardPending(reserved.id, 'REPLACED_BY_REGISTRATION');
+      }
     }
 
     let referrerId: string | null = null;
@@ -284,6 +303,24 @@ export class AuthService {
     );
   }
 
+  /** Session for a freshly claimed sub-account + a notice to the owner. */
+  private async finishClaim(
+    normalizedEmail: string,
+    user: User,
+    parentId: string,
+    message: string,
+  ): Promise<AuthSessionResult> {
+    await this.walletNotify.toUser(
+      parentId,
+      'Sub-account confirmed',
+      `${user.fullName ?? user.email} confirmed the sub-account you created.`,
+      NotificationType.REFERRAL_DOWNLINE_JOINED,
+      { downlineUserId: user.id },
+    );
+    await this.otpService.clearRegistrationOtp(normalizedEmail);
+    return this.buildSessionResult(user, message, 'auth.register.complete');
+  }
+
   private async generateUniqueReferralCode(): Promise<string> {
     for (let i = 0; i < 10; i++) {
       const code = randomBytes(Math.ceil(REFERRAL_CODE_LENGTH / 2))
@@ -355,6 +392,10 @@ export class AuthService {
       });
       throw new AccountLockedException();
     }
+    if (user.status === UserStatus.PENDING_ACTIVATION) {
+      // an unclaimed sub-account has nobody's password: the same answer as a wrong one
+      throw new InvalidCredentialsException();
+    }
     if (user.status === UserStatus.PENDING) {
       this.audit.warn({
         action: 'auth.login',
@@ -381,7 +422,7 @@ export class AuthService {
       await this.tokenService.revokeAllUserRefreshTokens(result.user.id);
       throw new AccountLockedException();
     }
-    if (result.user.status === UserStatus.PENDING) {
+    if (result.user.status === UserStatus.PENDING || result.user.status === UserStatus.PENDING_ACTIVATION) {
       await this.tokenService.revokeAllUserRefreshTokens(result.user.id);
       throw new AccountPendingException();
     }
@@ -421,7 +462,8 @@ export class AuthService {
 
   async requestPasswordResetOtp(email: string) {
     const normalizedEmail = email.toLowerCase();
-    const user = await this.usersService.findActiveByEmail(normalizedEmail);
+    // C4: an unclaimed sub-account asks for its claim code through the same flow (the code proves the mailbox)
+    const user = await this.findResettable(normalizedEmail);
 
     // Over the per-email hourly cap: same generic response, no new code.
     const cap = user
@@ -459,13 +501,29 @@ export class AuthService {
 
   async resetPassword(email: string, code: string, newPassword: string) {
     const normalizedEmail = email.toLowerCase();
-    const user = await this.usersService.findActiveByEmail(normalizedEmail);
+    const user = await this.findResettable(normalizedEmail);
     if (!user) {
       throw new InvalidOtpException();
     }
 
     await this.otpService.verifyPasswordResetOtp(normalizedEmail, code);
     const passwordHash = await this.passwordService.hash(newPassword);
+    if (user.status === UserStatus.PENDING_ACTIVATION) {
+      // C4: the mailbox holder claims the sub-account an owner reserved for this e-mail, choosing a password
+      const claimed = await this.subAccounts.claimPending(user.id, passwordHash, 'RESET_OTP');
+      if (!claimed) throw new InvalidOtpException(); // expired, declined or deleted meanwhile
+      await this.otpService.clearPasswordResetOtp(normalizedEmail);
+      if (user.parentAccountId) {
+        await this.walletNotify.toUser(
+          user.parentAccountId,
+          'Sub-account confirmed',
+          `${claimed.fullName ?? claimed.email} confirmed the sub-account you created.`,
+          NotificationType.REFERRAL_DOWNLINE_JOINED,
+          { downlineUserId: claimed.id },
+        );
+      }
+      return { message: 'Password has been updated', data: null };
+    }
     await this.usersService.updatePasswordHash(user.id, passwordHash);
     await this.otpService.clearPasswordResetOtp(normalizedEmail);
     await this.tokenService.revokeAllUserRefreshTokens(user.id);
@@ -483,6 +541,29 @@ export class AuthService {
       message: 'Password has been updated',
       data: null,
     };
+  }
+
+  /** An ACTIVE account, or an unclaimed sub-account (C4), by e-mail. */
+  private async findResettable(normalizedEmail: string): Promise<User | null> {
+    const active = await this.usersService.findActiveByEmail(normalizedEmail);
+    if (active) return active;
+    const reserved = await this.subAccounts.findPendingByEmail(normalizedEmail);
+    return reserved ? this.usersService.findById(reserved.id) : null;
+  }
+
+  /**
+   * C4: the person at the e-mail refuses the sub-account an owner reserved for it. Proof is the emailed code (the same
+   * code the claim uses); the reservation is discarded (e-mail freed, owner's slot returned). Always the same answer.
+   */
+  async declineSubAccount(email: string, code: string) {
+    const normalizedEmail = email.toLowerCase();
+    const reserved = await this.subAccounts.findPendingByEmail(normalizedEmail);
+    if (!reserved) throw new InvalidOtpException();
+    await this.otpService.verifyPasswordResetOtp(normalizedEmail, code);
+    await this.otpService.clearPasswordResetOtp(normalizedEmail);
+    const done = await this.subAccounts.discardPending(reserved.id, 'DECLINED');
+    if (!done) throw new InvalidOtpException();
+    return { message: 'The sub-account was declined', data: null };
   }
 
   private async buildSessionResult(

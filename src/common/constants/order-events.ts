@@ -42,3 +42,6 @@ export interface OrderRefundedPayload {
   /** The RMA whose completion fired this (audit only; amounts are read from the DB). */
   rmaId?: string;
 }
+
+/** C4: emitted right after a REFERRAL commission was credited to the owner of the buyer's sub-account (payload: OrderSalesEligiblePayload). */
+export const SUB_ACCOUNT_REFERRAL_EVENT = 'commission.referral.sub_account_owner';

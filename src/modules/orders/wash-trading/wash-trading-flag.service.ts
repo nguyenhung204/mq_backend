@@ -5,6 +5,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import {
   ORDER_SALES_ELIGIBLE_EVENT,
   OrderSalesEligiblePayload,
+  SUB_ACCOUNT_REFERRAL_EVENT,
 } from '../../../common/constants/order-events';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
 import { ForbiddenActionException } from '../../../common/errors/domain.exceptions';
@@ -65,6 +66,29 @@ export class WashTradingFlagService {
     }
   }
 
+  /**
+   * C4 rule SUB_ACCOUNT_REFERRAL: raised only when a REFERRAL commission was really credited to the owner of the buyer's
+   * sub-account account (the referral listener announces it after the credit). Flag only: nothing is blocked.
+   */
+  @OnEvent(SUB_ACCOUNT_REFERRAL_EVENT)
+  async handleSubAccountReferral(payload: OrderSalesEligiblePayload): Promise<void> {
+    try {
+      const m = this.dataSource.manager;
+      const shop = await m.getRepository(Shop).findOne({ where: { id: payload.shopId } });
+      if (!shop) return;
+      const sub = await this.subAccountLink(m, payload.buyerId);
+      if (sub) await this.raise(payload, shop.ownerId, 'SUB_ACCOUNT_REFERRAL', sub);
+    } catch (err) {
+      this.audit.error({
+        action: 'commission.wash_trading.check_failed',
+        outcome: 'failure',
+        resourceType: 'order',
+        resourceId: payload.orderId,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   async check(payload: OrderSalesEligiblePayload): Promise<WashTradingFlag[]> {
     const m = this.dataSource.manager;
     const shop = await m.getRepository(Shop).findOne({ where: { id: payload.shopId } });
@@ -72,13 +96,6 @@ export class WashTradingFlagService {
     const sellerId = shop.ownerId;
     const raised: WashTradingFlag[] = [];
 
-    // (c) C4: the buyer is a SUB-ACCOUNT, so its owner earns the REFERRAL on its order (client Q3: allowed, only warned).
-    // Raised even when the shop belongs to the buyer: that is still the owner's own network buying.
-    const sub = await this.subAccountLink(m, payload.buyerId);
-    if (sub) {
-      const f = await this.raise(payload, sellerId, 'SUB_ACCOUNT_REFERRAL', sub);
-      if (f) raised.push(f);
-    }
     if (shop.ownerId === payload.buyerId) return raised;
 
     // (a) referral lineage links buyer and seller

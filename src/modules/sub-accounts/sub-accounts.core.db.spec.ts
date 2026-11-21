@@ -4,6 +4,8 @@ import { ErrorCode } from '../../common/errors/error-codes';
 import { openSubAccountsDb, SubAccountsKit } from '../../common/testing/sub-accounts-kit';
 import { MlmOpsService } from '../mlm/mlm-ops.service';
 import { User } from '../users/entities/user.entity';
+import { fakeRedis } from '../../common/testing/fake-redis';
+import { SubAccountBudgetService } from './sub-account-budget.service';
 import { SubAccountsService } from './sub-accounts.service';
 import { hashInviteToken } from './sub-accounts-core.service';
 import { checkSubAccountConsistency, consistencyViolations } from './sub-accounts-consistency';
@@ -24,7 +26,7 @@ const URL = process.env.TEST_DB_URL;
     kit.core.createUnder(
       parent,
       { email: opts.email ?? email(), passwordHash: 'h', regionCode: opts.regionCode },
-      'OWNER',
+      'ADMIN', // ACTIVE at once (an OWNER-created account waits for its e-mail holder: see sub-accounts.pending.db.spec)
       actorOf(parent),
     );
   const setSetting = (key: 'maxSubAccountsPerAccount' | 'maxSubAccountDepth', v: number) =>
@@ -90,7 +92,7 @@ const URL = process.env.TEST_DB_URL;
       await count('SELECT COUNT(*) AS n FROM mlm_closure WHERE ancestor_id = $1 AND depth = 1', [parent]),
     ).toBe(100);
     await expectConsistent();
-    expect((await auditRows('user.sub_account.create', ok[0].status === 'fulfilled' ? ok[0].value.user.id : ''))).toHaveLength(1);
+    expect((await auditRows('admin.user.sub_account.create', ok[0].status === 'fulfilled' ? ok[0].value.user.id : ''))).toHaveLength(1);
   });
 
   it('the cap is per account: a sub-account has its own full allowance, the owner counter does not move for it', async () => {
@@ -269,7 +271,8 @@ const URL = process.env.TEST_DB_URL;
     const pending = await kit.mkUser({ status: 'PENDING' });
     const deleted = await kit.mkUser({ status: 'DELETED' });
     const seller = await kit.mkUser({ roles: 'BUYER,SELLER' });
-    for (const id of [admin, cs, locked, pending]) {
+    const accountant = await kit.mkUser({ roles: 'ACCOUNTANT' });
+    for (const id of [admin, cs, accountant, locked, pending]) {
       await expect(create(id)).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_PARENT_INVALID });
       expect(await counterOf(id)).toBe(0);
     }
@@ -379,6 +382,7 @@ const URL = process.env.TEST_DB_URL;
         { hash: async (p: string) => (passwordsSeen.push(p), `hash:${p}`) } as never,
         { requestPasswordResetOtp: resetMail } as never,
         kit.audit,
+        new SubAccountBudgetService(fakeRedis() as never, kit.settings),
       );
     });
     beforeEach(() => {
@@ -515,11 +519,11 @@ const URL = process.env.TEST_DB_URL;
       const dead = (await create(a.id)).user.id;
       await kit.users.softDelete(dead);
       const mine = await svc.listMine(a as never, { page: 1, pageSize: 10 });
-      expect(mine.data.items.map((i) => i.id).sort()).toEqual([a1, a2].sort());
-      expect(mine.data.summary).toEqual({ subAccountCount: 2, cap: 100 });
-      expect(mine.data.meta.total).toBe(2);
+      expect(mine.data.map((i) => i.id).sort()).toEqual([a1, a2].sort());
+      // the counters live in `meta`: the global response interceptor keeps only `data` (the list) and `meta`
+      expect(mine.meta).toMatchObject({ total: 2, subAccountCount: 2, cap: 100, pendingCount: 0 });
       const page2 = await svc.listMine(a as never, { page: 2, pageSize: 1 });
-      expect(page2.data.items).toHaveLength(1);
+      expect(page2.data).toHaveLength(1);
       const tree = await svc.tree(a.id, { maxDepth: 5, limit: 50 });
       expect(tree.data.items.map((i) => [i.id, i.depth])).toEqual(expect.arrayContaining([[a1, 1], [a2, 1], [a11, 2]]));
       expect(tree.data.items).toHaveLength(3);

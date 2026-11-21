@@ -3,6 +3,7 @@ import { MlmModule } from '../mlm/mlm.module';
 import { RegionsModule } from '../regions/regions.module';
 import { SettingsModule } from '../settings/settings.module';
 import { WalletModule } from '../wallet/wallet.module';
+import { SubAccountClaimExpiryJob } from './sub-account-claim-expiry.job';
 import { SubAccountsCoreService } from './sub-accounts-core.service';
 
 /**
@@ -11,7 +12,7 @@ import { SubAccountsCoreService } from './sub-accounts-core.service';
  */
 @Module({
   imports: [MlmModule, forwardRef(() => WalletModule), RegionsModule, SettingsModule],
-  providers: [SubAccountsCoreService],
+  providers: [SubAccountsCoreService, SubAccountClaimExpiryJob],
   exports: [SubAccountsCoreService],
 })
 export class SubAccountsCoreModule {}

@@ -10,7 +10,7 @@ import {
 } from '../../common/pagination';
 import { SubAccountHasChildrenException } from '../../common/errors/domain.exceptions';
 import { User } from './entities/user.entity';
-import { releaseSubAccountSlot } from './sub-account-counter';
+import { releaseSubAccountSlot, revokePendingInvites } from './sub-account-counter';
 
 export interface InsertUserData {
   email: string;
@@ -74,6 +74,20 @@ export class UsersRepository {
       .createQueryBuilder('user')
       .where('user.email = :email', { email: email.toLowerCase() })
       .andWhere('user.status != :excludedStatus', { excludedStatus })
+      .getCount();
+  }
+
+  /**
+   * Accounts that make an e-mail unavailable to a NEW registration: everything except deleted ones and sub-accounts that
+   * nobody has claimed yet (C4: those are claimed or replaced by the registration itself, after OTP proof of the mailbox).
+   */
+  async countEmailBlockingRegistration(email: string): Promise<number> {
+    return this.orm
+      .createQueryBuilder('user')
+      .where('user.email = :email', { email: email.toLowerCase() })
+      .andWhere('user.status NOT IN (:...free)', {
+        free: [UserStatus.DELETED, UserStatus.PENDING_ACTIVATION],
+      })
       .getCount();
   }
 
@@ -151,13 +165,6 @@ export class UsersRepository {
     await this.orm.update({ id: userId }, { mlmRank });
   }
 
-  async updateReferrerId(
-    userId: string,
-    referrerId: string | null,
-  ): Promise<void> {
-    await this.orm.update({ id: userId }, { referrerId });
-  }
-
   async updateReferralRateOverride(
     userId: string,
     referralRateOverride: string | null,
@@ -202,7 +209,15 @@ export class UsersRepository {
   }
 
   async updateStatus(userId: string, status: UserStatus): Promise<void> {
-    await this.orm.update({ id: userId }, { status });
+    if (status === UserStatus.ACTIVE) {
+      await this.orm.update({ id: userId }, { status });
+      return;
+    }
+    // C4: a suspended owner's open invite links die with the suspension (same transaction as the status change)
+    await this.orm.manager.transaction(async (m) => {
+      await m.getRepository(User).update({ id: userId }, { status });
+      await revokePendingInvites(m, userId);
+    });
   }
 
   /**
@@ -240,6 +255,7 @@ export class UsersRepository {
       if (row.parent_account_id) {
         await releaseSubAccountSlot(m, row.parent_account_id);
       }
+      await revokePendingInvites(m, userId);
       return { parentAccountId: row.parent_account_id };
     });
   }

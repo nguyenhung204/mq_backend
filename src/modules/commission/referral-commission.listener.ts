@@ -1,6 +1,6 @@
 import { IsNull } from 'typeorm';
 import { Injectable } from '@nestjs/common';
-import { OnEvent } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
@@ -13,6 +13,7 @@ import { NotificationType } from '../../common/constants/notification-type';
 import {
   ORDER_SALES_ELIGIBLE_EVENT,
   OrderSalesEligiblePayload,
+  SUB_ACCOUNT_REFERRAL_EVENT,
 } from '../../common/constants/order-events';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
@@ -42,6 +43,7 @@ export class ReferralCommissionListener {
     private readonly rankConfig: MlmRankConfigService,
     private readonly audit: AuditLogger,
     private readonly notify: WalletNotifyService,
+    private readonly events: EventEmitter2,
   ) {}
 
   @OnEvent(ORDER_SALES_ELIGIBLE_EVENT)
@@ -130,6 +132,7 @@ export class ReferralCommissionListener {
     const payout = Number((base * rate).toFixed(2));
     if (!(payout > 0)) return;
 
+    const selfDealing = Boolean(buyer.parentAccountId && buyer.parentAccountId === referrer.id);
     await this.commissions.creditIdempotent({
       type: CommissionType.REFERRAL,
       beneficiaryUserId: referrer.id,
@@ -149,11 +152,18 @@ export class ReferralCommissionListener {
         policyVersion: COMMISSION_POLICY_VERSION,
         // C4 (client Q3: pays like any referral, never blocked): a sub-account's order pays its OWN owner. Only a mark for
         // accounting and the admin warning (wash-trading flag SUB_ACCOUNT_REFERRAL); amount and rate are untouched.
-        ...(buyer.parentAccountId && buyer.parentAccountId === referrer.id
-          ? { selfDealing: true, selfDealingKind: 'SUB_ACCOUNT_OWNER' }
-          : {}),
+        ...(selfDealing ? { selfDealing: true, selfDealingKind: 'SUB_ACCOUNT_OWNER' } : {}),
       },
     });
+    // the admin warning (wash-trading flag) follows the credit: only a REFERRAL that was really paid is flagged
+    if (selfDealing) {
+      this.events.emit(SUB_ACCOUNT_REFERRAL_EVENT, {
+        orderId: order.id,
+        buyerId: buyer.id,
+        shopId: order.shopId,
+        subtotal: String(order.subtotal),
+      });
+    }
 
     // C1-1: an order refunded (fully or partly) before it became eligible has
     // nothing to reverse yet; reduce the fresh row to what is still owed. A failure
