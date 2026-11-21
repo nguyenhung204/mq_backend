@@ -147,6 +147,11 @@ export class ReferralCommissionListener {
         joiningOrderId: order.id,
         referrerMustBeSeller: true,
         policyVersion: COMMISSION_POLICY_VERSION,
+        // C4 (client Q3: pays like any referral, never blocked): a sub-account's order pays its OWN owner. Only a mark for
+        // accounting and the admin warning (wash-trading flag SUB_ACCOUNT_REFERRAL); amount and rate are untouched.
+        ...(buyer.parentAccountId && buyer.parentAccountId === referrer.id
+          ? { selfDealing: true, selfDealingKind: 'SUB_ACCOUNT_OWNER' }
+          : {}),
       },
     });
 

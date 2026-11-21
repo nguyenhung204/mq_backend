@@ -372,6 +372,7 @@ export class AccountingExportService {
       'original_ledger_id',
       'void_reason',
       'region',
+      'self_dealing',
     ];
     const numeric = new Set([
       'rate_percent',
@@ -455,7 +456,8 @@ export class AccountingExportService {
                   (${X.GROSS_TWD})::text AS gross_cents, (${X.WALLET_TWD})::text AS wallet_twd_cents, (${X.WALLET_PTS})::text AS wallet_pts_cents,
                   (${X.HELD_TWD})::text AS held_cents,
                   round(cl.payout_amount * 100)::bigint::text AS current_cents, cl.wallet_tx_id, cl.meta->>'originalLedgerId' AS original_id, cl.meta->>'voidReason' AS void_reason,
-                  o.region_code AS region
+                  o.region_code AS region,
+                  COALESCE(cl.meta->>'selfDealing', orig.meta->>'selfDealing') AS self_dealing
            ${FROM} ${sql} ORDER BY (${X.MV_AT}), cl.id LIMIT $${params.length}`,
           params,
         );
@@ -487,6 +489,7 @@ export class AccountingExportService {
         str(r.original_id),
         str(r.void_reason),
         str(r.region),
+        str(r.self_dealing),
       ],
       totalsLines: (t) => {
         const by = t.byMovement as Record<

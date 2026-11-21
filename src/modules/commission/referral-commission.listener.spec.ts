@@ -89,4 +89,53 @@ describe('ReferralCommissionListener notifications', () => {
     expect(notify.toUser).not.toHaveBeenCalled();
     expect(commissions.creditIdempotent).toHaveBeenCalled();
   });
+
+  describe('C4: orders of a sub-account (client Q3: pays like any referral, never blocked)', () => {
+    const payload = { orderId: 'order-1', buyerId: 'buyer-1', shopId: 'shop-1', subtotal: '5000' };
+    const seller = { id: 'ref-1', status: UserStatus.ACTIVE, roles: [UserRole.SELLER], mlmRank: 0 };
+    const credit = async (buyer: Record<string, unknown>) => {
+      users.findById.mockImplementation(async (id: string) => (id === 'buyer-1' ? buyer : seller));
+      rankConfig.getRateTable.mockResolvedValue(undefined);
+      commissions.creditIdempotent.mockResolvedValue({});
+      await listener.handle(payload);
+      expect(commissions.creditIdempotent).toHaveBeenCalledTimes(1);
+      return commissions.creditIdempotent.mock.calls[0][0] as {
+        payoutAmount: number;
+        ratePercent: number;
+        beneficiaryUserId: string;
+        idempotencyKey: string;
+        meta: Record<string, unknown>;
+      };
+    };
+
+    it('credits the owner exactly as for a normal referee and only adds the selfDealing mark', async () => {
+      const normal = await credit({ id: 'buyer-1', referrerId: 'ref-1', joiningOrderId: 'order-1' });
+      commissions.creditIdempotent.mockClear();
+      const sub = await credit({
+        id: 'buyer-1',
+        referrerId: 'ref-1',
+        parentAccountId: 'ref-1',
+        joiningOrderId: 'order-1',
+      });
+      // same money, same beneficiary, same idempotency key
+      expect({ ...sub, meta: undefined }).toEqual({ ...normal, meta: undefined });
+      expect(sub.beneficiaryUserId).toBe('ref-1');
+      // only the extra mark differs
+      const { selfDealing, selfDealingKind, ...rest } = sub.meta;
+      expect(rest).toEqual(normal.meta);
+      expect(selfDealing).toBe(true);
+      expect(selfDealingKind).toBe('SUB_ACCOUNT_OWNER');
+      expect(normal.meta).not.toHaveProperty('selfDealing');
+    });
+
+    it('no mark when the referrer is not the owner (an ordinary referee of the owner, or a user with another referrer)', async () => {
+      const m = await credit({
+        id: 'buyer-1',
+        referrerId: 'ref-1',
+        parentAccountId: 'someone-else',
+        joiningOrderId: 'order-1',
+      });
+      expect(m.meta).not.toHaveProperty('selfDealing');
+    });
+  });
 });

@@ -6,7 +6,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 
-export const WASH_TRADING_RULES = ['REFERRAL_CHAIN_LINK', 'SHARED_BANK_ACCOUNT'] as const;
+export const WASH_TRADING_RULES = ['REFERRAL_CHAIN_LINK', 'SHARED_BANK_ACCOUNT', 'SUB_ACCOUNT_REFERRAL'] as const;
 export type WashTradingRule = (typeof WASH_TRADING_RULES)[number];
 
 /**

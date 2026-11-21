@@ -252,6 +252,10 @@ export class UsersService {
       referralRateOverride: user.referralRateOverride,
       hasWalletPin: Boolean(user.walletPinHash),
       regionCode: user.regionCode,
+      // C4: where the account sits (null parent = a normal / root account); the counter is the live direct sub-accounts
+      parentAccountId: user.parentAccountId ?? null,
+      rootAccountId: user.rootAccountId ?? user.id,
+      subAccountCount: user.subAccountCount ?? 0,
     };
   }
 

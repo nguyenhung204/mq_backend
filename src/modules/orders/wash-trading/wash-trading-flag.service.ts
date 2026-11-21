@@ -13,6 +13,7 @@ import { resolvePermissionScope } from '../../../common/rbac/role-permission.mat
 import { UserRole } from '../../../common/constants/user-role';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { MlmClosure } from '../../mlm/entities/mlm-closure.entity';
+import { User } from '../../users/entities/user.entity';
 import { RmaRequest } from '../entities/rma-request.entity';
 import { Shop } from '../../shops/entities/shop.entity';
 import { PayoutRequest } from '../../wallet/entities/payout-request.entity';
@@ -67,9 +68,18 @@ export class WashTradingFlagService {
   async check(payload: OrderSalesEligiblePayload): Promise<WashTradingFlag[]> {
     const m = this.dataSource.manager;
     const shop = await m.getRepository(Shop).findOne({ where: { id: payload.shopId } });
-    if (!shop || shop.ownerId === payload.buyerId) return [];
+    if (!shop) return [];
     const sellerId = shop.ownerId;
     const raised: WashTradingFlag[] = [];
+
+    // (c) C4: the buyer is a SUB-ACCOUNT, so its owner earns the REFERRAL on its order (client Q3: allowed, only warned).
+    // Raised even when the shop belongs to the buyer: that is still the owner's own network buying.
+    const sub = await this.subAccountLink(m, payload.buyerId);
+    if (sub) {
+      const f = await this.raise(payload, sellerId, 'SUB_ACCOUNT_REFERRAL', sub);
+      if (f) raised.push(f);
+    }
+    if (shop.ownerId === payload.buyerId) return raised;
 
     // (a) referral lineage links buyer and seller
     const link = await this.referralLink(m, sellerId, payload.buyerId);
@@ -131,6 +141,21 @@ export class WashTradingFlagService {
     return {
       message: 'Wash-trading flags retrieved successfully',
       data: toPaginatedData(items, total, { page: filter.page, pageSize: filter.pageSize }),
+    };
+  }
+
+  private async subAccountLink(
+    m: EntityManager,
+    buyerId: string,
+  ): Promise<Record<string, unknown> | null> {
+    const row = await m.getRepository(User).findOne({
+      where: { id: buyerId },
+      select: { id: true, parentAccountId: true, rootAccountId: true },
+    });
+    if (!row?.parentAccountId) return null;
+    return {
+      ownerAccountId: row.parentAccountId,
+      rootAccountId: row.rootAccountId ?? row.parentAccountId,
     };
   }
 

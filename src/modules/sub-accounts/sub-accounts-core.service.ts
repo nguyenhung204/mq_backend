@@ -43,6 +43,12 @@ export interface CreateSubAccountCore {
   regionCode?: string;
 }
 
+interface Prepared {
+  region: string | undefined;
+  cap: number;
+  maxDepth: number;
+}
+
 export interface CreatedSubAccount {
   user: User;
   parentId: string;
@@ -75,9 +81,9 @@ export class SubAccountsCoreService {
     actor: { id: string; email?: string | null },
     reason?: string,
   ): Promise<CreatedSubAccount> {
-    const region = await this.resolveRegion(input.regionCode);
+    const pre = await this.prepare(input.regionCode);
     const created = await this.run((m) =>
-      this.insertUnder(m, parentId, input, region, null),
+      this.insertUnder(m, parentId, input, pre, null),
     );
     this.auditCreate(created, path, actor, reason);
     return created;
@@ -88,7 +94,7 @@ export class SubAccountsCoreService {
     tokenHash: string,
     input: CreateSubAccountCore,
   ): Promise<CreatedSubAccount> {
-    const region = await this.resolveRegion(input.regionCode);
+    const pre = await this.prepare(input.regionCode);
     const created = await this.run(async (m) => {
       // the token is consumed by a conditional UPDATE: of two concurrent uses one waits for the other and then finds no PENDING row
       const [rows] = (await m.query(
@@ -99,7 +105,7 @@ export class SubAccountsCoreService {
       )) as [Array<{ id: string; parent_id: string }>, number];
       const invite = rows[0];
       if (!invite) throw new SubAccountInviteInvalidException();
-      const out = await this.insertUnder(m, invite.parent_id, input, region, invite.id);
+      const out = await this.insertUnder(m, invite.parent_id, input, pre, invite.id);
       await m.query(
         `UPDATE sub_account_invites SET used_by_user_id = $2 WHERE id = $1`,
         [invite.id, out.user.id],
@@ -139,21 +145,28 @@ export class SubAccountsCoreService {
     await m.query('SELECT pg_advisory_xact_lock_shared(hashtext($1))', [MLM_TREE_LOCK_KEY]);
   }
 
-  private async resolveRegion(regionCode: string | undefined): Promise<string | undefined> {
-    if (regionCode === undefined) return undefined;
-    return (await this.regions.assertEnabled(regionCode)).code;
+  /**
+   * Everything that needs a pooled connection of its own is read BEFORE the transaction opens: a transaction that holds a
+   * connection while waiting for the parent lock must never need a second one, or a burst of creations exhausts the pool
+   * with waiters and the lock holder can no longer finish.
+   */
+  private async prepare(regionCode: string | undefined): Promise<Prepared> {
+    const region =
+      regionCode === undefined ? undefined : (await this.regions.assertEnabled(regionCode)).code;
+    return {
+      region,
+      cap: await this.settings.get<number>('maxSubAccountsPerAccount'),
+      maxDepth: await this.settings.get<number>('maxSubAccountDepth'),
+    };
   }
 
   private async insertUnder(
     m: EntityManager,
     parentId: string,
     input: CreateSubAccountCore,
-    region: string | undefined,
+    { region, cap, maxDepth }: Prepared,
     inviteId: string | null,
   ): Promise<CreatedSubAccount> {
-    const cap = await this.settings.get<number>('maxSubAccountsPerAccount');
-    const maxDepth = await this.settings.get<number>('maxSubAccountDepth');
-
     // the parent row lock serialises every creation / deletion under this parent (NO KEY: FK checks of other rows still pass)
     const parents: Array<{
       id: string;
