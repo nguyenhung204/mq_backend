@@ -1082,7 +1082,8 @@ const URL = process.env.TEST_DB_URL;
       });
 
       // ── S6: Export all 4 CSVs + /summary + Full DB Reconciliation ────────────────────────
-      const today = new Date().toISOString().slice(0, 10);
+      // Taipei calendar day (GMT+8): the export range is read in Taipei time, a UTC date is a day behind from 00:00 to 08:00 Taipei.
+      const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
       const fromDay = '2026-01-01';
       const csvRefunds = await runCsv(
         await accountingExport.refundCasesPlan(
