@@ -26,7 +26,7 @@ export class CreateVariantDto {
     allowZero: true,
     allowNegative: false,
     maxDecimals: 2,
-    maxValue: '999999999999.99',
+    maxValue: '9999999999.99',
   })
   sellingPrice: string | number;
 

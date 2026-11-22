@@ -32,12 +32,18 @@ export class FinanceConfigService {
 
   async create(actor: AuthUser, dto: CreateFinanceConfigDto) {
     this.assertCanManage(actor);
-    this.assertPercent('platformFeePercent', dto.platformFeePercent);
-    this.assertPercent('commissionPercent', dto.commissionPercent);
+    const platformFeePercent = this.assertPercent(
+      'platformFeePercent',
+      dto.platformFeePercent,
+    );
+    const commissionPercent = this.assertPercent(
+      'commissionPercent',
+      dto.commissionPercent,
+    );
     const pointUsdValue = await this.resolvePointUsdValueInput(dto.pointUsdValue);
     const saved = await this.repo.insert({
-      platformFeePercent: dto.platformFeePercent,
-      commissionPercent: dto.commissionPercent,
+      platformFeePercent,
+      commissionPercent,
       pointUsdValue,
       gatewayName: dto.gatewayName?.trim() || null,
       apiKeyEnc: dto.apiKey ? this.crypto.encrypt(dto.apiKey) : null,
@@ -200,7 +206,7 @@ export class FinanceConfigService {
   }
 
   /** M13: a percent must be a finite number in [0, 100] with at most 2 decimals. */
-  private assertPercent(field: string, raw: string): void {
+  private assertPercent(field: string, raw: string): string {
     const res = parseStrictDecimalString(raw, {
       allowZero: true,
       allowNegative: false,
@@ -212,6 +218,7 @@ export class FinanceConfigService {
         `${field} must be a number between 0 and 100 (${res.message})`,
       );
     }
+    return res.canonical;
   }
 
   private async resolvePointUsdValueInput(raw: string | undefined): Promise<string> {

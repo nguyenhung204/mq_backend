@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseIntPipe,
   ParseUUIDPipe,
   Patch,
   Post,
@@ -259,6 +260,7 @@ class UpdateRankConfigDto {
 
   @ApiPropertyOptional({ description: 'Whether this rank is active' })
   @IsOptional()
+  @IsBoolean()
   isActive?: boolean;
 }
 
@@ -416,10 +418,10 @@ export class AdminMlmController {
   })
   async updateRankConfig(
     @CurrentUser() actor: AuthUser,
-    @Param('rank') rank: string,
+    @Param('rank', ParseIntPipe) rank: number,
     @Body() dto: UpdateRankConfigDto,
   ) {
-    const data = await this.ranks.updateRankConfig(actor, Number(rank), dto);
+    const data = await this.ranks.updateRankConfig(actor, rank, dto);
     return { message: 'Rank config updated', data };
   }
 
@@ -524,10 +526,10 @@ export class AdminMlmController {
   @ApiOperation({ summary: 'Update a promotion rule' })
   async updatePromotionRule(
     @CurrentUser() actor: AuthUser,
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdatePromotionRuleDto,
   ) {
-    const rule = await this.ruleRepo.findById(Number(id));
+    const rule = await this.ruleRepo.findById(id);
     if (!rule) throw new BadRequestException('Promotion rule not found');
 
     const effectiveFromRank = dto.fromRank ?? rule.fromRank;
@@ -563,7 +565,7 @@ export class AdminMlmController {
       }
     }
 
-    const data = await this.ruleRepo.update(Number(id), dto);
+    const data = await this.ruleRepo.update(id, dto);
     if (!data) throw new BadRequestException('Promotion rule not found');
     this.audit.info({
       action: 'admin.mlm.promotion_rule.update',
@@ -583,9 +585,9 @@ export class AdminMlmController {
   @ApiOperation({ summary: 'Delete a promotion rule' })
   async deletePromotionRule(
     @CurrentUser() actor: AuthUser,
-    @Param('id') id: string,
+    @Param('id', ParseIntPipe) id: number,
   ) {
-    const deleted = await this.ruleRepo.remove(Number(id));
+    const deleted = await this.ruleRepo.remove(id);
     if (!deleted) throw new BadRequestException('Promotion rule not found');
     this.audit.info({
       action: 'admin.mlm.promotion_rule.delete',
@@ -593,7 +595,7 @@ export class AdminMlmController {
       actorId: actor.id,
       actorEmail: actor.email,
       resourceType: 'mlm_promotion_rule',
-      resourceId: id,
+      resourceId: String(id),
     });
     return { message: 'Promotion rule deleted' };
   }

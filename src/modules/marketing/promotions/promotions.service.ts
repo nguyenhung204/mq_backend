@@ -467,7 +467,7 @@ export class PromotionsService {
         allowZero: false,
         allowNegative: false,
         maxDecimals: 2,
-        maxValue: '999999999999.99',
+        maxValue: '9999999999.99',
       });
       if (!parsed.ok) {
         throw new PromoDiscountRequiredException(parsed.message);
@@ -483,7 +483,7 @@ export class PromotionsService {
       allowZero: false,
       allowNegative: false,
       maxDecimals: 2,
-      maxValue: input.type === PromotionType.PERCENT ? '100' : '999999999999.99',
+      maxValue: input.type === PromotionType.PERCENT ? '100' : '9999999999.99',
     });
     if (!parsed.ok) {
       throw new PromoDiscountRequiredException(parsed.message);

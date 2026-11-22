@@ -36,7 +36,7 @@ export class CreatePromotionDto {
     allowZero: false,
     allowNegative: false,
     maxDecimals: 2,
-    maxValue: '999999999999.99',
+    maxValue: '9999999999.99',
   })
   discountValue?: string;
 
@@ -116,7 +116,7 @@ export class UpdatePromotionDto {
     allowZero: false,
     allowNegative: false,
     maxDecimals: 2,
-    maxValue: '999999999999.99',
+    maxValue: '9999999999.99',
   })
   discountValue?: string;
 

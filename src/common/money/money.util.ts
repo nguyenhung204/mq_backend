@@ -85,6 +85,14 @@ export function parseStrictDecimalString(
     };
   }
 
+  if (str.length > 64) {
+    return {
+      ok: false,
+      code: 'AMOUNT_TOO_LARGE',
+      message: 'AMOUNT_TOO_LARGE: input exceeds maximum length of 64 characters',
+    };
+  }
+
   if (!STRICT_DECIMAL_RE.test(str)) {
     return {
       ok: false,
@@ -106,6 +114,14 @@ export function parseStrictDecimalString(
   }
 
   const scaled = scaleDecimalParts(intPart, fracPart, isNegative, maxDecimals);
+
+  if (isNegative && scaled === 0n) {
+    return {
+      ok: false,
+      code: 'AMOUNT_INVALID',
+      message: 'AMOUNT_INVALID: negative zero is not allowed',
+    };
+  }
 
   if (scaled < 0n && !allowNegative) {
     return {

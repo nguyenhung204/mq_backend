@@ -173,12 +173,36 @@ describe('Money & quantity input hardening over HTTP (ValidationPipe)', () => {
     },
   );
 
-  it('POST /products/:productId/variants rejects sellingPrice="" (never coerces to 0)', async () => {
-    const res = await request(baseUrl)
+  it('POST /products/:productId/variants rejects sellingPrice="" and > numeric(12,2) max (10000000000.00)', async () => {
+    const empty = await request(baseUrl)
       .post(`/products/${UUID_1}/variants`)
       .send({ sku: 'SKU-1', sellingPrice: '' });
-    expect400WithCode(res, 'AMOUNT_INVALID');
+    expect400WithCode(empty, 'AMOUNT_INVALID');
+
+    const overMax = await request(baseUrl)
+      .post(`/products/${UUID_1}/variants`)
+      .send({ sku: 'SKU-1', sellingPrice: '10000000000.00' });
+    expect400WithCode(overMax, 'AMOUNT_TOO_LARGE');
+
+    const over64 = await request(baseUrl)
+      .post(`/products/${UUID_1}/variants`)
+      .send({ sku: 'SKU-1', sellingPrice: '9'.repeat(65) });
+    expect400WithCode(over64, 'AMOUNT_TOO_LARGE');
+
     expect(productVariantSvc.add).not.toHaveBeenCalled();
+  });
+
+  it('POST /wallet/transfer rejects "-0" and >64 char strings with 400', async () => {
+    const negZero = await request(baseUrl)
+      .post('/wallet/transfer')
+      .send({ email: 'to@example.com', amount: '-0', pin: '123456' });
+    expect400WithCode(negZero, 'AMOUNT_INVALID');
+
+    const over64 = await request(baseUrl)
+      .post('/wallet/transfer')
+      .send({ email: 'to@example.com', amount: '9'.repeat(65), pin: '123456' });
+    expect400WithCode(over64, 'AMOUNT_TOO_LARGE');
+    expect(walletSvc.transfer).not.toHaveBeenCalled();
   });
 
   it('POST /finance/landing-cost rejects bad decimals/quantity and computes exact BigInt math', async () => {
@@ -216,7 +240,7 @@ describe('Money & quantity input hardening over HTTP (ValidationPipe)', () => {
     expect(financeConfigSvc.create).not.toHaveBeenCalled();
   });
 
-  it('POST /promotions rejects 0 discountValue and >100 PERCENT', async () => {
+  it('POST /promotions rejects 0 discountValue, >100 PERCENT, and > numeric(12,2) FIXED', async () => {
     const zero = await request(baseUrl)
       .post('/promotions')
       .send({
@@ -228,6 +252,18 @@ describe('Money & quantity input hardening over HTTP (ValidationPipe)', () => {
         skus: ['SKU-1'],
       });
     expect400WithCode(zero, 'AMOUNT_NOT_POSITIVE');
+
+    const overMax = await request(baseUrl)
+      .post('/promotions')
+      .send({
+        name: 'Promo',
+        type: 'FIXED',
+        discountValue: '10000000000.00',
+        startAt: '2026-08-01T00:00:00.000Z',
+        endAt: '2026-08-31T23:59:59.000Z',
+        skus: ['SKU-1'],
+      });
+    expect400WithCode(overMax, 'AMOUNT_TOO_LARGE');
     expect(promoSvc.createSeller).not.toHaveBeenCalled();
   });
 

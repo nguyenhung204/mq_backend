@@ -62,7 +62,7 @@ describe('money.util', () => {
     });
 
     it('rejects 0 and negative by default with AMOUNT_NOT_POSITIVE', () => {
-      for (const bad of ['0', '0.00', '-0', '-0.01', '-100', 0, -5]) {
+      for (const bad of ['0', '0.00', '-0.01', '-100', 0, -5]) {
         const res = parseStrictDecimalString(bad);
         expect(res.ok).toBe(false);
         if (!res.ok) {
@@ -115,6 +115,21 @@ describe('money.util', () => {
       });
       expect(tooSmall.ok).toBe(false);
       if (!tooSmall.ok) expect(tooSmall.code).toBe('AMOUNT_TOO_LARGE');
+
+      const over64 = parseStrictDecimalString('9'.repeat(65));
+      expect(over64.ok).toBe(false);
+      if (!over64.ok) expect(over64.code).toBe('AMOUNT_TOO_LARGE');
+    });
+
+    it('rejects -0 and -0.00 even when allowNegative and allowZero are both true', () => {
+      for (const negZero of ['-0', '-0.00', '-0.0']) {
+        const res = parseStrictDecimalString(negZero, {
+          allowNegative: true,
+          allowZero: true,
+        });
+        expect(res.ok).toBe(false);
+        if (!res.ok) expect(res.code).toBe('AMOUNT_INVALID');
+      }
     });
   });
 
