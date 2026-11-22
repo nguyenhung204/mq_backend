@@ -25,7 +25,7 @@ const URL = process.env.TEST_DB_URL;
   let ledger: WalletLedgerService;
   const bankInfo = { bankName: 'B', accountNumber: '1', accountName: 'N' };
   const actorOf = (id: string): AuthUser => ({ id, email: `${id}@x.io`, roles: [UserRole.BUYER], status: UserStatus.ACTIVE });
-  const serviceWith = (usdPerTwd: number) =>
+  const serviceWith = (usdPerTwd: number, peg = 1) =>
     new WalletPayoutService(
       ds.getRepository(PayoutRequest),
       ledger,
@@ -34,7 +34,7 @@ const URL = process.env.TEST_DB_URL;
       { info: () => undefined } as never,
       {} as never,
       { getLatestRates: async () => ({ rates: { USD: usdPerTwd } }) } as never,
-      { getPointUsdValue: async () => 1 } as never,
+      { getPointUsdValue: async () => peg } as never,
     );
   const fund = (userId: string, amount: string) =>
     ledger.credit({ userId, amount, reason: WalletTxReason.ADJUST, refType: 'test', refId: randomUUID() } as never);
@@ -74,5 +74,32 @@ const URL = process.env.TEST_DB_URL;
     const wallet = await ds.getRepository(Wallet).findOneByOrFail({ userId: user });
     expect(wallet.availableBalance).toBe('0.00');
     expect(wallet.frozenBalance).toBe('999999999999.99');
+  });
+  // fiat = amount * peg / usdPerTwd, rounded to 2 dp; the column holds values below 1e12
+  it.each([
+    ['500000000000.00', 0.5, 1, 'REJECT'], // fiat is exactly 1e12
+    ['499999999999.99', 0.5, 1, 'ACCEPT'], // fiat 999999999999.98
+    ['999999999999.99', 0.1, 1, 'REJECT'], // fiat ~1e13
+    ['999999999999.99', 0.2, 1, 'REJECT'], // fiat between 1e12 and 1e13
+    ['999999999999.99', 0.99999999999999, 1, 'REJECT'], // fiat rounds to exactly 1e12
+    ['999999999999.99', 0.999999999999993, 1, 'REJECT'], // unrounded 999999999999.997 (< 1e12), rounds up to 1e12
+  ] as const)('amount %s rate %s peg %s: %s', async (amount, rate, peg, verdict) => {
+    const user = randomUUID();
+    await fund(user, verdict === 'ACCEPT' ? amount : '100.00');
+    const call = serviceWith(rate, peg).create(actorOf(user), { amount, bankInfo, pin: '123456' });
+    const wallet = () => ds.getRepository(Wallet).findOneByOrFail({ userId: user });
+    if (verdict === 'REJECT') {
+      const err = await call.catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(DomainException);
+      expect((err as DomainException).code).toBe(ErrorCode.WALLET_AMOUNT_TOO_LARGE);
+      expect(await ds.getRepository(PayoutRequest).countBy({ userId: user })).toBe(0);
+      const w = await wallet();
+      expect(w.availableBalance).toBe('100.00');
+      expect(w.frozenBalance).toBe('0.00');
+    } else {
+      await call;
+      expect(await ds.getRepository(PayoutRequest).countBy({ userId: user })).toBe(1);
+      expect((await wallet()).frozenBalance).toBe(amount);
+    }
   });
 });
