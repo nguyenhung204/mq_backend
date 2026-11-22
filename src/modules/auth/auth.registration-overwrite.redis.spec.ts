@@ -44,6 +44,16 @@ const URL = process.env.TEST_REDIS_URL;
     );
     createBuyer = users.createBuyer;
   });
+  beforeEach(() => {
+    mailed.length = 0;
+    createBuyer.mockClear();
+    jest.spyOn(otp, 'generateCode').mockImplementation(() => String(100000 + mailed.length));
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   afterAll(async () => {
     const keys = await raw.keys(`*${email}*`);
     if (keys.length) await raw.del(...keys);
@@ -53,20 +63,20 @@ const URL = process.env.TEST_REDIS_URL;
 
   it('the cap refusal leaves the referral code of the in-flight registration as it was, and no passwordHash is ever stored in Redis', async () => {
     await auth.startRegistration(email, 'Victim', 'VICTIMREF');
+    const victimCode = mailed[mailed.length - 1];
     const key = (await raw.keys(`otp:register:${email}`))[0];
     const before = JSON.parse((await raw.get(key))!);
     expect(before.passwordHash).toBeUndefined();
     expect(before.referrerCode).toBe('VICTIMREF');
     // the e-mail's request budget is used up (the attacker exhausts his own bucket first; here: the counters are filled)
-    jest.spyOn(otp, 'allowCodeRequest').mockResolvedValue({ allowed: false, firstThrottle: false });
+    const capSpy = jest.spyOn(otp, 'allowCodeRequest').mockResolvedValue({ allowed: false, firstThrottle: false });
     const answer = await auth.startRegistration(email, 'Attacker', 'ATTACKERREF');
     expect(answer.message).toBe('OTP has been sent to your email'); // same generic answer, nothing leaks
     const after = JSON.parse((await raw.get(key))!);
     expect(after).toEqual(before); // the pending record is untouched
     // the mailbox holder's code creates the account with the password chosen at verifyRegistrationOtp and the original referrer
-    jest.restoreAllMocks();
-    jest.spyOn(otp, 'generateCode').mockReturnValue('100000');
-    const session = await auth.verifyRegistrationOtp(email, mailed[0], 'Victim-pw-1');
+    capSpy.mockRestore();
+    const session = await auth.verifyRegistrationOtp(email, victimCode, 'Victim-pw-1');
     expect(session.message).toBe('Registration successful');
     const created = createBuyer.mock.calls[0][0];
     expect(created.passwordHash).toBe(hashOf('Victim-pw-1'));
