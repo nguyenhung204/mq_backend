@@ -2,10 +2,17 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { InventorySlipStatus } from '../../common/constants/inventory-slip-status';
-import { InventorySlipNotFoundException } from '../../common/errors/domain.exceptions';
+import { Permission, PermissionScope } from '../../common/constants/permissions';
+import {
+  InventorySlipNotFoundException,
+  ShopNotEligibleException,
+} from '../../common/errors/domain.exceptions';
 import { PaginationInput, toPaginatedData } from '../../common/pagination';
+import { resolvePermissionScope } from '../../common/rbac/role-permission.matrix';
+import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { Product } from '../products/entities/product.entity';
 import { ShopsRepository } from '../shops/shops.repository';
+import { ShopsService } from '../shops/shops.service';
 import { UsersService } from '../users/users.service';
 import { InventorySlipItemRepository } from './inventory-slip-item.repository';
 import { InventorySlipRepository } from './inventory-slip.repository';
@@ -35,15 +42,46 @@ export class AdminInventoryService {
     private readonly ledgerRepo: StockLedgerRepository,
     private readonly ledgerService: StockLedgerService,
     private readonly shopsRepo: ShopsRepository,
+    private readonly shopsService: ShopsService,
     private readonly usersService: UsersService,
     private readonly variantRepo: VariantRepository,
     @InjectRepository(Product)
     private readonly productsOrm: Repository<Product>,
   ) {}
 
-  async listSlips(input: AdminListSlipsInput) {
+  /**
+   * Shop the caller is confined to, or null when unrestricted.
+   * ALL / APPROVE (WAREHOUSE, ADMIN, SUPER_ADMIN) keep cross-shop access; any other
+   * non-NONE scope (SELLER = SHOP) is limited to their own shop, like InventorySlipService.process.
+   * A requested shopId that is not the caller's own shop is refused.
+   */
+  private async confinedShopId(
+    actor: AuthUser,
+    permission: Permission,
+    requestedShopId?: string,
+  ): Promise<string | null> {
+    const scope = resolvePermissionScope(actor.roles, permission);
+    if (scope === PermissionScope.NONE) {
+      throw new ShopNotEligibleException('No inventory access');
+    }
+    if (scope === PermissionScope.ALL || scope === PermissionScope.APPROVE) {
+      return null;
+    }
+    const own = await this.shopsService.resolveShopForInventoryActor(actor.id);
+    if (requestedShopId && requestedShopId !== own.id) {
+      throw new ShopNotEligibleException('Shop not available');
+    }
+    return own.id;
+  }
+
+  async listSlips(actor: AuthUser, input: AdminListSlipsInput) {
+    const confined = await this.confinedShopId(
+      actor,
+      Permission.VIEW_INVENTORY,
+      input.shopId,
+    );
     const result = await this.slipRepo.listAdmin({
-      shopId: input.shopId,
+      shopId: confined ?? input.shopId,
       status: input.status,
       page: input.page,
       pageSize: input.pageSize,
@@ -112,8 +150,11 @@ export class AdminInventoryService {
     };
   }
 
-  async getSlip(slipId: string) {
-    const slip = await this.slipRepo.findById(slipId);
+  async getSlip(actor: AuthUser, slipId: string) {
+    const confined = await this.confinedShopId(actor, Permission.VIEW_INVENTORY);
+    const slip = confined
+      ? await this.slipRepo.findByIdAndShop(slipId, confined)
+      : await this.slipRepo.findById(slipId);
     if (!slip) throw new InventorySlipNotFoundException();
     const items = await this.itemRepo.findBySlipId(slip.id);
 
@@ -123,7 +164,8 @@ export class AdminInventoryService {
     };
   }
 
-  async listLedger(input: AdminListLedgerInput) {
+  async listLedger(actor: AuthUser, input: AdminListLedgerInput) {
+    await this.confinedShopId(actor, Permission.VIEW_INVENTORY, input.shopId);
     const result = await this.ledgerRepo.list({
       shopId: input.shopId,
       sku: input.sku,
@@ -143,11 +185,13 @@ export class AdminInventoryService {
     };
   }
 
-  async approveSlip(actorId: string, slipId: string) {
-    return this.slipService.processAsAdmin(actorId, slipId, 'approve');
+  async approveSlip(actor: AuthUser, slipId: string) {
+    const confined = await this.confinedShopId(actor, Permission.EDIT_INVENTORY);
+    return this.slipService.processAsAdmin(actor.id, slipId, 'approve', confined);
   }
 
-  async rejectSlip(actorId: string, slipId: string) {
-    return this.slipService.processAsAdmin(actorId, slipId, 'reject');
+  async rejectSlip(actor: AuthUser, slipId: string) {
+    const confined = await this.confinedShopId(actor, Permission.EDIT_INVENTORY);
+    return this.slipService.processAsAdmin(actor.id, slipId, 'reject', confined);
   }
 }

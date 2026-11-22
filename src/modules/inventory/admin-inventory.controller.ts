@@ -37,9 +37,12 @@ export class AdminInventoryController {
     summary:
       'List inventory slips across shops (ADMIN) — filter by status / shopId',
   })
-  listSlips(@Query() query: AdminListSlipsQueryDto) {
+  listSlips(
+    @CurrentUser() actor: AuthUser,
+    @Query() query: AdminListSlipsQueryDto,
+  ) {
     const pagination = normalizePagination(query.page, query.pageSize);
-    return this.adminInventoryService.listSlips({
+    return this.adminInventoryService.listSlips(actor, {
       status: query.status,
       shopId: query.shopId,
       ...pagination,
@@ -52,9 +55,12 @@ export class AdminInventoryController {
     summary:
       'Read-only stock ledger for a shop (ADMIN) — requires shopId; optional sku/from/to',
   })
-  listLedger(@Query() query: AdminListLedgerQueryDto) {
+  listLedger(
+    @CurrentUser() actor: AuthUser,
+    @Query() query: AdminListLedgerQueryDto,
+  ) {
     const pagination = normalizePagination(query.page, query.pageSize);
-    return this.adminInventoryService.listLedger({
+    return this.adminInventoryService.listLedger(actor, {
       shopId: query.shopId,
       sku: query.sku,
       from: query.from,
@@ -66,8 +72,11 @@ export class AdminInventoryController {
   @Get('slips/:slipId')
   @RequirePermissions(Permission.VIEW_INVENTORY)
   @ApiOperation({ summary: 'Get any inventory slip by ID (ADMIN)' })
-  getSlip(@Param('slipId', ParseUUIDPipe) slipId: string) {
-    return this.adminInventoryService.getSlip(slipId);
+  getSlip(
+    @CurrentUser() actor: AuthUser,
+    @Param('slipId', ParseUUIDPipe) slipId: string,
+  ) {
+    return this.adminInventoryService.getSlip(actor, slipId);
   }
 
   @Post('slips/:slipId/approve')
@@ -88,7 +97,7 @@ export class AdminInventoryController {
     @CurrentUser() actor: AuthUser,
     @Param('slipId', ParseUUIDPipe) slipId: string,
   ) {
-    return this.adminInventoryService.approveSlip(actor.id, slipId);
+    return this.adminInventoryService.approveSlip(actor, slipId);
   }
 
   @Post('slips/:slipId/reject')
@@ -101,6 +110,6 @@ export class AdminInventoryController {
     @CurrentUser() actor: AuthUser,
     @Param('slipId', ParseUUIDPipe) slipId: string,
   ) {
-    return this.adminInventoryService.rejectSlip(actor.id, slipId);
+    return this.adminInventoryService.rejectSlip(actor, slipId);
   }
 }

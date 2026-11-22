@@ -192,14 +192,15 @@ export class InventorySlipService {
   }
 
   /**
-   * Admin approve / reject — no shop ownership check.
+   * Admin approve / reject — no shop ownership check unless `shopId` confines the slip to one shop.
    */
   async processAsAdmin(
     actorId: string,
     slipId: string,
     action: 'approve' | 'reject',
+    shopId: string | null = null,
   ) {
-    return this.processInternal(actorId, slipId, action, null);
+    return this.processInternal(actorId, slipId, action, shopId);
   }
 
   /**

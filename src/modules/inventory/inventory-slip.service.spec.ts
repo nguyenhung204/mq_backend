@@ -376,6 +376,29 @@ describe('InventorySlipService', () => {
         service.approve('seller-1', [UserRole.SELLER], 'slip-1'),
       ).rejects.toBeInstanceOf(InventorySlipNotFoundException);
     });
+
+    it('processAsAdmin with a shopId only finds the slip inside that shop; without one it is unconfined', async () => {
+      const wheres: unknown[] = [];
+      dataSource.transaction.mockImplementation(async (fn) => {
+        const manager = {
+          findOne: jest.fn(async (_e: unknown, opts: { where: unknown }) => {
+            wheres.push(opts.where);
+            return null;
+          }),
+        };
+        return fn(manager);
+      });
+      await expect(
+        service.processAsAdmin('seller-b', 'slip-1', 'approve', 'shop-b'),
+      ).rejects.toBeInstanceOf(InventorySlipNotFoundException);
+      await expect(
+        service.processAsAdmin('admin-1', 'slip-1', 'approve'),
+      ).rejects.toBeInstanceOf(InventorySlipNotFoundException);
+      expect(wheres).toEqual([
+        { id: 'slip-1', shopId: 'shop-b' },
+        { id: 'slip-1' },
+      ]);
+    });
   });
 
   // ─── REJECT SLIP ──────────────────────────────────────────────
