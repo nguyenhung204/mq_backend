@@ -1030,6 +1030,16 @@ export class WalletAmountInvalidException extends DomainException {
   }
 }
 
+export class WalletAmountTooLargeException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WALLET_AMOUNT_TOO_LARGE,
+      'Withdrawal amount is too large: its converted fiat value exceeds the supported maximum',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
 export class WalletAdjustInvalidException extends DomainException {
   constructor(message = 'Adjust amount must be non-zero') {
     super(

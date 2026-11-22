@@ -13,6 +13,7 @@ import {
   PayoutGatewayRefRequiredException,
   PayoutPaidCannotFailException,
   WalletAmountInvalidException,
+  WalletAmountTooLargeException,
 } from '../../common/errors/domain.exceptions';
 import {
   centsBigIntToString,
@@ -59,6 +60,9 @@ export const PAY_FAILED_PUBLIC_REASON =
 export const UNRECONCILED_PUBLIC_REASON =
   'Your withdrawal was sent and is being reconciled by our team.';
 
+/** numeric(14,2) holds values below 10^12. */
+const MAX_FIAT_EXCLUSIVE = 1e12;
+
 @Injectable()
 export class WalletPayoutService {
   constructor(
@@ -90,6 +94,10 @@ export class WalletPayoutService {
     const points = Number(amountStr);
     const pointUsdValue = await this.financeConfig.getPointUsdValue();
     const fiatTwd = convertPointsToTwd(points, fxUsd, 2, pointUsdValue);
+    // payout_requests.fiat_amount is numeric(14,2): reject before any write instead of a 500
+    if (!Number.isFinite(fiatTwd) || fiatTwd >= MAX_FIAT_EXCLUSIVE) {
+      throw new WalletAmountTooLargeException();
+    }
 
     return this.payouts.manager.transaction(async (em) => {
       const request = em.getRepository(PayoutRequest).create({
