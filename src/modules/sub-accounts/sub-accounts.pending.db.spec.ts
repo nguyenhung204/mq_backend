@@ -148,10 +148,10 @@ const URL = process.env.TEST_DB_URL;
   it('squatting then the real holder registers (no referral code): the reservation is DISCARDED, the person is a normal account, never silently the owner\'s sub-account', async () => {
     const owner = await mkOwner();
     const victim = email();
-    await auth.startRegistration(victim, 'Victim-pw-1', 'Victim'); // starts first: OTP pending
+    await auth.startRegistration(victim, 'Victim'); // starts first: OTP pending
     const { id } = await reserve(owner, victim); // the squat lands in between
     notify.toUser.mockClear();
-    await auth.verifyRegistrationOtp(victim, code); // used to answer 409 EMAIL_ALREADY_IN_USE on every retry
+    await auth.verifyRegistrationOtp(victim, code, 'Victim-pw-1'); // used to answer 409 EMAIL_ALREADY_IN_USE on every retry
     expect((await row(id)).status).toBe('DELETED');
     expect(await counter(owner.id)).toBe(0); // slot back
     const [u] = await kit.ds.query(`SELECT id, status, parent_account_id, referrer_id, root_account_id, password_hash FROM users WHERE email = $1`, [victim]);
@@ -170,23 +170,23 @@ const URL = process.env.TEST_DB_URL;
     const refId = randomUUID();
     await kit.ds.query(`INSERT INTO users (id, email, password_hash, roles, referral_code) VALUES ($1, $2, 'x', 'BUYER,SELLER', 'GONEREF1')`, [refId, `${refId}@r.test`]);
     // 1. region switched off between start and verify
-    await auth.startRegistration(victim, 'Password1', 'V', undefined, 'VN');
+    await auth.startRegistration(victim, 'V', undefined, 'VN');
     await kit.ds.query(`UPDATE regions SET enabled = false WHERE code = 'VN'`);
-    await expect(auth.verifyRegistrationOtp(victim, code)).rejects.toMatchObject({ code: ErrorCode.REGION_INVALID });
+    await expect(auth.verifyRegistrationOtp(victim, code, 'Password1')).rejects.toMatchObject({ code: ErrorCode.REGION_INVALID });
     await kit.ds.query(`UPDATE regions SET enabled = true WHERE code = 'VN'`);
     expect((await row(id)).status).toBe('PENDING_ACTIVATION');
     expect(await counter(owner.id)).toBe(1);
     // 2. the referrer was deleted between start and verify
-    await auth.startRegistration(victim, 'Password1', 'V', 'GONEREF1');
+    await auth.startRegistration(victim, 'V', 'GONEREF1');
     await kit.ds.query(`UPDATE users SET status = 'DELETED' WHERE id = $1`, [refId]);
-    await expect(auth.verifyRegistrationOtp(victim, code)).rejects.toMatchObject({ code: ErrorCode.REFERRER_NOT_FOUND });
+    await expect(auth.verifyRegistrationOtp(victim, code, 'Password1')).rejects.toMatchObject({ code: ErrorCode.REFERRER_NOT_FOUND });
     expect((await row(id)).status).toBe('PENDING_ACTIVATION');
     expect(await counter(owner.id)).toBe(1);
     // 3. a failure INSIDE the creation transaction rolls the discard back too
-    await auth.startRegistration(victim, 'Password1', 'V');
+    await auth.startRegistration(victim, 'V');
     const wallet = jest.spyOn(kit.wallet, 'ensureWallet');
     (auth as unknown as { walletLedger: { ensureWallet: jest.Mock } }).walletLedger.ensureWallet = jest.fn().mockRejectedValueOnce(new Error('boom'));
-    await expect(auth.verifyRegistrationOtp(victim, code)).rejects.toThrow('boom');
+    await expect(auth.verifyRegistrationOtp(victim, code, 'Password1')).rejects.toThrow('boom');
     wallet.mockRestore();
     expect((await row(id)).status).toBe('PENDING_ACTIVATION');
     expect(await counter(owner.id)).toBe(1);
@@ -199,8 +199,8 @@ const URL = process.env.TEST_DB_URL;
     const victim = email();
     const { id } = await reserve(squatter, victim);
     const { token } = (await svc.createInvite(inviter as never)).data;
-    await auth.startRegistration(victim, 'Password1', 'Invited', undefined, undefined, token);
-    await auth.verifyRegistrationOtp(victim, code);
+    await auth.startRegistration(victim, 'Invited', undefined, undefined, token);
+    await auth.verifyRegistrationOtp(victim, code, 'Password1');
     expect((await row(id)).status).toBe('DELETED');
     expect(await counter(squatter.id)).toBe(0);
     const [u] = await kit.ds.query(`SELECT status, parent_account_id FROM users WHERE email = $1`, [victim]);
@@ -212,8 +212,8 @@ const URL = process.env.TEST_DB_URL;
     const v2 = email();
     const r2 = await reserve(squatter, v2);
     const t2 = (await svc.createInvite(full as never)).data.token;
-    await auth.startRegistration(v2, 'Password1', 'Invited', undefined, undefined, t2);
-    await expect(auth.verifyRegistrationOtp(v2, code)).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_LIMIT });
+    await auth.startRegistration(v2, 'Invited', undefined, undefined, t2);
+    await expect(auth.verifyRegistrationOtp(v2, code, 'Password1')).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_LIMIT });
     expect((await row(r2.id)).status).toBe('PENDING_ACTIVATION');
   });
 
@@ -223,8 +223,8 @@ const URL = process.env.TEST_DB_URL;
     await kit.ds.query(`INSERT INTO users (id, email, password_hash, roles, referral_code) VALUES ($1, $2, 'x', 'BUYER,SELLER', 'REFCODE1')`, [referrer, `${referrer}@r.test`]);
     const victim = email();
     const { id } = await reserve(owner, victim);
-    await auth.startRegistration(victim, 'Victim-pw-1', 'Victim', 'REFCODE1'); // allowed: the reservation does not block
-    await auth.verifyRegistrationOtp(victim, code);
+    await auth.startRegistration(victim, 'Victim', 'REFCODE1'); // allowed: the reservation does not block
+    await auth.verifyRegistrationOtp(victim, code, 'Victim-pw-1');
     expect((await row(id)).status).toBe('DELETED');
     expect(await counter(owner.id)).toBe(0);
     const [u] = await kit.ds.query(`SELECT referrer_id, parent_account_id, status FROM users WHERE email = $1`, [victim]);
@@ -235,11 +235,11 @@ const URL = process.env.TEST_DB_URL;
     const owner = await mkOwner();
     const taken = email();
     await kit.mkUser({ email: taken });
-    await expect(auth.startRegistration(taken, 'Password1')).rejects.toMatchObject({ code: ErrorCode.EMAIL_ALREADY_IN_USE });
+    await expect(auth.startRegistration(taken)).rejects.toMatchObject({ code: ErrorCode.EMAIL_ALREADY_IN_USE });
     await reserve(owner, email()); // someone else's reservation
     const e = email();
     await reserve(owner, e);
-    await expect(auth.startRegistration(e, 'Password1')).resolves.toBeDefined();
+    await expect(auth.startRegistration(e)).resolves.toBeDefined();
   });
 
   it('claim through forgot-password: the code proves the mailbox, the holder picks the password, the account becomes ACTIVE under the owner', async () => {
@@ -276,8 +276,8 @@ const URL = process.env.TEST_DB_URL;
     await svc.createByOwner(owner as never, { email: email() }); // another address is fine
     const other = await mkOwner();
     await svc.createByOwner(other as never, { email: e }); // and so is another owner: the person only refused THIS owner
-    await auth.startRegistration(e, 'Password1', 'Real person');
-    await auth.verifyRegistrationOtp(e, code);
+    await auth.startRegistration(e, 'Real person');
+    await auth.verifyRegistrationOtp(e, code, 'Password1');
     const [u] = await kit.ds.query(`SELECT parent_account_id, status FROM users WHERE email = $1`, [e]);
     expect(u).toEqual({ parent_account_id: null, status: 'ACTIVE' });
     // the closure of the discarded account is detached by the delete listener
@@ -387,8 +387,8 @@ const URL = process.env.TEST_DB_URL;
     expect(a.data.status).toBe('ACTIVE');
     const { token } = (await svc.createInvite(owner as never)).data;
     const e = email();
-    await auth.startRegistration(e, 'Password1', 'Invited', undefined, undefined, token);
-    await auth.verifyRegistrationOtp(e, code);
+    await auth.startRegistration(e, 'Invited', undefined, undefined, token);
+    await auth.verifyRegistrationOtp(e, code, 'Password1');
     expect((await kit.ds.query(`SELECT status FROM users WHERE email = $1`, [e]))[0].status).toBe('ACTIVE');
   });
 
@@ -650,8 +650,8 @@ const URL = process.env.TEST_DB_URL;
       expect(redis.store.has(resetKey(victim))).toBe(true);
       const stale = JSON.parse(redis.store.get(resetKey(victim))!);
       expect(stale.userId).toBe(id); // the code is bound to the reservation's account
-      await auth.startRegistration(victim, 'Real-pw-1', 'Real');
-      await auth.verifyRegistrationOtp(victim, code); // discards the reservation, registers a normal account
+      await auth.startRegistration(victim, 'Real');
+      await auth.verifyRegistrationOtp(victim, code, 'Real-pw-1'); // discards the reservation, registers a normal account
       expect(redis.store.has(resetKey(victim))).toBe(false); // the discard dropped the code
       // even if the code were still around (put it back, as it was issued), it is bound to the old account
       redis.store.set(resetKey(victim), JSON.stringify(stale));
@@ -703,15 +703,15 @@ const URL = process.env.TEST_DB_URL;
       expect(has(r.email)).toBe(false);
       // registration replaces it
       r = await reserve(owner);
-      await auth.startRegistration(r.email, 'Password1', 'N');
-      await auth.verifyRegistrationOtp(r.email, code);
+      await auth.startRegistration(r.email, 'N');
+      await auth.verifyRegistrationOtp(r.email, code, 'Password1');
       expect(has(r.email)).toBe(false);
       // invite registration replaces it
       const inviter = await mkOwner();
       r = await reserve(owner);
       const { token } = (await svc.createInvite(inviter as never)).data;
-      await auth.startRegistration(r.email, 'Password1', 'N', undefined, undefined, token);
-      await auth.verifyRegistrationOtp(r.email, code);
+      await auth.startRegistration(r.email, 'N', undefined, undefined, token);
+      await auth.verifyRegistrationOtp(r.email, code, 'Password1');
       expect(has(r.email)).toBe(false);
       // an admin / staff delete announces the e-mail on the delete event
       r = await reserve(owner);
@@ -743,13 +743,13 @@ const URL = process.env.TEST_DB_URL;
         const owner = await mkOwner();
         const { id, email: e } = await reserve(owner);
         const kind = i % 4;
-        if (kind === 3) await auth.startRegistration(e, 'Real-pw-1', 'Real'); // the registration OTP is mailed before the race
+        if (kind === 3) await auth.startRegistration(e, 'Real'); // the registration OTP is mailed before the race
         if (kind === 2) await age(id, 9);
         const ops = [
           () => svc.withdraw(owner as never, id).then(() => true),
           () => svc.adminDiscard(adm as never, id, 'race').then(() => true),
           () => kit.core.discardPending(id, 'EXPIRED'), // true = discarded, false = nothing to do
-          () => auth.verifyRegistrationOtp(e, code).then(() => true),
+          () => auth.verifyRegistrationOtp(e, code, 'Real-pw-1').then(() => true),
         ];
         // force both orders: in half of the rounds the operation starts 25 ms later (the claim has finished by then), in the other half the reset does
         const resetFirst = Math.floor(i / 4) % 2 === 0;
@@ -882,8 +882,8 @@ const URL = process.env.TEST_DB_URL;
     expect(await job.sweep()).toBe(1);
     await svc.createByOwner(owner as never, { email: e }); // no 409 SUB_ACCOUNT_DECLINED_RECENTLY
     const r2 = await reserve(owner);
-    await auth.startRegistration(r2.email, 'Password1', 'N');
-    await auth.verifyRegistrationOtp(r2.email, code); // replaced by a registration
+    await auth.startRegistration(r2.email, 'N');
+    await auth.verifyRegistrationOtp(r2.email, code, 'Password1'); // replaced by a registration
     await expect(svc.createByOwner(owner as never, { email: r2.email })).rejects.toMatchObject({ code: ErrorCode.EMAIL_ALREADY_IN_USE }); // taken by the new account, not by a cooldown
   });
 

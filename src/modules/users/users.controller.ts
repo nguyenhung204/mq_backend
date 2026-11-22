@@ -25,7 +25,7 @@ import { Idempotent } from '../../common/decorators/idempotent.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { VerifyOtpDto } from '../auth/dto/verify-otp.dto';
+import { VerifyEmailChangeDto } from './dto/verify-email-change.dto';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { AVATAR_FIELD, AVATAR_MAX_BYTES } from './avatar.constants';
 import { ChangePasswordDto } from './dto/change-password.dto';
@@ -120,7 +120,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Verify OTP and persist new email' })
   verifyEmailChange(
     @CurrentUser() user: AuthUser,
-    @Body() dto: VerifyOtpDto,
+    @Body() dto: VerifyEmailChangeDto,
   ) {
     return this.usersProfileService.verifyEmailChange(
       user.id,

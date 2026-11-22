@@ -71,7 +71,6 @@ export class AuthService {
 
   async startRegistration(
     email: string,
-    password: string,
     fullName?: string,
     referrerCode?: string,
     regionCode?: string,
@@ -116,19 +115,16 @@ export class AuthService {
       }
     }
 
-    const passwordHash = await this.passwordService.hash(password);
     const cap = await this.otpService.allowCodeRequest('registration', normalizedEmail);
     if (!cap.allowed) {
       // Over the cap: no new code and NO write. The pending record belongs to the code that was already mailed: rewriting its
-      // password hash / referral code here would let whoever re-submits for an address (the cap is per e-mail, an attacker can
-      // exhaust it first) choose the password the mailbox holder's code creates the account with.
+      // referral code / region here would let whoever re-submits for an address overwrite the in-flight registration's metadata.
       this.auditThrottled('auth.register.start', normalizedEmail, cap.firstThrottle);
       return { message: 'OTP has been sent to your email', data: null };
     }
     const otp = this.otpService.generateCode();
     await this.otpService.saveRegistrationOtp(
       normalizedEmail,
-      passwordHash,
       otp,
       fullName,
       referrerCode,
@@ -166,15 +162,17 @@ export class AuthService {
   async verifyRegistrationOtp(
     email: string,
     otp: string,
+    password: string,
   ): Promise<AuthSessionResult> {
     const normalizedEmail = email.toLowerCase();
     const pending = await this.otpService.verifyRegistrationOtp(
       normalizedEmail,
       otp,
     );
+    const passwordHash = await this.passwordService.hash(password);
 
     if (pending.inviteTokenHash) {
-      return this.completeInviteRegistration(normalizedEmail, pending);
+      return this.completeInviteRegistration(normalizedEmail, passwordHash, pending);
     }
 
     // C4: an owner may have reserved this e-mail as an unclaimed sub-account. An ordinary registration NEVER becomes that
@@ -206,7 +204,7 @@ export class AuthService {
       let created: Awaited<ReturnType<typeof this.usersService.createBuyer>>;
       const input = {
         email: normalizedEmail,
-        passwordHash: pending.passwordHash,
+        passwordHash,
         roles: [UserRole.BUYER],
         fullName: pending.fullName,
         referrerId,
@@ -269,8 +267,8 @@ export class AuthService {
    */
   private async completeInviteRegistration(
     normalizedEmail: string,
+    passwordHash: string,
     pending: {
-      passwordHash: string;
       fullName: string | null;
       regionCode: string | null;
       inviteTokenHash: string | null;
@@ -278,7 +276,7 @@ export class AuthService {
   ): Promise<AuthSessionResult> {
     const created = await this.subAccounts.createFromInvite(pending.inviteTokenHash!, {
       email: normalizedEmail,
-      passwordHash: pending.passwordHash,
+      passwordHash,
       fullName: pending.fullName,
       regionCode: pending.regionCode ?? undefined,
     });
@@ -321,7 +319,6 @@ export class AuthService {
     const otp = this.otpService.generateCode();
     await this.otpService.saveRegistrationOtp(
       normalizedEmail,
-      pending.passwordHash,
       otp,
       pending.fullName,
       pending.referrerCode,

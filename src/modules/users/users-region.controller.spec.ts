@@ -42,7 +42,7 @@ describe('region API surface (C3a)', () => {
   });
 
   it('register takes an optional regionCode string', () => {
-    const base = { email: 'a@b.co', password: 'Password1' };
+    const base = { email: 'a@b.co' };
     const errs = (v: object) => validateSync(plainToInstance(RegisterDto, v));
     expect(errs(base)).toEqual([]);
     expect(errs({ ...base, regionCode: 'vn' })).toEqual([]);

@@ -128,27 +128,26 @@ describe('AuthService', () => {
   describe('Flow 01 registration', () => {
     it('startRegistration sends OTP when email is free', async () => {
       usersService.existsBlockingRegistration.mockResolvedValue(false);
-      passwordService.hash.mockResolvedValue('hashed-password');
       otpService.generateCode.mockReturnValue('123456');
 
       const result = await service.startRegistration(
         'Buyer@Example.com',
-        'Password1',
       );
 
       expect(result.message).toContain('OTP');
       expect(result.data).toBeNull();
+      expect(passwordService.hash).not.toHaveBeenCalled();
       expect(mailService.send).toHaveBeenCalled();
     });
 
     it('startRegistration rejects duplicate email', async () => {
       usersService.existsBlockingRegistration.mockResolvedValue(true);
       await expect(
-        service.startRegistration('buyer@example.com', 'Password1'),
+        service.startRegistration('buyer@example.com'),
       ).rejects.toBeInstanceOf(EmailAlreadyInUseException);
     });
 
-    it('verifyRegistrationOtp creates BUYER and returns tokens separately', async () => {
+    it('verifyRegistrationOtp verifies OTP first, hashes password, creates BUYER and returns tokens separately', async () => {
       const user = {
         id: 'user-1',
         email: 'buyer@example.com',
@@ -158,10 +157,10 @@ describe('AuthService', () => {
         roles: [UserRole.BUYER],
       };
       otpService.verifyRegistrationOtp.mockResolvedValue({
-        passwordHash: 'hashed-password',
         fullName: 'Alice Buyer',
         referrerCode: null,
       });
+      passwordService.hash.mockResolvedValue('hashed-password');
       usersService.createBuyer.mockResolvedValue({
         ...user,
         fullName: 'Alice Buyer',
@@ -177,8 +176,10 @@ describe('AuthService', () => {
       const result = await service.verifyRegistrationOtp(
         'buyer@example.com',
         '123456',
+        'Password1',
       );
 
+      expect(passwordService.hash).toHaveBeenCalledWith('Password1');
       expect(usersService.createBuyer).toHaveBeenCalledWith(
         expect.objectContaining({
           email: 'buyer@example.com',
@@ -197,6 +198,17 @@ describe('AuthService', () => {
         'user.registered',
         expect.any(Object),
       );
+    });
+
+    it('verifyRegistrationOtp does not hash password if OTP verification fails', async () => {
+      otpService.verifyRegistrationOtp.mockRejectedValue(new Error('INVALID_OTP'));
+
+      await expect(
+        service.verifyRegistrationOtp('buyer@example.com', '000000', 'Password1'),
+      ).rejects.toThrow('INVALID_OTP');
+
+      expect(passwordService.hash).not.toHaveBeenCalled();
+      expect(usersService.createBuyer).not.toHaveBeenCalled();
     });
   });
 
@@ -339,16 +351,15 @@ describe('AuthService', () => {
 
     it('N8: registration start over the cap sends nothing and writes NOTHING (the pending record belongs to the mailed code)', async () => {
       usersService.existsBlockingRegistration.mockResolvedValue(false);
-      passwordService.hash.mockResolvedValue('new-hash');
       otpService.allowCodeRequest.mockResolvedValue(over);
-      const r = await service.startRegistration('new@x.io', 'Passw0rd!', 'Name');
+      const r = await service.startRegistration('new@x.io', 'Name');
       expect(r.message).toBe('OTP has been sent to your email');
       expect(otpService.saveRegistrationOtp).not.toHaveBeenCalled();
       expect(mailService.send).not.toHaveBeenCalled();
     });
 
     it('R29: resend uses the registration kind; over the cap sends nothing', async () => {
-      otpService.getPendingRegistration.mockResolvedValue({ passwordHash: 'h', fullName: null, referrerCode: null });
+      otpService.getPendingRegistration.mockResolvedValue({ fullName: null, referrerCode: null });
       otpService.allowCodeRequest.mockResolvedValue(over);
       const r = await service.resendRegistrationOtp('New@x.io');
       expect(r.message).toBe('OTP has been resent');

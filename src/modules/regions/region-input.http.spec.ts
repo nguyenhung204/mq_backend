@@ -123,7 +123,7 @@ describe('hostile regionCode over HTTP (C3a)', () => {
 
   it.each(CODES)('POST /auth/register: %s -> 400 REGION_INVALID, no database lookup', async (_n, v) => {
     expectRegionInvalid(
-      await request(baseUrl).post('/auth/register').send({ email: 'a@b.co', password: 'Password1', regionCode: v }),
+      await request(baseUrl).post('/auth/register').send({ email: 'a@b.co', regionCode: v }),
     );
   });
 

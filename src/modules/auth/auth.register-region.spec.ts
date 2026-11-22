@@ -49,21 +49,21 @@ function build(enabled: string[] = ['TW', 'VN', 'MY', 'SG']) {
     regions as never,
     { findPendingByEmail: async () => null } as never,
   );
-  const verify = (email = 'new@x.io') => svc.verifyRegistrationOtp(email, code);
+  const verify = (email = 'new@x.io', pw = 'Password1') => svc.verifyRegistrationOtp(email, code, pw);
   return { svc, otp, users, regions, audit, verify, redis, setEnabled: (e: string[]) => { enabled.length = 0; enabled.push(...e); } };
 }
 
 describe('registration with a region (C3a)', () => {
   it('stores the chosen region (any case) and creates the user in it', async () => {
     const t = build();
-    await t.svc.startRegistration('new@x.io', 'Password1', 'N', undefined, 'vn');
+    await t.svc.startRegistration('new@x.io', 'N', undefined, 'vn');
     await t.verify();
     expect(t.users.createBuyer).toHaveBeenCalledWith(expect.objectContaining({ regionCode: 'VN' }));
   });
 
   it('no region given: the user is created without one (the column default TW applies)', async () => {
     const t = build();
-    await t.svc.startRegistration('new@x.io', 'Password1');
+    await t.svc.startRegistration('new@x.io');
     await t.verify();
     expect(t.regions.assertEnabled).not.toHaveBeenCalled();
     expect(t.users.createBuyer.mock.calls[0][0].regionCode).toBeUndefined();
@@ -71,14 +71,14 @@ describe('registration with a region (C3a)', () => {
 
   it.each(['US', 'us', '', 'XX', 'T'])('region %p is refused with REGION_INVALID and nothing is stored or sent', async (bad) => {
     const t = build();
-    await expect(t.svc.startRegistration('new@x.io', 'Password1', undefined, undefined, bad)).rejects.toBeInstanceOf(RegionInvalidException);
+    await expect(t.svc.startRegistration('new@x.io', undefined, undefined, bad)).rejects.toBeInstanceOf(RegionInvalidException);
     expect(t.redis.store.size).toBe(0);
     expect(t.users.createBuyer).not.toHaveBeenCalled();
   });
 
   it('a resend keeps the chosen region (the pending record is re-saved)', async () => {
     const t = build();
-    await t.svc.startRegistration('new@x.io', 'Password1', 'N', undefined, 'SG');
+    await t.svc.startRegistration('new@x.io', 'N', undefined, 'SG');
     await t.svc.resendRegistrationOtp('new@x.io');
     await t.verify();
     expect(t.users.createBuyer).toHaveBeenCalledWith(expect.objectContaining({ regionCode: 'SG' }));
@@ -86,16 +86,16 @@ describe('registration with a region (C3a)', () => {
 
   it('a re-submit swallowed by the request cap changes nothing: the pending region stays the one of the mailed code', async () => {
     const t = build();
-    await t.svc.startRegistration('new@x.io', 'Password1', 'N', undefined, 'MY');
+    await t.svc.startRegistration('new@x.io', 'N', undefined, 'MY');
     jest.spyOn(t.otp, 'allowCodeRequest').mockResolvedValue({ allowed: false, firstThrottle: false } as never);
-    await t.svc.startRegistration('new@x.io', 'Password2', 'N', undefined, 'VN');
-    await t.verify();
+    await t.svc.startRegistration('new@x.io', 'N', undefined, 'VN');
+    await t.verify('new@x.io', 'Password1');
     expect(t.users.createBuyer).toHaveBeenCalledWith(expect.objectContaining({ regionCode: 'MY', passwordHash: 'h:Password1' }));
   });
 
   it('a region switched off between start and verify is refused at verify, no user is created', async () => {
     const t = build();
-    await t.svc.startRegistration('new@x.io', 'Password1', 'N', undefined, 'VN');
+    await t.svc.startRegistration('new@x.io', 'N', undefined, 'VN');
     t.setEnabled(['TW']);
     await expect(t.verify()).rejects.toBeInstanceOf(RegionInvalidException);
     expect(t.users.createBuyer).not.toHaveBeenCalled();
@@ -103,7 +103,7 @@ describe('registration with a region (C3a)', () => {
 
   it('a pending record written before C3a (no regionCode field) still verifies and gets the default', async () => {
     const t = build();
-    await t.svc.startRegistration('new@x.io', 'Password1');
+    await t.svc.startRegistration('new@x.io');
     const key = [...t.redis.store.keys()].find((k) => k.includes('new@x.io'))!;
     const rec = JSON.parse(t.redis.store.get(key)!);
     delete rec.regionCode;

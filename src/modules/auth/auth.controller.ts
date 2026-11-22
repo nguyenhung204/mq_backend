@@ -41,7 +41,6 @@ export class AuthController {
   register(@Body() dto: RegisterDto) {
     return this.authService.startRegistration(
       dto.email,
-      dto.password,
       dto.fullName,
       dto.referrerCode,
       dto.regionCode,
@@ -60,6 +59,7 @@ export class AuthController {
     const result = await this.authService.verifyRegistrationOtp(
       dto.email,
       dto.otp,
+      dto.password,
     );
     this.authCookieService.setAuthCookies(response, result.tokens);
     return {

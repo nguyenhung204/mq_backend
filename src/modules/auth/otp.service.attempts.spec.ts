@@ -98,11 +98,11 @@ describe('SEC-P2-02: unauthenticated OTP flows cannot be used to lock the real o
 
   it('registration OTP: same per-(email, IP) lock and burn', async () => {
     const { svc } = build();
-    await svc.saveRegistrationOtp('new@x.io', 'hash', '123456');
+    await svc.saveRegistrationOtp('new@x.io', '123456', 'Alice');
     const v = (code: string, ip: string) => fromIp(ip, () => svc.verifyRegistrationOtp('new@x.io', code));
     for (let i = 0; i < 5; i++) await v('000000', '6.6.6.6').catch(() => undefined);
     await expect(v('123456', '6.6.6.6')).rejects.toBeInstanceOf(TooManyRequestsException);
-    await expect(v('123456', '1.1.1.1')).resolves.toMatchObject({ passwordHash: 'hash' });
+    await expect(v('123456', '1.1.1.1')).resolves.toMatchObject({ fullName: 'Alice' });
   });
 });
 
@@ -140,12 +140,12 @@ describe('OTP burn counter lifecycle (N14, N15, N20, N48, N21)', () => {
 
   it('a fresh registration code starts a fresh burn budget', async () => {
     const { svc, redis } = build();
-    await svc.saveRegistrationOtp('o@x.io', 'h', '111111');
+    await svc.saveRegistrationOtp('o@x.io', '111111', 'Alice');
     await burnWith(svc, (ip) => fromIp(ip, () => svc.verifyRegistrationOtp('o@x.io', '000000')));
-    await svc.saveRegistrationOtp('o@x.io', 'h', '222222');
+    await svc.saveRegistrationOtp('o@x.io', '222222', 'Alice');
     expect(redis.store.has('attempts:count:otp-burn:registration:o@x.io')).toBe(false);
     await expect(fromIp('3.3.3.3', () => svc.verifyRegistrationOtp('o@x.io', '000000'))).rejects.toBeInstanceOf(InvalidOtpException);
-    await expect(fromIp('4.4.4.4', () => svc.verifyRegistrationOtp('o@x.io', '222222'))).resolves.toMatchObject({ passwordHash: 'h' });
+    await expect(fromIp('4.4.4.4', () => svc.verifyRegistrationOtp('o@x.io', '222222'))).resolves.toMatchObject({ fullName: 'Alice' });
   });
 
   it('a successful verify clears the burn counter; a wrong guess does not', async () => {
@@ -160,7 +160,7 @@ describe('OTP burn counter lifecycle (N14, N15, N20, N48, N21)', () => {
 
   it('N21: 10 wrong registration attempts across IPs delete the pending registration', async () => {
     const { svc } = build();
-    await svc.saveRegistrationOtp('o@x.io', 'h', '111111');
+    await svc.saveRegistrationOtp('o@x.io', '111111');
     await burnWith(svc, (ip) => fromIp(ip, () => svc.verifyRegistrationOtp('o@x.io', '000000')));
     await expect(svc.getPendingRegistration('o@x.io')).rejects.toBeInstanceOf(RegistrationNotFoundException);
   });
@@ -192,12 +192,12 @@ describe('email normalisation, audit resource id, IPv6 bucket (N23, N24, e)', ()
   it('N24: registration-otp failure audit keeps the email out of resource_id', async () => {
     const { svc, audit } = build();
     const email = `${'x'.repeat(50)}@example.com`;
-    await svc.saveRegistrationOtp(email, 'h', '123456');
+    await svc.saveRegistrationOtp(email, '123456');
     await fromIp('1.1.1.1', () => svc.verifyRegistrationOtp(email, '000000')).catch(() => undefined);
     const call = audit.warn.mock.calls[0][0];
     expect(call.action).toBe('user.registration_otp.verify_failed');
     // N23: the audited email is the lower-cased one even for mixed-case input
-    await svc.saveRegistrationOtp('Mixed@Case.IO', 'h', '123456');
+    await svc.saveRegistrationOtp('Mixed@Case.IO', '123456');
     audit.warn.mockClear();
     await fromIp('1.1.1.1', () => svc.verifyRegistrationOtp('Mixed@Case.IO', '000000')).catch(() => undefined);
     expect(audit.warn.mock.calls[0][0].meta.email).toBe('mixed@case.io');

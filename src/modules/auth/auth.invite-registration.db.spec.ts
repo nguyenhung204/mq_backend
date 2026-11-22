@@ -35,7 +35,7 @@ const URL = process.env.TEST_DB_URL;
   const counter = async (id: string) =>
     Number((await kit.ds.query('SELECT sub_account_count AS n FROM users WHERE id = $1', [id]))[0].n);
   const pendingKeys = () => [...redis.store.keys()].filter((k) => k.startsWith('otp:register:'));
-  const verify = (e: string) => auth.verifyRegistrationOtp(e, code);
+  const verify = (e: string, pw = 'Password1') => auth.verifyRegistrationOtp(e, code, pw);
 
   beforeAll(async () => {
     kit = await openSubAccountsDb('t_invreg');
@@ -78,7 +78,7 @@ const URL = process.env.TEST_DB_URL;
   it('start with a valid token stores only its hash; verify creates the sub-account in one transaction and uses the token', async () => {
     const owner = await mkOwner();
     const { token } = (await invites.createInvite(owner as never)).data;
-    await auth.startRegistration('kid@x.io', 'Password1', 'Kid', undefined, 'VN', token);
+    await auth.startRegistration('kid@x.io', 'Kid', undefined, 'VN', token);
     const stored = pendingKeys().map((k) => redis.store.get(k)).join('|');
     expect(stored).not.toContain(token);
     expect(stored).toContain('inviteTokenHash');
@@ -99,8 +99,8 @@ const URL = process.env.TEST_DB_URL;
   it('a token cannot be mixed with a referral code, and a bad token stores nothing and sends no mail', async () => {
     const owner = await mkOwner();
     const { token } = (await invites.createInvite(owner as never)).data;
-    await expect(auth.startRegistration('a@x.io', 'Password1', 'A', 'REFCODE1', undefined, token)).rejects.toMatchObject({ code: ErrorCode.REFERRER_INVALID });
-    await expect(auth.startRegistration('a@x.io', 'Password1', 'A', undefined, undefined, 'no-such-token')).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_INVITE_INVALID });
+    await expect(auth.startRegistration('a@x.io', 'A', 'REFCODE1', undefined, token)).rejects.toMatchObject({ code: ErrorCode.REFERRER_INVALID });
+    await expect(auth.startRegistration('a@x.io', 'A', undefined, undefined, 'no-such-token')).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_INVITE_INVALID });
     expect(pendingKeys()).toHaveLength(0);
     expect(mail.send).not.toHaveBeenCalled();
   });
@@ -108,8 +108,8 @@ const URL = process.env.TEST_DB_URL;
   it('two people start with the same token: the first to verify wins, the second gets SUB_ACCOUNT_INVITE_INVALID and no account', async () => {
     const owner = await mkOwner();
     const { token } = (await invites.createInvite(owner as never)).data;
-    await auth.startRegistration('one@x.io', 'Password1', 'One', undefined, undefined, token);
-    await auth.startRegistration('two@x.io', 'Password1', 'Two', undefined, undefined, token);
+    await auth.startRegistration('one@x.io', 'One', undefined, undefined, token);
+    await auth.startRegistration('two@x.io', 'Two', undefined, undefined, token);
     const res = await Promise.allSettled([verify('one@x.io'), verify('two@x.io')]);
     expect(res.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect((res.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ code: ErrorCode.SUB_ACCOUNT_INVITE_INVALID });
@@ -122,7 +122,7 @@ const URL = process.env.TEST_DB_URL;
     const owner = await mkOwner();
     await kit.core.createUnder(owner.id, { email: 'first@x.io', passwordHash: 'h' }, 'OWNER', { id: owner.id });
     const { token } = (await invites.createInvite(owner as never)).data;
-    await auth.startRegistration('late@x.io', 'Password1', 'Late', undefined, undefined, token);
+    await auth.startRegistration('late@x.io', 'Late', undefined, undefined, token);
     await expect(verify('late@x.io')).rejects.toMatchObject({ code: ErrorCode.SUB_ACCOUNT_LIMIT });
     expect((await kit.ds.query('SELECT status FROM sub_account_invites'))[0].status).toBe('PENDING');
     expect(pendingKeys()).toHaveLength(1);
@@ -134,21 +134,21 @@ const URL = process.env.TEST_DB_URL;
   it('resend and a capped re-submit keep the invite; a re-submit WITHOUT a token makes it a normal registration', async () => {
     const owner = await mkOwner();
     const { token } = (await invites.createInvite(owner as never)).data;
-    await auth.startRegistration('r@x.io', 'Password1', 'R', undefined, undefined, token);
+    await auth.startRegistration('r@x.io', 'R', undefined, undefined, token);
     await auth.resendRegistrationOtp('r@x.io');
     jest.spyOn(otp, 'allowCodeRequest').mockResolvedValueOnce({ allowed: false, firstThrottle: false } as never);
-    await auth.startRegistration('r@x.io', 'Password2', 'R2', undefined, undefined, token);
+    await auth.startRegistration('r@x.io', 'R2', undefined, undefined, token);
     const key = pendingKeys().find((k) => k.includes('r@x.io'))!;
     expect(JSON.parse(redis.store.get(key)!).inviteTokenHash).toBeTruthy();
     // a fresh start without the token: no invite in the record, a normal account at verify
-    await auth.startRegistration('r@x.io', 'Password3', 'R3');
+    await auth.startRegistration('r@x.io', 'R3');
     expect(JSON.parse(redis.store.get(key)!).inviteTokenHash).toBeUndefined();
   });
 
   it('C02: a resent code keeps the invite: verifying with the SECOND code still creates the sub-account', async () => {
     const owner = await mkOwner();
     const { token } = (await invites.createInvite(owner as never)).data;
-    await auth.startRegistration('resent@x.io', 'Password1', 'Resent', undefined, undefined, token);
+    await auth.startRegistration('resent@x.io', 'Resent', undefined, undefined, token);
     await auth.resendRegistrationOtp('resent@x.io');
     await verify('resent@x.io');
     const [kid] = await kit.ds.query(`SELECT parent_account_id, status FROM users WHERE email = 'resent@x.io'`);
@@ -157,9 +157,9 @@ const URL = process.env.TEST_DB_URL;
   });
 
   it('a registration without a token is untouched by C4: no invite field, no sub-account columns set', async () => {
-    await auth.startRegistration('plain@x.io', 'Password1', 'Plain');
+    await auth.startRegistration('plain@x.io', 'Plain');
     const key = pendingKeys()[0];
-    expect(Object.keys(JSON.parse(redis.store.get(key)!)).sort()).toEqual(['fullName', 'otpHash', 'passwordHash', 'referrerCode', 'regionCode']);
+    expect(Object.keys(JSON.parse(redis.store.get(key)!)).sort()).toEqual(['fullName', 'otpHash', 'referrerCode', 'regionCode']);
     await verify('plain@x.io');
     const [u] = await kit.ds.query(`SELECT parent_account_id, root_account_id, sub_account_count FROM users WHERE email = 'plain@x.io'`);
     expect(u.parent_account_id).toBeNull();

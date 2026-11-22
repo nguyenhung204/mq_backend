@@ -15,7 +15,6 @@ import { RedisService } from '../../infra/redis/redis.service';
 import { PasswordService } from './password.service';
 
 export interface PendingRegistration {
-  passwordHash: string;
   otpHash: string;
   fullName: string | null;
   referrerCode: string | null;
@@ -81,7 +80,6 @@ export class OtpService {
 
   async saveRegistrationOtp(
     email: string,
-    passwordHash: string,
     otp: string,
     fullName?: string | null,
     referrerCode?: string | null,
@@ -92,7 +90,6 @@ export class OtpService {
     await this.redis.setJson(
       RedisKeys.registerOtp(email),
       {
-        passwordHash,
         otpHash,
         fullName: fullName?.trim() || null,
         referrerCode: referrerCode?.trim().toUpperCase() || null,
@@ -119,7 +116,7 @@ export class OtpService {
     email: string,
     otp: string,
   ): Promise<
-    Pick<PendingRegistration, 'passwordHash' | 'fullName' | 'referrerCode'> & {
+    Pick<PendingRegistration, 'fullName' | 'referrerCode'> & {
       regionCode: string | null;
       inviteTokenHash: string | null;
     }
@@ -133,7 +130,6 @@ export class OtpService {
       () => this.clearRegistrationOtp(email),
     );
     return {
-      passwordHash: pending.passwordHash,
       fullName: pending.fullName ?? null,
       referrerCode: pending.referrerCode ?? null,
       regionCode: pending.regionCode ?? null,
