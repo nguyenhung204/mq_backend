@@ -1,14 +1,17 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
-import { IsNumber, IsObject, IsOptional, Min } from 'class-validator';
+import { IsObject, IsOptional } from 'class-validator';
+import { IsMoneyString } from '../../../common/money/money.validators';
 
 export class UpdateProductVariantDto {
   @ApiPropertyOptional({ minimum: 0, description: 'Sell price for this SKU' })
   @IsOptional()
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0)
-  sellingPrice?: number;
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '999999999999.99',
+  })
+  sellingPrice?: string | number;
 
   @ApiPropertyOptional({
     type: 'object',

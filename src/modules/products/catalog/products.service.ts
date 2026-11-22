@@ -35,7 +35,7 @@ const SENSITIVE_FIELDS = [
 
 export interface CreateProductVariantInput {
   sku: string;
-  sellingPrice: number;
+  sellingPrice: number | string;
   options?: Record<string, string>;
 }
 

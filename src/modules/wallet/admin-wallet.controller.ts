@@ -7,8 +7,8 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
-import { IsNumber, IsOptional, IsString, IsUUID, Length, Max, Min } from 'class-validator';
+import { IsOptional, IsString, IsUUID, Length } from 'class-validator';
+import { IsMoneyString } from '../../common/money/money.validators';
 import { Permission } from '../../common/constants/permissions';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Idempotent } from '../../common/decorators/idempotent.decorator';
@@ -24,13 +24,17 @@ class AdjustWalletDto {
   userId: string;
 
   @ApiProperty({
-    description: 'Signed amount: positive credit, negative debit available',
+    description: 'Signed amount: positive credit, negative debit available (non-zero, ±1,000,000)',
+    example: '100.00',
   })
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(-1_000_000)
-  @Max(1_000_000)
-  amount: number;
+  @IsMoneyString({
+    allowZero: false,
+    allowNegative: true,
+    maxDecimals: 2,
+    minValue: '-1000000',
+    maxValue: '1000000',
+  })
+  amount: string | number;
 
   @ApiPropertyOptional()
   @IsOptional()

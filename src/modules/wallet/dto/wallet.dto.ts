@@ -17,6 +17,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { IsMoneyString } from '../../../common/money/money.validators';
 
 export class ConfirmWalletPinDto {
   @ApiProperty({ minLength: 6, maxLength: 6 })
@@ -83,11 +84,14 @@ export class TransferDto {
   @IsUUID()
   userId?: string;
 
-  @ApiProperty()
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0.01)
-  amount: number;
+  @ApiProperty({ example: '10.00' })
+  @IsMoneyString({
+    allowZero: false,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '999999999999.99',
+  })
+  amount: string | number;
 
   @ApiProperty()
   @IsString()
@@ -119,11 +123,14 @@ export class BankInfoDto {
 }
 
 export class WithdrawDto {
-  @ApiProperty()
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0.01)
-  amount: number;
+  @ApiProperty({ example: '10.00' })
+  @IsMoneyString({
+    allowZero: false,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '999999999999.99',
+  })
+  amount: string | number;
 
   @ApiProperty({ type: BankInfoDto })
   @IsObject()

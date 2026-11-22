@@ -25,7 +25,6 @@ import {
   Allow,
   IsBoolean,
   IsInt,
-  IsNumber,
   IsObject,
   IsOptional,
   IsString,
@@ -35,6 +34,7 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
+import { IsMoneyString, IsStrictInt } from '../../common/money/money.validators';
 import { Permission } from '../../common/constants/permissions';
 import { UserStatus } from '../../common/constants/user-status';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -60,10 +60,8 @@ import { MlmRankPromotionService } from './mlm-rank-promotion.service';
 import { MlmService } from './mlm.service';
 
 class SetRankDto {
-  @ApiProperty({ minimum: 1 })
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
+  @ApiProperty({ minimum: 1, maximum: 10 })
+  @IsStrictInt({ min: 1, max: 10 })
   rank: number;
 }
 
@@ -85,11 +83,13 @@ class SetReferralRateDto {
   })
   @Allow()
   @ValidateIf((_, v) => v !== null && v !== undefined)
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 4 })
-  @Min(0)
-  @Max(10)
-  ratePercent: number | null;
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 4,
+    maxValue: '10',
+  })
+  ratePercent: string | number | null;
 }
 
 class ReconcileRanksDto {
@@ -226,11 +226,13 @@ class UpdateRankConfigDto {
     maximum: 13,
   })
   @IsOptional()
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 4 })
-  @Min(0)
-  @Max(13)
-  teamPercent?: number;
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 4,
+    maxValue: '13',
+  })
+  teamPercent?: string | number;
 
   @ApiPropertyOptional({
     description: 'Referral commission percent (0–10)',
@@ -238,11 +240,13 @@ class UpdateRankConfigDto {
     maximum: 10,
   })
   @IsOptional()
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 4 })
-  @Min(0)
-  @Max(10)
-  referralPercent?: number;
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 4,
+    maxValue: '10',
+  })
+  referralPercent?: string | number;
 
   @ApiPropertyOptional({
     nullable: true,
@@ -250,10 +254,7 @@ class UpdateRankConfigDto {
   })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
-  @Type(() => Number)
-  @IsInt()
-  @Min(5)
-  @Max(10)
+  @IsStrictInt({ min: 5, max: 10 })
   globalFundTier?: number | null;
 
   @ApiPropertyOptional({ description: 'Whether this rank is active' })
@@ -263,10 +264,7 @@ class UpdateRankConfigDto {
 
 class CreateRankConfigDto {
   @ApiProperty({ description: 'Rank number 0–10 (must not exist yet)', minimum: 0, maximum: 10 })
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(10)
+  @IsStrictInt({ min: 0, max: 10 })
   rank: number;
 
   @ApiProperty({ description: 'Display name (fallback / default)' })
@@ -283,42 +281,37 @@ class CreateRankConfigDto {
   nameI18n?: Record<string, string>;
 
   @ApiProperty({ description: 'Team commission percent (0–13)', minimum: 0, maximum: 13 })
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 4 })
-  @Min(0)
-  @Max(13)
-  teamPercent: number;
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 4,
+    maxValue: '13',
+  })
+  teamPercent: string | number;
 
   @ApiProperty({ description: 'Referral commission percent (0–10)', minimum: 0, maximum: 10 })
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 4 })
-  @Min(0)
-  @Max(10)
-  referralPercent: number;
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 4,
+    maxValue: '10',
+  })
+  referralPercent: string | number;
 
   @ApiPropertyOptional({ nullable: true, description: 'Global fund tier 5–10 or null' })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
-  @Type(() => Number)
-  @IsInt()
-  @Min(5)
-  @Max(10)
+  @IsStrictInt({ min: 5, max: 10 })
   globalFundTier?: number | null;
 }
 
 class CreatePromotionRuleDto {
   @ApiProperty({ minimum: 0, maximum: 10 })
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(10)
+  @IsStrictInt({ min: 0, max: 10 })
   fromRank: number;
 
   @ApiProperty({ minimum: 0, maximum: 10 })
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(10)
+  @IsStrictInt({ min: 0, max: 10 })
   toRank: number;
 
   @ApiProperty({ enum: ['qualify_orders', 'f1_rank', 'seller_granted'] })
@@ -328,35 +321,24 @@ class CreatePromotionRuleDto {
   @ApiPropertyOptional({ nullable: true, minimum: 0, maximum: 10 })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(10)
+  @IsStrictInt({ min: 0, max: 10 })
   requiredF1Rank?: number | null;
 
-  @ApiPropertyOptional({ minimum: 0, default: 0 })
+  @ApiPropertyOptional({ minimum: 0, maximum: 10_000, default: 0 })
   @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
+  @IsStrictInt({ min: 0, max: 10_000 })
   count?: number;
 }
 
 class UpdatePromotionRuleDto {
   @ApiPropertyOptional({ minimum: 0, maximum: 10 })
   @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(10)
+  @IsStrictInt({ min: 0, max: 10 })
   fromRank?: number;
 
   @ApiPropertyOptional({ minimum: 0, maximum: 10 })
   @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(10)
+  @IsStrictInt({ min: 0, max: 10 })
   toRank?: number;
 
   @ApiPropertyOptional({ enum: ['qualify_orders', 'f1_rank', 'seller_granted'] })
@@ -367,17 +349,12 @@ class UpdatePromotionRuleDto {
   @ApiPropertyOptional({ nullable: true, minimum: 0, maximum: 10 })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(10)
+  @IsStrictInt({ min: 0, max: 10 })
   requiredF1Rank?: number | null;
 
-  @ApiPropertyOptional({ minimum: 0 })
+  @ApiPropertyOptional({ minimum: 0, maximum: 10_000 })
   @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
+  @IsStrictInt({ min: 0, max: 10_000 })
   count?: number;
 
   @ApiPropertyOptional()
@@ -660,7 +637,9 @@ export class AdminMlmController {
     return this.ops.setReferralRateOverride(
       actor,
       userId,
-      dto.ratePercent ?? null,
+      dto.ratePercent === null || dto.ratePercent === undefined
+        ? null
+        : Number(dto.ratePercent),
     );
   }
 

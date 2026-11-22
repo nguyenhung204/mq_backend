@@ -12,6 +12,10 @@ import { PaginationInput, toPaginatedData } from '../../common/pagination';
 import { RbacService } from '../../common/rbac/rbac.service';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { Product } from '../products/entities/product.entity';
+import {
+  centsBigIntToString,
+  parseDecimalToCentsBigInt,
+} from '../../common/money/money.util';
 import { ShopsService } from '../shops/shops.service';
 import { Variant } from './entities/variant.entity';
 import { VariantRepository } from './variant.repository';
@@ -20,7 +24,7 @@ import { WarehouseInventoryRepository } from './warehouse-inventory.repository';
 export interface CreateVariantInput {
   productId: string;
   sku: string;
-  sellingPrice: number;
+  sellingPrice: number | string;
   options?: Record<string, string>;
   isEnrollmentPackage?: boolean;
 }
@@ -67,7 +71,10 @@ export class VariantService {
       shopId: shop.id,
       productId: product.id,
       sku,
-      sellingPrice: Number(input.sellingPrice).toFixed(2),
+      sellingPrice: centsBigIntToString(
+        parseDecimalToCentsBigInt(input.sellingPrice, 2),
+        2,
+      ),
       options: input.options ?? null,
       images: [],
       isEnrollmentPackage: input.isEnrollmentPackage ?? false,

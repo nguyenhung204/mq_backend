@@ -1,5 +1,9 @@
 import { forwardRef, Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import {
+  centsBigIntToString,
+  parseDecimalToCentsBigInt,
+} from '../../common/money/money.util';
 import { Repository } from 'typeorm';
 import { NotificationType } from '../../common/constants/notification-type';
 import { MlmRankInvalidException } from '../../common/errors/domain.exceptions';
@@ -164,8 +168,8 @@ export class MlmRankConfigService {
     input: {
       name?: string;
       nameI18n?: Record<string, string>;
-      teamPercent?: number;
-      referralPercent?: number;
+      teamPercent?: number | string;
+      referralPercent?: number | string;
       globalFundTier?: number | null;
       isActive?: boolean;
     },
@@ -177,10 +181,16 @@ export class MlmRankConfigService {
     if (input.name !== undefined) cfg.name = input.name;
     if (input.nameI18n !== undefined) cfg.nameI18n = input.nameI18n;
     if (input.teamPercent !== undefined) {
-      cfg.teamPercent = Number(input.teamPercent).toFixed(4);
+      cfg.teamPercent = centsBigIntToString(
+        parseDecimalToCentsBigInt(input.teamPercent, 4),
+        4,
+      );
     }
     if (input.referralPercent !== undefined) {
-      cfg.referralPercent = Number(input.referralPercent).toFixed(4);
+      cfg.referralPercent = centsBigIntToString(
+        parseDecimalToCentsBigInt(input.referralPercent, 4),
+        4,
+      );
     }
     if (input.globalFundTier !== undefined) {
       cfg.globalFundTier = input.globalFundTier;
@@ -288,8 +298,8 @@ export class MlmRankConfigService {
       rank: number;
       name: string;
       nameI18n?: Record<string, string>;
-      teamPercent: number;
-      referralPercent: number;
+      teamPercent: number | string;
+      referralPercent: number | string;
       globalFundTier?: number | null;
     },
   ) {
@@ -302,8 +312,14 @@ export class MlmRankConfigService {
       rank: input.rank,
       name: input.name,
       nameI18n: input.nameI18n ?? {},
-      teamPercent: Number(input.teamPercent).toFixed(4),
-      referralPercent: Number(input.referralPercent).toFixed(4),
+      teamPercent: centsBigIntToString(
+        parseDecimalToCentsBigInt(input.teamPercent, 4),
+        4,
+      ),
+      referralPercent: centsBigIntToString(
+        parseDecimalToCentsBigInt(input.referralPercent, 4),
+        4,
+      ),
       globalFundTier: input.globalFundTier ?? null,
       isActive: true,
     });

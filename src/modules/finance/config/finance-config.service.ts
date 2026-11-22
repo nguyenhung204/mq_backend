@@ -12,6 +12,7 @@ import { resolvePermissionScope } from '../../../common/rbac/role-permission.mat
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { DEFAULT_POINT_USD_VALUE } from '../../../common/constants/wallet.constants';
+import { parseStrictDecimalString } from '../../../common/money/money.util';
 import { resolvePointUsdValue } from '../../commission/points-conversion';
 import { CreateFinanceConfigDto } from '../dto/finance-config.dto';
 import { FinanceConfig } from '../entities/finance-config.entity';
@@ -198,27 +199,38 @@ export class FinanceConfigService {
     return String(Number(n.toFixed(8)));
   }
 
-  /** M13: a percent must be a finite number in [0, 100]. */
+  /** M13: a percent must be a finite number in [0, 100] with at most 2 decimals. */
   private assertPercent(field: string, raw: string): void {
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n < 0 || n > 100) {
-      throw new BadRequestException(`${field} must be a number between 0 and 100`);
+    const res = parseStrictDecimalString(raw, {
+      allowZero: true,
+      allowNegative: false,
+      maxDecimals: 2,
+      maxValue: '100',
+    });
+    if (!res.ok) {
+      throw new BadRequestException(
+        `${field} must be a number between 0 and 100 (${res.message})`,
+      );
     }
   }
 
   private async resolvePointUsdValueInput(raw: string | undefined): Promise<string> {
-    const trimmed = raw?.trim();
-    if (!trimmed) {
+    if (raw === undefined) {
       const active = await this.repo.findActive();
       return this.formatPointUsdStored(active?.pointUsdValue);
     }
-    const n = Number(trimmed);
-    if (!Number.isFinite(n) || n <= 0 || n > 100) {
+    const res = parseStrictDecimalString(raw, {
+      allowZero: false,
+      allowNegative: false,
+      maxDecimals: 8,
+      maxValue: '100',
+    });
+    if (!res.ok) {
       throw new BadRequestException(
-        'pointUsdValue must be a number greater than 0 and at most 100',
+        `pointUsdValue must be a number greater than 0 and at most 100 (${res.message})`,
       );
     }
-    return String(Number(n.toFixed(8)));
+    return String(Number(res.canonical));
   }
 
   private assertCanManage(actor: AuthUser): void {

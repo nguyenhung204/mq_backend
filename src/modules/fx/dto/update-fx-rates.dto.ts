@@ -1,15 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
-  IsNumber,
   IsObject,
   IsOptional,
   IsString,
-  Max,
   MaxLength,
-  Min,
   ValidateNested,
 } from 'class-validator';
+import { IsMoneyString } from '../../../common/money/money.validators';
 
 /**
  * Rates are 1 TWD in the quote currency. Upper bounds are sanity caps ~100x the
@@ -17,32 +15,44 @@ import {
  */
 export class FxQuoteRatesDto {
   @ApiProperty({ example: 0.1269 })
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0.00000001)
-  @Max(10)
-  MYR: number;
+  @IsMoneyString({
+    allowZero: false,
+    allowNegative: false,
+    maxDecimals: 8,
+    minValue: '0.00000001',
+    maxValue: '10',
+  })
+  MYR: string | number;
 
   @ApiProperty({ example: 814.09 })
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0.00000001)
-  @Max(100000)
-  VND: number;
+  @IsMoneyString({
+    allowZero: false,
+    allowNegative: false,
+    maxDecimals: 8,
+    minValue: '0.00000001',
+    maxValue: '100000',
+  })
+  VND: string | number;
 
   @ApiProperty({ example: 0.0398 })
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0.00000001)
-  @Max(10)
-  SGD: number;
+  @IsMoneyString({
+    allowZero: false,
+    allowNegative: false,
+    maxDecimals: 8,
+    minValue: '0.00000001',
+    maxValue: '10',
+  })
+  SGD: string | number;
 
   @ApiProperty({ example: 0.031 })
-  @Type(() => Number)
-  @IsNumber()
-  @Min(0.00000001)
-  @Max(10)
-  USD: number;
+  @IsMoneyString({
+    allowZero: false,
+    allowNegative: false,
+    maxDecimals: 8,
+    minValue: '0.00000001',
+    maxValue: '10',
+  })
+  USD: string | number;
 }
 
 export class UpdateFxRatesDto {

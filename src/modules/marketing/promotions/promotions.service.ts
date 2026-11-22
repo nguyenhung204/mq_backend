@@ -19,6 +19,7 @@ import {
   ShopNotFoundException,
 } from '../../../common/errors/domain.exceptions';
 import { toPaginatedData } from '../../../common/pagination';
+import { parseStrictDecimalString } from '../../../common/money/money.util';
 import { resolvePermissionScope } from '../../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
@@ -462,14 +463,32 @@ export class PromotionsService {
           'discountValue is required for VOUCHER (fixed amount off)',
         );
       }
-      return { discountValue: input.discountValue, code: normalized };
+      const parsed = parseStrictDecimalString(input.discountValue, {
+        allowZero: false,
+        allowNegative: false,
+        maxDecimals: 2,
+        maxValue: '999999999999.99',
+      });
+      if (!parsed.ok) {
+        throw new PromoDiscountRequiredException(parsed.message);
+      }
+      return { discountValue: parsed.canonical, code: normalized };
     }
 
     // PERCENT | FIXED
     if (input.discountValue === undefined || input.discountValue === '') {
       throw new PromoDiscountRequiredException();
     }
-    return { discountValue: input.discountValue, code: null };
+    const parsed = parseStrictDecimalString(input.discountValue, {
+      allowZero: false,
+      allowNegative: false,
+      maxDecimals: 2,
+      maxValue: input.type === PromotionType.PERCENT ? '100' : '999999999999.99',
+    });
+    if (!parsed.ok) {
+      throw new PromoDiscountRequiredException(parsed.message);
+    }
+    return { discountValue: parsed.canonical, code: null };
   }
 
   private normalizeCode(code?: string | null): string | null {

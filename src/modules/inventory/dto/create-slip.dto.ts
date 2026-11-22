@@ -4,14 +4,13 @@ import {
   ArrayMinSize,
   IsArray,
   IsEnum,
-  IsInt,
   IsOptional,
   IsString,
   MaxLength,
-  Min,
   ValidateNested,
 } from 'class-validator';
 import { InventorySlipType } from '../../../common/constants/inventory-slip-type';
+import { IsStrictInt } from '../../../common/money/money.validators';
 
 export class CreateSlipItemDto {
   @ApiProperty({ maxLength: 64, example: 'MOUSE-001' })
@@ -19,10 +18,8 @@ export class CreateSlipItemDto {
   @MaxLength(64)
   sku: string;
 
-  @ApiProperty({ minimum: 1, example: 50 })
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
+  @ApiProperty({ minimum: 1, maximum: 1_000_000, example: 50 })
+  @IsStrictInt({ min: 1, max: 1_000_000 })
   quantity: number;
 }
 
