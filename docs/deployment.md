@@ -457,3 +457,77 @@ UPDATE users SET consecutive_qualifying_months = 0, last_loyalty_qualified_month
   2. Check `SELECT count(*) FROM dividend_settlement_items WHERE quarter='2026Q3' AND status='CREDITED';` must be 0.
   3. `BEGIN; CREATE TABLE dividend_failed_2026q3_settlements AS SELECT * FROM dividend_settlements WHERE quarter='2026Q3'; CREATE TABLE dividend_failed_2026q3_items AS SELECT * FROM dividend_settlement_items WHERE quarter='2026Q3'; ALTER TABLE dividend_settlement_items DISABLE TRIGGER USER; ALTER TABLE dividend_settlements DISABLE TRIGGER USER; DELETE FROM dividend_settlement_items WHERE quarter='2026Q3'; DELETE FROM dividend_settlements WHERE quarter='2026Q3'; ALTER TABLE dividend_settlements ENABLE TRIGGER USER; ALTER TABLE dividend_settlement_items ENABLE TRIGGER USER; INSERT INTO audit_logs (level, action, outcome, resource_type, resource_id, reason) VALUES ('warn', 'admin.dividend.settlement.manual_reset', 'success', 'dividend_settlement', '2026Q3', '<ticket and why>'); COMMIT;` (the triggers are re-enabled before COMMIT; the backup tables keep the evidence).
   4. The next hourly run (or the run route) takes a new snapshot of the quarter from the then-current report.
+
+---
+
+## 21. Danh sách bảng, cột, trigger, chỉ mục mới cần bổ sung vào `deploy/initdb/`
+
+Thư mục `deploy/initdb/` hiện dừng ở mốc trước các migration `1724100000000..1724830000000`. Nếu triển khai bằng `deploy/initdb/` thay vì chạy TypeORM migrations, cần bổ sung đầy đủ các đối tượng sau (theo đúng thứ tự phụ thuộc migration):
+
+### 21.1 Bảng mới (`CREATE TABLE`)
+| Bảng | Migration nguồn | Ghi chú |
+|---|---|---|
+| `order_proof_files` | `1724300000000-OrderProofRetention` (+ `1724710000000`) | Lưu vòng đời biên lai, hạn giữ 2 năm và lịch nhắc 30 ngày (`notice_before_30d_at`, `notice_before_15d_at`) |
+| `notification_targets` | `1724400000000-NotificationCenter` | Đích gửi thông báo theo nhóm/shop/role |
+| `notification_users` | `1724400000000-NotificationCenter` | Trạng thái đọc/xóa từng người nhận thông báo |
+| `order_refund_obligations` | `1724600000000-OrderRefundObligations` | Nghĩa vụ hoàn tiền đơn hàng |
+| `wash_trading_flags` | `1724630000000-WashTradingFlags` | Cờ cảnh báo tự mua tự bán (wash trading) |
+| `system_settings` | `1724700000000-SystemSettings` | Cấu hình hệ thống (`taxEnabled`, `taxRatePercent`, `dividendAutoCreditEnabled`, `dividendAutoCreditFromQuarter`, v.v.) |
+| `system_settings_history` | `1724700000000-SystemSettings` | Lịch sử đổi cài đặt kèm lý do (append-only) |
+| `dividend_rates` | `1724740000000-DividendRates` | Lịch sử tỷ lệ chia cổ tức theo ngày hiệu lực |
+| `dividend_slot_entries` | `1724750000000-DividendSlots` | Sổ cái cấp/chuyển suất cổ tức (append-only) |
+| `order_paid_at_history` | `1724780000000-OrderPaidAtHistory` | Lịch sử SUPER_ADMIN sửa ngày thanh toán đơn |
+| `commission_base_orders` | `1724790000000-OrderRefundCommissionState` | Ảnh chụp tập đơn gốc tính TEAM/GLOBAL phục vụ thu hồi C1 |
+| `refund_cases` | `1724800000000-RefundCases` | Ca hoàn tiền C2 (`OPEN`, `SELLER_MARKED_PAID`, `BUYER_DISPUTED`, `CLOSED`, `ADMIN_OVERRIDE`) |
+| `refund_case_events` | `1724800000000-RefundCases` | Lịch sử sự kiện ca hoàn (append-only) |
+| `regions` | `1724810000000-CountryRegions` | Danh mục vùng quốc gia (`TW`, `VN`, `MY`, `SG`) |
+| `sub_account_invites` | `1724820000000-SubAccounts` | Lời mời đăng ký tài khoản con dùng 1 lần (lưu `token_hash`) |
+| `dividend_settlements` | `1724830000000-DividendSettlements` | Ảnh chụp quyết toán cổ tức theo quý (`RUNNING`/`COMPLETED`/`FAILED`) |
+| `dividend_settlement_items` | `1724830000000-DividendSettlements` | Chi tiết chia cổ tức từng tài khoản (`attempts`, `last_error`, `last_attempt_at`) |
+
+### 21.2 Cột mới bổ sung vào bảng hiện có (`ALTER TABLE ... ADD COLUMN`)
+| Bảng | Các cột mới | Migration nguồn |
+|---|---|---|
+| `orders` | `payment_first_proof_at`, `payment_reject_count`, `payment_dispute_reason`, `payment_proof_history` | `1724100000000` |
+| `orders` | `payment_proof_purged_at`, `evidence_purged_count`, `refund_proof_purged_at` | `1724300000000` |
+| `orders` | `stale_bill_reminded_on`, `payment_reuploaded_at` | `1724720000000`, `1724770000000` |
+| `orders` | `sales_eligible_before_refund_at`, `commission_refund_applied_cents`, `commission_refund_attempt_at` | `1724790000000` |
+| `orders` | `region_code` (`VARCHAR(8) NOT NULL` sau backfill, không default) | `1724810000000` |
+| `finance_configs` | `point_usd_value` (`NUMERIC(18,8) DEFAULT 0.99999`) | `1724200000000` |
+| `notifications` | `created_by`, `expires_at`, `recipient_count`, `user_id`, `read_at` | `1724400000000` |
+| `rma_requests` | `refund_amount` (`numeric(14,2)`), `refund_currency` (`varchar(8)`) | `1724620000000` |
+| `backups` | `scheduled` (`boolean DEFAULT false`), `pruned_at` (`TIMESTAMPTZ`) | `1724730000000` |
+| `users` | `region_code` (`varchar(8) DEFAULT 'TW'`) | `1724810000000` |
+| `users` | `parent_account_id` (`uuid`), `root_account_id` (`uuid`), `sub_account_count` (`integer DEFAULT 0`) | `1724820000000` |
+| `quarterly_rank_snapshots` | `region_code` (`varchar(8) DEFAULT 'TW'`) | `1724810000000` |
+
+### 21.3 Trigger, Function & Ràng buộc (`CHECK` / `FK`) mới
+- **Ràng buộc bảng:**
+  - `chk_wallets_balances_non_negative` trên `wallets` (`1724500000000`).
+  - `chk_regions_code` + `pk_regions` trên `regions` và FK `region_code -> regions(code)` trên `users`, `orders`, `quarterly_rank_snapshots` (`1724810000000`).
+  - `CHECK` trạng thái/số tiền/parent<>self trên `refund_cases` (`1724800000000`), `users` (`1724820000000`), `dividend_settlements` & `dividend_settlement_items` (`1724830000000`).
+- **Triggers bảo vệ bất biến & append-only (cùng `append_only_truncate_guard`):**
+  - `trg_system_settings_history_append_only` (`1724700000000`).
+  - `trg_dividend_rates_guard` (`1724740000000`), `trg_dividend_slot_entries_append_only` (`1724750000000`).
+  - `trg_*_no_truncate` trên các bảng append-only (`1724760000000`, `1724780000000`, `1724790000000`, `1724800000000`, `1724830000000`).
+  - `trg_order_paid_at_history_append_only` (`1724780000000`), `trg_commission_base_orders_append_only` (`1724790000000`).
+  - `trg_refund_case_events_append_only`, `trg_refund_cases_guard`, `trg_refund_case_events_insert_guard`, `refund_case_events_case_check`, `refund_cases_event_check` (`1724800000000`).
+  - `trg_orders_region_immutable` (`1724810000000`).
+  - `trg_users_fill_root_account`, `trg_users_account_tree_immutable` (`1724820000000`).
+  - `trg_dividend_settlements_guard`, `trg_dividend_settlement_items_guard`, `trg_dividend_settlements_no_truncate`, `trg_dividend_settlement_items_no_truncate` (`1724830000000`).
+
+### 21.4 Chỉ mục mới (`INDEX` / `UNIQUE INDEX`)
+- `orders`: `idx_orders_pending_proof_review` (`1724100000000`), `idx_orders_region_code` (`1724810000000`).
+- `order_proof_files`: `idx_order_proof_files_order_id`, `_rma_id`, `_purge`, `_notice30`, `_notice45` (`1724300000000`).
+- `notifications` / `notification_targets` / `notification_users`: `uq_notification_users_notif_user`, `idx_notification_targets_notification_id`, `_type_value`, `_shop_id`, `idx_notification_users_user_id`, `idx_notifications_created_at` (`1724400000000`).
+- `order_refund_obligations`: `uq_order_refund_obligations_order_id`, `idx_order_refund_obligations_status` (`1724600000000`).
+- `stock_ledger`: `uq_stock_ledger_slip_item_type` (`1724610000000`).
+- `wash_trading_flags`: `uq_wash_trading_flags_order_rule`, `idx_wash_trading_flags_created` (`1724630000000`).
+- `system_settings_history`: `idx_system_settings_history_key_at` (`1724700000000`).
+- `dividend_rates` / `dividend_slot_entries`: `uq_dividend_rates_seq`, `idx_dividend_rates_effective`, `uq_dividend_slot_entries_seq`, `idx_dividend_slot_entries_user_quarter`, `idx_dividend_slot_entries_transfer` (`1724740000000`, `1724750000000`).
+- `order_paid_at_history`: `idx_order_paid_at_history_order` (`1724780000000`).
+- `commission_base_orders` & `commission_ledger`: `idx_commission_base_orders_order`, `idx_commission_ledger_base_run` (`1724790000000`), `idx_commission_ledger_movement_at` (`1724800000000`).
+- `refund_cases` / `refund_case_events`: `uq_refund_cases_source`, `idx_refund_cases_status_created`, `_shop`, `_buyer`, `_order`, `uq_refund_case_events_seq` (`1724800000000`).
+- `users` & `sub_account_invites`: `idx_users_parent_account_id`, `idx_users_root_account_id`, `idx_users_pending_activation_created`, `uq_sub_account_invites_token_hash`, `idx_sub_account_invites_parent_status` (`1724820000000`).
+- `dividend_settlements` / `dividend_settlement_items` / `wallet_transactions`: `uq_dividend_settlements_quarter`, `uq_dividend_settlement_items_quarter_user`, `idx_dividend_settlement_items_quarter_status`, `_user`, `uq_dividend_settlement_items_wallet_tx`, `uq_wallet_transactions_dividend_ref` (`1724830000000`).
+
