@@ -1,5 +1,6 @@
+import { IsNull } from 'typeorm';
 import { Injectable } from '@nestjs/common';
-import { OnEvent } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
@@ -12,6 +13,7 @@ import { NotificationType } from '../../common/constants/notification-type';
 import {
   ORDER_SALES_ELIGIBLE_EVENT,
   OrderSalesEligiblePayload,
+  SUB_ACCOUNT_REFERRAL_EVENT,
 } from '../../common/constants/order-events';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
@@ -41,6 +43,7 @@ export class ReferralCommissionListener {
     private readonly rankConfig: MlmRankConfigService,
     private readonly audit: AuditLogger,
     private readonly notify: WalletNotifyService,
+    private readonly events: EventEmitter2,
   ) {}
 
   @OnEvent(ORDER_SALES_ELIGIBLE_EVENT)
@@ -83,6 +86,8 @@ export class ReferralCommissionListener {
     if (!referrer) return;
 
     if (referrer.status === UserStatus.DELETED) return;
+    // C4: an unclaimed sub-account (nobody can log in to it) is never paid a REFERRAL
+    if (referrer.status === UserStatus.PENDING_ACTIVATION) return;
 
     if (!referrer.roles?.includes(UserRole.SELLER)) {
       this.audit.info({
@@ -129,6 +134,7 @@ export class ReferralCommissionListener {
     const payout = Number((base * rate).toFixed(2));
     if (!(payout > 0)) return;
 
+    const selfDealing = Boolean(buyer.parentAccountId && buyer.parentAccountId === referrer.id);
     await this.commissions.creditIdempotent({
       type: CommissionType.REFERRAL,
       beneficiaryUserId: referrer.id,
@@ -146,8 +152,35 @@ export class ReferralCommissionListener {
         joiningOrderId: order.id,
         referrerMustBeSeller: true,
         policyVersion: COMMISSION_POLICY_VERSION,
+        // C4 (client Q3: pays like any referral, never blocked): a sub-account's order pays its OWN owner. Only a mark for
+        // accounting and the admin warning (wash-trading flag SUB_ACCOUNT_REFERRAL); amount and rate are untouched.
+        ...(selfDealing ? { selfDealing: true, selfDealingKind: 'SUB_ACCOUNT_OWNER' } : {}),
       },
     });
+    // the admin warning (wash-trading flag) follows the credit: only a REFERRAL that was really paid is flagged
+    if (selfDealing) {
+      this.events.emit(SUB_ACCOUNT_REFERRAL_EVENT, {
+        orderId: order.id,
+        buyerId: buyer.id,
+        shopId: order.shopId,
+        subtotal: String(order.subtotal),
+      });
+    }
+
+    // C1-1: an order refunded (fully or partly) before it became eligible has
+    // nothing to reverse yet; reduce the fresh row to what is still owed. A failure
+    // here is picked up by the hourly sweep, it never fails the credit.
+    try {
+      await this.commissions.reconcileRefundForOrder(order.id);
+    } catch (err) {
+      this.audit.error({
+        action: 'commission.refund.reconcile',
+        outcome: 'failure',
+        resourceType: 'order',
+        resourceId: order.id,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   /** Returns true if this order is (or becomes) the buyer's joining order. */
@@ -158,7 +191,8 @@ export class ReferralCommissionListener {
     if (order.isJoining) {
       if (!buyer.joiningOrderId) {
         buyer.joiningOrderId = order.id;
-        await this.userRepo.save(buyer);
+        // one column, only while still unset: never write the whole (possibly stale) user back
+        await this.userRepo.update({ id: buyer.id, joiningOrderId: IsNull() }, { joiningOrderId: order.id });
       }
       return true;
     }
@@ -172,10 +206,11 @@ export class ReferralCommissionListener {
       if (lockedBuyer.joiningOrderId) {
         return lockedBuyer.joiningOrderId === order.id;
       }
-      lockedBuyer.joiningOrderId = order.id;
-      await em.getRepository(User).save(lockedBuyer);
+      await em.getRepository(User).update({ id: lockedBuyer.id }, { joiningOrderId: order.id });
+      // ONLY is_joining: `order` was read before this transaction and a full save would write its old status back
+      // over a newer one (a REFUNDED order reverted to DELIVERED)
+      await em.getRepository(Order).update({ id: order.id }, { isJoining: true });
       order.isJoining = true;
-      await em.getRepository(Order).save(order);
       buyer.joiningOrderId = order.id;
       return true;
     });

@@ -80,4 +80,41 @@ const URL = process.env.TEST_DB_URL;
     await ds.query('SELECT 1 FROM system_settings_history');
     await qr.release();
   });
+
+  it('C1-8 getAsOf: the value in force at an instant, from the append-only history (default before the first change)', async () => {
+    const svc = new SettingsService(ds, audit as never);
+    await svc.set(actor, 'taxEnabled', true, 'on');
+    await svc.set(actor, 'taxRatePercent', 5, 'five');
+    await svc.set(actor, 'taxEnabled', false, 'off again');
+    // fix the history instants so the test does not depend on the wall clock
+    await ds.query(`ALTER TABLE system_settings_history DISABLE TRIGGER USER`);
+    await ds.query(`UPDATE system_settings_history SET at = '2099-01-10T00:00:00Z' WHERE key = 'taxEnabled' AND new_value = 'true'::jsonb`);
+    await ds.query(`UPDATE system_settings_history SET at = '2099-01-20T00:00:00Z' WHERE key = 'taxEnabled' AND new_value = 'false'::jsonb`);
+    await ds.query(`UPDATE system_settings_history SET at = '2099-01-12T00:00:00Z' WHERE key = 'taxRatePercent'`);
+    await ds.query(`ALTER TABLE system_settings_history ENABLE TRIGGER USER`);
+    const fresh = new SettingsService(ds, audit as never);
+    const at = (d: string) => new Date(`${d}T00:00:00Z`);
+    await expect(fresh.getAsOf('taxEnabled', at('2099-01-01'))).resolves.toBe(false); // default before the first change
+    await expect(fresh.getAsOf('taxEnabled', at('2099-01-10'))).resolves.toBe(true);
+    await expect(fresh.getAsOf('taxEnabled', at('2099-01-19'))).resolves.toBe(true);
+    await expect(fresh.getAsOf('taxEnabled', at('2099-01-20'))).resolves.toBe(false);
+    await expect(fresh.getAsOf('taxRatePercent', at('2099-01-11'))).resolves.toBe(0);
+    await expect(fresh.getAsOf('taxRatePercent', at('2099-02-01'))).resolves.toBe(5);
+    await expect(fresh.getAsOf('proofStaleAutoCancelDays', at('2099-02-01'))).resolves.toBeNull(); // never changed: current value
+    // tax on at the lock instant, switched off afterwards: the locked quarter still sees 5%
+    await expect(fresh.getDividendTaxRateBps(at('2099-01-15'))).resolves.toBe(500);
+    await expect(fresh.getDividendTaxRateBps()).resolves.toBe(0);
+  });
+
+  it('N3: with concurrent writers of one key the history replay equals the stored value (commit order = at order)', async () => {
+    for (let round = 0; round < 25; round++) {
+      await ds.query('TRUNCATE system_settings');
+      const writers = [1, 2, 3].map(() => new SettingsService(ds, audit as never));
+      const values = [round * 3 + 1, round * 3 + 2, round * 3 + 3];
+      await Promise.all(writers.map((w, i) => w.set(actor, 'maxSlotsPerAccount', values[i], `w${i}`)));
+      const stored = (await ds.query(`SELECT value FROM system_settings WHERE key = 'maxSlotsPerAccount'`))[0].value;
+      const replay = await new SettingsService(ds, audit as never).getAsOf('maxSlotsPerAccount', new Date('2999-01-01T00:00:00Z'));
+      expect({ round, replay }).toEqual({ round, replay: stored });
+    }
+  });
 });

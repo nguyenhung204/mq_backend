@@ -67,7 +67,7 @@ export class AdminUsersService {
 
   async listUsers(input: {
     actorRoles: UserRole[];
-    status?: UserStatus.ACTIVE | UserStatus.LOCKED;
+    status?: UserStatus.ACTIVE | UserStatus.LOCKED | UserStatus.PENDING_ACTIVATION;
     q?: string;
     page: number;
     pageSize: number;
@@ -242,14 +242,17 @@ export class AdminUsersService {
     await this.usersService.softDelete(user.id);
     await this.tokenService.revokeAllUserRefreshTokens(user.id);
 
-    try {
-      await this.mailService.send({
-        template: 'ACCOUNT_DELETED',
-        to: email,
-        variables: { message: 'Your account has been deleted' },
-      });
-    } catch {
-      // Mail failure should not block the delete operation
+    // C4: nobody has confirmed an unclaimed sub-account, its address belongs to a stranger: no "your account was deleted" mail
+    if (user.status !== UserStatus.PENDING_ACTIVATION) {
+      try {
+        await this.mailService.send({
+          template: 'ACCOUNT_DELETED',
+          to: email,
+          variables: { message: 'Your account has been deleted' },
+        });
+      } catch {
+        // Mail failure should not block the delete operation
+      }
     }
     await this.notificationCenter.dispatch({
       type: NotificationType.ACCOUNT_DELETED,
@@ -273,7 +276,13 @@ export class AdminUsersService {
       actorId,
       resourceType: 'user',
       resourceId: user.id,
-      meta: { email },
+      meta: {
+        email,
+        // C4: a deleted sub-account gives its slot back to the owner (same transaction as the delete)
+        ...(user.parentAccountId
+          ? { parentAccountId: user.parentAccountId, subAccountSlotReleased: true }
+          : {}),
+      },
     });
 
     return {

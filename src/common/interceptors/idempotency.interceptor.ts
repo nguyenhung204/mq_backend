@@ -14,7 +14,7 @@ import {
   IDEMPOTENCY_TTL_SECONDS,
 } from '../constants/idempotency.constants';
 import { RedisKeys } from '../constants/redis-keys';
-import { IDEMPOTENT_KEY } from '../decorators/idempotent.decorator';
+import { IDEMPOTENT_KEY, IDEMPOTENT_REDACT_KEY } from '../decorators/idempotent.decorator';
 import {
   IdempotencyKeyRequiredException,
   IdempotencyKeyReuseMismatchException,
@@ -32,6 +32,23 @@ type IdempotencyRecord =
       statusCode: number;
       body: unknown;
     };
+
+/** A copy of `body` with the values at the dot `paths` set to null (the original is returned untouched to the caller). */
+export function redactPaths(body: unknown, paths: string[]): unknown {
+  if (paths.length === 0 || typeof body !== 'object' || body === null) return body;
+  const copy = structuredClone(body) as Record<string, unknown>;
+  for (const path of paths) {
+    const keys = path.split('.');
+    let cur: unknown = copy;
+    for (const k of keys.slice(0, -1)) {
+      if (typeof cur !== 'object' || cur === null) break;
+      cur = (cur as Record<string, unknown>)[k];
+    }
+    const last = keys[keys.length - 1];
+    if (typeof cur === 'object' && cur !== null && last in (cur as object)) (cur as Record<string, unknown>)[last] = null;
+  }
+  return copy;
+}
 
 @Injectable()
 export class IdempotencyInterceptor implements NestInterceptor {
@@ -65,6 +82,8 @@ export class IdempotencyInterceptor implements NestInterceptor {
     const path = (request.originalUrl ?? request.url).split('?')[0];
     const redisKey = RedisKeys.idempotency(userId, method, path, clientKey);
     const bodyHash = hashRequestBody(request.body);
+    const redactList =
+      this.reflector.getAllAndOverride<string[]>(IDEMPOTENT_REDACT_KEY, [context.getHandler(), context.getClass()]) ?? [];
 
     return from(this.resolveOrLock(redisKey, bodyHash)).pipe(
       mergeMap((outcome) => {
@@ -81,7 +100,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
                   status: 'completed',
                   bodyHash,
                   statusCode: response.statusCode || 200,
-                  body,
+                  body: redactPaths(body, redactList),
                 } satisfies IdempotencyRecord,
                 IDEMPOTENCY_TTL_SECONDS,
               ),

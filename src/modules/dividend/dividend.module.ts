@@ -14,5 +14,6 @@ import { DividendSlotEntry } from './entities/dividend-slot-entry.entity';
   imports: [TypeOrmModule.forFeature([DividendRate, DividendSlotEntry]), SettingsModule, LoggingModule],
   controllers: [AdminDividendController],
   providers: [DividendLockService, DividendRatesService, DividendSlotsService, DividendReportService],
+  exports: [DividendLockService, DividendReportService],
 })
 export class DividendModule {}

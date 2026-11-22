@@ -51,13 +51,16 @@ export const ORDER_PAYMENT_MAX_SELLER_REJECTS = 2;
 export const ORDER_PAID_NO_SHIP_HOURS = 72;
 
 /**
- * R7: payment proofs (bills) are kept for 1 year from order completion
- * (DELIVERED, `delivered_at`, Asia/Taipei calendar date) and may be deleted only
- * from the day AFTER that anniversary. Notices go out this many days before the
- * deletion day. Orders that are not completed are never purged.
+ * R7 + C1-5 (client D7/E2): payment proofs (bills) are kept for 2 years from the
+ * order's completion (DELIVERED, `delivered_at`) or, for a CANCELLED / REFUNDED /
+ * REFUND_APPROVED order, from the cancel/refund date (latest order status history
+ * row of that status), Asia/Taipei calendar date, and may be deleted only from the
+ * day AFTER that anniversary. ONE notice goes out 30 days before the deletion day.
+ * In-flight orders are never purged.
  * RMA evidence / refund proofs still use the legacy upload-based constants below.
  */
-export const PAYMENT_PROOF_NOTICE_DAYS_BEFORE = [30, 15] as const;
+export const PAYMENT_PROOF_RETENTION_YEARS = 2;
+export const PAYMENT_PROOF_NOTICE_DAYS_BEFORE = [30] as const;
 
 /** Legacy (RMA evidence and refund proofs only): days from upload until deletion. */
 export const PROOF_RETENTION_DAYS = 60;

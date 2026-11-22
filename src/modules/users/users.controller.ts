@@ -21,16 +21,18 @@ import {
 import { memoryStorage } from 'multer';
 import { Permission } from '../../common/constants/permissions';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Idempotent } from '../../common/decorators/idempotent.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { VerifyOtpDto } from '../auth/dto/verify-otp.dto';
+import { VerifyEmailChangeDto } from './dto/verify-email-change.dto';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { AVATAR_FIELD, AVATAR_MAX_BYTES } from './avatar.constants';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { CreateDsarRequestDto } from './dto/create-dsar-request.dto';
 import { RequestEmailChangeDto } from './dto/request-email-change.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { UpdateRegionDto } from './dto/update-region.dto';
 import { DsarService } from './dsar.service';
 import { UsersProfileService } from './users-profile.service';
 
@@ -56,6 +58,17 @@ export class UsersController {
   @ApiOperation({ summary: 'Update profile fields (non-email, non-avatar)' })
   updateMe(@CurrentUser() user: AuthUser, @Body() dto: UpdateProfileDto) {
     return this.usersProfileService.updateProfile(user.id, dto);
+  }
+
+  @Patch('region')
+  @Idempotent()
+  @RequirePermissions(Permission.EDIT_PROFILE)
+  @ApiOperation({
+    summary:
+      'Choose the region I am in (TW, VN, MY, SG). Audited; existing orders keep their region.',
+  })
+  updateMyRegion(@CurrentUser() user: AuthUser, @Body() dto: UpdateRegionDto) {
+    return this.usersProfileService.updateRegion(user.id, dto.regionCode);
   }
 
   @Post('avatar')
@@ -107,7 +120,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Verify OTP and persist new email' })
   verifyEmailChange(
     @CurrentUser() user: AuthUser,
-    @Body() dto: VerifyOtpDto,
+    @Body() dto: VerifyEmailChangeDto,
   ) {
     return this.usersProfileService.verifyEmailChange(
       user.id,

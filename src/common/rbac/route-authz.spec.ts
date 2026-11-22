@@ -337,6 +337,9 @@ describe('route authorization enumeration', () => {
     ['GET /admin/settings', F, T, T, F, F, F, F],
     ['GET /admin/settings/:key/history', F, T, T, F, F, F, F],
     ['PUT /admin/settings/:key', F, F, T, F, F, F, F],
+    // C1-9 payment date edit: CONFIG_SYS without approval marker = SUPER_ADMIN only; the history read is like settings reads
+    ['PATCH /admin/orders/:orderId/paid-at', F, F, T, F, F, F, F],
+    ['GET /admin/orders/:orderId/paid-at-history', F, T, T, F, F, F, F],
     // R2b-e dividend: reads = VIEW_MLM_COMSN (staff only on /admin), writes = CONFIG_MLM without approval marker (SUPER_ADMIN only)
     ['GET /admin/dividend/rates', T, T, T, F, F, F, F],
     ['GET /admin/dividend/slots', T, T, T, F, F, F, F],
@@ -345,6 +348,13 @@ describe('route authorization enumeration', () => {
     ['POST /admin/dividend/rates', F, F, T, F, F, F, F],
     ['POST /admin/dividend/slots', F, F, T, F, F, F, F],
     ['POST /admin/dividend/slots/transfer', F, F, T, F, F, F, F],
+    // C5 dividend settlements: reads = VIEW_MLM_COMSN; the run route = CONFIG_MLM without approval marker (SUPER_ADMIN only)
+    ['GET /admin/dividend/settlements', T, T, T, F, F, F, F],
+    ['GET /admin/dividend/settlements/:quarter', T, T, T, F, F, F, F],
+    ['POST /admin/dividend/settlements/:quarter/run', F, F, T, F, F, F, F],
+    // C5 owner routes (VIEW_WALLET, like the wallet): the account comes from the token, no id of another account is accepted
+    ['GET /dividend/credits', T, T, T, F, F, T, T],
+    ['GET /dividend/credits/:id', T, T, T, F, F, T, T],
     // direct config writes
     ['PUT /admin/fx/rates', F, F, T, F, F, F, F],
     ['POST /admin/backups', F, F, T, F, F, F, F],
@@ -378,10 +388,47 @@ describe('route authorization enumeration', () => {
     ['POST /admin/rma/:rmaId/force-refund-sent', F, T, T, F, F, F, F],
     ['POST /admin/rma/:rmaId/resolve-dispute', F, T, T, T, T, T, F], // stays with CS (spec round 2)
     ['POST /admin/rma/:rmaId/approve', F, T, T, T, T, T, F], // SHOP seller desk + ALL staff; BUYER uses /rma/*
+    // seller route: same PROCESS_RMA cells; CS / WAREHOUSE reach it too (ALL scope), so refundAmount is gated in RmaService.approve (C1-3 review M1), not here
+    ['POST /rma/:rmaId/approve', F, T, T, T, T, T, T], // BUYER passes the guard (buyer RMA routes share PROCESS_RMA); the service shop check refuses a non-seller
     ['GET /admin/rma', F, T, T, T, T, T, F],
     ['POST /admin/orders/checkout', F, T, T, F, F, F, F], // admin-on-behalf checkout: staff only
     ['POST /admin/orders/shipping-quote', F, T, T, F, F, F, F],
     ['GET /admin/orders', T, T, T, T, T, T, F],
+    // C2 refund cases: buyer / seller own routes (RESPOND_REFUND_CASE = BUYER self, SELLER shop; the service then requires being a party)
+    ['GET /refund-cases/as-buyer', F, F, F, F, F, T, T],
+    ['GET /refund-cases/as-seller', F, F, F, F, F, T, T],
+    ['GET /refund-cases/:id', F, F, F, F, F, T, T],
+    ['POST /refund-cases/:id/mark-paid', F, F, F, F, F, T, T],
+    ['POST /refund-cases/:id/confirm', F, F, F, F, F, T, T],
+    ['POST /refund-cases/:id/dispute', F, F, F, F, F, T, T],
+    // C2-3 staff tracking: read = ADMIN, SUPER_ADMIN, ACCOUNTANT, CS; override = ADMIN, SUPER_ADMIN only
+    ['GET /admin/refund-cases', T, T, T, F, T, F, F],
+    ['GET /admin/refund-cases/summary', T, T, T, F, T, F, F],
+    ['GET /admin/refund-cases/:id', T, T, T, F, T, F, F],
+    ['POST /admin/refund-cases/:id/override', F, T, T, F, F, F, F],
+    // C2-4 accounting exports: ACCOUNTANT, ADMIN, SUPER_ADMIN
+    ['GET /admin/accounting-export/refund-cases', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/refund-cases/summary', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/commission-ledger', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/commission-ledger/summary', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/wallet-transactions', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/wallet-transactions/summary', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/dividend-settlements', T, T, T, F, F, F, F],
+    ['GET /admin/accounting-export/dividend-settlements/summary', T, T, T, F, F, F, F],
+    // C3a: every signed-in role may choose the region it is in, about itself only (the route takes no user id)
+    ['PATCH /users/me/region', T, T, T, T, T, T, T],
+    // C4 sub-accounts: the owner routes are BUYER / SELLER only (SELF, no id in the route); staff cannot use them, they use /admin/accounts
+    ['POST /sub-accounts', F, F, F, F, F, T, T],
+    ['GET /sub-accounts', F, F, F, F, F, T, T],
+    ['POST /sub-accounts/invites', F, F, F, F, F, T, T],
+    ['GET /sub-accounts/invites', F, F, F, F, F, T, T],
+    ['DELETE /sub-accounts/invites/:id', F, F, F, F, F, T, T],
+    ['DELETE /sub-accounts/:id', F, F, F, F, F, T, T], // withdraw an unclaimed sub-account of mine
+    // C4 staff: create on behalf = ADMIN / SUPER_ADMIN (ALL, no approval route); reads = VIEW_USERS (ACCOUNTANT, ADMIN, SUPER_ADMIN)
+    ['POST /admin/accounts/:id/sub-accounts', F, T, T, F, F, F, F],
+    ['GET /admin/accounts/:id/sub-accounts', T, T, T, F, F, F, F],
+    ['GET /admin/accounts/:id/root', T, T, T, F, F, F, F],
+    ['POST /admin/accounts/:id/discard-pending', F, T, T, F, F, F, F],
   ];
 
   it.each(TRUTH)('truth table: %s', (key, acc, adm, sup, wh, cs, sel, buy) => {
@@ -403,6 +450,36 @@ describe('route authorization enumeration', () => {
       SELLER: sel,
       BUYER: buy,
     });
+  });
+
+  it('C2: refund-case routes use the new permissions; own routes sit outside /admin, tracking static paths precede :id', () => {
+    const own = routes.filter((r) => r.path.startsWith('/refund-cases'));
+    expect(own.length).toBe(6);
+    for (const r of own) expect(r.permissions).toEqual([Permission.RESPOND_REFUND_CASE]);
+    const adm = routes.filter((r) => r.path.startsWith('/admin/refund-cases'));
+    expect(adm.map((r) => [r.key, r.permissions])).toEqual(
+      expect.arrayContaining([
+        ['GET /admin/refund-cases', [Permission.VIEW_REFUND_CASES]],
+        ['GET /admin/refund-cases/summary', [Permission.VIEW_REFUND_CASES]],
+        ['GET /admin/refund-cases/:id', [Permission.VIEW_REFUND_CASES]],
+        ['POST /admin/refund-cases/:id/override', [Permission.OVERRIDE_REFUND_CASE]],
+      ]),
+    );
+    expect(adm).toHaveLength(4);
+    // no refund-case route is an approval action: nobody holds APPROVE scope on these permissions
+    expect(adm.concat(own).some((r) => r.approval)).toBe(false);
+    for (const [ctrl, statics, param] of [
+      ['AdminRefundCasesController', ['list', 'summary'], 'get'],
+      ['RefundCasesController', ['asBuyer', 'asSeller'], 'get'],
+    ] as const) {
+      const cls = routes.find((r) => r.controller === ctrl)!.cls.prototype as Record<string, unknown>;
+      const names = Object.getOwnPropertyNames(cls);
+      for (const st of statics) expect(names.indexOf(st)).toBeLessThan(names.indexOf(param));
+    }
+    for (const r of routes.filter((x) => x.path.startsWith('/admin/accounting-export'))) {
+      expect(r.permissions).toEqual([Permission.EXPORT_ACCOUNTING]);
+      expect(r.method).toBe('GET');
+    }
   });
 
   it('payout-resolve is a direct action: PROCESS_PAYOUT, never an @ApprovalAction', () => {

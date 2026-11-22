@@ -150,6 +150,7 @@ export class AdminOrdersController {
         note: dto.note,
         displayCurrency: dto.displayCurrency,
         fxAsOf: dto.fxAsOf,
+        regionCode: dto.regionCode,
       },
     );
   }

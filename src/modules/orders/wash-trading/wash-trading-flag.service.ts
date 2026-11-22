@@ -5,6 +5,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import {
   ORDER_SALES_ELIGIBLE_EVENT,
   OrderSalesEligiblePayload,
+  SUB_ACCOUNT_REFERRAL_EVENT,
 } from '../../../common/constants/order-events';
 import { Permission, PermissionScope } from '../../../common/constants/permissions';
 import { ForbiddenActionException } from '../../../common/errors/domain.exceptions';
@@ -13,6 +14,7 @@ import { resolvePermissionScope } from '../../../common/rbac/role-permission.mat
 import { UserRole } from '../../../common/constants/user-role';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { MlmClosure } from '../../mlm/entities/mlm-closure.entity';
+import { User } from '../../users/entities/user.entity';
 import { RmaRequest } from '../entities/rma-request.entity';
 import { Shop } from '../../shops/entities/shop.entity';
 import { PayoutRequest } from '../../wallet/entities/payout-request.entity';
@@ -64,12 +66,37 @@ export class WashTradingFlagService {
     }
   }
 
+  /**
+   * C4 rule SUB_ACCOUNT_REFERRAL: raised only when a REFERRAL commission was really credited to the owner of the buyer's
+   * sub-account account (the referral listener announces it after the credit). Flag only: nothing is blocked.
+   */
+  @OnEvent(SUB_ACCOUNT_REFERRAL_EVENT)
+  async handleSubAccountReferral(payload: OrderSalesEligiblePayload): Promise<void> {
+    try {
+      const m = this.dataSource.manager;
+      const shop = await m.getRepository(Shop).findOne({ where: { id: payload.shopId } });
+      if (!shop) return;
+      const sub = await this.subAccountLink(m, payload.buyerId);
+      if (sub) await this.raise(payload, shop.ownerId, 'SUB_ACCOUNT_REFERRAL', sub);
+    } catch (err) {
+      this.audit.error({
+        action: 'commission.wash_trading.check_failed',
+        outcome: 'failure',
+        resourceType: 'order',
+        resourceId: payload.orderId,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   async check(payload: OrderSalesEligiblePayload): Promise<WashTradingFlag[]> {
     const m = this.dataSource.manager;
     const shop = await m.getRepository(Shop).findOne({ where: { id: payload.shopId } });
-    if (!shop || shop.ownerId === payload.buyerId) return [];
+    if (!shop) return [];
     const sellerId = shop.ownerId;
     const raised: WashTradingFlag[] = [];
+
+    if (shop.ownerId === payload.buyerId) return raised;
 
     // (a) referral lineage links buyer and seller
     const link = await this.referralLink(m, sellerId, payload.buyerId);
@@ -131,6 +158,21 @@ export class WashTradingFlagService {
     return {
       message: 'Wash-trading flags retrieved successfully',
       data: toPaginatedData(items, total, { page: filter.page, pageSize: filter.pageSize }),
+    };
+  }
+
+  private async subAccountLink(
+    m: EntityManager,
+    buyerId: string,
+  ): Promise<Record<string, unknown> | null> {
+    const row = await m.getRepository(User).findOne({
+      where: { id: buyerId },
+      select: { id: true, parentAccountId: true, rootAccountId: true },
+    });
+    if (!row?.parentAccountId) return null;
+    return {
+      ownerAccountId: row.parentAccountId,
+      rootAccountId: row.rootAccountId ?? row.parentAccountId,
     };
   }
 

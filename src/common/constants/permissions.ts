@@ -76,6 +76,20 @@ export enum Permission {
   REPLY_REVIEW = 'REPLY_REVIEW',
   MODERATE_REVIEW = 'MODERATE_REVIEW',
   SEND_NOTIFICATION = 'SEND_NOTIFICATION',
+  /** C2: buyer (SELF) / seller (SHOP) respond to their own refund cases (mark paid / confirm / dispute). */
+  RESPOND_REFUND_CASE = 'RESPOND_REFUND_CASE',
+  /** C2: staff tracking screen for refund cases (read). */
+  VIEW_REFUND_CASES = 'VIEW_REFUND_CASES',
+  /** C2: ADMIN / SUPER_ADMIN force a refund case transition on behalf of buyer or seller (reason required). */
+  OVERRIDE_REFUND_CASE = 'OVERRIDE_REFUND_CASE',
+  /** C2: accounting CSV exports and reconciliation summaries. */
+  EXPORT_ACCOUNTING = 'EXPORT_ACCOUNTING',
+  /** C4: the owner (BUYER / SELLER, SELF) creates sub-accounts and invite links under his own account. */
+  CREATE_SUB_ACCOUNT = 'CREATE_SUB_ACCOUNT',
+  /** C4: the owner lists his own direct sub-accounts and invites. */
+  VIEW_SUB_ACCOUNTS = 'VIEW_SUB_ACCOUNTS',
+  /** C4: ADMIN / SUPER_ADMIN create a sub-account on behalf of any account (reason required). */
+  CREATE_SUB_ACCOUNT_FOR = 'CREATE_SUB_ACCOUNT_FOR',
 }
 
 export enum PermissionScope {
@@ -155,4 +169,14 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   [Permission.MODERATE_REVIEW]: 'Hide / unhide product reviews',
   [Permission.SEND_NOTIFICATION]:
     'Compose and send in-app notifications (USER / ROLE / ALL)',
+  [Permission.RESPOND_REFUND_CASE]:
+    'Respond to own refund cases (seller marks paid, buyer confirms / disputes)',
+  [Permission.VIEW_REFUND_CASES]: 'View refund tracking (staff)',
+  [Permission.OVERRIDE_REFUND_CASE]:
+    'Override a refund case on behalf of buyer or seller (reason required)',
+  [Permission.EXPORT_ACCOUNTING]: 'Export accounting CSV (refund cases, commission ledger, wallet)',
+  [Permission.CREATE_SUB_ACCOUNT]: 'Create sub-accounts and invite links under my own account',
+  [Permission.VIEW_SUB_ACCOUNTS]: 'View my own sub-accounts and invites',
+  [Permission.CREATE_SUB_ACCOUNT_FOR]:
+    'Create a sub-account on behalf of any account (staff, reason required)',
 };

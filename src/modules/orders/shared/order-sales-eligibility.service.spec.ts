@@ -331,8 +331,12 @@ describe('OrderSalesEligibilityService', () => {
 
       await service.clearOnRefund('order-1');
 
+      // C1-1: the period the order was counted in is remembered for TEAM / GLOBAL reversal
       expect(orderRepo.save).toHaveBeenCalledWith(
-        expect.objectContaining({ salesEligibleAt: null }),
+        expect.objectContaining({
+          salesEligibleAt: null,
+          salesEligibleBeforeRefundAt: daysAfterDelivered(RMA_WINDOW_DAYS),
+        }),
         undefined,
       );
       expect(settlementRepo.updateStatusByIds).toHaveBeenCalledWith(

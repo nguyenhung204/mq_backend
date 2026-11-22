@@ -20,8 +20,28 @@ export interface IntSettingDef {
   nullMeaning?: string;
 }
 
-export type SettingDef = IntSettingDef;
-export type SettingValue = number | null;
+/** C1-8: on/off switch. */
+export interface BoolSettingDef {
+  kind: 'bool';
+  nullable: false;
+  default: boolean;
+  description: string;
+}
+
+/** C1-8: a fixed-point number with at most `decimals` decimals (e.g. a percentage). Stored as a JSON number. */
+export interface DecimalSettingDef {
+  kind: 'decimal';
+  /** Inclusive bounds. */
+  min: number;
+  max: number;
+  decimals: number;
+  nullable: false;
+  default: number;
+  description: string;
+}
+
+export type SettingDef = IntSettingDef | BoolSettingDef | DecimalSettingDef;
+export type SettingValue = number | boolean | null;
 
 export const SETTING_DEFS = {
   dividendEditWindowDays: {
@@ -50,8 +70,10 @@ export const SETTING_DEFS = {
     min: 1,
     max: 1_000_000,
     nullable: true,
-    default: null,
-    description: 'Maximum dividend slots one root account may hold.',
+    // C1-6 (client D1): 100 slots per account unless a SUPER_ADMIN changes it. A stored
+    // null (set explicitly) still means no cap; the cap binds NEW writes only.
+    default: 100,
+    description: 'Maximum dividend slots one account may hold (default 100). Each account counts on its own, a sub-account like any other (client D1).',
     nullMeaning: 'No cap.',
   },
   maxTotalSlots: {
@@ -62,6 +84,77 @@ export const SETTING_DEFS = {
     default: null,
     description: 'Maximum dividend slots across all accounts.',
     nullMeaning: 'No cap.',
+  },
+  refundOverdueDays: {
+    kind: 'int',
+    min: 1,
+    max: 3650,
+    nullable: true,
+    default: null,
+    description:
+      'C2-2: a refund case that is not CLOSED after this many days (counted from when it was opened) is flagged overdue in the refund tracking screen and its summary.',
+    nullMeaning: 'No case is flagged overdue (aging days are still shown).',
+  },
+  maxSubAccountsPerAccount: {
+    kind: 'int',
+    min: 1,
+    max: 100_000,
+    nullable: false,
+    // C4 (client D4): each account (root or sub-account) may own up to 100 sub-accounts. Lowering it binds NEW creations only.
+    default: 100,
+    description: 'C4: maximum live sub-accounts one account may own directly (default 100, counted per account, nested accounts have their own 100).',
+  },
+  maxSubAccountDepth: {
+    kind: 'int',
+    min: 1,
+    max: 100,
+    nullable: false,
+    // D-C4-5: matches MLM_NETWORK_MAX_DEPTH (20), the depth the tree views and the commission walks are tuned for.
+    default: 20,
+    description: 'C4: how deep sub-accounts may be nested (a sub-account of a sub-account is depth 2). Default 20.',
+  },
+  subAccountCreationsPerHour: {
+    kind: 'int',
+    min: 1,
+    max: 10_000,
+    nullable: false,
+    default: 30,
+    description:
+      'C4: how many sub-account creations (owner or admin path, failed attempts included) one ACTOR may start per clock hour. Counted per actor in Redis, on top of the per-IP rate limit. It does not cap the size of a tree (100 per account is the business rule).',
+  },
+  taxEnabled: {
+    kind: 'bool',
+    nullable: false,
+    default: false,
+    description:
+      'C1-8 (client Q7): when on, the dividend sales base excludes tax, assuming order prices are tax-INCLUSIVE: base = floor(base_before_tax x 10000 / (10000 + rate bps)) per order. Off = unchanged (prices include tax, nothing is removed). Only the dividend report uses it; commission formulas are not affected.',
+  },
+  dividendAutoCreditEnabled: {
+    kind: 'bool',
+    nullable: false,
+    default: false,
+    description:
+      'C5: when on, a locked dividend quarter is settled automatically (hourly job, or the run route): the pool is frozen once into dividend_settlements / items and each account is credited to its wallet in its own transaction. Off (default) = nothing is written and nothing is credited. WARNING: do NOT turn on in a real environment before the client confirms Q1 (parallel with or replacing the GLOBAL fund) and C3b (per-region dividend); turning it on settles every locked quarter that has slots and is not settled yet.',
+  },
+  dividendAutoCreditFromQuarter: {
+    kind: 'int',
+    min: 20001,
+    max: 21004,
+    nullable: true,
+    default: null,
+    description:
+      'C5 guard: the FIRST dividend quarter the automatic credit may settle, encoded YYYYQ (20264 = 2026 Q4; year 2000..2100, last digit 1..4). While it is empty NOTHING is settled even if dividendAutoCreditEnabled is on; quarters before it are never settled (the client may already have paid them by hand). Set it BEFORE turning the switch on. A COMPLETED or FAILED settlement is never touched by a later change.',
+    nullMeaning: 'Not set: the automatic credit settles nothing (the run route answers 409 DIVIDEND_AUTO_CREDIT_FROM_REQUIRED).',
+  },
+  taxRatePercent: {
+    kind: 'decimal',
+    min: 0,
+    max: 100,
+    decimals: 2,
+    nullable: false,
+    default: 0,
+    description:
+      'C1-8: tax rate in percent (0..100, 2 decimals) used when taxEnabled is on, e.g. 5 or 5.25.',
   },
 } as const satisfies Record<string, SettingDef>;
 
@@ -79,11 +172,36 @@ export function validateSettingValue(key: SettingKey, value: unknown): string | 
   if (value === null) {
     return def.nullable ? null : `${key} cannot be null`;
   }
+  if (def.kind === 'bool') {
+    return typeof value === 'boolean' ? null : `${key} must be true or false`;
+  }
+  if (def.kind === 'decimal') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return `${key} must be a number with at most ${def.decimals} decimals`;
+    }
+    // the shortest decimal text of the number must have <= `decimals` decimals (rejects 1e-7, 5.255)
+    if (!new RegExp(`^\\d+(\\.\\d{1,${def.decimals}})?$`).test(String(value))) {
+      return `${key} must be a number with at most ${def.decimals} decimals`;
+    }
+    if (value < def.min || value > def.max) {
+      return `${key} must be between ${def.min} and ${def.max}`;
+    }
+    return null;
+  }
   if (typeof value !== 'number' || !Number.isInteger(value)) {
     return `${key} must be an integer${def.nullable ? ' or null' : ''}`;
   }
   if (value < def.min || value > def.max) {
     return `${key} must be between ${def.min} and ${def.max}`;
   }
+  // C5: YYYYQ encoding, the last digit is the quarter
+  if (key === 'dividendAutoCreditFromQuarter' && (value % 10 < 1 || value % 10 > 4)) {
+    return `${key} must end in a quarter digit 1..4 (e.g. 20264 = 2026 Q4)`;
+  }
   return null;
+}
+
+/** Tax rate in basis points (1% = 100) from the stored percent; 0 while tax is off. */
+export function taxRateBps(enabled: boolean, ratePercent: number): number {
+  return enabled ? Math.round(ratePercent * 100) : 0;
 }

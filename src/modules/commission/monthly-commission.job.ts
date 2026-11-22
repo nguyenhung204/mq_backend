@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Logger, Injectable } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -17,6 +17,7 @@ import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { CommissionLedgerService } from './commission-ledger.service';
 import { calcDifferential } from './differential.engine';
 import { CommissionLedger } from './entities/commission-ledger.entity';
+import { recordBaseOrders } from './base-orders';
 import { MonthlyVolumeSnapshot } from './entities/monthly-volume-snapshot.entity';
 import { SettlementBatch } from './entities/settlement-batch.entity';
 import {
@@ -334,8 +335,8 @@ export class MonthlyCommissionJob {
     }
 
     try {
-      await this.computeSnapshots(yearMonth);
-      await this.payTeamBonuses(yearMonth);
+      const baseRunId = await this.computeSnapshots(yearMonth);
+      await this.payTeamBonuses(yearMonth, baseRunId);
       batch.status = 'COMPLETED';
       batch.meta = {
         ...(batch.meta ?? {}),
@@ -378,8 +379,27 @@ export class MonthlyCommissionJob {
     }
   }
 
-  async computeSnapshots(yearMonth: string): Promise<void> {
+  /** The base snapshot could not be stored: the rows of this month fall back to the clock comparison. Never silent. */
+  private baseSnapshotFailed(kind: string, periodKey: string, err: unknown): void {
+    const reason = err instanceof Error ? err.message : String(err);
+    new Logger(MonthlyCommissionJob.name).warn(
+      `base snapshot of ${periodKey} not stored, refund attribution falls back to clocks: ${reason}`,
+    );
+    this.audit.error({
+      action: 'commission.base_snapshot.failed',
+      outcome: 'failure',
+      resourceType: 'period',
+      resourceId: periodKey,
+      reason,
+      meta: { kind },
+    });
+  }
+
+  /** Returns the id of the run whose order set was stored in commission_base_orders (null when it could not be stored). */
+  async computeSnapshots(yearMonth: string): Promise<string | null> {
     const { start, end } = monthRangeSettlement(yearMonth);
+    // instant the base is read: stored on the snapshot and on every TEAM row (meta.baseAt, C1-1)
+    const now = new Date();
     const delivered = await this.orders
       .createQueryBuilder('o')
       .where('o.sales_eligible_at IS NOT NULL')
@@ -388,6 +408,15 @@ export class MonthlyCommissionJob {
       .andWhere('o.sales_eligible_at < :end', { end })
       .getMany();
 
+    // exact inclusion snapshot of THIS read (the array below is what the personal PV is computed from)
+    const baseRunId = await recordBaseOrders(
+      this.orders.manager,
+      'MONTH',
+      yearMonth,
+      delivered.map((o) => ({ id: o.id, subtotal: o.subtotal })),
+      (err) => this.baseSnapshotFailed('MONTH', yearMonth, err),
+    );
+
     const personal = new Map<string, number>();
     for (const o of delivered) {
       const amt = Number(o.subtotal);
@@ -395,7 +424,6 @@ export class MonthlyCommissionJob {
     }
 
     const allUsers = await this.users.find();
-    const now = new Date();
     for (const u of allUsers) {
       const personalPv = personal.get(u.id) ?? 0;
       const downline = await this.closure.find({ where: { ancestorId: u.id } });
@@ -414,6 +442,7 @@ export class MonthlyCommissionJob {
         }),
       );
     }
+    return baseRunId;
   }
 
   /**
@@ -421,7 +450,7 @@ export class MonthlyCommissionJob {
    * Volume = personal purchases of the leaf; the leaf does NOT earn Team on
    * their own orders (includeSelf=false). Uplines compress against the leaf's %.
    */
-  async payTeamBonuses(yearMonth: string): Promise<void> {
+  async payTeamBonuses(yearMonth: string, baseRunId: string | null = null): Promise<void> {
     const snaps = await this.snapshots.find({ where: { yearMonth } });
     const snapByUser = new Map(snaps.map((s) => [s.userId, s]));
     const users = await this.users.find();
@@ -466,6 +495,8 @@ export class MonthlyCommissionJob {
             leafUserId: leaf.id,
             includeSelf: false,
             policy: 'A3_exclude_self_purchase',
+            baseAt: snapByUser.get(leaf.id)?.computedAt?.toISOString() ?? null,
+            ...(baseRunId ? { baseRunId } : {}),
           },
         });
       }

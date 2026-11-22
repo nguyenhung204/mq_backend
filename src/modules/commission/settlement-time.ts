@@ -2,10 +2,13 @@
  * Commission settlement calendar — customer-signed TIME-001 as GMT+8.
  * IANA zone Asia/Taipei (no DST) matches GMT+8 year-round for TW/VN ops.
  */
+import { TW_CLOCK } from '../regions/region-clock';
+
 export const SETTLEMENT_TIMEZONE = 'GMT+8' as const;
 export const SETTLEMENT_IANA_TZ = 'Asia/Taipei' as const;
 export const SETTLEMENT_UTC_OFFSET_HOURS = 8;
-const OFFSET_MS = SETTLEMENT_UTC_OFFSET_HOURS * 60 * 60 * 1000;
+// C3a: the calendar maths lives in RegionClock; this file is the TW view of it (same signatures, same results).
+const CLOCK = TW_CLOCK;
 
 /** Wall-clock Y/M/D in the settlement timezone. */
 export function wallClockSettlement(d = new Date()): {
@@ -13,12 +16,7 @@ export function wallClockSettlement(d = new Date()): {
   m: number;
   day: number;
 } {
-  const shifted = new Date(d.getTime() + OFFSET_MS);
-  return {
-    y: shifted.getUTCFullYear(),
-    m: shifted.getUTCMonth() + 1,
-    day: shifted.getUTCDate(),
-  };
+  return CLOCK.wallClock(d);
 }
 
 /** Previous calendar month in settlement TZ as `yyyy-mm`. */
@@ -36,11 +34,7 @@ export function monthRangeSettlement(yearMonth: string): {
   start: Date;
   end: Date;
 } {
-  const [y, m] = yearMonth.split('-').map(Number);
-  return {
-    start: new Date(Date.UTC(y, m - 1, 1, 0, 0, 0) - OFFSET_MS),
-    end: new Date(Date.UTC(y, m, 1, 0, 0, 0) - OFFSET_MS),
-  };
+  return CLOCK.monthRange(yearMonth);
 }
 
 /** Newest-first list of settlement year-months ending at current settlement month. */
@@ -63,7 +57,7 @@ export function midPreviousMonthSettlement(now = new Date()): Date {
   const ym = previousYearMonthSettlement(now);
   const [y, m] = ym.split('-').map(Number);
   // 15th 12:00 local GMT+8
-  return new Date(Date.UTC(y, m - 1, 15, 12, 0, 0) - OFFSET_MS);
+  return CLOCK.localToInstant(y, m, 15, 12);
 }
 
 const QUARTER_PERIOD_RE = /^(\d{4})Q([1-4])$/;
@@ -131,12 +125,8 @@ export function quarterRangeSettlement(periodKey: string): {
   start: Date;
   end: Date;
 } {
-  const { year, quarter } = parseQuarterPeriodKey(periodKey);
-  const startMonth = (quarter - 1) * 3; // 0-indexed
-  return {
-    start: new Date(Date.UTC(year, startMonth, 1, 0, 0, 0) - OFFSET_MS),
-    end: new Date(Date.UTC(year, startMonth + 3, 1, 0, 0, 0) - OFFSET_MS),
-  };
+  parseQuarterPeriodKey(periodKey); // same error text as before for a malformed key
+  return CLOCK.quarterRange(periodKey);
 }
 
 /** Last instant of the quarter (cutoff for rank freeze). */
@@ -185,11 +175,9 @@ export function isWeekendSettlement(d: Date): boolean {
 
 /** Previous settlement-TZ calendar day at local 00:00. */
 export function previousCalendarDaySettlement(d: Date): Date {
-  const { y, m, day } = wallClockSettlement(d);
-  return new Date(Date.UTC(y, m - 1, day, 0, 0, 0) - OFFSET_MS - 24 * 60 * 60 * 1000);
+  return CLOCK.previousDayStart(d);
 }
 
 export function endOfSettlementDay(d: Date): Date {
-  const { y, m, day } = wallClockSettlement(d);
-  return new Date(Date.UTC(y, m - 1, day + 1, 0, 0, 0) - OFFSET_MS - 1);
+  return CLOCK.endOfDay(d);
 }

@@ -29,6 +29,8 @@ export const MONEY_ACTION_PREFIXES = [
   'fx.',
   'settlement.',
   'order.refund_obligation.',
+  'order.refund_case.',
+  'admin.export.',
   // M1: commission runs / rates / ranks, refund decisions, payment decisions
   // and payout-destination changes are evidence that must outlive 90 days.
   'admin.mlm.commissions.',
@@ -71,6 +73,7 @@ const MUTATING_PREFIXES = [
   'admin.settings.',
   'admin.dividend.',
   'admin.order.',
+  'admin.export.',
   'product.',
   'user.',
   'wallet.',

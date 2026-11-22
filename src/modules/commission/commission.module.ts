@@ -32,7 +32,7 @@ import { MlmCommissionsController } from './mlm-commissions.controller';
 import { MonthlyCommissionJob } from './monthly-commission.job';
 import { QuarterlyGlobalFundJob } from './quarterly-global-fund.job';
 import { ReferralCommissionListener } from './referral-commission.listener';
-import { ReferralCommissionReversalListener } from './referral-commission-reversal.listener';
+import { OrderRefundCommissionListener } from './order-refund-commission.listener';
 
 @Module({
   imports: [
@@ -69,7 +69,7 @@ import { ReferralCommissionReversalListener } from './referral-commission-revers
     CommissionPeriodMarksService,
     CommissionLateOrdersService,
     ReferralCommissionListener,
-    ReferralCommissionReversalListener,
+    OrderRefundCommissionListener,
     MonthlyCommissionJob,
     QuarterlyGlobalFundJob,
   ],

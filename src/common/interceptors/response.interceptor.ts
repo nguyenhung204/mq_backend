@@ -3,9 +3,11 @@ import {
   ExecutionContext,
   Injectable,
   NestInterceptor,
+  StreamableFile,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { from, Observable, switchMap } from 'rxjs';
+import { from, Observable, of, switchMap } from 'rxjs';
+import { Readable } from 'stream';
 import { StorageService } from '../../infra/storage/storage.service';
 import { RESPONSE_MESSAGE_KEY } from '../decorators/response-message.decorator';
 import { PaginatedData, PaginationMeta } from '../pagination';
@@ -48,6 +50,11 @@ export class ResponseInterceptor implements NestInterceptor {
 
     return next.handle().pipe(
       switchMap((body: unknown) => {
+        // C2 fix: a stream or a binary body is the response itself (CSV exports, files). Wrapping it in the JSON
+        // envelope serialised the stream object instead of its bytes and the download never started.
+        if (body instanceof StreamableFile || body instanceof Readable || Buffer.isBuffer(body)) {
+          return of(body as unknown as ApiResponseBody);
+        }
         const statusCode = response.statusCode || 200;
         let enveloped: ApiResponseBody;
 

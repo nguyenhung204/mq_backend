@@ -1,4 +1,5 @@
 import { OrderStatus } from '../../../common/constants/order-status';
+import { refundCaseRecorderStub } from '../../../common/testing/refund-case-recorder.stub';
 import { UserRole } from '../../../common/constants/user-role';
 import {
   ForbiddenActionException,
@@ -59,6 +60,7 @@ describe('OrderCancelService', () => {
     orderNotify as never,
     mailService as never,
     audit as never,
+    refundCaseRecorderStub() as never,
   );
 
   const paidOrder = {

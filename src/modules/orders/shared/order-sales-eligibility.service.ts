@@ -168,6 +168,8 @@ export class OrderSalesEligibilityService {
     if (!order) return;
 
     if (order.salesEligibleAt) {
+      // C1-1: remember the period the order was counted in (TEAM / GLOBAL reversal)
+      order.salesEligibleBeforeRefundAt = order.salesEligibleAt;
       order.salesEligibleAt = null;
       await this.orderRepo.save(order, manager);
     }

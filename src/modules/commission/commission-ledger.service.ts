@@ -1,14 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { randomUUID } from 'crypto';
-import { EntityManager, Repository } from 'typeorm';
+import { createHash, randomUUID } from 'crypto';
+import { EntityManager, In, Repository } from 'typeorm';
 import {
   CommissionLedgerStatus,
   CommissionType,
   isCommissionPayoutHeld,
 } from '../../common/constants/commission.constants';
 import { NotificationType } from '../../common/constants/notification-type';
+import { OrderStatus } from '../../common/constants/order-status';
+import { RmaStatus } from '../../common/constants/rma-status';
 import { WalletTxReason } from '../../common/constants/wallet.constants';
 import {
   CommissionAlreadyCreditedException,
@@ -16,11 +18,19 @@ import {
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { FxService } from '../fx/fx.service';
+import { Order } from '../orders/entities/order.entity';
 import { WalletTransaction } from '../wallet/entities/wallet-transaction.entity';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
+import {
+  isQuarterPeriodKey,
+  periodKeyForInstant,
+  quarterRangeSettlement,
+  wallClockSettlement,
+} from './settlement-time';
+import { fromCents, toCents } from './refund-reversal-math';
 import {
   convertCommissionTwdToPoints,
   resolvePointUsdValue,
@@ -60,6 +70,80 @@ interface ReversalShortfall {
   changed: boolean;
 }
 
+/** Cumulative refund of ONE order and the row's share of it (C1-1). */
+export interface RefundTarget {
+  orderId: string;
+  refundedCents: bigint;
+  totalCents: bigint;
+  /** The row's share of the order as shareNum / shareDen (1/1: the whole row belongs to the order). */
+  shareNum: bigint;
+  shareDen: bigint;
+  /** Triggering RMA, for audit only (the target itself is state based). */
+  rmaId?: string;
+}
+
+/** Legacy "100%" target for reverseBySourceOrderIdempotent (specs only, no production caller): 1.00 of 1.00. */
+const fullRefundTarget = (orderId: string): RefundTarget => ({
+  orderId,
+  refundedCents: 100n,
+  totalCents: 100n,
+  shareNum: 1n,
+  shareDen: 1n,
+});
+
+interface RefundContext {
+  orderId: string;
+  buyerId: string;
+  subtotalCents: bigint;
+  /** Instant that fixes the month / quarter the order was counted in (null = unknown). */
+  attributionAt: Date | null;
+  /** When a FULL refund completed (null while only partly refunded). */
+  refundedAt: Date | null;
+  /** Period-job runs that counted this order: run id -> subtotal cents as counted (commission_base_orders). */
+  baseRuns: Map<string, bigint>;
+  target: RefundTarget;
+}
+
+/** Per (row, order) reversal state kept in ledger meta.refund.byOrder. */
+interface OrderRefundState {
+  /** refunded cents of the order already applied to this row */
+  applied: number;
+  /** TWD cents reduced from the row for this order */
+  reducedTwd: number;
+  /** part of reducedTwd that was cut while the row was still held (before credit) */
+  rac: number;
+  /** points (hundredths) debited from the wallet for this order */
+  debitedPts: number;
+}
+
+interface RefundMeta {
+  grossTwdCents: number;
+  credited?: boolean;
+  /** TWD cut while held, all orders, fixed at the first credited-phase step */
+  racTotal?: number;
+  byOrder: Record<string, OrderRefundState>;
+}
+
+function readRefundMeta(raw: unknown, row: CommissionLedger): RefundMeta {
+  const r = (raw ?? null) as RefundMeta | null;
+  if (r && typeof r.grossTwdCents === 'number' && r.byOrder) return r;
+  return { grossTwdCents: Number(toCents(row.payoutAmount)), byOrder: {} };
+}
+
+interface ReversalStep {
+  ledgerId: string;
+  orderId: string;
+  type: CommissionType;
+  rmaId?: string;
+  refundedCents: number;
+  totalCents: number;
+  share: string;
+  pointsReversed: number;
+  twdReduced: number;
+  wasPending: boolean;
+  full: boolean;
+}
+
 @Injectable()
 export class CommissionLedgerService {
   constructor(
@@ -81,6 +165,9 @@ export class CommissionLedgerService {
         existing.status === CommissionLedgerStatus.CREDITED ||
         existing.status === CommissionLedgerStatus.PENDING
       ) {
+        // a crash (or a failed best-effort UPDATE) between the first commit and its re-queue is repaired
+        // when the job runs again: the re-queue is idempotent
+        await this.recheckRefundsFor(existing);
         return existing;
       }
       throw new CommissionAlreadyCreditedException();
@@ -150,6 +237,7 @@ export class CommissionLedgerService {
           idempotencyKey: pending.idempotencyKey,
         },
       });
+      await this.recheckRefundsFor(pending);
       return pending;
     }
 
@@ -198,7 +286,8 @@ export class CommissionLedgerService {
 
       pending.status = CommissionLedgerStatus.CREDITED;
       pending.walletTxId = tx.id;
-      pending.creditedAt = new Date();
+      // the instant of the wallet transaction itself (DB clock), so the commission and wallet exports date a credit alike
+      pending.creditedAt = tx.createdAt ?? new Date();
       return em.getRepository(CommissionLedger).save(pending);
     });
 
@@ -226,7 +315,68 @@ export class CommissionLedgerService {
       { ledgerId: saved.id, amount: String(pointsMeta.points) },
     );
 
+    await this.recheckRefundsFor(saved);
     return saved;
+  }
+
+  /**
+   * C1-1: a commission row is created AFTER the orders it includes may already have been (partly)
+   * refunded (REFERRAL: eligibility after the 7-day window; TEAM / GLOBAL: the period job): the
+   * refund-time reconcile found no row and advanced the order's applied marker. Put the marker of every refunded order this row covers back to 0 so
+   * the hourly sweep reconciles them against the new row (reconcile is idempotent per (row, order),
+   * rows that do not include an order are skipped by shareOf). Best effort: a failure only delays
+   * the clawback until the next trigger and is audited. The period jobs themselves are unchanged.
+   */
+  private async recheckRefundsFor(row: CommissionLedger): Promise<void> {
+    try {
+      const q = this.ledger.manager;
+      if (row.sourceOrderId) {
+        // any commission tied to an order (REFERRAL): the refund-time reconcile may have found no
+        // row yet and advanced the marker, so re-queue the order (the credit hook is only a fast path)
+        await q.query(
+          `UPDATE orders SET commission_refund_applied_cents = 0, commission_refund_attempt_at = NULL
+            WHERE id = $1 AND commission_refund_applied_cents > 0`,
+          [row.sourceOrderId],
+        );
+      }
+      if (row.type !== CommissionType.TEAM && row.type !== CommissionType.GLOBAL) return;
+      const runId = typeof row.meta?.baseRunId === 'string' ? row.meta.baseRunId : null;
+      if (runId) {
+        // the orders this row's run counted (exact), refunded ones only
+        await q.query(
+          `UPDATE orders o SET commission_refund_applied_cents = 0, commission_refund_attempt_at = NULL
+            WHERE o.commission_refund_applied_cents > 0
+              AND o.id IN (SELECT b.order_id FROM commission_base_orders b WHERE b.run_id = $1::uuid)
+              AND ($2::uuid IS NULL OR o.buyer_id = $2::uuid)`,
+          [runId, row.type === CommissionType.TEAM ? row.branchRootUserId : null],
+        );
+        return;
+      }
+      const attr = `COALESCE(o.sales_eligible_at, o.sales_eligible_before_refund_at)`;
+      if (row.type === CommissionType.TEAM && row.branchRootUserId && row.periodYearMonth) {
+        await q.query(
+          `UPDATE orders o SET commission_refund_applied_cents = 0, commission_refund_attempt_at = NULL
+            WHERE o.buyer_id = $1 AND o.commission_refund_applied_cents > 0
+              AND to_char(timezone('Asia/Taipei', ${attr}), 'YYYY-MM') = $2`,
+          [row.branchRootUserId, row.periodYearMonth],
+        );
+      } else if (row.type === CommissionType.GLOBAL && row.periodYearMonth && isQuarterPeriodKey(row.periodYearMonth)) {
+        const { start, end } = quarterRangeSettlement(row.periodYearMonth);
+        await q.query(
+          `UPDATE orders o SET commission_refund_applied_cents = 0, commission_refund_attempt_at = NULL
+            WHERE o.commission_refund_applied_cents > 0 AND ${attr} >= $1 AND ${attr} < $2`,
+          [start, end],
+        );
+      }
+    } catch (err) {
+      this.audit.error({
+        action: 'commission.refund.recheck',
+        outcome: 'failure',
+        resourceType: 'commission_ledger',
+        resourceId: row.id,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   /**
@@ -309,7 +459,7 @@ export class CommissionLedgerService {
           );
           locked.status = CommissionLedgerStatus.CREDITED;
           locked.walletTxId = tx.id;
-          locked.creditedAt = new Date();
+          locked.creditedAt = tx.createdAt ?? new Date();
           locked.meta = {
             ...(locked.meta ?? {}),
             ...pointsMeta,
@@ -345,19 +495,10 @@ export class CommissionLedgerService {
   }
 
   /**
-   * Idempotent reversal for a credited/pending commission tied to an order (REF-002).
-   * PENDING -> VOID (no wallet). CREDITED -> VOID + reverse row + wallet debit of
-   * EXACTLY the points that were credited (M1; works for every commission type).
-   *
-   * Each row is re-read under a pessimistic_write lock inside a transaction
-   * (R1), so a reversal can neither VOID a row that a concurrent flush just
-   * CREDITED nor leave a credit behind a voided row.
-   *
-   * Shortfall policy: if the beneficiary's available balance is below the
-   * credited points the reversal FAILS CLOSED (no partial debit, no negative
-   * balance): the row stays CREDITED with meta.reversalPending=true, a
-   * `commission.reversal.failed` audit row is written and admins are notified.
-   * The next reversal trigger for the same order retries it.
+   * Full reversal of every active commission of `type` tied to an order
+   * (REF-002 legacy entry point, no production caller: the order is not read, so use
+   * reconcileRefundForOrder for anything real).
+   * Same machinery as the proportional path: reconcile to C = T.
    */
   async reverseBySourceOrderIdempotent(
     sourceOrderId: string,
@@ -375,9 +516,8 @@ export class CommissionLedgerService {
 
     let last: CommissionLedger | null = null;
     for (const original of active) {
-      const reverseKey = `REVERSE:${original.idempotencyKey}`;
       const outcome = await this.ledger.manager.transaction((em) =>
-        this.reverseLocked(em, original.id, reverseKey),
+        this.reconcileLocked(em, original.id, fullRefundTarget(sourceOrderId)),
       );
       if (outcome.shortfall) {
         await this.reportReversalFailure(outcome.shortfall, sourceOrderId);
@@ -389,98 +529,368 @@ export class CommissionLedgerService {
   }
 
   /**
-   * M1 retry: ORDER_REFUNDED fires once per order, so reversals parked with
-   * meta.reversalPending (balance shortfall) are retried here. Hourly; also
-   * callable by hand. Admins were already notified on the first failure, so
-   * retries only audit.
+   * C1-1: bring every active commission row that includes an order in line with what has
+   * been refunded so far. State based and idempotent: the target is read from the database
+   * (order total, completed RMA amounts, or REFUNDED = 100%), so a duplicate or late trigger
+   * only finds nothing left to do. Called after a refund completes (full or partial), after a
+   * commission is credited to an already (partly) refunded order, and by the hourly sweep.
+   *
+   * Rows that include the order (see candidateRows / shareOf):
+   *  - REFERRAL: the row of the order (share 1).
+   *  - TEAM: rows of the buyer's month (branch root = buyer): share = order subtotal / row base.
+   *  - GLOBAL: rows of the quarter: share = order subtotal / fund GMV (meta.gmv), per recipient.
+   * Each row is reconciled in its own transaction under a pessimistic lock. A wallet shortfall
+   * FAILS CLOSED for that row only (parked, retried by the sweep); other rows continue. The
+   * order's applied marker only advances when every row is done, which is what the sweep reads.
+   */
+  async reconcileRefundForOrder(
+    orderId: string,
+    rmaId?: string,
+    opts?: { retry?: boolean },
+  ): Promise<{ rows: number; reversed: number; parked: number; failed: number }> {
+    const ctx = await this.loadRefundContext(orderId);
+    if (!ctx) return { rows: 0, reversed: 0, parked: 0, failed: 0 };
+    const rows = await this.candidateRows(ctx);
+    // N6: the runs that counted this order are read AFTER the candidate rows: a run created in between was
+    // either seen by the candidate query (and is resolved here) or not (and its row is caught by the re-look below)
+    ctx.baseRuns = await this.loadBaseRuns(orderId);
+    let reversed = 0;
+    let parked = 0;
+    let failed = 0;
+    let firstError: Error | null = null;
+    for (const row of rows) {
+      const share = this.shareOf(row, ctx);
+      if (!share) continue;
+      // already applied up to this refund (cumulative state only grows): no transaction, no lock
+      const done = (row.meta?.refund as RefundMeta | undefined)?.byOrder?.[orderId];
+      if (done && BigInt(done.applied) >= ctx.target.refundedCents && !row.meta?.reversalPending) continue;
+      try {
+        const outcome = await this.ledger.manager.transaction((em) =>
+          this.reconcileLocked(em, row.id, { ...ctx.target, ...share, rmaId }),
+        );
+        if (outcome.shortfall) {
+          parked += 1;
+          if (!opts?.retry) await this.reportReversalFailure(outcome.shortfall, orderId);
+          // Audit rows are exempt from retention, so an hourly retry of a row that stays
+          // stuck must not add one per hour: only on a state change.
+          else if (outcome.shortfall.changed) this.auditShortfall(row, outcome.shortfall, orderId);
+        } else if (outcome.step) {
+          reversed += 1;
+          this.auditReversalStep(outcome.step, opts?.retry);
+        }
+      } catch (err) {
+        failed += 1;
+        firstError ??= err instanceof Error ? err : new Error(String(err));
+        if (opts?.retry) await this.auditRetryError(row.id, err);
+      }
+    }
+    if (parked === 0 && failed === 0) {
+      await this.ledger.manager.query(
+        `UPDATE orders SET commission_refund_applied_cents = GREATEST(commission_refund_applied_cents, $2::bigint) WHERE id = $1`,
+        [orderId, ctx.target.refundedCents.toString()],
+      );
+      // A row created between the candidate read and the marker write had its own re-queue
+      // (recheckRefundsFor) swallowed by this write: look again AFTER it and re-queue if one appeared.
+      const seen = new Set(rows.map((r) => r.id));
+      if ((await this.candidateIds(ctx)).some((id) => !seen.has(id))) {
+        await this.ledger.manager.query(
+          `UPDATE orders SET commission_refund_applied_cents = 0, commission_refund_attempt_at = NULL WHERE id = $1`,
+          [orderId],
+        );
+      }
+    }
+    if (firstError && !opts?.retry) throw firstError;
+    return { rows: rows.length, reversed, parked, failed };
+  }
+
+  /** Refund state of an order as stored right now; null = nothing refunded (or no order / total). */
+  private async loadRefundContext(orderId: string): Promise<RefundContext | null> {
+    const manager = this.ledger.manager;
+    const order = await manager.getRepository(Order).findOne({
+      where: { id: orderId },
+      select: ['id', 'status', 'total', 'subtotal', 'buyerId', 'salesEligibleAt', 'salesEligibleBeforeRefundAt'],
+    });
+    if (!order || order.total == null) return null;
+    const total = toCents(order.total);
+    let refunded: bigint;
+    if (order.status === OrderStatus.REFUNDED) {
+      refunded = total > 0n ? total : 1n;
+    } else if (total <= 0n) {
+      return null;
+    } else {
+      const sum = (await manager.query(
+        `SELECT COALESCE(SUM(ROUND(refund_amount * 100)), 0)::text AS cents
+           FROM rma_requests WHERE order_id = $1 AND status = $2`,
+        [orderId, RmaStatus.COMPLETED],
+      )) as Array<{ cents: string }>;
+      refunded = BigInt(sum[0]?.cents ?? '0');
+      if (refunded <= 0n) return null;
+      if (refunded > total) refunded = total;
+    }
+    let refundedAt: Date | null = null;
+    if (order.status === OrderStatus.REFUNDED) {
+      const h = (await manager.query(
+        `SELECT max(created_at) AS at FROM order_status_history WHERE order_id = $1 AND to_status = $2`,
+        [orderId, OrderStatus.REFUNDED],
+      )) as Array<{ at?: Date | null }>;
+      refundedAt = h[0]?.at ? new Date(h[0].at) : null;
+    }
+    const attributionAt = order.salesEligibleAt ?? order.salesEligibleBeforeRefundAt ?? null;
+    return {
+      orderId,
+      buyerId: order.buyerId,
+      subtotalCents: toCents(order.subtotal),
+      attributionAt: attributionAt ? new Date(attributionAt) : null,
+      refundedAt,
+      baseRuns: new Map<string, bigint>(),
+      target: {
+        orderId,
+        refundedCents: refunded,
+        totalCents: total > 0n ? total : 1n,
+        shareNum: 1n,
+        shareDen: 1n,
+      },
+    };
+  }
+
+  /** Runs of the period jobs that counted the order: run id -> subtotal cents as counted. */
+  private async loadBaseRuns(orderId: string): Promise<Map<string, bigint>> {
+    const runs = (await this.ledger.manager.query(
+      `SELECT run_id::text AS run_id, subtotal_cents::text AS cents FROM commission_base_orders WHERE order_id = $1`,
+      [orderId],
+    )) as Array<{ run_id?: string; cents?: string }>;
+    const out = new Map<string, bigint>();
+    for (const r of runs) if (typeof r.run_id === 'string' && typeof r.cents === 'string') out.set(r.run_id, BigInt(r.cents));
+    return out;
+  }
+
+  /**
+   * Ids of the active rows that may include the order: the order's own source-order rows (REFERRAL) plus the TEAM / GLOBAL rows below.
+   * (The source-order branch matters for the re-look after the marker write: a REFERRAL credited meanwhile must be seen.) Rows of a period run that COUNTED the order are
+   * found through the inclusion snapshot (commission_base_orders -> meta.baseRunId, index
+   * idx_commission_ledger_base_run); rows without a run id (legacy / base not stored) fall back to the buyer's month
+   * (TEAM) and the quarter (GLOBAL) of the order. Two UNION branches so each one uses its own index.
+   */
+  private async candidateIds(ctx: RefundContext): Promise<string[]> {
+    let month: string | null = null;
+    let quarter: string | null = null;
+    if (ctx.attributionAt) {
+      const { y, m } = wallClockSettlement(ctx.attributionAt);
+      month = `${y}-${String(m).padStart(2, '0')}`;
+      quarter = periodKeyForInstant(ctx.attributionAt);
+    }
+    const ids = (await this.ledger.manager.query(
+      `SELECT c.id AS id FROM commission_ledger c
+        WHERE c.status IN ('CREDITED', 'PENDING') AND c.source_order_id IS DISTINCT FROM $1::uuid
+          AND c.meta->>'baseRunId' IN (SELECT run_id::text FROM commission_base_orders WHERE order_id = $1)
+          AND (c.type <> 'TEAM' OR c.branch_root_user_id = $2)
+       UNION
+       SELECT c.id AS id FROM commission_ledger c
+        WHERE c.status IN ('CREDITED', 'PENDING') AND c.source_order_id IS DISTINCT FROM $1::uuid
+          AND c.meta->>'baseRunId' IS NULL
+          AND ((c.type = 'TEAM' AND c.branch_root_user_id = $2 AND c.period_year_month = $3::text)
+            OR (c.type = 'GLOBAL' AND c.period_year_month = $4::text))
+       UNION
+       SELECT c.id AS id FROM commission_ledger c
+        WHERE c.status IN ('CREDITED', 'PENDING') AND c.source_order_id = $1::uuid`,
+      [ctx.orderId, ctx.buyerId, month, quarter],
+    )) as Array<{ id?: string }>;
+    return ids.map((r) => r.id).filter((id): id is string => typeof id === 'string');
+  }
+
+  /** Active rows that may include the order: its own source-order rows plus the snapshot / fallback candidates. */
+  private async candidateRows(ctx: RefundContext): Promise<CommissionLedger[]> {
+    const active = [CommissionLedgerStatus.CREDITED, CommissionLedgerStatus.PENDING];
+    const rows = await this.ledger.find({
+      where: active.map((status) => ({ sourceOrderId: ctx.orderId, status })) as never,
+    });
+    const wanted = await this.candidateIds(ctx);
+    const have = new Set(rows.map((r) => r.id));
+    const more = wanted.filter((id) => !have.has(id));
+    if (more.length) rows.push(...(await this.ledger.find({ where: { id: In(more) } })));
+    return rows;
+  }
+
+  /**
+   * The row's share of THIS order as a fraction num/den of the row, or null when the row did
+   * not include the order. A row whose base was read (meta.baseAt, else created_at) after the order was fully refunded (the period job
+   * skips REFUNDED orders) or before the order became eligible never included it. A partial
+   * refund before the period job is NOT netted by the job, so those rows are included.
+   * Orders without a known period (full refunds before the C1-1 migration) match no TEAM /
+   * GLOBAL row at all (candidateRows needs attributionAt).
+   */
+  private shareOf(
+    row: CommissionLedger,
+    ctx: RefundContext,
+  ): { shareNum: bigint; shareDen: bigint } | null {
+    if (row.sourceOrderId === ctx.orderId) return { shareNum: 1n, shareDen: 1n };
+    if (row.type !== CommissionType.TEAM && row.type !== CommissionType.GLOBAL) return null;
+    const runId = typeof row.meta?.baseRunId === 'string' ? row.meta.baseRunId : null;
+    let counted: bigint | null = null; // subtotal cents the run counted for THIS order
+    if (runId) {
+      // exact: the order is in the run's stored base or it is not (no clocks involved)
+      counted = ctx.baseRuns.get(runId) ?? null;
+      if (counted === null) return null;
+    } else {
+      // no stored base: compare clocks (legacy rows). The row's base was READ by the period job at
+      // meta.baseAt (created_at only as a fallback).
+      const baseAtRaw = typeof row.meta?.baseAt === 'string' ? Date.parse(row.meta.baseAt) : NaN;
+      const created = Number.isFinite(baseAtRaw) ? baseAtRaw : row.createdAt.getTime();
+      if (ctx.attributionAt && created < ctx.attributionAt.getTime()) return null;
+      if (ctx.refundedAt && created > ctx.refundedAt.getTime()) return null;
+    }
+    let den: bigint;
+    if (row.type === CommissionType.TEAM) {
+      den = toCents(row.baseAmount);
+    } else {
+      const gmv = Number(row.meta?.gmv);
+      if (!Number.isFinite(gmv) || gmv <= 0) return null;
+      den = toCents(gmv.toFixed(2));
+    }
+    if (den <= 0n) return null;
+    const own = counted ?? ctx.subtotalCents;
+    const num = own < den ? own : den;
+    if (num <= 0n) return null;
+    return { shareNum: num, shareDen: den };
+  }
+
+  /**
+   * Hourly sweep: orders whose refunded cents are above their applied marker (see
+   * reconcileRefundForOrder), least recently tried first (NULL = never tried / re-queued) so
+   * permanently parked orders rotate to the back and cannot starve the rest. Covers wallet shortfalls (parked rows), lost events and
+   * commissions credited after the refund. Retries only audit state changes.
    */
   @Cron('17 * * * *')
   async retryPendingReversals(limit = 200): Promise<{ retried: number; reversed: number }> {
-    const rows = await this.ledger
-      .createQueryBuilder('c')
-      .where('c.status = :status', { status: CommissionLedgerStatus.CREDITED })
-      .andWhere("c.meta->>'reversalPending' = 'true'")
-      .orderBy('c.created_at', 'ASC')
-      .take(Math.min(Math.max(limit, 1), 1000))
-      .getMany();
+    const cap = Math.min(Math.max(limit, 1), 1000);
+    const candidates = (await this.ledger.query(
+      `SELECT o.id AS id
+         FROM orders o
+        WHERE o.commission_refund_applied_cents <
+              CASE WHEN o.status = $1 THEN ROUND(o.total * 100)
+                   ELSE COALESCE((SELECT SUM(ROUND(r.refund_amount * 100))
+                                    FROM rma_requests r
+                                   WHERE r.order_id = o.id AND r.status = $2), 0)
+              END
+        ORDER BY o.commission_refund_attempt_at ASC NULLS FIRST, o.id ASC
+        LIMIT $3`,
+      [OrderStatus.REFUNDED, RmaStatus.COMPLETED, cap],
+    )) as Array<{ id: string }>;
     let reversed = 0;
-    for (const row of rows) {
+    for (const c of candidates) {
+      // stamp BEFORE the attempt: an order that stays parked / failing goes to the back of the queue, and a
+      // re-queue (attempt cleared by recheckRefundsFor) that lands during the attempt is not overwritten
+      await this.ledger.manager
+        .query(`UPDATE orders SET commission_refund_attempt_at = clock_timestamp() WHERE id = $1`, [c.id])
+        .catch(() => undefined);
       try {
-        const outcome = await this.ledger.manager.transaction((em) =>
-          this.reverseLocked(em, row.id, `REVERSE:${row.idempotencyKey}`),
-        );
-        if (outcome.shortfall) {
-          // Audit rows are exempt from retention, so an hourly retry of a row
-          // that stays stuck must not add one per hour: only on a state change.
-          if (!outcome.shortfall.changed) continue;
-          this.audit.error({
-            action: 'commission.reversal.failed',
-            outcome: 'failure',
-            resourceType: 'commission_ledger',
-            resourceId: row.id,
-            reason: outcome.shortfall.reason,
-            meta: {
-              sourceOrderId: row.sourceOrderId,
-              beneficiaryUserId: row.beneficiaryUserId,
-              points: outcome.shortfall.points,
-              attempts: outcome.shortfall.attempts,
-              retry: true,
-            },
-          });
-        } else if (outcome.row) {
-          reversed += 1;
-        }
-      } catch (err) {
-        const reason = normalizeErrorText(err);
-        // Same bounded-audit rule for unexpected errors: only when the
-        // (normalised) error text differs from the one recorded on the row.
-        // The check and the write happen under the row lock on the CURRENT
-        // meta, never on the pre-lock snapshot, so a concurrent reversal
-        // attempt's reversalPending/reversalAttempts are not overwritten.
-        let first = true;
-        try {
-          first = await this.ledger.manager.transaction(async (em) => {
-            const repo = em.getRepository(CommissionLedger);
-            const locked = await repo.findOne({
-              where: { id: row.id },
-              lock: { mode: 'pessimistic_write' },
-            });
-            // a concurrent reversal may have finished (VOID) since the failure
-            if (
-              !locked ||
-              locked.status !== CommissionLedgerStatus.CREDITED ||
-              !locked.meta?.reversalPending
-            ) {
-              return false;
-            }
-            if (locked.meta?.reversalRetryError === reason) return false;
-            locked.meta = { ...(locked.meta ?? {}), reversalRetryError: reason };
-            await repo.save(locked);
-            return true;
-          });
-        } catch {
-          // cannot dedupe: audit this once rather than lose the signal
-        }
-        if (!first) continue;
-        this.audit.error({
-          action: 'commission.reversal.failed',
-          outcome: 'failure',
-          resourceType: 'commission_ledger',
-          resourceId: row.id,
-          reason,
-          meta: { retry: true },
-        });
+        const r = await this.reconcileRefundForOrder(c.id, undefined, { retry: true });
+        reversed += r.reversed;
+      } catch {
+        // already audited per row
       }
     }
-    return { retried: rows.length, reversed };
+    return { retried: candidates.length, reversed };
   }
 
-  private async reverseLocked(
+  private auditShortfall(row: CommissionLedger, s: ReversalShortfall, orderId: string): void {
+    this.audit.error({
+      action: 'commission.reversal.failed',
+      outcome: 'failure',
+      resourceType: 'commission_ledger',
+      resourceId: row.id,
+      reason: s.reason,
+      meta: {
+        sourceOrderId: orderId,
+        beneficiaryUserId: s.beneficiaryUserId,
+        points: s.points,
+        attempts: s.attempts,
+        retry: true,
+      },
+    });
+  }
+
+  /**
+   * Unexpected error on a retry: audit it only when the (normalised) error text differs
+   * from the one recorded on the row. The check and the write happen under the row lock on
+   * the CURRENT meta, never on a pre-lock snapshot.
+   */
+  private async auditRetryError(rowId: string, err: unknown): Promise<void> {
+    const reason = normalizeErrorText(err);
+    let first = true;
+    try {
+      first = await this.ledger.manager.transaction(async (em) => {
+        const repo = em.getRepository(CommissionLedger);
+        const locked = await repo.findOne({
+          where: { id: rowId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        // a concurrent reversal may have finished (VOID) since the failure
+        if (!locked || locked.status === CommissionLedgerStatus.VOID) return false;
+        if (locked.meta?.reversalRetryError === reason) return false;
+        locked.meta = { ...(locked.meta ?? {}), reversalRetryError: reason };
+        await repo.save(locked);
+        return true;
+      });
+    } catch {
+      // cannot dedupe: audit this once rather than lose the signal
+    }
+    if (!first) return;
+    this.audit.error({
+      action: 'commission.reversal.failed',
+      outcome: 'failure',
+      resourceType: 'commission_ledger',
+      resourceId: rowId,
+      reason,
+      meta: { retry: true },
+    });
+  }
+
+  private auditReversalStep(step: ReversalStep, retry = false): void {
+    this.audit.info({
+      action: 'commission.reversal',
+      outcome: 'success',
+      resourceType: 'commission_ledger',
+      resourceId: step.ledgerId,
+      meta: {
+        sourceOrderId: step.orderId,
+        type: step.type,
+        rmaId: step.rmaId ?? null,
+        refundedCents: step.refundedCents,
+        totalCents: step.totalCents,
+        share: step.share,
+        pointsReversed: step.pointsReversed,
+        twdReduced: step.twdReduced,
+        pending: step.wasPending,
+        full: step.full,
+        ...(retry ? { retry: true } : {}),
+      },
+    });
+  }
+
+  /**
+   * Reconcile ONE row to the cumulative refund of ONE order, under a pessimistic lock on the
+   * row. The row keeps its identity: a step reduces the TWD amount (and, once credited, debits
+   * points) and records what was applied per order in meta.refund; a 100% step (REFERRAL, share
+   * 1) voids it and writes the reverse row, as before. TEAM / GLOBAL rows serve many orders and
+   * are never voided by one order: only that order's share is reversed.
+   *
+   * With f = shareNum x min(C, T) / (shareDen x T) (C refunded, T order total, cents):
+   *   TWD target     = floor(gross x f)                        (cumulative per order)
+   *   points target  = floor(credited x (gross x f - reducedWhileHeld) / (gross - heldTotal))
+   * both single BigInt floors on cumulative values, so a sequence of steps never sums per-step
+   * floors (INV-B), and the points debited never exceed what was credited (INV-A, capped again
+   * below against the row total). Points are the EXACT stored credited points (wallet tx
+   * amount), never recomputed from TWD or the current rate. Replays find nothing to do
+   * (applied >= C) or hit the unique step key.
+   */
+  private async reconcileLocked(
     em: EntityManager,
     originalId: string,
-    reverseKey: string,
+    target: RefundTarget,
   ): Promise<{
     row: CommissionLedger | null;
+    step?: ReversalStep;
     shortfall?: ReversalShortfall;
   }> {
     const repo = em.getRepository(CommissionLedger);
@@ -488,10 +898,15 @@ export class CommissionLedgerService {
       where: { id: originalId },
       lock: { mode: 'pessimistic_write' },
     });
-    const existingRev = await repo.findOne({
-      where: { idempotencyKey: reverseKey },
-    });
-    if (existingRev) return { row: existingRev };
+    const total = target.totalCents;
+    const refunded = target.refundedCents > total ? total : target.refundedCents;
+    const fullShare = target.shareNum >= target.shareDen;
+    const full = refunded >= total && fullShare;
+    const baseKey = locked?.idempotencyKey ?? '';
+    if (locked && full) {
+      const legacy = await repo.findOne({ where: { idempotencyKey: `REVERSE:${baseKey}` } });
+      if (legacy) return { row: legacy };
+    }
     if (
       !locked ||
       (locked.status !== CommissionLedgerStatus.CREDITED &&
@@ -499,39 +914,101 @@ export class CommissionLedgerService {
     ) {
       return { row: null };
     }
+    const m = (locked.meta ?? {}) as Record<string, unknown>;
+    const rm = readRefundMeta(m.refund, locked);
+    const st = rm.byOrder[target.orderId] ?? { applied: 0, reducedTwd: 0, rac: 0, debitedPts: 0 };
+    if (refunded <= BigInt(st.applied) && !m.reversalPending) return { row: null };
+    if (refunded <= 0n) return { row: null };
+
+    const gross = BigInt(rm.grossTwdCents);
+    const sumReduced = Object.values(rm.byOrder).reduce((a, o) => a + BigInt(o.reducedTwd), 0n);
+    const sumDebited = Object.values(rm.byOrder).reduce((a, o) => a + BigInt(o.debitedPts), 0n);
+    const numr = target.shareNum * refunded; // f = numr / den
+    const den = target.shareDen * total;
+    const tTarget = fullShare && refunded >= total ? gross : (gross * numr) / den;
+    const oldReduced = BigInt(st.reducedTwd);
+    const newReduced = tTarget > oldReduced ? tTarget : oldReduced;
+    const sumReducedAfter = sumReduced - oldReduced + newReduced;
+    const voided = full || sumReducedAfter >= gross;
+
+    const writeMeta = (
+      next: OrderRefundState,
+      extra?: { credited?: boolean; racTotal?: number },
+    ): Record<string, unknown> => {
+      const kept: Record<string, unknown> = { ...m };
+      delete kept.reversalPending;
+      delete kept.reversalPendingReason;
+      delete kept.reversalPendingAt;
+      delete kept.reversalRetryError;
+      return {
+        ...kept,
+        refund: {
+          ...rm,
+          ...(extra ?? {}),
+          byOrder: { ...rm.byOrder, [target.orderId]: next },
+        },
+        ...(voided ? { voidReason: 'order_refunded', reversedAt: new Date().toISOString() } : {}),
+      };
+    };
 
     if (locked.status === CommissionLedgerStatus.PENDING) {
-      locked.status = CommissionLedgerStatus.VOID;
-      locked.meta = {
-        ...(locked.meta ?? {}),
-        voidReason: 'order_refunded',
-        reversedAt: new Date().toISOString(),
+      // Held row: nothing in the wallet yet, so cancel / reduce the TWD amount;
+      // a later flush credits the reduced amount.
+      locked.meta = writeMeta({ ...st, applied: Number(refunded), reducedTwd: Number(newReduced) });
+      locked.payoutAmount = fromCents(voided ? gross : gross - sumReducedAfter);
+      if (voided) locked.status = CommissionLedgerStatus.VOID;
+      const saved = await repo.save(locked);
+      return {
+        row: saved,
+        step: this.stepOf(saved, target, refunded, 0n, newReduced - oldReduced, true, voided),
       };
-      return { row: await repo.save(locked) };
     }
 
-    // CREDITED: debit exactly what was credited, then void + reverse row.
+    // CREDITED: debit exactly the credited points, in proportion.
     const points = await this.creditedPoints(em, locked);
-    const reverseId = randomUUID();
-    let debitTxId: string | null = null;
     if (points == null) {
       return this.markReversalPending(repo, locked, 'credited_points_unknown', null);
     }
-    if (points > 0 && locked.walletTxId) {
+    const pCents = toCents(points.toFixed(2));
+    // TWD already cut while the row was still held (before it was credited), per order and in total.
+    const firstCredited = rm.credited !== true;
+    if (firstCredited) {
+      // fix the held-phase cut of EVERY order of this row at the moment it is credited
+      for (const o of Object.values(rm.byOrder)) o.rac = o.reducedTwd;
+    }
+    const racTotal = firstCredited ? sumReduced : BigInt(rm.racTotal ?? 0);
+    const rac = firstCredited ? BigInt(st.reducedTwd) : BigInt(st.rac);
+    const basis = gross - racTotal;
+    let pTarget = 0n;
+    if (basis > 0n) {
+      const numer = gross * numr - rac * den;
+      pTarget = numer <= 0n ? 0n : (pCents * numer) / (basis * den);
+    }
+    if (pTarget > pCents) pTarget = pCents;
+    let delta = pTarget > BigInt(st.debitedPts) ? pTarget - BigInt(st.debitedPts) : 0n;
+    if (delta > pCents - sumDebited) delta = pCents - sumDebited; // never above what was credited
+    if (delta < 0n) delta = 0n;
+
+    const reverseId = randomUUID();
+    let debitTxId: string | null = null;
+    if (delta > 0n && locked.walletTxId) {
       try {
         const tx = await this.walletLedger.debitAvailable(
           {
             userId: locked.beneficiaryUserId,
-            amount: points.toFixed(2),
+            amount: fromCents(delta),
             reason: this.walletReasonFor(locked.type),
             refType: 'commission_ledger_reverse',
             refId: reverseId,
             meta: {
               originalLedgerId: locked.id,
-              sourceOrderId: locked.sourceOrderId,
+              sourceOrderId: target.orderId,
               reversal: true,
               currency: 'PTS',
-              points,
+              points: Number(delta) / 100,
+              refundedCents: Number(refunded),
+              totalCents: Number(total),
+              ...(target.rmaId ? { rmaId: target.rmaId } : {}),
             },
           },
           em,
@@ -543,51 +1020,91 @@ export class CommissionLedgerService {
           repo,
           locked,
           'insufficient_available_balance',
-          points,
+          Number(delta) / 100,
         );
       }
     }
 
-    const keptMeta: Record<string, unknown> = { ...(locked.meta ?? {}) };
-    delete keptMeta.reversalPending;
-    delete keptMeta.reversalPendingReason;
-    delete keptMeta.reversalPendingAt;
-    delete keptMeta.reversalRetryError;
-    locked.status = CommissionLedgerStatus.VOID;
-    locked.meta = {
-      ...keptMeta,
-      voidReason: 'order_refunded',
-      reversedAt: new Date().toISOString(),
-    };
+    locked.meta = writeMeta(
+      {
+        applied: Number(refunded),
+        reducedTwd: Number(newReduced),
+        rac: Number(rac),
+        debitedPts: Number(BigInt(st.debitedPts) + delta),
+      },
+      { credited: true, racTotal: Number(racTotal) },
+    );
+    // Reports sum CREDITED payouts: keep the row at the not yet refunded TWD amount.
+    locked.payoutAmount = fromCents(voided ? gross : gross - sumReducedAfter);
+    if (voided) locked.status = CommissionLedgerStatus.VOID;
     await repo.save(locked);
 
-    const reverseRow = await repo.save(
-      repo.create({
-        id: reverseId,
-        type: locked.type,
-        beneficiaryUserId: locked.beneficiaryUserId,
-        beneficiaryRank: locked.beneficiaryRank,
-        sourceOrderId: locked.sourceOrderId,
-        sourceBuyerId: locked.sourceBuyerId,
-        branchRootUserId: locked.branchRootUserId,
-        periodYearMonth: locked.periodYearMonth,
-        baseAmount: locked.baseAmount,
-        ratePercent: locked.ratePercent,
-        payoutAmount: locked.payoutAmount,
-        status: CommissionLedgerStatus.VOID,
-        walletTxId: debitTxId,
-        idempotencyKey: reverseKey,
-        meta: {
-          originalLedgerId: locked.id,
-          reversal: true,
-          voidReason: 'order_refunded',
-          points,
-          ...(debitTxId ? { walletDebited: true } : {}),
-        },
-        creditedAt: null,
-      }),
-    );
-    return { row: reverseRow };
+    let reverseRow: CommissionLedger | null = null;
+    // Partial steps with nothing to debit leave no reverse row (nothing moved).
+    if (voided || delta > 0n) {
+      const key =
+        voided && sumDebited === 0n
+          ? `REVERSE:${baseKey}`
+          : `REVERSE:S:${createHash('sha1').update(`${baseKey}|${target.orderId}|${refunded}`).digest('hex')}`;
+      reverseRow = await repo.save(
+        repo.create({
+          id: reverseId,
+          type: locked.type,
+          beneficiaryUserId: locked.beneficiaryUserId,
+          beneficiaryRank: locked.beneficiaryRank,
+          sourceOrderId: locked.sourceOrderId ?? target.orderId,
+          sourceBuyerId: locked.sourceBuyerId,
+          branchRootUserId: locked.branchRootUserId,
+          periodYearMonth: locked.periodYearMonth,
+          baseAmount: locked.baseAmount,
+          ratePercent: locked.ratePercent,
+          payoutAmount: fromCents(voided && sumDebited === 0n ? gross : newReduced - oldReduced),
+          status: CommissionLedgerStatus.VOID,
+          walletTxId: debitTxId,
+          idempotencyKey: key,
+          meta: {
+            originalLedgerId: locked.id,
+            reversal: true,
+            voidReason: voided ? 'order_refunded' : 'order_partially_refunded',
+            points: Number(delta) / 100,
+            refundedCents: Number(refunded),
+            totalCents: Number(total),
+            orderId: target.orderId,
+            ...(target.rmaId ? { rmaId: target.rmaId } : {}),
+            ...(debitTxId ? { walletDebited: true } : {}),
+          },
+          creditedAt: null,
+        }),
+      );
+    }
+    return {
+      row: reverseRow ?? locked,
+      step: this.stepOf(locked, target, refunded, delta, newReduced - oldReduced, false, voided),
+    };
+  }
+
+  private stepOf(
+    row: CommissionLedger,
+    target: RefundTarget,
+    refunded: bigint,
+    pointsCents: bigint,
+    twdCents: bigint,
+    wasPending: boolean,
+    full: boolean,
+  ): ReversalStep {
+    return {
+      ledgerId: row.id,
+      orderId: target.orderId,
+      type: row.type,
+      rmaId: target.rmaId,
+      refundedCents: Number(refunded),
+      totalCents: Number(target.totalCents),
+      share: `${target.shareNum}/${target.shareDen}`,
+      pointsReversed: Number(pointsCents) / 100,
+      twdReduced: Number(twdCents) / 100,
+      wasPending,
+      full,
+    };
   }
 
   /**

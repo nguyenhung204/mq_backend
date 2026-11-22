@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { EntityManager } from 'typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { randomBytes } from 'crypto';
 import { NotificationType } from '../../common/constants/notification-type';
@@ -20,6 +21,11 @@ import { MlmClosureService } from '../mlm/mlm-closure.service';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
+import { RegionsService } from '../regions/regions.service';
+import {
+  hashInviteToken,
+  SubAccountsCoreService,
+} from '../sub-accounts/sub-accounts-core.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { OtpService } from './otp.service';
 import { PasswordService } from './password.service';
@@ -46,6 +52,8 @@ export class AuthService {
     private readonly walletLedger: WalletLedgerService,
     private readonly mlmClosure: MlmClosureService,
     private readonly walletNotify: WalletNotifyService,
+    private readonly regions: RegionsService,
+    private readonly subAccounts: SubAccountsCoreService,
   ) {}
 
   /** Throttled OTP requests are audited once per window (deduped by the caller). */
@@ -63,12 +71,30 @@ export class AuthService {
 
   async startRegistration(
     email: string,
-    password: string,
     fullName?: string,
     referrerCode?: string,
+    regionCode?: string,
+    inviteToken?: string,
   ) {
     const normalizedEmail = email.toLowerCase();
-    const exists = await this.usersService.existsByEmail(normalizedEmail);
+    // C3a: a region that is unknown or switched off is refused before anything is stored or sent
+    const region =
+      regionCode === undefined
+        ? null
+        : (await this.regions.assertEnabled(regionCode)).code;
+    // C4: an invite token makes the new account a sub-account of the inviting owner. Checked now (not used): the token is
+    // consumed at verify, in the creation transaction. The owner IS the referrer, so a referral code cannot be mixed in.
+    let inviteTokenHash: string | undefined;
+    if (inviteToken?.trim()) {
+      if (referrerCode?.trim()) {
+        throw new ReferrerInvalidException('inviteToken and referrerCode cannot be combined');
+      }
+      inviteTokenHash = hashInviteToken(inviteToken.trim());
+      await this.subAccounts.assertInviteUsable(inviteTokenHash);
+    }
+
+    // C4: an unclaimed sub-account does not block this e-mail: the registration (after OTP proof) claims or replaces it
+    const exists = await this.usersService.existsBlockingRegistration(normalizedEmail);
     if (exists) {
       this.audit.warn({
         action: 'auth.register.start',
@@ -89,27 +115,21 @@ export class AuthService {
       }
     }
 
-    const passwordHash = await this.passwordService.hash(password);
     const cap = await this.otpService.allowCodeRequest('registration', normalizedEmail);
     if (!cap.allowed) {
-      // Over the cap: no new code, but keep the latest submitted data against
-      // the code already sent so verify never completes with a stale hash.
-      await this.otpService.updatePendingRegistrationData(
-        normalizedEmail,
-        passwordHash,
-        fullName,
-        referrerCode,
-      );
+      // Over the cap: no new code and NO write. The pending record belongs to the code that was already mailed: rewriting its
+      // referral code / region here would let whoever re-submits for an address overwrite the in-flight registration's metadata.
       this.auditThrottled('auth.register.start', normalizedEmail, cap.firstThrottle);
       return { message: 'OTP has been sent to your email', data: null };
     }
     const otp = this.otpService.generateCode();
     await this.otpService.saveRegistrationOtp(
       normalizedEmail,
-      passwordHash,
       otp,
       fullName,
       referrerCode,
+      region,
+      inviteTokenHash,
     );
 
     await this.mailService.send({
@@ -126,7 +146,11 @@ export class AuthService {
       outcome: 'success',
       actorEmail: normalizedEmail,
       resourceType: 'registration',
-      meta: { otpTtlMinutes: this.otpService.getTtlMinutes() },
+      meta: {
+        otpTtlMinutes: this.otpService.getTtlMinutes(),
+        regionCode: region,
+        ...(inviteTokenHash ? { subAccountInvite: true } : {}),
+      },
     });
 
     return {
@@ -138,12 +162,24 @@ export class AuthService {
   async verifyRegistrationOtp(
     email: string,
     otp: string,
+    password: string,
   ): Promise<AuthSessionResult> {
     const normalizedEmail = email.toLowerCase();
     const pending = await this.otpService.verifyRegistrationOtp(
       normalizedEmail,
       otp,
     );
+    const passwordHash = await this.passwordService.hash(password);
+
+    if (pending.inviteTokenHash) {
+      return this.completeInviteRegistration(normalizedEmail, passwordHash, pending);
+    }
+
+    // C4: an owner may have reserved this e-mail as an unclaimed sub-account. An ordinary registration NEVER becomes that
+    // sub-account (the person proved the mailbox, not that they accept a stranger's tree): the reservation is discarded, in the
+    // same transaction as the new account, and the person registers as a normal account. Becoming the sub-account takes the
+    // claim mail (it names the owner) or an invite link.
+    const reserved = await this.subAccounts.findPendingByEmail(normalizedEmail);
 
     let referrerId: string | null = null;
     if (pending.referrerCode) {
@@ -156,36 +192,55 @@ export class AuthService {
       referrerId = referrer.id;
     }
 
+    // C3a: the region may have been switched off since the registration started: refuse (the user starts again)
+    const regionCode =
+      pending.regionCode == null
+        ? undefined
+        : (await this.regions.assertEnabled(pending.regionCode)).code;
+
     const referralCode = await this.generateUniqueReferralCode();
 
-    let user: Awaited<ReturnType<typeof this.usersService.createBuyer>>;
-    try {
-      user = await this.usersService.createBuyer({
+    const create = async (m?: EntityManager) => {
+      let created: Awaited<ReturnType<typeof this.usersService.createBuyer>>;
+      const input = {
         email: normalizedEmail,
-        passwordHash: pending.passwordHash,
+        passwordHash,
         roles: [UserRole.BUYER],
         fullName: pending.fullName,
         referrerId,
         referralCode,
-      });
-    } catch (err: unknown) {
-      // Handle race condition: email taken between startRegistration and verifyOtp
-      if (
-        err instanceof Error &&
-        'code' in err &&
-        (err as { code: string }).code === '23505'
-      ) {
-        throw new EmailAlreadyInUseException();
+        regionCode,
+      };
+      try {
+        created = m ? await this.usersService.createBuyer(input, m) : await this.usersService.createBuyer(input);
+      } catch (err: unknown) {
+        // Handle race condition: email taken between startRegistration and verifyOtp
+        if (
+          err instanceof Error &&
+          'code' in err &&
+          (err as { code: string }).code === '23505'
+        ) {
+          throw new EmailAlreadyInUseException();
+        }
+        throw err;
       }
-      throw err;
-    }
 
-    if (referrerId && referrerId === user.id) {
-      throw new ReferrerInvalidException('Cannot refer yourself');
-    }
+      if (referrerId && referrerId === created.id) {
+        throw new ReferrerInvalidException('Cannot refer yourself');
+      }
 
-    await this.walletLedger.ensureWallet(user.id);
-    await this.mlmClosure.syncOnRegister(user.id, referrerId);
+      if (m) {
+        await this.walletLedger.ensureWallet(created.id, m);
+        await this.mlmClosure.syncOnRegister(created.id, referrerId, m);
+      } else {
+        await this.walletLedger.ensureWallet(created.id);
+        await this.mlmClosure.syncOnRegister(created.id, referrerId);
+      }
+      return created;
+    };
+    const user = reserved
+      ? await this.subAccounts.createDiscardingReservation(normalizedEmail, create)
+      : await create();
 
     if (referrerId) {
       await this.walletNotify.toUser(
@@ -200,6 +255,41 @@ export class AuthService {
     await this.otpService.clearRegistrationOtp(normalizedEmail);
     return this.buildSessionResult(
       user,
+      'Registration successful',
+      'auth.register.complete',
+    );
+  }
+
+  /**
+   * C4: registration started with a sub-account invite. One transaction (SubAccountsCoreService): the token is consumed by a
+   * conditional UPDATE, the owner's counter is claimed, the user, closure rows and wallet are written. Any failure (cap,
+   * duplicate email, token used meanwhile) rolls everything back, the invite stays usable, and the pending OTP is kept.
+   */
+  private async completeInviteRegistration(
+    normalizedEmail: string,
+    passwordHash: string,
+    pending: {
+      fullName: string | null;
+      regionCode: string | null;
+      inviteTokenHash: string | null;
+    },
+  ): Promise<AuthSessionResult> {
+    const created = await this.subAccounts.createFromInvite(pending.inviteTokenHash!, {
+      email: normalizedEmail,
+      passwordHash,
+      fullName: pending.fullName,
+      regionCode: pending.regionCode ?? undefined,
+    });
+    await this.walletNotify.toUser(
+      created.parentId,
+      'New sub-account joined',
+      `${created.user.fullName ?? created.user.email} joined your account through your invite link.`,
+      NotificationType.REFERRAL_DOWNLINE_JOINED,
+      { downlineUserId: created.user.id },
+    );
+    await this.otpService.clearRegistrationOtp(normalizedEmail);
+    return this.buildSessionResult(
+      created.user,
       'Registration successful',
       'auth.register.complete',
     );
@@ -229,10 +319,11 @@ export class AuthService {
     const otp = this.otpService.generateCode();
     await this.otpService.saveRegistrationOtp(
       normalizedEmail,
-      pending.passwordHash,
       otp,
       pending.fullName,
       pending.referrerCode,
+      pending.regionCode,
+      pending.inviteTokenHash,
     );
 
     await this.mailService.send({
@@ -274,6 +365,10 @@ export class AuthService {
       });
       throw new AccountLockedException();
     }
+    if (user.status === UserStatus.PENDING_ACTIVATION) {
+      // an unclaimed sub-account has nobody's password: the same answer as a wrong one
+      throw new InvalidCredentialsException();
+    }
     if (user.status === UserStatus.PENDING) {
       this.audit.warn({
         action: 'auth.login',
@@ -300,7 +395,7 @@ export class AuthService {
       await this.tokenService.revokeAllUserRefreshTokens(result.user.id);
       throw new AccountLockedException();
     }
-    if (result.user.status === UserStatus.PENDING) {
+    if (result.user.status === UserStatus.PENDING || result.user.status === UserStatus.PENDING_ACTIVATION) {
       await this.tokenService.revokeAllUserRefreshTokens(result.user.id);
       throw new AccountPendingException();
     }
@@ -339,8 +434,22 @@ export class AuthService {
   }
 
   async requestPasswordResetOtp(email: string) {
+    await this.sendResetOtp(email);
+    return {
+      message: 'If the email exists, an OTP has been sent',
+      data: null,
+    };
+  }
+
+  /**
+   * The code of the forgot-password flow. Returns whether a code was REALLY mailed (false: no such account, or the per-email
+   * hourly cap swallowed it): the public answer stays generic, the sub-account creation reports it as `setupMailSent`.
+   * An unclaimed sub-account (C4) gets the claim mail, which names the owner who set it up.
+   */
+  async sendResetOtp(email: string): Promise<boolean> {
     const normalizedEmail = email.toLowerCase();
-    const user = await this.usersService.findActiveByEmail(normalizedEmail);
+    // C4: an unclaimed sub-account asks for its claim code through the same flow (the code proves the mailbox)
+    const user = await this.findResettable(normalizedEmail);
 
     // Over the per-email hourly cap: same generic response, no new code.
     const cap = user
@@ -352,15 +461,23 @@ export class AuthService {
     }
     if (user && allowed) {
       const otp = this.otpService.generateCode();
-      await this.otpService.savePasswordResetOtp(normalizedEmail, otp);
-      await this.mailService.send({
-        template: 'OTP_PASSWORD_RESET',
-        to: normalizedEmail,
-        variables: {
-          code: otp,
-          ttlMinutes: String(this.otpService.getTtlMinutes()),
-        },
-      });
+      await this.otpService.savePasswordResetOtp(normalizedEmail, otp, user.id);
+      const variables = {
+        code: otp,
+        ttlMinutes: String(this.otpService.getTtlMinutes()),
+      };
+      if (user.status === UserStatus.PENDING_ACTIVATION) {
+        await this.mailService.send({
+          template: 'SUB_ACCOUNT_CLAIM',
+          to: normalizedEmail,
+          variables: {
+            ...variables,
+            ownerName: user.parentAccountId ? await this.subAccounts.ownerLabel(user.parentAccountId) : 'Someone',
+          },
+        });
+      } else {
+        await this.mailService.send({ template: 'OTP_PASSWORD_RESET', to: normalizedEmail, variables });
+      }
     }
 
     this.audit.info({
@@ -369,23 +486,37 @@ export class AuthService {
       actorEmail: normalizedEmail,
       meta: { otpSent: Boolean(user) && allowed, throttled: !allowed },
     });
-
-    return {
-      message: 'If the email exists, an OTP has been sent',
-      data: null,
-    };
+    return Boolean(user) && allowed;
   }
 
   async resetPassword(email: string, code: string, newPassword: string) {
     const normalizedEmail = email.toLowerCase();
-    const user = await this.usersService.findActiveByEmail(normalizedEmail);
+    const user = await this.findResettable(normalizedEmail);
     if (!user) {
       throw new InvalidOtpException();
     }
 
-    await this.otpService.verifyPasswordResetOtp(normalizedEmail, code);
+    // the code must have been issued for THIS account (a stale claim code does not work on the account that replaced the reservation)
+    await this.otpService.verifyPasswordResetOtp(normalizedEmail, code, user.id);
     const passwordHash = await this.passwordService.hash(newPassword);
-    await this.usersService.updatePasswordHash(user.id, passwordHash);
+    if (user.status === UserStatus.PENDING_ACTIVATION) {
+      // C4: the mailbox holder claims the sub-account an owner reserved for this e-mail, choosing a password
+      const claimed = await this.subAccounts.claimPending(user.id, passwordHash);
+      if (!claimed) throw new InvalidOtpException(); // expired, declined or deleted meanwhile
+      await this.otpService.clearPasswordResetOtp(normalizedEmail);
+      if (user.parentAccountId) {
+        await this.walletNotify.toUser(
+          user.parentAccountId,
+          'Sub-account confirmed',
+          `${claimed.fullName ?? claimed.email} confirmed the sub-account you created.`,
+          NotificationType.REFERRAL_DOWNLINE_JOINED,
+          { downlineUserId: claimed.id },
+        );
+      }
+      return { message: 'Password has been updated', data: null };
+    }
+    // status check and write in one conditional UPDATE: a row that stopped being ACTIVE meanwhile is never written
+    if (!(await this.usersService.updatePasswordHashIfActive(user.id, passwordHash))) throw new InvalidOtpException();
     await this.otpService.clearPasswordResetOtp(normalizedEmail);
     await this.tokenService.revokeAllUserRefreshTokens(user.id);
 
@@ -402,6 +533,29 @@ export class AuthService {
       message: 'Password has been updated',
       data: null,
     };
+  }
+
+  /** An ACTIVE account, or an unclaimed sub-account (C4), by e-mail. */
+  private async findResettable(normalizedEmail: string): Promise<User | null> {
+    const active = await this.usersService.findActiveByEmail(normalizedEmail);
+    if (active) return active;
+    const reserved = await this.subAccounts.findPendingByEmail(normalizedEmail);
+    return reserved ? this.usersService.findById(reserved.id) : null;
+  }
+
+  /**
+   * C4: the person at the e-mail refuses the sub-account an owner reserved for it. Proof is the emailed code (the same
+   * code the claim uses); the reservation is discarded (e-mail freed, owner's slot returned). Always the same answer.
+   */
+  async declineSubAccount(email: string, code: string) {
+    const normalizedEmail = email.toLowerCase();
+    const reserved = await this.subAccounts.findPendingByEmail(normalizedEmail);
+    if (!reserved) throw new InvalidOtpException();
+    await this.otpService.verifyPasswordResetOtp(normalizedEmail, code, reserved.id);
+    await this.otpService.clearPasswordResetOtp(normalizedEmail);
+    const done = await this.subAccounts.discardPending(reserved.id, 'DECLINED');
+    if (!done) throw new InvalidOtpException();
+    return { message: 'The sub-account was declined', data: null };
   }
 
   private async buildSessionResult(

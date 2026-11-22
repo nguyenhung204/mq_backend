@@ -4,6 +4,7 @@ import {
   buildRateIntervals,
   calculateDividend,
   DEFAULT_DIVIDEND_RATE_BPS,
+  excludeTaxCents,
   rateOn,
 } from './dividend-calc';
 
@@ -207,5 +208,38 @@ describe('rate selection by reward date (R2b)', () => {
     expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
     expect(addDays('2026-03-01', -1)).toBe('2026-02-28');
     expect(addDays('2028-03-01', -1)).toBe('2028-02-29');
+  });
+});
+
+describe('excludeTaxCents (C1-8, tax-inclusive prices)', () => {
+  it('rate 0 leaves the base unchanged', () => {
+    for (const v of [0, 1, 99, 123_456_789]) expect(excludeTaxCents(v, 0)).toBe(v);
+  });
+
+  it('5%: 1050.00 -> 1000.00; floors to the cent (10 cents -> 9)', () => {
+    expect(excludeTaxCents(105_000, 500)).toBe(100_000);
+    expect(excludeTaxCents(10, 500)).toBe(9);
+    expect(excludeTaxCents(1, 500)).toBe(0);
+  });
+
+  it('never above the input, monotone in the base, decreasing in the rate', () => {
+    let prev = 0;
+    for (let v = 0; v <= 2000; v += 7) {
+      const x = excludeTaxCents(v, 525);
+      expect(x).toBeLessThanOrEqual(v);
+      expect(x).toBeGreaterThanOrEqual(prev);
+      prev = x;
+      expect(excludeTaxCents(v, 1000)).toBeLessThanOrEqual(excludeTaxCents(v, 500));
+    }
+  });
+
+  it('exact beyond 2^53 intermediate products (BigInt)', () => {
+    expect(excludeTaxCents(9_000_000_000_000_000, 1)).toBe(Number((9_000_000_000_000_000n * 10000n) / 10001n));
+  });
+
+  it('rejects non integers, negatives and a rate above 100%', () => {
+    expect(() => excludeTaxCents(1.5, 500)).toThrow(RangeError);
+    expect(() => excludeTaxCents(-1, 500)).toThrow(RangeError);
+    expect(() => excludeTaxCents(100, 10_001)).toThrow(RangeError);
   });
 });

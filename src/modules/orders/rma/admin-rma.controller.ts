@@ -21,7 +21,7 @@ import { normalizePagination } from '../../../common/pagination';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { ListRmaQueryDto } from '../dto/list-rma-query.dto';
 import {
-  StaffApproveRmaDto,
+  ApproveRmaDto,
   MarkRefundedDto,
   OpenDisputeDto,
   RejectRmaDto,
@@ -62,11 +62,11 @@ export class AdminRmaController {
   @Post(':rmaId/approve')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.PROCESS_RMA)
-  @ApiOperation({ summary: 'Admin override approve REQUESTED RMA. Staff (ADMIN/SUPER_ADMIN) may set a partial refundAmount; other roles are rejected with RMA_REFUND_AMOUNT_INVALID' })
+  @ApiOperation({ summary: 'Admin override approve REQUESTED RMA; optional partial refundAmount (<= remaining)' })
   approve(
     @CurrentUser() user: AuthUser,
     @Param('rmaId', ParseUUIDPipe) rmaId: string,
-    @Body() dto: StaffApproveRmaDto,
+    @Body() dto: ApproveRmaDto,
   ) {
     return this.rmaService.approve(
       user.id,

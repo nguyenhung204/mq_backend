@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import { EntityManager } from 'typeorm';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
-import { UserNotFoundException } from '../../common/errors/domain.exceptions';
+import { AccountPendingActivationException, UserNotFoundException } from '../../common/errors/domain.exceptions';
 import { PaginatedResult } from '../../common/pagination';
 import { sessionPermissionGrants } from '../../common/rbac/role-permission.matrix';
 import { User } from './entities/user.entity';
@@ -18,6 +19,8 @@ export interface CreateUserInput {
   referrerId?: string | null;
   referralCode?: string | null;
   mlmRank?: number;
+  /** C3a: chosen region (default TW). */
+  regionCode?: string;
 }
 
 export interface UpdateProfileInput {
@@ -53,6 +56,13 @@ export class UsersService {
     return this.usersRepository.findByReferralCode(code);
   }
 
+  /** C3a: see UsersRepository.changeRegion. */
+  async changeRegion(userId: string, to: string) {
+    const result = await this.usersRepository.changeRegion(userId, to);
+    if (!result) throw new UserNotFoundException();
+    return result;
+  }
+
   async updateWalletPinHash(userId: string, walletPinHash: string): Promise<void> {
     await this.usersRepository.updateWalletPinHash(userId, walletPinHash);
   }
@@ -64,14 +74,6 @@ export class UsersService {
 
   async updateMlmRank(userId: string, mlmRank: number): Promise<User> {
     await this.usersRepository.updateMlmRank(userId, mlmRank);
-    return this.findByIdOrFail(userId);
-  }
-
-  async updateReferrerId(
-    userId: string,
-    referrerId: string | null,
-  ): Promise<User> {
-    await this.usersRepository.updateReferrerId(userId, referrerId);
     return this.findByIdOrFail(userId);
   }
 
@@ -108,7 +110,12 @@ export class UsersService {
     return count > 0;
   }
 
-  async createBuyer(input: CreateUserInput): Promise<User> {
+  /** True when a NEW registration with this e-mail must be refused (C4: an unclaimed sub-account does not block it). */
+  async existsBlockingRegistration(email: string): Promise<boolean> {
+    return (await this.usersRepository.countEmailBlockingRegistration(email)) > 0;
+  }
+
+  async createBuyer(input: CreateUserInput, manager?: EntityManager): Promise<User> {
     return this.usersRepository.insert({
       email: input.email,
       passwordHash: input.passwordHash,
@@ -120,7 +127,8 @@ export class UsersService {
       referrerId: input.referrerId ?? null,
       referralCode: input.referralCode ?? null,
       mlmRank: input.mlmRank ?? 0,
-    });
+      regionCode: input.regionCode,
+    }, manager);
   }
 
   async createStaff(input: CreateUserInput): Promise<User> {
@@ -171,6 +179,10 @@ export class UsersService {
     return this.findByIdOrFail(userId);
   }
 
+  async updatePasswordHashIfActive(userId: string, passwordHash: string): Promise<boolean> {
+    return this.usersRepository.updatePasswordHashIfActive(userId, passwordHash);
+  }
+
   async updatePasswordHash(userId: string, passwordHash: string): Promise<void> {
     await this.usersRepository.updatePasswordHash(userId, passwordHash);
   }
@@ -181,7 +193,11 @@ export class UsersService {
   }
 
   async setStatus(userId: string, status: UserStatus): Promise<User> {
-    await this.usersRepository.updateStatus(userId, status);
+    const changed = await this.usersRepository.updateStatus(userId, status);
+    if (!changed) {
+      const current = await this.findByIdOrFail(userId); // 404 for an unknown / deleted account
+      if (current.status === UserStatus.PENDING_ACTIVATION) throw new AccountPendingActivationException();
+    }
     return this.findByIdOrFail(userId);
   }
 
@@ -189,11 +205,9 @@ export class UsersService {
     const user = await this.findByIdOrFail(userId);
     // Anonymize email to free the unique constraint for re-registration
     const anonymizedEmail = `deleted_${userId}@anon.local`;
-    await this.usersRepository.updateEmailAndStatus(
-      userId,
-      anonymizedEmail,
-      UserStatus.DELETED,
-    );
+    // C4: one transaction (children check, status, owner's counter); null = deleted by someone else meanwhile
+    const done = await this.usersRepository.softDelete(userId, anonymizedEmail);
+    if (!done) throw new UserNotFoundException();
     return { ...user, email: anonymizedEmail, status: UserStatus.DELETED };
   }
 
@@ -243,6 +257,11 @@ export class UsersService {
       mlmRank: user.mlmRank,
       referralRateOverride: user.referralRateOverride,
       hasWalletPin: Boolean(user.walletPinHash),
+      regionCode: user.regionCode,
+      // C4: where the account sits (null parent = a normal / root account); the counter is the live direct sub-accounts
+      parentAccountId: user.parentAccountId ?? null,
+      rootAccountId: user.rootAccountId ?? user.id,
+      subAccountCount: user.subAccountCount ?? 0,
     };
   }
 

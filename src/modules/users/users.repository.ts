@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import {
@@ -8,7 +8,9 @@ import {
   PaginatedResult,
   PaginationInput,
 } from '../../common/pagination';
+import { SubAccountHasChildrenException } from '../../common/errors/domain.exceptions';
 import { User } from './entities/user.entity';
+import { releaseSubAccountSlot, revokePendingInvites } from './sub-account-counter';
 
 export interface InsertUserData {
   email: string;
@@ -22,10 +24,11 @@ export interface InsertUserData {
   referrerId?: string | null;
   referralCode?: string | null;
   mlmRank?: number;
+  regionCode?: string;
 }
 
 export interface ListUsersFilter extends PaginationInput {
-  status?: UserStatus.ACTIVE | UserStatus.LOCKED;
+  status?: UserStatus.ACTIVE | UserStatus.LOCKED | UserStatus.PENDING_ACTIVATION;
   q?: string;
 }
 
@@ -74,8 +77,23 @@ export class UsersRepository {
       .getCount();
   }
 
-  async insert(data: InsertUserData): Promise<User> {
-    const user = this.orm.create({
+  /**
+   * Accounts that make an e-mail unavailable to a NEW registration: everything except deleted ones and sub-accounts that
+   * nobody has claimed yet (C4: those are claimed or replaced by the registration itself, after OTP proof of the mailbox).
+   */
+  async countEmailBlockingRegistration(email: string): Promise<number> {
+    return this.orm
+      .createQueryBuilder('user')
+      .where('user.email = :email', { email: email.toLowerCase() })
+      .andWhere('user.status NOT IN (:...free)', {
+        free: [UserStatus.DELETED, UserStatus.PENDING_ACTIVATION],
+      })
+      .getCount();
+  }
+
+  async insert(data: InsertUserData, manager?: EntityManager): Promise<User> {
+    const orm = manager ? manager.getRepository(User) : this.orm;
+    const user = orm.create({
       email: data.email.toLowerCase(),
       passwordHash: data.passwordHash,
       fullName: data.fullName ?? null,
@@ -89,8 +107,36 @@ export class UsersRepository {
       walletPinHash: null,
       mlmRank: data.mlmRank ?? 0,
       consecutiveQualifyingMonths: 0,
+      ...(data.regionCode ? { regionCode: data.regionCode } : {}),
     });
-    return this.orm.save(user);
+    return orm.save(user);
+  }
+
+  /**
+   * C3a: change the region the user has chosen. One transaction with a row lock, so concurrent changes are
+   * serialised and each one reports the value it really replaced (`from`); only that column is written (no
+   * stale save of the whole entity). Returns null when the user does not exist.
+   */
+  async changeRegion(
+    userId: string,
+    to: string,
+  ): Promise<{ from: string; to: string; changed: boolean } | null> {
+    return this.orm.manager.transaction(async (m) => {
+      const locked = await m
+        .getRepository(User)
+        .createQueryBuilder('u')
+        .setLock('pessimistic_write')
+        .where('u.id = :id AND u.status <> :deleted', {
+          id: userId,
+          deleted: UserStatus.DELETED,
+        })
+        .getOne();
+      if (!locked) return null;
+      const from = locked.regionCode;
+      if (from === to) return { from, to, changed: false };
+      await m.query('UPDATE users SET region_code = $1 WHERE id = $2', [to, userId]); // the only writer (see User.regionCode)
+      return { from, to, changed: true };
+    });
   }
 
   async findByReferralCode(code: string): Promise<User | null> {
@@ -118,13 +164,6 @@ export class UsersRepository {
 
   async updateMlmRank(userId: string, mlmRank: number): Promise<void> {
     await this.orm.update({ id: userId }, { mlmRank });
-  }
-
-  async updateReferrerId(
-    userId: string,
-    referrerId: string | null,
-  ): Promise<void> {
-    await this.orm.update({ id: userId }, { referrerId });
   }
 
   async updateReferralRateOverride(
@@ -159,6 +198,15 @@ export class UsersRepository {
     await this.orm.update({ id: userId }, { passwordHash });
   }
 
+  /**
+   * Forgot-password write: ONE conditional UPDATE (status must still be ACTIVE when the row is written), so a reset that races a
+   * discard / delete of the row, or that arrives with a code meant for another account, can never change a password. False = nothing written.
+   */
+  async updatePasswordHashIfActive(userId: string, passwordHash: string): Promise<boolean> {
+    const res = await this.orm.update({ id: userId, status: UserStatus.ACTIVE }, { passwordHash });
+    return (res.affected ?? 0) > 0;
+  }
+
   async updateEmail(userId: string, email: string): Promise<void> {
     await this.orm.update({ id: userId }, { email: email.toLowerCase() });
   }
@@ -170,16 +218,65 @@ export class UsersRepository {
     await this.orm.update({ id: userId }, data);
   }
 
-  async updateStatus(userId: string, status: UserStatus): Promise<void> {
-    await this.orm.update({ id: userId }, { status });
+  /**
+   * Admin lock / unlock. NEVER touches an account that is waiting for its e-mail holder (PENDING_ACTIVATION, C4): a LOCKED copy
+   * would be skipped by the expiry sweep and block the e-mail for ever, an ACTIVE one would be activated without the holder.
+   * Returns false when nothing changed (unknown id, or the account is PENDING_ACTIVATION).
+   */
+  async updateStatus(userId: string, status: UserStatus): Promise<boolean> {
+    return this.orm.manager.transaction(async (m) => {
+      const res = await m
+        .getRepository(User)
+        .createQueryBuilder()
+        .update(User)
+        .set({ status })
+        .where('id = :userId AND status <> :pending', { userId, pending: UserStatus.PENDING_ACTIVATION })
+        .execute();
+      if ((res.affected ?? 0) === 0) return false;
+      // C4: a suspended owner's open invite links die with the suspension (same transaction as the status change)
+      if (status !== UserStatus.ACTIVE) await revokePendingInvites(m, userId);
+      return true;
+    });
   }
 
-  async updateEmailAndStatus(
+  /**
+   * Soft-delete (anonymised email, status DELETED), the single writer of that status for ordinary deletes. One
+   * transaction under the row lock (C4):
+   *  - an account that still owns live sub-accounts is refused (SubAccountHasChildrenException, D-C4-4);
+   *  - the transition is conditional on the account not being deleted already, so it cannot run twice;
+   *  - a sub-account gives its slot back to the owner: `sub_account_count - 1` in the SAME transaction.
+   * Returns the deleted account's owner (null for a normal account), or null when there is nothing to delete.
+   */
+  async softDelete(
     userId: string,
-    email: string,
-    status: UserStatus,
-  ): Promise<void> {
-    await this.orm.update({ id: userId }, { email, status });
+    anonymizedEmail: string,
+  ): Promise<{ parentAccountId: string | null } | null> {
+    return this.orm.manager.transaction(async (m) => {
+      const rows: Array<{
+        status: UserStatus;
+        sub_account_count: number;
+        parent_account_id: string | null;
+      }> = await m.query(
+        `SELECT status, sub_account_count, parent_account_id FROM users WHERE id = $1 FOR NO KEY UPDATE`,
+        [userId],
+      );
+      const row = rows[0];
+      if (!row || row.status === UserStatus.DELETED) return null;
+      if (row.sub_account_count > 0) {
+        throw new SubAccountHasChildrenException({
+          subAccountCount: row.sub_account_count,
+        });
+      }
+      await m.query(
+        `UPDATE users SET email = $2, status = $3 WHERE id = $1 AND status <> $3`,
+        [userId, anonymizedEmail, UserStatus.DELETED],
+      );
+      if (row.parent_account_id) {
+        await releaseSubAccountSlot(m, row.parent_account_id);
+      }
+      await revokePendingInvites(m, userId);
+      return { parentAccountId: row.parent_account_id };
+    });
   }
 
   async findActiveByRole(role: UserRole): Promise<User[]> {

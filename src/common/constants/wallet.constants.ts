@@ -15,6 +15,8 @@ export enum WalletTxReason {
   LOYALTY = 'LOYALTY',
   ADJUST = 'ADJUST',
   SELLER_PAYOUT = 'SELLER_PAYOUT',
+  /** C5: automatic dividend (quarterly profit share of the franchise owners) credited when a locked quarter is settled. */
+  DIVIDEND = 'DIVIDEND',
 }
 
 export enum PayoutRequestStatus {

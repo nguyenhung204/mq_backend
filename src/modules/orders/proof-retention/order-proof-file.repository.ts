@@ -5,7 +5,9 @@ import {
   OrderProofFile,
   OrderProofKind,
 } from '../entities/order-proof-file.entity';
+import { PAYMENT_PROOF_RETENTION_YEARS } from '../../../common/constants/order.constants';
 import { OrderStatus } from '../../../common/constants/order-status';
+import { ACTIVE_RMA_STATUSES } from '../../../common/constants/rma-status';
 import { SETTLEMENT_IANA_TZ } from '../../commission/settlement-time';
 import { Order } from '../entities/order.entity';
 import {
@@ -19,37 +21,42 @@ const DEFAULT_LIMIT = 200;
 const PAYMENT_KINDS = [OrderProofKind.PAYMENT, OrderProofKind.PAYMENT_HISTORY];
 const RMA_KINDS = [OrderProofKind.RMA_EVIDENCE, OrderProofKind.RMA_REFUND];
 /**
- * Orders that will never complete normally (or no longer count as completed): their payment
- * proofs follow the upload-based 30/45/60-day rule, not the 1-year-from-completion rule.
- * Not listed (PENDING, PAID, CONFIRMED, PACKED, SHIPPED) = still in flight = never purged;
- * DELIVERED has its own R7 queries.
+ * Orders whose payment proofs run on the cancel/refund date (C1-5) instead of the
+ * delivery date. Not listed (PENDING, PAID, CONFIRMED, PACKED, SHIPPED) = still in flight = never purged.
  */
 export const CLOSED_ORDER_STATUSES = [
   OrderStatus.CANCELLED,
   OrderStatus.REFUNDED,
   OrderStatus.REFUND_APPROVED,
 ] as const;
-/** Upload-based (60-day) rule applies to: RMA files, and payment files of closed orders. */
-const UPLOAD_BASED_WHERE = `(
-  f.kind IN (:...rmaKinds)
-  OR (f.kind IN (:...payKinds) AND f.order_id IN (SELECT co.id FROM orders co WHERE co.status IN (:...closedStatuses)))
-)`;
-const UPLOAD_BASED_PARAMS = {
-  rmaKinds: RMA_KINDS,
-  payKinds: PAYMENT_KINDS,
-  closedStatuses: [...CLOSED_ORDER_STATUSES],
-};
+/** Legacy upload-based (60-day) rule: RMA evidence and refund proofs only. */
+const UPLOAD_BASED_WHERE = `f.kind IN (:...rmaKinds)`;
+const UPLOAD_BASED_PARAMS = { rmaKinds: RMA_KINDS };
 
 /**
- * R7: first day (Asia/Taipei date) a payment proof may be deleted =
- * Taipei completion date + 1 year + 1 day; a 29 Feb completion rolls its
- * anniversary to 1 March (one extra day), matching proofDeletableFrom().
- * Postgres clamps 29 Feb + 1 year to 28 Feb, hence the CASE.
+ * Start of the payment-proof retention of an order (see paymentProofRetentionStart()):
+ * delivery date for DELIVERED, otherwise the latest status-history row of the order's
+ * CURRENT status (the cancel / refund moment), falling back to updated_at for legacy
+ * orders without history.
+ */
+const RETENTION_START_SQL = `(
+  CASE WHEN o.status = '${OrderStatus.DELIVERED}' THEN o.delivered_at
+       ELSE COALESCE(
+         (SELECT max(h.created_at) FROM order_status_history h WHERE h.order_id = o.id AND h.to_status = o.status),
+         o.updated_at)
+  END
+)`;
+
+/**
+ * R7 + C1-5: first day (Asia/Taipei date) a payment proof may be deleted =
+ * Taipei start date + 2 years + 1 day; a 29 Feb start rolls its anniversary to
+ * 1 March (one extra day), matching proofDeletableFrom().
+ * Postgres clamps 29 Feb + 2 years to 28 Feb, hence the CASE.
  */
 const DELETE_DAY_SQL = `(
-  (timezone('${SETTLEMENT_IANA_TZ}', o.delivered_at)::date + interval '1 year')::date
+  (timezone('${SETTLEMENT_IANA_TZ}', ${RETENTION_START_SQL})::date + interval '${PAYMENT_PROOF_RETENTION_YEARS} years')::date
   + 1
-  + CASE WHEN to_char(timezone('${SETTLEMENT_IANA_TZ}', o.delivered_at), 'MM-DD') = '02-29' THEN 1 ELSE 0 END
+  + CASE WHEN to_char(timezone('${SETTLEMENT_IANA_TZ}', ${RETENTION_START_SQL}), 'MM-DD') = '02-29' THEN 1 ELSE 0 END
 )`;
 const atTaipeiMidnight = (dateExpr: string) =>
   `((${dateExpr})::timestamp AT TIME ZONE '${SETTLEMENT_IANA_TZ}')`;
@@ -146,9 +153,9 @@ export class OrderProofFileRepository {
       .getMany();
   }
 
-  /** Payment proofs of DELIVERED orders whose deletion day has arrived (R7). */
+  /** Payment proofs of completed / closed orders whose deletion day has arrived (R7, C1-5). */
   async findPaymentDueForPurge(now = new Date(), limit = DEFAULT_LIMIT): Promise<OrderProofFile[]> {
-    return this.completedPaymentFiles()
+    return this.retainedPaymentFiles()
       .andWhere(`${atTaipeiMidnight(DELETE_DAY_SQL)} <= :now`, { now })
       .orderBy('f.uploadedAt', 'ASC')
       .take(limit)
@@ -156,20 +163,19 @@ export class OrderProofFileRepository {
   }
 
   /**
-   * Payment proofs due for the notice `daysBefore` the deletion day (30 or 15):
-   * from that day on, until the next stage begins, once per file.
+   * C1-5: the ONE notice, 30 days before the deletion day: from that day on until the
+   * deletion day, once per file. A stamp older than the window start was written under an
+   * earlier schedule (the 1-year rule) and does not count.
    */
   async findPaymentDueForNotice(
-    daysBefore: 30 | 15,
+    daysBefore: 30,
     now = new Date(),
     limit = DEFAULT_LIMIT,
   ): Promise<OrderProofFile[]> {
-    const stamp = daysBefore === 30 ? 'f.notice_before_30d_at' : 'f.notice_before_15d_at';
-    const nextStageDays = daysBefore === 30 ? 15 : 0;
     const from = atTaipeiMidnight(`${DELETE_DAY_SQL} - ${daysBefore}`);
-    const until = atTaipeiMidnight(`${DELETE_DAY_SQL} - ${nextStageDays}`);
-    return this.completedPaymentFiles()
-      .andWhere(`${stamp} IS NULL`)
+    const until = atTaipeiMidnight(DELETE_DAY_SQL);
+    return this.retainedPaymentFiles()
+      .andWhere(`(f.notice_before_30d_at IS NULL OR f.notice_before_30d_at < ${from})`)
       .andWhere(`${from} <= :now`, { now })
       .andWhere(`${until} > :now`, { now })
       .orderBy('f.uploadedAt', 'ASC')
@@ -177,31 +183,37 @@ export class OrderProofFileRepository {
       .getMany();
   }
 
-  async stampPaymentNotice(daysBefore: 30 | 15, ids: string[], now: Date): Promise<void> {
-    if (ids.length === 0) return;
-    if (daysBefore === 15) {
-      await this.orm.update({ id: In(ids) }, { noticeBefore15dAt: now });
-      // a file first seen inside the 15-day window never gets the 30-day notice afterwards
-      await this.orm.update(
-        { id: In(ids), noticeBefore30dAt: IsNull() },
-        { noticeBefore30dAt: now },
-      );
-      return;
-    }
-    await this.orm.update(
-      { id: In(ids), noticeBefore30dAt: IsNull() },
-      { noticeBefore30dAt: now },
-    );
+  /** The cancel / refund moment of an order in a closed status (null when it has none). */
+  async findClosedAt(orderId: string): Promise<Date | null> {
+    const rows = (await this.orm.query(
+      `SELECT max(h.created_at) AS at
+         FROM order_status_history h JOIN orders o ON o.id = h.order_id
+        WHERE o.id = $1 AND h.to_status = o.status`,
+      [orderId],
+    )) as Array<{ at: Date | null }>;
+    return rows[0]?.at ? new Date(rows[0].at) : null;
   }
 
-  private completedPaymentFiles() {
+  async stampPaymentNotice(_daysBefore: 30, ids: string[], now: Date): Promise<void> {
+    if (ids.length === 0) return;
+    await this.orm.update({ id: In(ids) }, { noticeBefore30dAt: now });
+  }
+
+  private retainedPaymentFiles() {
     return this.orm
       .createQueryBuilder('f')
       .innerJoin(Order, 'o', 'o.id = f.order_id')
       .where('f.purged_at IS NULL')
       .andWhere('f.kind IN (:...kinds)', { kinds: PAYMENT_KINDS })
-      .andWhere('o.status = :delivered', { delivered: OrderStatus.DELIVERED })
-      .andWhere('o.delivered_at IS NOT NULL');
+      .andWhere(
+        `((o.status = :delivered AND o.delivered_at IS NOT NULL) OR o.status IN (:...closed))`,
+        { delivered: OrderStatus.DELIVERED, closed: [...CLOSED_ORDER_STATUSES] },
+      )
+      // evidence of a running return / refund / dispute is never purged (nor noticed)
+      .andWhere(
+        `NOT EXISTS (SELECT 1 FROM rma_requests ar WHERE ar.order_id = o.id AND ar.status IN (:...activeRma))`,
+        { activeRma: [...ACTIVE_RMA_STATUSES] },
+      );
   }
 
   async stampPurge(ids: string[], now: Date): Promise<void> {

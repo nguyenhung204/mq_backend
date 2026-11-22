@@ -15,8 +15,10 @@ import {
   DsarTargetForbiddenException,
   ForbiddenActionException,
   SellerAccountClosureBlockedException,
+  SubAccountHasChildrenException,
   UserNotFoundException,
 } from '../../common/errors/domain.exceptions';
+import { releaseSubAccountSlot, revokePendingInvites } from './sub-account-counter';
 import { getSkipTake, PaginatedResult } from '../../common/pagination';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { NotificationCenter } from '../notifications/notification-center.service';
@@ -284,7 +286,7 @@ export class DsarService {
   }
 
   async execute(actorId: string, id: string): Promise<DsarRequest> {
-    const { request, before, after } = await this.dataSource.transaction(
+    const { request, parentAccountId, before, after } = await this.dataSource.transaction(
       async (manager) => {
         const request = await manager
           .getRepository(DsarRequest)
@@ -313,6 +315,12 @@ export class DsarService {
         if (user.roles.includes(UserRole.SUPER_ADMIN)) {
           throw new DsarTargetForbiddenException();
         }
+        // C4 (D-C4-4): an account that still owns live sub-accounts cannot be erased; the row is locked, so the count is exact
+        if (user.subAccountCount > 0) {
+          throw new SubAccountHasChildrenException({
+            subAccountCount: user.subAccountCount,
+          });
+        }
 
         const before = {
           fullName: user.fullName,
@@ -325,6 +333,11 @@ export class DsarService {
         user.avatarUrl = null;
         user.status = UserStatus.DELETED;
         await manager.getRepository(User).save(user);
+        // C4: an erased sub-account gives its slot back to the owner, in this same transaction
+        if (user.parentAccountId) {
+          await releaseSubAccountSlot(manager, user.parentAccountId);
+        }
+        await revokePendingInvites(manager, user.id);
 
         const reviewRepo = manager.getRepository(ProductReview);
         const reviews = await reviewRepo.find({
@@ -364,6 +377,7 @@ export class DsarService {
         const saved = await manager.getRepository(DsarRequest).save(request);
         return {
           request: saved,
+          parentAccountId: user.parentAccountId,
           before,
           after: {
             fullName: user.fullName,
@@ -383,7 +397,11 @@ export class DsarService {
       resourceId: request.id,
       before,
       after,
-      meta: { targetUserId: request.targetUserId },
+      meta: {
+        targetUserId: request.targetUserId,
+        // C4: an erased sub-account gives its slot back to the owner (same transaction as the erasure)
+        ...(parentAccountId ? { parentAccountId, subAccountSlotReleased: true } : {}),
+      },
     });
     return request;
   }

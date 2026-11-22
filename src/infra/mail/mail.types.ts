@@ -2,6 +2,7 @@ export type MailTemplate =
   | 'OTP_REGISTER'
   | 'OTP_EMAIL_CHANGE'
   | 'OTP_PASSWORD_RESET'
+  | 'SUB_ACCOUNT_CLAIM'
   | 'OTP_WALLET_PIN'
   | 'ACCOUNT_LOCKED'
   | 'ACCOUNT_UNLOCKED'
@@ -16,7 +17,8 @@ export type MailTemplate =
   | 'ORDER_CANCELLED'
   | 'ORDER_PLACED_BY_ADMIN'
   | 'SELLER_PAYOUT_COMPLETED'
-  | 'SELLER_PAYOUT_REJECTED';
+  | 'SELLER_PAYOUT_REJECTED'
+  | 'ORDER_STALE_BILL_REMINDER';
 
 export interface SendMailInput {
   template: MailTemplate;

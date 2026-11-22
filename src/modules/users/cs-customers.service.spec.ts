@@ -61,6 +61,17 @@ describe('CsCustomersService (N2: seller sees only own-shop customers)', () => {
     expect(clause?.[1]).toEqual({ shopId: 'shop-1' });
   });
 
+  it('C4: the status filter selects ACTIVE, LOCKED and PENDING_ACTIVATION (unclaimed sub-accounts), nothing else', async () => {
+    for (const status of ['ACTIVE', 'LOCKED', 'PENDING_ACTIVATION']) {
+      qb.andWhere.mockClear();
+      await service.search(cs, { status });
+      expect(qb.andWhere.mock.calls.some(([sql, p]) => String(sql).includes('u.status = :status') && (p as { status: string }).status === status)).toBe(true);
+    }
+    qb.andWhere.mockClear();
+    await service.search(cs, { status: 'DELETED' });
+    expect(qb.andWhere.mock.calls.some(([sql]) => String(sql).includes('u.status = :status'))).toBe(false);
+  });
+
   it('CS search is unrestricted', async () => {
     await service.search(cs, {});
     expect(
@@ -97,6 +108,12 @@ describe('CsCustomersService (N2: seller sees only own-shop customers)', () => {
     expect(ordersOrm.find).toHaveBeenCalledWith(
       expect.objectContaining({ where: { buyerId: 'b1' } }),
     );
+  });
+
+  it('C3a: the staff customer detail shows the region the customer has chosen', async () => {
+    usersOrm.findOne.mockResolvedValue({ ...buyerUser, regionCode: 'VN' });
+    const res = (await service.getDetail(cs, 'b1')) as { data: { regionCode?: string } };
+    expect(res.data.regionCode).toBe('VN');
   });
 
   it('roles without VIEW_CUST_DATA are rejected; seller without a shop too', async () => {

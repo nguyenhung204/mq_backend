@@ -41,3 +41,35 @@ export function formatPayable(order: PayableSource): string {
   const p = resolvePayable(order);
   return `${p.payableAmount.toFixed(2)} ${p.payableCurrency}`;
 }
+
+/**
+ * C1-4: the refund amount as the BUYER sees it, in the order's display currency
+ * at the order's locked fx snapshot (never today's rate). The stored refund
+ * (`rma_requests.refund_amount`) stays TWD. A refund equal to the whole order
+ * total is the stored `displayTotal`, so a full refund shows exactly what the
+ * buyer paid; a partial one is `refund TWD x locked fx_rate` rounded to 2 dp.
+ * Without a snapshot (legacy order) the text falls back to TWD.
+ */
+export function formatRefundAmount(
+  order: PayableSource,
+  refundTwd: string | number | null | undefined,
+): string {
+  const twd = refundTwd == null || refundTwd === '' ? order.total : refundTwd;
+  const twdCurrency = order.currency || ORDER_CURRENCY_TWD;
+  const twdText = `${Number(twd).toFixed(2)} ${twdCurrency}`;
+  if (
+    !order.displayCurrency ||
+    order.displayTotal == null ||
+    order.fxRate == null ||
+    !(Number(order.fxRate) > 0)
+  ) {
+    return twdText;
+  }
+  const refundCents = Math.round(Number(twd) * 100);
+  const totalCents = Math.round(Number(order.total) * 100);
+  const shown =
+    refundCents === totalCents
+      ? Number(order.displayTotal)
+      : Math.round(Number(twd) * Number(order.fxRate) * 100) / 100;
+  return `${shown.toFixed(2)} ${order.displayCurrency}`;
+}

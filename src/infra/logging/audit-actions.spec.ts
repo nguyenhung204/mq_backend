@@ -35,6 +35,13 @@ describe('isMutatingAction', () => {
     }
   });
 
+  it('C5: every dividend settlement action is persisted and a money action', () => {
+    for (const a of ['start', 'item_credited', 'item_skipped', 'item_failed', 'completed', 'failed', 'run']) {
+      expect(isMutatingAction(`admin.dividend.settlement.${a}`)).toBe(true);
+      expect(isMoneyAction(`admin.dividend.settlement.${a}`)).toBe(true);
+    }
+  });
+
   it('classifies money vs non-money actions for retention', () => {
     expect(isMoneyAction('admin.wallet.payout.approve')).toBe(true);
     expect(isMoneyAction('order.refund_obligation.open')).toBe(true);
@@ -97,6 +104,8 @@ describe('isMutatingAction', () => {
         'fx.',
         'settlement.',
         'order.refund_obligation.',
+        'order.refund_case.',
+        'admin.export.',
         'admin.mlm.commissions.',
         'admin.mlm.referral_rate.',
         'admin.mlm.rank',
@@ -110,6 +119,16 @@ describe('isMutatingAction', () => {
         'shop.payment_qr.',
       ].sort(),
     );
+  });
+
+  it('C2: refund case transitions and accounting exports are persisted AND kept as money evidence', () => {
+    for (const a of [
+      'order.refund_case.open', 'order.refund_case.seller_mark_paid', 'order.refund_case.buyer_confirm',
+      'order.refund_case.buyer_dispute', 'order.refund_case.auto_close', 'order.refund_case.admin_override', 'order.refund_case.rma_sync',
+      'admin.export.refund_cases', 'admin.export.commission_ledger', 'admin.export.wallet_transactions.completed',
+    ]) {
+      expect({ a, mutating: isMutatingAction(a), money: isMoneyAction(a) }).toEqual({ a, mutating: true, money: true });
+    }
   });
 
   it('non-money mutating actions stay generic', () => {

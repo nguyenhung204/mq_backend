@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
 import { ConfigService } from '@nestjs/config';
 import { randomInt } from 'crypto';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
@@ -14,14 +15,22 @@ import { RedisService } from '../../infra/redis/redis.service';
 import { PasswordService } from './password.service';
 
 export interface PendingRegistration {
-  passwordHash: string;
   otpHash: string;
   fullName: string | null;
   referrerCode: string | null;
+  /** C3a: region chosen at registration (validated when the registration started); null = default region. */
+  regionCode?: string | null;
+  /** C4: sha256 of the sub-account invite token this registration was started with (absent = a normal registration). */
+  inviteTokenHash?: string;
 }
 
 export interface PendingPasswordReset {
   otpHash: string;
+  /**
+   * C4: the account this code was issued for. A code issued for an unclaimed sub-account is useless on any other account that
+   * later holds the same e-mail (a registration that replaced the reservation); absent on records written before C4.
+   */
+  userId?: string;
 }
 
 export interface PendingEmailChange {
@@ -71,19 +80,21 @@ export class OtpService {
 
   async saveRegistrationOtp(
     email: string,
-    passwordHash: string,
     otp: string,
     fullName?: string | null,
     referrerCode?: string | null,
+    regionCode?: string | null,
+    inviteTokenHash?: string | null,
   ): Promise<void> {
     const otpHash = await this.passwordService.hash(otp);
     await this.redis.setJson(
       RedisKeys.registerOtp(email),
       {
-        passwordHash,
         otpHash,
         fullName: fullName?.trim() || null,
         referrerCode: referrerCode?.trim().toUpperCase() || null,
+        regionCode: regionCode || null,
+        ...(inviteTokenHash ? { inviteTokenHash } : {}),
       } satisfies PendingRegistration,
       this.ttlSeconds,
     );
@@ -105,7 +116,10 @@ export class OtpService {
     email: string,
     otp: string,
   ): Promise<
-    Pick<PendingRegistration, 'passwordHash' | 'fullName' | 'referrerCode'>
+    Pick<PendingRegistration, 'fullName' | 'referrerCode'> & {
+      regionCode: string | null;
+      inviteTokenHash: string | null;
+    }
   > {
     const pending = await this.getPendingRegistration(email);
     await this.assertPublicOtp(
@@ -116,9 +130,10 @@ export class OtpService {
       () => this.clearRegistrationOtp(email),
     );
     return {
-      passwordHash: pending.passwordHash,
       fullName: pending.fullName ?? null,
       referrerCode: pending.referrerCode ?? null,
+      regionCode: pending.regionCode ?? null,
+      inviteTokenHash: pending.inviteTokenHash ?? null,
     };
   }
 
@@ -126,11 +141,11 @@ export class OtpService {
     await this.redis.del(RedisKeys.registerOtp(email));
   }
 
-  async savePasswordResetOtp(email: string, otp: string): Promise<void> {
+  async savePasswordResetOtp(email: string, otp: string, userId?: string): Promise<void> {
     const otpHash = await this.passwordService.hash(otp);
     await this.redis.setJson(
       RedisKeys.passwordResetOtp(email),
-      { otpHash } satisfies PendingPasswordReset,
+      { otpHash, ...(userId ? { userId } : {}) } satisfies PendingPasswordReset,
       this.ttlSeconds,
     );
     // a fresh code starts a fresh burn budget
@@ -138,11 +153,15 @@ export class OtpService {
     this.logDevOtp(email, otp, 'password-reset');
   }
 
-  async verifyPasswordResetOtp(email: string, otp: string): Promise<void> {
+  async verifyPasswordResetOtp(email: string, otp: string, userId?: string): Promise<void> {
     const pending = await this.redis.getJson<PendingPasswordReset>(
       RedisKeys.passwordResetOtp(email),
     );
     if (!pending) {
+      throw new InvalidOtpException();
+    }
+    // a code issued for another account (e.g. the reservation that a registration replaced) is not valid here
+    if (userId && pending.userId && pending.userId !== userId) {
       throw new InvalidOtpException();
     }
     await this.assertPublicOtp(
@@ -152,6 +171,21 @@ export class OtpService {
       otp,
       () => this.clearPasswordResetOtp(email),
     );
+  }
+
+  /**
+   * C4: a reservation that is discarded (declined, withdrawn, expired, replaced by a registration, deleted by an admin) takes the
+   * claim code that was mailed for it with it. Emitted as `user.deleted` with the e-mail the account had.
+   */
+  @OnEvent('user.deleted')
+  async onUserDeleted(payload: { email?: string }): Promise<void> {
+    if (!payload?.email) return;
+    try {
+      await this.clearPasswordResetOtp(payload.email);
+    } catch (err) {
+      // a plain `emit` (not awaited) must never turn a Redis failure into an unhandled rejection; the code is bound to its account anyway
+      this.logger.warn({ err }, '[OtpService] could not drop the claim code of a deleted account');
+    }
   }
 
   async clearPasswordResetOtp(email: string): Promise<void> {
@@ -307,34 +341,6 @@ export class OtpService {
       (perIp === OTP_REQUEST_MAX_PER_WINDOW + 1 ||
         overall === OTP_REQUEST_MAX_PER_EMAIL_PER_WINDOW + 1);
     return { allowed, firstThrottle };
-  }
-
-  /**
-   * A registration re-submit that the request cap swallowed (no new code is
-   * sent): still store the NEW password/name/referrer against the code that
-   * was already emailed, so the user who verifies that code gets the data
-   * they last submitted, not a stale hash. The code and its expiry are kept.
-   */
-  async updatePendingRegistrationData(
-    email: string,
-    passwordHash: string,
-    fullName?: string | null,
-    referrerCode?: string | null,
-  ): Promise<void> {
-    const key = RedisKeys.registerOtp(email);
-    const pending = await this.redis.getJson<PendingRegistration>(key);
-    if (!pending) return;
-    const remaining = await this.redis.raw.ttl(key);
-    await this.redis.setJson(
-      key,
-      {
-        passwordHash,
-        otpHash: pending.otpHash,
-        fullName: fullName?.trim() || null,
-        referrerCode: referrerCode?.trim().toUpperCase() || null,
-      } satisfies PendingRegistration,
-      remaining > 0 ? remaining : this.ttlSeconds,
-    );
   }
 
   private async assertOtp(otpHash: string, otp: string): Promise<void> {

@@ -1,4 +1,5 @@
 import { SETTLEMENT_IANA_TZ } from '../commission/settlement-time';
+import { DIVIDEND_AUTO_CREDIT_CRON } from '../dividend/dividend-auto-credit.job';
 import { CronJobsService } from './cron-jobs.service';
 
 describe('CronJobsService', () => {
@@ -32,6 +33,14 @@ describe('CronJobsService', () => {
     expect(jobs.find((j) => j.id === 'stale-bill-orders')).toMatchObject({
       cronExpression: '0 9 * * *',
       timezone: SETTLEMENT_IANA_TZ,
+    });
+  });
+
+  it('registers the hourly dividend auto credit at minute 11 GMT+8, exactly like its @Cron', () => {
+    expect(jobs.find((j) => j.id === 'dividend-auto-credit')).toMatchObject({
+      cronExpression: DIVIDEND_AUTO_CREDIT_CRON,
+      timezone: SETTLEMENT_IANA_TZ,
+      category: 'commission',
     });
   });
 

@@ -17,6 +17,7 @@ import { AvatarImageService } from './avatar-image.service';
 import { CsCustomersController } from './cs-customers.controller';
 import { CsCustomersService } from './cs-customers.service';
 import { DsarRequest } from './entities/dsar-request.entity';
+import { RegionsModule } from '../regions/regions.module';
 import { User } from './entities/user.entity';
 import { PlatformStaffController } from './platform-staff.controller';
 import { PlatformStaffService } from './platform-staff.service';
@@ -30,6 +31,7 @@ import { UsersService } from './users.service';
   imports: [
     TypeOrmModule.forFeature([User, Shop, DsarRequest, Order, RmaRequest, Wallet, PayoutRequest]),
     forwardRef(() => AuthModule),
+    RegionsModule,
     forwardRef(() => NotificationsModule),
   ],
   controllers: [

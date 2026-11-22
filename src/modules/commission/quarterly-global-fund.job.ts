@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -479,6 +480,8 @@ export class QuarterlyGlobalFundJob {
         userId: u.id,
         mlmRank: u.mlmRank,
         accountStatus: u.status,
+        // C3a: the user's chosen region at capture time (written only, not used to split funds yet)
+        regionCode: u.regionCode,
         capturedAt: cutoff,
       }),
     );
@@ -531,14 +534,46 @@ export class QuarterlyGlobalFundJob {
     fxLock?: QuarterlyFxLock | null,
   ): Promise<boolean> {
     const { start, end } = quarterRangeSettlement(periodKey);
-    const row = await this.orders
-      .createQueryBuilder('o')
-      .select('COALESCE(SUM(o.subtotal),0)', 'gmv')
-      .where('o.sales_eligible_at IS NOT NULL')
-      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
-      .andWhere('o.sales_eligible_at >= :start', { start })
-      .andWhere('o.sales_eligible_at < :end', { end })
-      .getRawOne<{ gmv: string }>();
+    const baseAt = new Date(); // instant the GMV base is read (kept in meta for rows without a run id)
+    const gmvQuery = (orders: Repository<Order>) =>
+      orders
+        .createQueryBuilder('o')
+        .select('COALESCE(SUM(o.subtotal),0)', 'gmv')
+        .where('o.sales_eligible_at IS NOT NULL')
+        .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
+        .andWhere('o.sales_eligible_at >= :start', { start })
+        .andWhere('o.sales_eligible_at < :end', { end })
+        .getRawOne<{ gmv: string }>();
+    // GMV = the sum of the stored inclusion snapshot, taken in the same transaction: the stored set IS the base (one
+    // predicate, one place). The snapshot is only taken when some tier will still create rows, so a re-run of a settled
+    // quarter leaves no unreferenced run. Any failure is logged + audited and the quarter falls back to the plain query.
+    let baseRunId: string | null = null;
+    let row: { gmv: string } | undefined;
+    const manager = this.orders.manager;
+    if (manager?.transaction && (await this.anyTierPending(periodKey))) {
+      try {
+        const out = await manager.transaction('REPEATABLE READ', async (em) => {
+          const runId = randomUUID();
+          await em.query(
+            `INSERT INTO commission_base_orders (run_id, order_id, period_kind, period_key, subtotal_cents)
+             SELECT $1, o.id, 'QUARTER', $2, ROUND(o.subtotal * 100)::bigint FROM orders o
+              WHERE o.sales_eligible_at IS NOT NULL AND o.status <> $3 AND o.sales_eligible_at >= $4 AND o.sales_eligible_at < $5`,
+            [runId, periodKey, OrderStatus.REFUNDED, start, end],
+          );
+          const r = (await em.query(
+            `SELECT (COALESCE(SUM(subtotal_cents), 0) / 100.0)::text AS gmv FROM commission_base_orders WHERE run_id = $1`,
+            [runId],
+          )) as Array<{ gmv: string }>;
+          return { gmv: r[0]?.gmv ?? '0', runId };
+        });
+        row = { gmv: out.gmv };
+        baseRunId = out.runId;
+      } catch (err) {
+        this.baseSnapshotFailed(periodKey, err);
+        row = undefined;
+      }
+    }
+    if (!row) row = await gmvQuery(this.orders);
     const gmv = Number(row?.gmv ?? 0);
     if (gmv <= 0) return false;
 
@@ -612,6 +647,8 @@ export class QuarterlyGlobalFundJob {
             rankSnapshot: snap.mlmRank,
             periodKey,
             fxAsOf: lock.asOf.toISOString(),
+            baseAt: baseAt.toISOString(),
+            ...(baseRunId ? { baseRunId } : {}),
           },
         });
       }
@@ -627,6 +664,33 @@ export class QuarterlyGlobalFundJob {
       );
     }
     return true;
+  }
+
+  /** True when at least one tier of the quarter has no settlement yet (a row may still be created). */
+  private async anyTierPending(periodKey: string): Promise<boolean> {
+    const tiers = (await this.rankConfig.getGlobalFundTiers()) ?? FALLBACK_GLOBAL_FUND_TIERS;
+    if (tiers.length === 0) return false;
+    for (const tier of tiers) {
+      const existing = await this.globalSettlements.findOne({ where: { periodYearMonth: periodKey, tier } });
+      if (!existing) return true;
+    }
+    return false;
+  }
+
+  /** The base snapshot could not be stored: this quarter's rows fall back to the clock comparison. Never silent. */
+  private baseSnapshotFailed(periodKey: string, err: unknown): void {
+    const reason = err instanceof Error ? err.message : String(err);
+    new Logger(QuarterlyGlobalFundJob.name).warn(
+      `base snapshot of ${periodKey} not stored, refund attribution falls back to clocks: ${reason}`,
+    );
+    this.audit.error({
+      action: 'commission.base_snapshot.failed',
+      outcome: 'failure',
+      resourceType: 'period',
+      resourceId: periodKey,
+      reason,
+      meta: { kind: 'QUARTER' },
+    });
   }
 
   async hasMonthlyGlobalPaid(periodKey: string): Promise<boolean> {

@@ -42,7 +42,7 @@ describe('checkout texts use the payable amount (R4)', () => {
       id: 'shop-1', ownerId: 'owner-1', status: 'APPROVED', isSuspended: false,
       bankInfo: { bankName: 'VCB', accountNumber: '1', accountName: 'S' },
     });
-    m.usersService.findById.mockResolvedValue({ id: 'buyer-9', status: UserStatus.ACTIVE, email: 'b@example.com' });
+    m.usersService.findById.mockResolvedValue({ id: 'buyer-9', status: UserStatus.ACTIVE, email: 'b@example.com', regionCode: 'VN' });
     m.productsRepo.findById.mockResolvedValue({ id: 'p1', title: 'Mouse', status: 'ACTIVE', images: ['https://cdn.example.com/a.webp'] });
     m.variantRepo.findByIds.mockResolvedValue([
       { id: 'v1', shopId: 'shop-1', productId: 'p1', sku: 'S', sellingPrice: '1000.00' },
@@ -69,6 +69,7 @@ describe('checkout texts use the payable amount (R4)', () => {
       m.productsRepo as never, m.shopsRepo as never, m.usersService as never,
       m.shippingQuote as never, m.payment as never, m.stock as never, m.orderNotify as never,
       m.mailService as never, m.rbac as never, m.audit as never, m.fxService as never,
+      { assertEnabled: async (c: string) => ({ code: c }), assertEnabledLocked: async (c: string) => ({ code: c }) } as never,
     );
     await svc.checkoutAsAdmin('admin-1', [UserRole.ADMIN], 'buyer-9', {
       items: [{ variantId: 'v1', quantity: 2 }],

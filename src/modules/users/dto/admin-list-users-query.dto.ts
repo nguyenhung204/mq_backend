@@ -4,10 +4,10 @@ import { UserStatus } from '../../../common/constants/user-status';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 
 export class AdminListUsersQueryDto extends PaginationQueryDto {
-  @ApiPropertyOptional({ enum: [UserStatus.ACTIVE, UserStatus.LOCKED] })
+  @ApiPropertyOptional({ enum: [UserStatus.ACTIVE, UserStatus.LOCKED, UserStatus.PENDING_ACTIVATION] })
   @IsOptional()
-  @IsEnum(UserStatus)
-  status?: UserStatus.ACTIVE | UserStatus.LOCKED;
+  @IsEnum([UserStatus.ACTIVE, UserStatus.LOCKED, UserStatus.PENDING_ACTIVATION])
+  status?: UserStatus.ACTIVE | UserStatus.LOCKED | UserStatus.PENDING_ACTIVATION;
 
   @ApiPropertyOptional({ description: 'Search by email or fullName' })
   @IsOptional()

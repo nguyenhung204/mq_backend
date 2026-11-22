@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsString, Matches } from 'class-validator';
+import { IsEmail, IsString, Matches, MinLength } from 'class-validator';
 
 export class VerifyOtpDto {
   @ApiProperty({ format: 'email' })
@@ -10,4 +10,9 @@ export class VerifyOtpDto {
   @IsString()
   @Matches(/^[0-9]{6}$/)
   otp: string;
+
+  @ApiProperty({ minLength: 8 })
+  @IsString()
+  @MinLength(8)
+  password: string;
 }

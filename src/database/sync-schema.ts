@@ -18,14 +18,23 @@ import { Variant } from '../modules/inventory/entities/variant.entity';
 import { Warehouse } from '../modules/inventory/entities/warehouse.entity';
 import { WarehouseInventory } from '../modules/inventory/entities/warehouse-inventory.entity';
 import { OrderItem } from '../modules/orders/entities/order-item.entity';
+import { CommissionBaseOrder } from '../modules/commission/entities/commission-base-order.entity';
+import { OrderPaidAtHistory } from '../modules/orders/entities/order-paid-at-history.entity';
 import { OrderStatusHistory } from '../modules/orders/entities/order-status-history.entity';
 import { Order } from '../modules/orders/entities/order.entity';
 import { OrderProofFile } from '../modules/orders/entities/order-proof-file.entity';
 import { OrderRefundObligation } from '../modules/orders/entities/order-refund-obligation.entity';
+import { Region } from '../modules/regions/entities/region.entity';
+import { SubAccountInvite } from '../modules/sub-accounts/entities/sub-account-invite.entity';
+import { RefundCase } from '../modules/orders/refund-cases/entities/refund-case.entity';
+import { RefundCaseEvent } from '../modules/orders/refund-cases/entities/refund-case-event.entity';
 import { SystemSettingHistory } from '../modules/settings/entities/system-setting-history.entity';
 import { SystemSetting } from '../modules/settings/entities/system-setting.entity';
 import { DividendRate } from '../modules/dividend/entities/dividend-rate.entity';
 import { DividendSlotEntry } from '../modules/dividend/entities/dividend-slot-entry.entity';
+import { DividendSettlement } from '../modules/dividend/entities/dividend-settlement.entity';
+import { DividendSettlementItem } from '../modules/dividend/entities/dividend-settlement-item.entity';
+import { dividendSettlementsAfterSync } from './dividend-settlement-sync-guard';
 import { WashTradingFlag } from '../modules/orders/wash-trading/wash-trading-flag.entity';
 import { OrderFulfillmentComplaint } from '../modules/orders/entities/order-fulfillment-complaint.entity';
 import { RmaRequest } from '../modules/orders/entities/rma-request.entity';
@@ -106,13 +115,21 @@ async function main(): Promise<void> {
       Order,
       OrderProofFile,
       OrderRefundObligation,
+      RefundCase,
+      Region,
+      RefundCaseEvent,
       WashTradingFlag,
+      SubAccountInvite,
       SystemSetting,
       SystemSettingHistory,
       DividendRate,
       DividendSlotEntry,
+      DividendSettlement,
+      DividendSettlementItem,
       OrderItem,
       OrderStatusHistory,
+      OrderPaidAtHistory,
+      CommissionBaseOrder,
       OrderFulfillmentComplaint,
       RmaRequest,
       SellerSettlement,
@@ -134,6 +151,7 @@ async function main(): Promise<void> {
   });
 
   await dataSource.initialize();
+  await dividendSettlementsAfterSync(dataSource); // C5: the sync drops the CHECKs, the partial index and the guard triggers
   console.log('Schema synchronized successfully.');
 
   const checks = await dataSource.query(`

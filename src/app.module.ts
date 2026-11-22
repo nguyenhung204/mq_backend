@@ -49,14 +49,30 @@ import { StockLedger } from './modules/inventory/entities/stock-ledger.entity';
 import { Order } from './modules/orders/entities/order.entity';
 import { OrderProofFile } from './modules/orders/entities/order-proof-file.entity';
 import { OrderRefundObligation } from './modules/orders/entities/order-refund-obligation.entity';
+import { regionsAfterSync, regionsBeforeSync } from './database/region-sync-guard';
+import { subAccountsAfterSync } from './database/sub-accounts-sync-guard';
+import { RegionsModule } from './modules/regions/regions.module';
+import { SubAccountInvite } from './modules/sub-accounts/entities/sub-account-invite.entity';
+import { SubAccountsModule } from './modules/sub-accounts/sub-accounts.module';
+import { Region } from './modules/regions/entities/region.entity';
+import { RefundCase } from './modules/orders/refund-cases/entities/refund-case.entity';
+import { RefundCaseEvent } from './modules/orders/refund-cases/entities/refund-case-event.entity';
 import { SystemSettingHistory } from './modules/settings/entities/system-setting-history.entity';
 import { SystemSetting } from './modules/settings/entities/system-setting.entity';
 import { SettingsModule } from './modules/settings/settings.module';
+import { AccountingExportModule } from './modules/accounting-export/accounting-export.module';
 import { DividendModule } from './modules/dividend/dividend.module';
 import { DividendRate } from './modules/dividend/entities/dividend-rate.entity';
 import { DividendSlotEntry } from './modules/dividend/entities/dividend-slot-entry.entity';
+import { DividendSettlement } from './modules/dividend/entities/dividend-settlement.entity';
+import { DividendSettlementItem } from './modules/dividend/entities/dividend-settlement-item.entity';
+import { DividendSettlementModule } from './modules/dividend/dividend-settlement.module';
+import { dividendSettlementsAfterSync } from './database/dividend-settlement-sync-guard';
 import { WashTradingFlag } from './modules/orders/wash-trading/wash-trading-flag.entity';
 import { OrderItem } from './modules/orders/entities/order-item.entity';
+import { CommissionBaseOrder } from './modules/commission/entities/commission-base-order.entity';
+import { OrderPaidAtHistory } from './modules/orders/entities/order-paid-at-history.entity';
+import { OrderFulfillmentComplaint } from './modules/orders/entities/order-fulfillment-complaint.entity';
 import { OrderStatusHistory } from './modules/orders/entities/order-status-history.entity';
 import { RmaRequest } from './modules/orders/entities/rma-request.entity';
 import { SellerSettlement } from './modules/orders/entities/seller-settlement.entity';
@@ -145,13 +161,22 @@ import { FxModule } from './modules/fx/fx.module';
           Order,
           OrderProofFile,
           OrderRefundObligation,
+          RefundCase,
+          Region,
+          RefundCaseEvent,
           WashTradingFlag,
+          SubAccountInvite,
           SystemSetting,
           SystemSettingHistory,
           DividendRate,
           DividendSlotEntry,
+          DividendSettlement,
+          DividendSettlementItem,
           OrderItem,
+          OrderFulfillmentComplaint,
           OrderStatusHistory,
+          OrderPaidAtHistory,
+          CommissionBaseOrder,
           RmaRequest,
           SellerSettlement,
           AuditLog,
@@ -202,7 +227,11 @@ import { FxModule } from './modules/fx/fx.module';
         });
         await dataSource.initialize();
         if (shouldSync) {
+          await regionsBeforeSync(dataSource); // C3a: backfill before the sync can fail on existing orders
           await dataSource.synchronize();
+          await regionsAfterSync(dataSource); // C3a: the sync drops the region FKs: put them back
+          await subAccountsAfterSync(dataSource); // C4: the sync drops the self FKs of users: put them back
+          await dividendSettlementsAfterSync(dataSource); // C5: the sync drops the CHECKs, the partial index and the guard triggers
         }
         await dataSource.runMigrations({ transaction: 'each' });
         return dataSource;
@@ -241,7 +270,11 @@ import { FxModule } from './modules/fx/fx.module';
     RbacAdminModule,
     FxModule,
     SettingsModule,
+    AccountingExportModule,
     DividendModule,
+    DividendSettlementModule,
+    RegionsModule,
+    SubAccountsModule,
   ],
   controllers: [HealthController],
   providers: [

@@ -26,6 +26,7 @@ import { MailService } from '../../../infra/mail/mail.service';
 import { VariantRepository } from '../../inventory/variant.repository';
 import { WarehouseInventoryRepository } from '../../inventory/warehouse-inventory.repository';
 import { WarehouseRepository } from '../../inventory/warehouse.repository';
+import { RegionsService } from '../../regions/regions.service';
 import { ProductsRepository } from '../../products/catalog/products.repository';
 import { ShopsRepository } from '../../shops/shops.repository';
 import { UsersService } from '../../users/users.service';
@@ -57,6 +58,8 @@ export interface CheckoutInput {
   note?: string;
   displayCurrency?: string;
   fxAsOf?: string;
+  /** C3a: region the order is placed in; absent = the buyer's chosen region. */
+  regionCode?: string;
 }
 
 export interface ShippingQuoteRequest {
@@ -85,6 +88,7 @@ export class CheckoutService {
     private readonly rbac: RbacService,
     private readonly audit: AuditLogger,
     private readonly fxService: FxService,
+    private readonly regions: RegionsService,
   ) {}
 
   /** Preview fee only — same cart/shop rules as checkout, no stock reserve. */
@@ -179,6 +183,9 @@ export class CheckoutService {
 
     this.assertMockPaymentAllowed(input.paymentMethod);
 
+    // C3a: the region the order is stamped with, checked before anything is reserved
+    const regionCode = await this.resolveOrderRegion(buyerId, input.regionCode);
+
     const { merged, variants, shopId } = await this.loadSingleShopCart(
       buyerId,
       input.items,
@@ -253,6 +260,8 @@ export class CheckoutService {
     );
 
     const order = await this.inTxWithOrderCodeRetry(async (manager) => {
+      // C3a: the region must still be enabled when the order is written (the early check ran before this transaction)
+      await this.regions.assertEnabledLocked(regionCode, manager);
       await this.stock.reserve(
         lineRows.map((r) => ({
           variantId: r.variantId,
@@ -267,6 +276,7 @@ export class CheckoutService {
           code: generateOrderCode(),
           buyerId,
           shopId,
+          regionCode,
           status: paymentResult.status,
           subtotal,
           shippingFee,
@@ -320,6 +330,7 @@ export class CheckoutService {
         shopId,
         buyerId,
         onBehalf,
+        regionCode,
         status: order.status,
         total: order.total,
         itemCount: items.length,
@@ -332,6 +343,22 @@ export class CheckoutService {
         : 'Order placed successfully',
       data: toOrderView(order, items),
     };
+  }
+
+  /**
+   * C3a: the order region is the one named in the request, else the region the BUYER has chosen (also for an
+   * order an admin places on behalf of that buyer). It must exist and be enabled: 400 REGION_INVALID.
+   */
+  private async resolveOrderRegion(
+    buyerId: string,
+    requested: string | undefined,
+  ): Promise<string> {
+    if (requested !== undefined) {
+      return (await this.regions.assertEnabled(requested)).code;
+    }
+    const buyer = await this.usersService.findById(buyerId);
+    if (!buyer) throw new UserNotFoundException();
+    return (await this.regions.assertEnabled(buyer.regionCode)).code;
   }
 
   private async notifyBuyerOrderPlacedByAdmin(order: Order): Promise<void> {

@@ -16,7 +16,7 @@ import { RmaRepository } from '../rma/rma.repository';
 import { OrderNotifyService } from '../shared/order-notify.service';
 import { OrderRepository } from '../shared/order.repository';
 import { OrderProofFileRepository } from './order-proof-file.repository';
-import { isClosedOrderPaymentProofPurgeable, isPaymentProofPurgeable } from './proof-retention';
+import { CLOSED_PROOF_STATUSES, isPaymentProofPurgeable } from './proof-retention';
 
 /** Milestone 30 = 30 days left, 45 = 15 days left (name kept from the RMA upload-based notices). */
 const DAYS_LEFT_BY_MILESTONE = { 30: '30', 45: '15' } as const;
@@ -37,10 +37,9 @@ export class OrderProofRetentionJob {
 
   /**
    * Daily 03:00 GMT+8.
-   * Payment proofs (R7): purge from the day after the 1-year anniversary of the
-   * order's completion; notices 30 and 15 days before that day.
-   * RMA evidence / refund proofs, and payment proofs of CANCELLED / REFUNDED / REFUND_APPROVED
-   * orders: 30/45-day reminders, 60-day purge from upload.
+   * Payment proofs (R7, C1-5): purge from the day after the 2-year anniversary of the
+   * order's completion (DELIVERED) or cancel/refund date; ONE notice 30 days before that day.
+   * RMA evidence / refund proofs: 30/45-day reminders, 60-day purge from upload.
    */
   @Cron('0 3 * * *', { timeZone: SETTLEMENT_IANA_TZ })
   async runDailyRetention(): Promise<void> {
@@ -48,7 +47,6 @@ export class OrderProofRetentionJob {
     await this.purgeDue(now);
     await this.notifyMilestone(45, now);
     await this.notifyMilestone(30, now);
-    await this.notifyPaymentNotice(15, now);
     await this.notifyPaymentNotice(30, now);
   }
 
@@ -101,8 +99,8 @@ export class OrderProofRetentionJob {
     }
   }
 
-  /** R7: payment-proof notice `daysBefore` the deletion day (30 or 15 days). */
-  async notifyPaymentNotice(daysBefore: 30 | 15, now = new Date()): Promise<void> {
+  /** C1-5: the one payment-proof notice, `daysBefore` (30) days before the deletion day. */
+  async notifyPaymentNotice(daysBefore: 30, now = new Date()): Promise<void> {
     const files = await this.proofFiles.findPaymentDueForNotice(daysBefore, now);
     if (files.length === 0) return;
 
@@ -117,7 +115,7 @@ export class OrderProofRetentionJob {
         group.files.map((f) => f.id),
         now,
       );
-      await this.notifyOrder(group.orderId, group.files, daysBefore === 30 ? 30 : 45);
+      await this.notifyOrder(group.orderId, group.files, 30);
     }
   }
 
@@ -145,24 +143,29 @@ export class OrderProofRetentionJob {
     const rmaIds = [
       ...new Set(files.map((f) => f.rmaId).filter((id): id is string => Boolean(id))),
     ];
-    const rmas = await this.rmaRepo.findByIds(rmaIds);
-    const rmaById = new Map(rmas.map((r) => [r.id, r]));
     const succeeded: OrderProofFile[] = [];
+    // cancel / refund moment (status history) of a closed order, for the C1-5 retention start
+    // same fallback as the SQL (RETENTION_START_SQL): orders without a history row use updated_at
+    const closedAt =
+      order && (CLOSED_PROOF_STATUSES as readonly string[]).includes(order.status)
+        ? ((await this.proofFiles.findClosedAt(order.id)) ?? order.updatedAt ?? null)
+        : null;
+    // evidence of a running return / refund / dispute is never purged, whatever the date
+    const openRma =
+      order && files.some((f) => f.kind === OrderProofKind.PAYMENT || f.kind === OrderProofKind.PAYMENT_HISTORY)
+        ? Boolean(await this.rmaRepo.findActiveByOrderId(order.id))
+        : false;
 
     for (const file of files) {
-      // R7: a payment proof is deleted only for a COMPLETED (DELIVERED) order and
-      // only from the day after its 1-year anniversary, or, for a CANCELLED / REFUNDED /
-      // REFUND_APPROVED order, once the upload-based 60 days are over. The query already
-      // filters this; the check is repeated on the order as read here so a
-      // status change in between (or a query/JS disagreement) keeps the file.
+      // R7 / C1-5: a payment proof is deleted only for a COMPLETED (DELIVERED) order, or a
+      // CANCELLED / REFUNDED / REFUND_APPROVED one, and only from the day after the 2-year
+      // anniversary of that date. The query already filters this; the check is repeated on
+      // the order as read here so a status change in between (or a query/JS disagreement)
+      // keeps the file.
       if (
         (file.kind === OrderProofKind.PAYMENT ||
           file.kind === OrderProofKind.PAYMENT_HISTORY) &&
-        !(
-          order &&
-          (isPaymentProofPurgeable(order, now) ||
-            isClosedOrderPaymentProofPurgeable(order, file, now))
-        )
+        (openRma || !(order && isPaymentProofPurgeable({ ...order, closedAt }, now)))
       ) {
         this.logger.info(
           { fileId: file.id, orderId },
@@ -178,8 +181,6 @@ export class OrderProofRetentionJob {
         );
         continue;
       }
-      const rma = file.rmaId ? rmaById.get(file.rmaId) : undefined;
-      if (rma) this.applyRmaPurge(rma, file, now);
       succeeded.push(file);
     }
 
@@ -199,8 +200,21 @@ export class OrderProofRetentionJob {
         await manager.save(Order, locked);
       });
     }
-    for (const rma of rmas) {
-      await this.rmaRepo.save(rma);
+    // The RMAs are NOT read before the slow storage deletes: the purge is applied to the FRESH row under lock and
+    // only the proof columns are written, never status (a full save of an old entity once reverted a confirmed refund).
+    for (const rmaId of rmaIds) {
+      const mine = succeeded.filter((f) => f.rmaId === rmaId);
+      if (!mine.length) continue;
+      await this.rmaRepo.mutateProofFields(rmaId, (fresh) => {
+        const before = { ...fresh } as RmaRequest;
+        for (const file of mine) this.applyRmaPurge(fresh, file, now);
+        const patch: Record<string, unknown> = {};
+        if (fresh.evidenceUrls !== before.evidenceUrls) patch.evidenceUrls = fresh.evidenceUrls;
+        if (fresh.evidencePurgedCount !== before.evidencePurgedCount) patch.evidencePurgedCount = fresh.evidencePurgedCount;
+        if (fresh.refundProofUrl !== before.refundProofUrl) patch.refundProofUrl = fresh.refundProofUrl;
+        if (fresh.refundProofPurgedAt !== before.refundProofPurgedAt) patch.refundProofPurgedAt = fresh.refundProofPurgedAt;
+        return patch;
+      });
     }
     await this.proofFiles.stampPurge(
       succeeded.map((f) => f.id),

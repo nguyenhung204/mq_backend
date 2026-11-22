@@ -24,6 +24,11 @@ const TEMPLATE_MAP: Record<MailTemplate, TemplateDefinition> = {
     title: 'Reset your password',
     subject: 'MQ Shopping password reset OTP',
   },
+  SUB_ACCOUNT_CLAIM: {
+    file: 'sub-account-claim.html',
+    title: 'An account was set up for you',
+    subject: 'MQ Shopping: confirm the account set up for you',
+  },
   OTP_WALLET_PIN: {
     file: 'otp-wallet-pin.html',
     title: 'Verify wallet PIN change',
@@ -99,6 +104,11 @@ const TEMPLATE_MAP: Record<MailTemplate, TemplateDefinition> = {
     title: 'Shop reconciliation rejected',
     subject: 'MQ Shopping — shop reconciliation rejected',
   },
+  ORDER_STALE_BILL_REMINDER: {
+    file: 'order-stale-bill-reminder.html',
+    title: 'A payment proof is waiting for you',
+    subject: 'MQ Shopping — a payment proof is waiting for your review',
+  },
 };
 
 export class MailTemplateRenderer {
@@ -124,6 +134,7 @@ export class MailTemplateRenderer {
       temporaryPassword: variables.temporaryPassword ?? '',
       fullName: variables.fullName ?? 'there',
       orderCode: variables.orderCode ?? '',
+      link: variables.link ?? '',
       total: variables.total ?? '',
       currency: variables.currency ?? 'TWD',
       status: variables.status ?? '',

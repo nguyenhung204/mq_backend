@@ -53,6 +53,8 @@ export function toOrderView(
     shopName: meta?.shopName ?? null,
     shopOwnerEmail: meta?.shopOwnerEmail ?? null,
     status: order.status,
+    /** C3a: the region the order was placed in (never changes). */
+    regionCode: order.regionCode,
     subtotal: Number(order.subtotal),
     shippingFee: Number(order.shippingFee),
     total: Number(order.total),

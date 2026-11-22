@@ -622,6 +622,13 @@ export class RmaNotPendingException extends DomainException {
   }
 }
 
+/** A force action on an RMA needs the SLA escalation first (own code: it is not a "wrong status" problem). */
+export class RmaEscalationRequiredException extends DomainException {
+  constructor(message = 'Force action requires prior SLA escalation') {
+    super(ErrorCode.RMA_ESCALATION_REQUIRED, message, HttpStatus.CONFLICT);
+  }
+}
+
 export class RmaRefundAmountInvalidException extends DomainException {
   constructor(message: string, details?: unknown) {
     super(ErrorCode.RMA_REFUND_AMOUNT_INVALID, message, HttpStatus.BAD_REQUEST, details);
@@ -1214,6 +1221,144 @@ export class FxRateChangedException extends DomainException {
       'Display FX rates were updated. Please review prices and try again.',
       HttpStatus.CONFLICT,
       details,
+    );
+  }
+}
+
+/** C3a: a region code that is unknown, or known but switched off (400). */
+export class RegionInvalidException extends DomainException {
+  constructor(regionCode: unknown) {
+    super(
+      ErrorCode.REGION_INVALID,
+      'Region is not valid or is not enabled',
+      HttpStatus.BAD_REQUEST,
+      { regionCode },
+    );
+  }
+}
+
+/** C4: the parent already holds the maximum number of live sub-accounts (setting maxSubAccountsPerAccount). */
+export class SubAccountLimitException extends DomainException {
+  constructor(details: { cap: number }) {
+    super(
+      ErrorCode.SUB_ACCOUNT_LIMIT,
+      'This account already has the maximum number of sub-accounts',
+      HttpStatus.CONFLICT,
+      details,
+    );
+  }
+}
+
+/** C4: the new sub-account would sit deeper than setting maxSubAccountDepth. */
+export class SubAccountDepthLimitException extends DomainException {
+  constructor(details: { maxDepth: number }) {
+    super(
+      ErrorCode.SUB_ACCOUNT_DEPTH_LIMIT,
+      'Sub-accounts cannot be nested any deeper',
+      HttpStatus.CONFLICT,
+      details,
+    );
+  }
+}
+
+/** C4: the account cannot own sub-accounts right now (not active, or a staff account). */
+export class SubAccountParentInvalidException extends DomainException {
+  constructor(reason: string) {
+    super(
+      ErrorCode.SUB_ACCOUNT_PARENT_INVALID,
+      'This account cannot own sub-accounts',
+      HttpStatus.CONFLICT,
+      { reason },
+    );
+  }
+}
+
+/** C4 (D-C4-4): an account that still has live sub-accounts cannot be deleted. */
+export class SubAccountHasChildrenException extends DomainException {
+  constructor(details: { subAccountCount: number }) {
+    super(
+      ErrorCode.SUB_ACCOUNT_HAS_CHILDREN,
+      'Delete or detach the sub-accounts of this account first',
+      HttpStatus.CONFLICT,
+      details,
+    );
+  }
+}
+
+/** C4 (D-C4-6): the owner of a sub-account never changes. */
+export class SubAccountReparentForbiddenException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SUB_ACCOUNT_REPARENT_FORBIDDEN,
+      'The referrer of a sub-account is its owner and cannot be changed',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+/** C4: unknown, used, revoked or expired invite token (one answer for all, so the token state is not an oracle). */
+export class SubAccountInviteInvalidException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SUB_ACCOUNT_INVITE_INVALID,
+      'This invite link is not valid any more',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class SubAccountInviteNotFoundException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SUB_ACCOUNT_INVITE_NOT_FOUND,
+      'Invite not found',
+      HttpStatus.NOT_FOUND,
+    );
+  }
+}
+
+/** C4: too many open invites for one account (bounds the table, an invite is not a reserved slot). */
+export class SubAccountInviteLimitException extends DomainException {
+  constructor(details: { cap: number }) {
+    super(
+      ErrorCode.SUB_ACCOUNT_INVITE_LIMIT,
+      'Too many open invites: revoke one or wait for them to expire',
+      HttpStatus.CONFLICT,
+      details,
+    );
+  }
+}
+
+/** C4: withdraw / discard only applies to a sub-account that is still waiting for its e-mail holder. */
+export class SubAccountNotPendingException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.SUB_ACCOUNT_NOT_PENDING,
+      'Only a sub-account that nobody has confirmed yet can be withdrawn',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
+/** C4: a reservation of this owner for that e-mail was declined, withdrawn or discarded by an admin a short while ago (neutral wording: the cause is not told). */
+export class SubAccountDeclinedRecentlyException extends DomainException {
+  constructor(details: { retryAfterHours: number }) {
+    super(
+      ErrorCode.SUB_ACCOUNT_DECLINED_RECENTLY,
+      'A sub-account for that e-mail was declined, withdrawn or discarded recently: try again later',
+      HttpStatus.CONFLICT,
+      details,
+    );
+  }
+}
+
+/** C4: lock / unlock / status changes do not apply to an account waiting for its e-mail holder (discard it instead). */
+export class AccountPendingActivationException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.ACCOUNT_PENDING_ACTIVATION,
+      'This account is waiting for its e-mail holder to confirm it: it cannot be locked or unlocked, discard it instead',
+      HttpStatus.CONFLICT,
     );
   }
 }

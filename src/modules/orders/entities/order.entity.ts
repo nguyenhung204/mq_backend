@@ -29,6 +29,7 @@ export type OrderShippingAddress = {
 };
 
 @Entity({ name: 'orders' })
+@Index('idx_orders_region_code', ['regionCode'])
 export class Order {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -80,6 +81,10 @@ export class Order {
 
   @Column({ name: 'shipping_address', type: 'simple-json' })
   shippingAddress: OrderShippingAddress;
+
+  /** C3a: region the order was placed in (stamped at checkout, immutable: DB trigger; no DB default on purpose). */
+  @Column({ name: 'region_code', type: 'varchar', length: 8 })
+  regionCode: string;
 
   @Column({ name: 'cancel_reason', type: 'varchar', length: 500, nullable: true })
   cancelReason: string | null;
@@ -153,6 +158,18 @@ export class Order {
   @Index()
   @Column({ name: 'sales_eligible_at', type: 'timestamptz', nullable: true })
   salesEligibleAt: Date | null;
+
+  /** C1-1: sales_eligible_at as it was when a full refund cleared it (finds the commission period afterwards). */
+  @Column({ name: 'sales_eligible_before_refund_at', type: 'timestamptz', nullable: true })
+  salesEligibleBeforeRefundAt: Date | null;
+
+  /** C1-1: refunded cents whose commission reversal is fully applied (bigint arrives as a string). */
+  @Column({ name: 'commission_refund_applied_cents', type: 'bigint', default: 0 })
+  commissionRefundAppliedCents: string;
+
+  /** C1-1: when the hourly sweep last tried this order (NULL = never / re-queued). */
+  @Column({ name: 'commission_refund_attempt_at', type: 'timestamptz', nullable: true })
+  commissionRefundAttemptAt: Date | null;
 
   /**
    * True when this order is the buyer's joining (first qualifying) order for Referral.

@@ -1,4 +1,5 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { DomainException } from '../../common/errors/domain.exceptions';
@@ -13,6 +14,7 @@ import {
   SETTING_KEYS,
   SettingKey,
   SettingValue,
+  taxRateBps,
   validateSettingValue,
 } from './settings.registry';
 
@@ -25,8 +27,10 @@ export interface SettingView {
   default: SettingValue;
   /** True while no row is stored (value comes from the registry default). */
   isDefault: boolean;
-  min: number;
-  max: number;
+  kind: 'int' | 'bool' | 'decimal';
+  /** Bounds; null for an on/off setting. */
+  min: number | null;
+  max: number | null;
   nullable: boolean;
   description: string;
   nullMeaning: string | null;
@@ -37,6 +41,18 @@ export interface SettingView {
 export interface SettingUpdateResult {
   setting: SettingView;
   changed: boolean;
+}
+
+/** settings whose change can arm or disarm an automatic payout (C5): announced as `settings.changed` */
+export const PAYOUT_ARMING_KEYS = new Set<string>(['dividendAutoCreditEnabled', 'dividendAutoCreditFromQuarter']);
+export const SETTING_CHANGED_EVENT = 'settings.changed';
+export interface SettingChangedEvent {
+  key: string;
+  oldValue: SettingValue;
+  newValue: SettingValue;
+  reason: string;
+  actorId: string;
+  actorEmail: string | null;
 }
 
 function settingNotFound(key: string): DomainException {
@@ -56,6 +72,8 @@ export class SettingsService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly audit: AuditLogger,
+    /** optional: announces a change of the settings that arm a payout (`settings.changed`) */
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   /** Stored value of `key`, or the registry default when nothing is stored. */
@@ -71,6 +89,36 @@ export class SettingsService {
    */
   async getDividendEditWindowDays(): Promise<number> {
     return (await this.get<number | null>('dividendEditWindowDays')) ?? 0;
+  }
+
+  /**
+   * Value of `key` at the instant `at`, read from the append-only history (never the cache): the
+   * newest change at or before `at`, or, when the first change came later, the value it replaced
+   * (the registry default). A key that never changed has its current value.
+   */
+  async getAsOf(key: SettingKey, at: Date): Promise<SettingValue> {
+    const rows: Array<{ old_value: unknown; new_value: unknown; at: Date }> = await this.dataSource.query(
+      `SELECT old_value, new_value, at FROM system_settings_history WHERE key = $1 ORDER BY at, id`,
+      [key],
+    );
+    if (rows.length === 0) return this.get(key);
+    let value = rows[0].old_value as SettingValue;
+    for (const r of rows) {
+      if (new Date(r.at).getTime() <= at.getTime()) value = r.new_value as SettingValue;
+      else break;
+    }
+    return value;
+  }
+
+  /**
+   * C1-8: tax rate in basis points to take out of the dividend base; 0 while taxEnabled is off.
+   * With `asOf` (a locked quarter: its lock instant) the settings are read as they were then, so a
+   * later toggle never rewrites a closed quarter.
+   */
+  async getDividendTaxRateBps(asOf?: Date): Promise<number> {
+    const enabledRaw = asOf ? await this.getAsOf('taxEnabled', asOf) : await this.get<boolean>('taxEnabled');
+    const percentRaw = asOf ? await this.getAsOf('taxRatePercent', asOf) : await this.get<number>('taxRatePercent');
+    return taxRateBps(enabledRaw === true, Number(percentRaw ?? 0));
   }
 
   async list(): Promise<SettingView[]> {
@@ -148,6 +196,9 @@ export class SettingsService {
         newValue: next as never,
         changedBy: actor.id,
         reason,
+        // statement time inside the per-key advisory lock, not the transaction start: the commit order of
+        // writers of one key equals the `at` order, so replaying the history (getAsOf) matches the stored value
+        at: (() => 'clock_timestamp()') as never,
       });
       return { changed: true, old, row };
     });
@@ -164,6 +215,21 @@ export class SettingsService {
         before: { value: outcome.old },
         after: { value: next },
       });
+      if (PAYOUT_ARMING_KEYS.has(key)) {
+        // announced AFTER the commit; a listener can never fail or undo the settings write
+        try {
+          await this.events?.emitAsync(SETTING_CHANGED_EVENT, {
+            key,
+            oldValue: outcome.old,
+            newValue: next,
+            reason,
+            actorId: actor.id,
+            actorEmail: actor.email ?? null,
+          } satisfies SettingChangedEvent);
+        } catch {
+          /* best effort */
+        }
+      }
     }
     return { setting: this.view(key, outcome.row), changed: outcome.changed };
   }
@@ -175,8 +241,9 @@ export class SettingsService {
       value: row ? (row.value as SettingValue) : def.default,
       default: def.default,
       isDefault: !row,
-      min: def.min,
-      max: def.max,
+      kind: def.kind,
+      min: def.kind === 'bool' ? null : def.min,
+      max: def.kind === 'bool' ? null : def.max,
       nullable: def.nullable,
       description: def.description,
       nullMeaning: 'nullMeaning' in def ? def.nullMeaning : null,

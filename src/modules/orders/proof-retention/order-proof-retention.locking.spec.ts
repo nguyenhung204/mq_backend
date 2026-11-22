@@ -37,7 +37,7 @@ describe('OrderProofRetentionJob purge vs concurrent writer (RJ02)', () => {
         stampPurge: jest.fn(),
       } as never,
       { findById: jest.fn((id: string) => db.read(Order, id)) } as never,
-      { findByIds: jest.fn(async () => []), save: jest.fn() } as never,
+      { findByIds: jest.fn(async () => []), save: jest.fn(), findActiveByOrderId: jest.fn(async () => null) } as never,
       { tryDeleteByUrl: jest.fn(async () => true) } as never,
       { tryDeleteUrls: jest.fn(async () => true) } as never,
       { dispatch: jest.fn() } as never,

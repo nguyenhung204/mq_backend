@@ -9,6 +9,7 @@ import {
 import { MlmClosure } from '../../mlm/entities/mlm-closure.entity';
 import { RmaRequest } from '../entities/rma-request.entity';
 import { Shop } from '../../shops/entities/shop.entity';
+import { User } from '../../users/entities/user.entity';
 import { PayoutRequest } from '../../wallet/entities/payout-request.entity';
 import { WashTradingFlag } from './wash-trading-flag.entity';
 import { WashTradingFlagService, accountFingerprint } from './wash-trading-flag.service';
@@ -20,11 +21,14 @@ function setup(opts: {
   shops?: Array<{ id: string; ownerId: string; bankInfo?: { accountNumber: string } | null }>;
   payouts?: Array<{ userId: string; bankInfo: { accountNumber: string } }>;
   rmas?: Array<{ buyerId: string; bankInfo: { accountNumber: string } }>;
+  /** C4: users that are sub-accounts (id -> owner / root) */
+  subAccounts?: Array<{ id: string; parentAccountId: string; rootAccountId: string | null }>;
 }) {
   const closure = opts.closure ?? [];
   const shops = opts.shops ?? [{ id: 'shop-1', ownerId: 'seller' }];
   const payouts = opts.payouts ?? [];
   const rmas = opts.rmas ?? [];
+  const subAccounts = opts.subAccounts ?? [];
   const inserted: Array<{ values: Record<string, unknown> }> = [];
   const existing = new Set<string>();
   const selects: string[][] = [];
@@ -71,6 +75,7 @@ function setup(opts: {
     ],
     [PayoutRequest, { createQueryBuilder: () => qb((ids) => payouts.filter((p) => ids.includes(p.userId))) }],
     [RmaRequest, { createQueryBuilder: () => qb((ids) => rmas.filter((r) => ids.includes(r.buyerId))) }],
+    [User, { findOne: async ({ where }: { where: { id: string } }) => subAccounts.find((u) => u.id === where.id) ?? null }],
     [WashTradingFlag, { findAndCount: jest.fn().mockResolvedValue([[], 0]) }],
   ]);
   const dataSource: any = {
@@ -116,6 +121,49 @@ describe('WashTradingFlagService (N3, flags only)', () => {
     expect(await svc.check(payload)).toEqual([]);
     expect(inserted).toEqual([]);
     expect(audit.warn).not.toHaveBeenCalled();
+  });
+
+  it('(c) C4: nothing is flagged for a sub-account when the order only becomes sales-eligible (the flag follows a PAID referral)', async () => {
+    const { svc, inserted } = setup({
+      subAccounts: [{ id: 'buyer', parentAccountId: 'owner', rootAccountId: 'root' }],
+    });
+    expect(await svc.check(payload)).toEqual([]);
+    expect(inserted).toEqual([]);
+  });
+
+  it('(c) C4: the credited sub-account referral raises SUB_ACCOUNT_REFERRAL + audit, once per order, nothing is blocked', async () => {
+    const { svc, audit, inserted } = setup({
+      subAccounts: [{ id: 'buyer', parentAccountId: 'owner', rootAccountId: 'root' }],
+    });
+    await svc.handleSubAccountReferral(payload);
+    await svc.handleSubAccountReferral(payload); // a replay adds nothing
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0].values).toMatchObject({
+      orderId: 'o1',
+      buyerId: 'buyer',
+      sellerId: 'seller',
+      rule: 'SUB_ACCOUNT_REFERRAL',
+      details: { ownerAccountId: 'owner', rootAccountId: 'root' },
+    });
+    expect(audit.warn).toHaveBeenCalledTimes(1);
+    expect(audit.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ meta: expect.objectContaining({ rule: 'SUB_ACCOUNT_REFERRAL' }) }),
+    );
+  });
+
+  it('(c) C4: a buyer that is not a sub-account, an unknown shop and a failing lookup raise nothing and never throw', async () => {
+    const plain = setup({});
+    await plain.svc.handleSubAccountReferral(payload);
+    expect(plain.inserted).toEqual([]);
+    const noShop = setup({ shops: [], subAccounts: [{ id: 'buyer', parentAccountId: 'owner', rootAccountId: null }] });
+    await noShop.svc.handleSubAccountReferral(payload);
+    expect(noShop.inserted).toEqual([]);
+    const own = setup({
+      shops: [{ id: 'shop-1', ownerId: 'buyer' }],
+      subAccounts: [{ id: 'buyer', parentAccountId: 'owner', rootAccountId: null }],
+    });
+    await own.svc.handleSubAccountReferral(payload); // buying from its own shop is still flagged
+    expect(own.inserted[0].values.details).toEqual({ ownerAccountId: 'owner', rootAccountId: 'owner' });
   });
 
   it('(a) seller is in the buyer upline: REFERRAL_CHAIN_LINK flag + audit', async () => {

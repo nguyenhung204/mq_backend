@@ -27,6 +27,9 @@ import { OrderRefundObligation } from './entities/order-refund-obligation.entity
 import { OrderExpiryJob } from './cancel/order-expiry.job';
 import { StaleBillOrdersJob } from './cancel/stale-bill-orders.job';
 import { SettingsModule } from '../settings/settings.module';
+import { DividendModule } from '../dividend/dividend.module';
+import { AdminOrderPaidAtController } from './paid-at/admin-order-paid-at.controller';
+import { OrderPaidAtService } from './paid-at/order-paid-at.service';
 import { OrderProofFileRepository } from './proof-retention/order-proof-file.repository';
 import { OrderProofRetentionJob } from './proof-retention/order-proof-retention.job';
 import { OrderFulfillmentComplaintsService } from './fulfillment/order-fulfillment-complaints.service';
@@ -53,7 +56,14 @@ import { SellerSettlementRepository } from './settlements/seller-settlement.repo
 import { SellerSettlementService } from './settlements/seller-settlement.service';
 import { SettlementsController } from './settlements/settlements.controller';
 import { ShippingQuoteService } from './checkout/shipping-quote.service';
+import { RegionsModule } from '../regions/regions.module';
 import { FxModule } from '../fx/fx.module';
+import { RefundCase } from './refund-cases/entities/refund-case.entity';
+import { RefundCaseEvent } from './refund-cases/entities/refund-case-event.entity';
+import { AdminRefundCasesController } from './refund-cases/admin-refund-cases.controller';
+import { RefundCaseRecorder } from './refund-cases/refund-case.recorder';
+import { RefundCasesController } from './refund-cases/refund-cases.controller';
+import { RefundCasesService } from './refund-cases/refund-cases.service';
 
 @Module({
   imports: [
@@ -66,10 +76,13 @@ import { FxModule } from '../fx/fx.module';
       RmaRequest,
       SellerSettlement,
       OrderRefundObligation,
+      RefundCase,
+      RefundCaseEvent,
       WashTradingFlag,
     ]),
     InventoryModule,
     SettingsModule,
+    DividendModule,
     ProductsModule,
     ShopsModule,
     UsersModule,
@@ -77,6 +90,7 @@ import { FxModule } from '../fx/fx.module';
     RbacModule,
     LoggingModule,
     FxModule,
+    RegionsModule,
   ],
   controllers: [
     OrdersController,
@@ -86,6 +100,9 @@ import { FxModule } from '../fx/fx.module';
     SettlementsController,
     AdminSettlementsController,
     AdminWashTradingController,
+    AdminOrderPaidAtController,
+    RefundCasesController,
+    AdminRefundCasesController,
   ],
   providers: [
     OrderRepository,
@@ -117,6 +134,9 @@ import { FxModule } from '../fx/fx.module';
     StaleBillOrdersJob,
     OrderProofFileRepository,
     OrderProofRetentionJob,
+    OrderPaidAtService,
+    RefundCaseRecorder,
+    RefundCasesService,
   ],
   exports: [
     OrderRepository,

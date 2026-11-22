@@ -66,7 +66,11 @@ export class CsCustomersService {
       );
     }
 
-    if (input.status === UserStatus.ACTIVE || input.status === UserStatus.LOCKED) {
+    if (
+      input.status === UserStatus.ACTIVE ||
+      input.status === UserStatus.LOCKED ||
+      input.status === UserStatus.PENDING_ACTIVATION
+    ) {
       qb.andWhere('u.status = :status', { status: input.status });
     }
 
@@ -175,6 +179,7 @@ export class CsCustomersService {
       avatarUrl: user.avatarUrl,
       status: user.status,
       roles: user.roles,
+      regionCode: user.regionCode,
       createdAt: user.createdAt,
     };
   }

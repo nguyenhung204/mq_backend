@@ -35,6 +35,15 @@ describe('pino redaction of bank data (S4, F16)', () => {
     expect(line).not.toContain('Bearer abc');
   });
 
+  it('C4: an invite token never reaches the log line (request body, response data, nested)', () => {
+    const T = 'tok_Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1Ll2Mm3Nn4';
+    for (const obj of [{ req: { body: { inviteToken: T } } }, { inviteToken: T }, { x: { inviteToken: T } }, { data: { token: T } }, { req: { query: { invite: T } } }]) {
+      const line = logged(obj);
+      expect(line).not.toContain(T);
+      expect(line).toContain('[Redacted]');
+    }
+  });
+
   it('documents the limit: three wildcard levels are NOT covered', () => {
     expect(logged({ a: { b: { c: { accountNumber: NUM } } } })).toContain(NUM);
   });

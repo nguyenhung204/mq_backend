@@ -23,6 +23,8 @@ export interface InsertOrderData {
   code: string;
   buyerId: string;
   shopId: string;
+  /** C3a: required on purpose: an order is never written without its region. */
+  regionCode: string;
   status: OrderStatus;
   subtotal: string;
   shippingFee: string;
@@ -67,6 +69,7 @@ export class OrderRepository {
       code: data.code,
       buyerId: data.buyerId,
       shopId: data.shopId,
+      regionCode: data.regionCode,
       status: data.status,
       subtotal: data.subtotal,
       shippingFee: data.shippingFee,

@@ -9,10 +9,12 @@ import {
   OrderMultiShopException,
   OrderOwnShopForbiddenException,
   ProductNotActiveException,
+  RegionInvalidException,
   ShopBankInfoRequiredException,
   UserNotFoundException,
   VariantNotFoundException,
 } from '../../../common/errors/domain.exceptions';
+import { ErrorCode } from '../../../common/errors/error-codes';
 import { CheckoutService } from './checkout.service';
 
 describe('CheckoutService', () => {
@@ -61,6 +63,15 @@ describe('CheckoutService', () => {
     }),
   };
 
+  const regions = {
+    assertEnabledLocked: jest.fn(async (code: unknown) => ({ code })),
+    assertEnabled: jest.fn(async (code: unknown) => {
+      const c = typeof code === 'string' ? code.trim().toUpperCase() : '';
+      if (!['TW', 'VN', 'MY', 'SG'].includes(c)) throw new RegionInvalidException(code);
+      return { code: c };
+    }),
+  };
+
   const warehouseInvRepo = {
     findByWarehouseAndVariant: jest.fn().mockResolvedValue({
       availableStock: 100,
@@ -89,6 +100,7 @@ describe('CheckoutService', () => {
     rbac as never,
     audit as never,
     fxService as never,
+    regions as never,
   );
 
   const address = {
@@ -109,6 +121,7 @@ describe('CheckoutService', () => {
       shopId: null,
       status: UserStatus.ACTIVE,
       email: 'buyer@example.com',
+      regionCode: 'TW',
     });
     productsRepo.findById.mockResolvedValue({
       id: 'prod-1',
@@ -303,6 +316,7 @@ describe('CheckoutService', () => {
       shopId: null,
       status: UserStatus.ACTIVE,
       email: 'customer@example.com',
+      regionCode: 'MY',
     });
     orderRepo.insert.mockResolvedValue({
       id: 'order-1',
@@ -336,7 +350,7 @@ describe('CheckoutService', () => {
     );
 
     expect(orderRepo.insert).toHaveBeenCalledWith(
-      expect.objectContaining({ buyerId: 'buyer-99' }),
+      expect.objectContaining({ buyerId: 'buyer-99', regionCode: 'MY' }),
       expect.anything(),
     );
     expect(historyRepo.insert).toHaveBeenCalledWith(
@@ -392,6 +406,18 @@ describe('CheckoutService', () => {
         paymentMethod: PaymentMethod.MOCK,
       }),
     ).rejects.toBeInstanceOf(UserNotFoundException);
+  });
+
+  it('C4: an unclaimed sub-account (PENDING_ACTIVATION) cannot be checked out for, not even by an admin', async () => {
+    usersService.findById.mockResolvedValue({ id: 'buyer-99', status: UserStatus.PENDING_ACTIVATION, roles: [UserRole.BUYER] });
+
+    await expect(
+      service.checkoutAsAdmin('admin-1', [UserRole.ADMIN], 'buyer-99', {
+        items: [{ variantId: 'v1', quantity: 1 }],
+        shippingAddress: address,
+        paymentMethod: PaymentMethod.MOCK,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenActionException);
   });
 
   it('OFF_PLATFORM rejects checkout when shop has no bankInfo', async () => {
@@ -604,6 +630,66 @@ describe('CheckoutService', () => {
         service.checkout('buyer-1', [UserRole.BUYER], checkoutInput),
       ).rejects.toThrow('boom');
       expect(orderRepo.insert).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('C3a: the region the order is stamped with (INV-G8)', () => {
+    const variant = { id: 'v1', shopId: 'shop-1', productId: 'prod-1', sku: 'MOUSE-001', sellingPrice: '29.99' };
+    const input = (extra: object = {}) => ({
+      items: [{ variantId: 'v1', quantity: 1 }],
+      shippingAddress: address,
+      paymentMethod: PaymentMethod.MOCK,
+      ...extra,
+    });
+    const placed = () => orderRepo.insert.mock.calls[0][0] as { regionCode: string; buyerId: string };
+    const setBuyer = (regionCode: string, id = 'buyer-1') =>
+      usersService.findById.mockResolvedValue({ id, shopId: null, status: UserStatus.ACTIVE, email: 'b@example.com', regionCode });
+
+    beforeEach(() => {
+      variantRepo.findByIds.mockResolvedValue([variant]);
+    });
+
+    it('no regionCode in the request: the buyer\'s chosen region', async () => {
+      setBuyer('SG');
+      await service.checkout('buyer-1', [UserRole.BUYER], input());
+      expect(placed().regionCode).toBe('SG');
+      expect(audit.info).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'order.checkout', meta: expect.objectContaining({ regionCode: 'SG' }) }),
+      );
+    });
+
+    it('regionCode in the request wins over the buyer\'s region, any case', async () => {
+      setBuyer('SG');
+      await service.checkout('buyer-1', [UserRole.BUYER], input({ regionCode: 'vn' }));
+      expect(placed().regionCode).toBe('VN');
+    });
+
+    it('admin on behalf, no regionCode: the BUYER\'s region (not the admin\'s)', async () => {
+      setBuyer('MY', 'buyer-99');
+      await service.checkoutAsAdmin('admin-1', [UserRole.ADMIN], 'buyer-99', input());
+      expect(placed()).toMatchObject({ buyerId: 'buyer-99', regionCode: 'MY' });
+    });
+
+    it('admin on behalf with a regionCode: that region', async () => {
+      setBuyer('MY', 'buyer-99');
+      await service.checkoutAsAdmin('admin-1', [UserRole.ADMIN], 'buyer-99', input({ regionCode: 'TW' }));
+      expect(placed().regionCode).toBe('TW');
+    });
+
+    it.each(['US', 'us', '', 'XX'])('regionCode %p: 400 REGION_INVALID before any stock is reserved or order written', async (bad) => {
+      setBuyer('TW');
+      await expect(service.checkout('buyer-1', [UserRole.BUYER], input({ regionCode: bad }))).rejects.toMatchObject({
+        code: ErrorCode.REGION_INVALID,
+      });
+      expect(stock.reserve).not.toHaveBeenCalled();
+      expect(orderRepo.insert).not.toHaveBeenCalled();
+    });
+
+    it('no regionCode and the buyer\'s own region is no longer enabled: 400 REGION_INVALID, nothing written', async () => {
+      setBuyer('XX');
+      await expect(service.checkout('buyer-1', [UserRole.BUYER], input())).rejects.toBeInstanceOf(RegionInvalidException);
+      expect(stock.reserve).not.toHaveBeenCalled();
+      expect(orderRepo.insert).not.toHaveBeenCalled();
     });
   });
 });

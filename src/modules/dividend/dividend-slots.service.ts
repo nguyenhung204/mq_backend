@@ -300,7 +300,11 @@ export class DividendSlotsService {
   }
 
   private async assertUsers(manager: EntityManager, ids: string[]): Promise<void> {
-    const rows: Array<{ id: string }> = await manager.query(`SELECT id FROM users WHERE id = ANY($1::uuid[])`, [ids]);
+    // C4: an account still waiting for its e-mail holder to claim it is not offered slots (treated as unknown)
+    const rows: Array<{ id: string }> = await manager.query(
+      `SELECT id FROM users WHERE id = ANY($1::uuid[]) AND status <> 'PENDING_ACTIVATION'`,
+      [ids],
+    );
     const found = new Set(rows.map((r) => r.id));
     for (const id of ids) if (!found.has(id)) throw dividendUserNotFound(id);
   }

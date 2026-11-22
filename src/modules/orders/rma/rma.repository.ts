@@ -139,6 +139,61 @@ export class RmaRepository {
     return repo.save(row);
   }
 
+  /**
+   * Targeted atomic update: ONLY the given columns change, and only while the row is still in one of
+   * `statuses` (and, when asked, not escalated yet). Used where a long-lived loaded entity must not be saved
+   * whole (a full save would write its stale `status` back over a newer one). Returns the rows changed.
+   */
+  async patchIf(
+    id: string,
+    statuses: RmaStatus[],
+    patch: Partial<RmaRequest>,
+    opts: { notEscalated?: boolean } = {},
+  ): Promise<number> {
+    const qb = this.orm
+      .createQueryBuilder()
+      .update(RmaRequest)
+      .set(patch as never)
+      .where('id = :id', { id })
+      .andWhere('status IN (:...statuses)', { statuses });
+    if (opts.notEscalated) qb.andWhere('escalated_at IS NULL');
+    const res = await qb.execute();
+    return res.affected ?? 0;
+  }
+
+  /**
+   * Re-reads the RMA UNDER LOCK, lets `mutate` change only proof / evidence fields on the fresh row, and writes
+   * just those columns (never `status`). Returns null when the row is missing or not in one of `statuses`
+   * (when given). This is the lost-update-safe way to change the evidence list or the refund proof of an RMA
+   * after slow work (uploads, storage deletes) that was done on an entity read earlier.
+   */
+  async mutateProofFields(
+    id: string,
+    mutate: (fresh: RmaRequest) => Partial<
+      Pick<
+        RmaRequest,
+        | 'evidenceUrls'
+        | 'evidencePurgedCount'
+        | 'refundProofUrl'
+        | 'refundProofUploadedAt'
+        | 'refundProofPurgedAt'
+      >
+    > | null,
+    statuses?: RmaStatus[],
+  ): Promise<RmaRequest | null> {
+    return this.orm.manager.transaction(async (m) => {
+      const fresh = await m.findOne(RmaRequest, { where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!fresh) return null;
+      if (statuses && !statuses.includes(fresh.status)) return null;
+      const patch = mutate(fresh);
+      if (patch && Object.keys(patch).length) {
+        await m.update(RmaRequest, { id }, patch as never);
+        Object.assign(fresh, patch);
+      }
+      return fresh;
+    });
+  }
+
   async save(rma: RmaRequest, manager?: EntityManager): Promise<RmaRequest> {
     return manager ? manager.save(RmaRequest, rma) : this.orm.save(rma);
   }
