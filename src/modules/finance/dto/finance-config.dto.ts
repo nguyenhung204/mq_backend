@@ -2,21 +2,31 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsEnum,
-  IsNumberString,
   IsOptional,
   IsString,
   MaxLength,
   MinLength,
 } from 'class-validator';
 import { FinanceConfigStatus } from '../../../common/constants/finance-config-status';
+import { IsMoneyString } from '../../../common/money/money.validators';
 
 export class CreateFinanceConfigDto {
   @ApiProperty({ example: '5.00', description: 'Platform fee percent' })
-  @IsNumberString()
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '100',
+  })
   platformFeePercent: string;
 
   @ApiProperty({ example: '10.00', description: 'Default MLM commission percent' })
-  @IsNumberString()
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '100',
+  })
   commissionPercent: string;
 
   @ApiPropertyOptional({
@@ -24,7 +34,12 @@ export class CreateFinanceConfigDto {
     description: 'USD value of 1 PTS (default 0.99999). Super Admin only.',
   })
   @IsOptional()
-  @IsNumberString()
+  @IsMoneyString({
+    allowZero: false,
+    allowNegative: false,
+    maxDecimals: 8,
+    maxValue: '100',
+  })
   pointUsdValue?: string;
 
   @ApiPropertyOptional({ maxLength: 80 })

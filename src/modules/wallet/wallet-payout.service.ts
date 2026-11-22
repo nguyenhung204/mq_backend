@@ -12,7 +12,12 @@ import {
   MlmUserPayoutNotFoundException,
   PayoutGatewayRefRequiredException,
   PayoutPaidCannotFailException,
+  WalletAmountInvalidException,
 } from '../../common/errors/domain.exceptions';
+import {
+  centsBigIntToString,
+  parseDecimalToCentsBigInt,
+} from '../../common/money/money.util';
 import {
   getSkipTake,
   PaginatedResult,
@@ -70,21 +75,26 @@ export class WalletPayoutService {
 
   async create(
     actor: AuthUser,
-    input: { amount: number; bankInfo: PayoutBankInfo; pin: string },
+    input: { amount: number | string; bankInfo: PayoutBankInfo; pin: string },
   ) {
     await this.walletService.assertPin(actor.id, input.pin);
     await this.ledger.ensureWallet(actor.id);
 
+    const amountCents = parseDecimalToCentsBigInt(input.amount, 2);
+    if (amountCents <= 0n) {
+      throw new WalletAmountInvalidException();
+    }
+    const amountStr = centsBigIntToString(amountCents, 2);
     const rates = await this.fx.getLatestRates();
     const fxUsd = Number(rates.rates.USD);
-    const points = Number(input.amount);
+    const points = Number(amountStr);
     const pointUsdValue = await this.financeConfig.getPointUsdValue();
     const fiatTwd = convertPointsToTwd(points, fxUsd, 2, pointUsdValue);
 
     return this.payouts.manager.transaction(async (em) => {
       const request = em.getRepository(PayoutRequest).create({
         userId: actor.id,
-        amount: points.toFixed(2),
+        amount: amountStr,
         currency: WALLET_CURRENCY_PTS,
         fiatAmount: fiatTwd.toFixed(2),
         bankInfo: input.bankInfo,

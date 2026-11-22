@@ -4,6 +4,10 @@ import {
   WalletAdjustInvalidException,
 } from '../../common/errors/domain.exceptions';
 import { WalletTxReason } from '../../common/constants/wallet.constants';
+import {
+  centsBigIntToString,
+  parseStrictDecimalString,
+} from '../../common/money/money.util';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { UsersService } from '../users/users.service';
@@ -21,25 +25,33 @@ export class WalletAdjustService {
 
   async adjust(
     actor: AuthUser,
-    input: { userId: string; amount: number; note?: string },
+    input: { userId: string; amount: number | string; note?: string },
   ) {
-    const amount = Number(input.amount);
-    if (!Number.isFinite(amount) || amount === 0) {
+    const parsed = parseStrictDecimalString(input.amount, {
+      allowZero: false,
+      allowNegative: true,
+      maxDecimals: 2,
+      minValue: '-1000000',
+      maxValue: '1000000',
+    });
+    if (!parsed.ok) {
       throw new WalletAdjustInvalidException();
     }
     await this.users.findByIdOrFail(input.userId);
     await this.ledger.ensureWallet(input.userId);
 
-    const abs = Math.abs(amount).toFixed(2);
+    const isCredit = parsed.scaled > 0n;
+    const abs = centsBigIntToString(isCredit ? parsed.scaled : -parsed.scaled, 2);
+    const signedStr = parsed.canonical;
     const tx =
-      amount > 0
+      isCredit
         ? await this.ledger.credit({
             userId: input.userId,
             amount: abs,
             reason: WalletTxReason.ADJUST,
             refType: 'admin_adjust',
             refId: actor.id,
-            meta: { note: input.note ?? null, signedAmount: amount },
+            meta: { note: input.note ?? null, signedAmount: signedStr },
           })
         : await this.ledger.debitAvailable({
             userId: input.userId,
@@ -47,7 +59,7 @@ export class WalletAdjustService {
             reason: WalletTxReason.ADJUST,
             refType: 'admin_adjust',
             refId: actor.id,
-            meta: { note: input.note ?? null, signedAmount: amount },
+            meta: { note: input.note ?? null, signedAmount: signedStr },
           });
 
     this.audit.info({
@@ -59,7 +71,7 @@ export class WalletAdjustService {
       resourceId: tx.id,
       meta: {
         userId: input.userId,
-        amount: amount.toFixed(2),
+        amount: signedStr,
         note: input.note ?? null,
       },
     });
@@ -67,11 +79,11 @@ export class WalletAdjustService {
     await this.notify.toUser(
       input.userId,
       'Wallet balance adjusted',
-      amount > 0
+      isCredit
         ? `Admin credited +${abs} points to your wallet.${input.note ? ` Note: ${input.note}` : ''}`
         : `Admin debited −${abs} points from your wallet.${input.note ? ` Note: ${input.note}` : ''}`,
       NotificationType.WALLET_ADJUSTED,
-      { amount: amount.toFixed(2), walletTransactionId: tx.id },
+      { amount: signedStr, walletTransactionId: tx.id },
     );
 
     const wallet = await this.ledger.getWalletOrFail(input.userId);
@@ -80,7 +92,7 @@ export class WalletAdjustService {
       data: {
         txId: tx.id,
         userId: input.userId,
-        amount: amount.toFixed(2),
+        amount: signedStr,
         availableBalance: wallet.availableBalance,
         frozenBalance: wallet.frozenBalance,
       },

@@ -11,12 +11,12 @@ import { ProductsRepository } from '../catalog/products.repository';
 
 export interface AddProductVariantInput {
   sku: string;
-  sellingPrice: number;
+  sellingPrice: number | string;
   options?: Record<string, string>;
 }
 
 export interface UpdateProductVariantInput {
-  sellingPrice?: number;
+  sellingPrice?: number | string;
   options?: Record<string, string> | null;
 }
 

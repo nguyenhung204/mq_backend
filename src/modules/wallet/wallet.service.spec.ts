@@ -102,7 +102,7 @@ describe('WalletService — P2P Transfer', () => {
     expect(ledger.transferP2P).toHaveBeenCalledWith({
       fromUserId: 'user-A',
       toUserId: 'user-B',
-      amount: 100,
+      amount: '100.00',
     });
     expect(result.data.outTxId).toBe('tx-out');
     expect(result.data.inTxId).toBe('tx-in');

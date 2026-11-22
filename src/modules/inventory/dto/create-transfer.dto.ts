@@ -4,14 +4,13 @@ import {
   ArrayMinSize,
   ArrayUnique,
   IsArray,
-  IsInt,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
-  Min,
   ValidateNested,
 } from 'class-validator';
+import { IsStrictInt } from '../../../common/money/money.validators';
 
 export class CreateTransferItemDto {
   @ApiProperty({ maxLength: 64, example: 'MOUSE-001' })
@@ -19,10 +18,8 @@ export class CreateTransferItemDto {
   @MaxLength(64)
   sku: string;
 
-  @ApiProperty({ minimum: 1, example: 20 })
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
+  @ApiProperty({ minimum: 1, maximum: 1_000_000, example: 20 })
+  @IsStrictInt({ min: 1, max: 1_000_000 })
   quantity: number;
 }
 

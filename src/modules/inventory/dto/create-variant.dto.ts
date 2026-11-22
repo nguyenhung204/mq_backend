@@ -1,5 +1,4 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
 import {
   IsBoolean,
   IsObject,
@@ -7,10 +6,9 @@ import {
   IsString,
   IsUUID,
   MaxLength,
-  Min,
   MinLength,
-  IsNumber,
 } from 'class-validator';
+import { IsMoneyString } from '../../../common/money/money.validators';
 
 export class CreateVariantDto {
   @ApiProperty({ format: 'uuid' })
@@ -23,11 +21,14 @@ export class CreateVariantDto {
   @MaxLength(64)
   sku: string;
 
-  @ApiProperty({ minimum: 0, example: 29.99, description: 'Sell price' })
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0)
-  sellingPrice: number;
+  @ApiProperty({ minimum: 0, example: '29.99', description: 'Sell price' })
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '9999999999.99',
+  })
+  sellingPrice: string | number;
 
   @ApiPropertyOptional({
     type: 'object',

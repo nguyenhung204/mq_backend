@@ -1,6 +1,9 @@
 import {
   generateOrderCode,
   isOrderCodeCollision,
+  moneyAdd,
+  moneyMul,
+  toMoneyString,
 } from './order.util';
 
 describe('order.util', () => {
@@ -39,5 +42,12 @@ describe('order.util', () => {
     expect(isOrderCodeCollision(pg({ code: '40001' }))).toBe(false);
     expect(isOrderCodeCollision({ code: '23505' })).toBe(false);
     expect(isOrderCodeCollision(null)).toBe(false);
+  });
+
+  it('moneyAdd and moneyMul avoid float drift (0.1+0.2, 19.99*100)', () => {
+    expect(moneyAdd('0.1', '0.2')).toBe('0.30');
+    expect(moneyMul('19.99', 100)).toBe('1999.00');
+    expect(toMoneyString('10.5')).toBe('10.50');
+    expect(() => moneyAdd('1.005', '0')).toThrow('AMOUNT_TOO_MANY_DECIMALS');
   });
 });

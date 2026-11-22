@@ -3,27 +3,33 @@ import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
-  IsInt,
-  IsNumberString,
   IsOptional,
-  Min,
   ValidateNested,
 } from 'class-validator';
+import { IsMoneyString, IsStrictInt } from '../../../common/money/money.validators';
 
 export class LandingCostItemDto {
   @ApiProperty({ example: '10.00' })
-  @IsNumberString()
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '999999999999.99',
+  })
   unitPrice: string;
 
   @ApiProperty({ example: 2 })
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
+  @IsStrictInt({ min: 1, max: 1_000_000 })
   quantity: number;
 
   @ApiPropertyOptional({ example: '0.00', description: 'Line-level discount' })
   @IsOptional()
-  @IsNumberString()
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '999999999999.99',
+  })
   discount?: string;
 }
 
@@ -37,17 +43,32 @@ export class LandingCostRequestDto {
 
   @ApiPropertyOptional({ example: '5.00' })
   @IsOptional()
-  @IsNumberString()
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '999999999999.99',
+  })
   shippingFee?: string;
 
   @ApiPropertyOptional({ example: '1.50' })
   @IsOptional()
-  @IsNumberString()
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '999999999999.99',
+  })
   vatAmount?: string;
 
   @ApiPropertyOptional({ example: '0.50' })
   @IsOptional()
-  @IsNumberString()
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '999999999999.99',
+  })
   packagingFee?: string;
 
   @ApiPropertyOptional({
@@ -55,6 +76,11 @@ export class LandingCostRequestDto {
     description: 'Order-level promo discount',
   })
   @IsOptional()
-  @IsNumberString()
+  @IsMoneyString({
+    allowZero: true,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '999999999999.99',
+  })
   promoDiscount?: string;
 }

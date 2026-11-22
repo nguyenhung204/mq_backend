@@ -12,29 +12,52 @@ import {
   WalletInsufficientBalanceException,
   WalletNotFoundException,
 } from '../../common/errors/domain.exceptions';
+import {
+  addCents,
+  centsBigIntToString,
+  parseDecimalToCentsBigInt,
+  subCents,
+} from '../../common/money/money.util';
 import { WalletTransaction } from './entities/wallet-transaction.entity';
 import { Wallet } from './entities/wallet.entity';
 
-function money(n: number | string): string {
-  return Number(n).toFixed(2);
+function balanceToCents(balance: string): bigint {
+  return parseDecimalToCentsBigInt(balance, 2);
 }
 
 /**
  * Ledger-level guard (the HTTP DTOs only protect the API edge): reject
- * NaN/Infinity and negative amounts, which would otherwise corrupt balances
- * or invert a debit into a credit. Zero is allowed on purpose: commission
- * credits can legitimately round to 0.00 points and must keep working.
+ * NaN/Infinity, empty strings, and negative amounts, which would otherwise
+ * corrupt balances or invert a debit into a credit. Zero is allowed on purpose:
+ * commission credits can legitimately round to 0.00 points and must keep working.
+ * Uses integer BigInt cents for all balance math to avoid float drift.
  */
-function ledgerAmount(n: number | string): string {
-  const v = Number(n);
-  if (!Number.isFinite(v) || v < 0) {
-    throw new WalletAmountInvalidException();
+function ledgerAmountCents(n: number | string): bigint {
+  if (typeof n === 'string') {
+    const trimmed = n.trim();
+    if (trimmed === '') {
+      throw new WalletAmountInvalidException();
+    }
+    if (/^-?\d+(?:\.\d{1,2})?$/.test(trimmed)) {
+      const cents = parseDecimalToCentsBigInt(trimmed, 2);
+      if (cents < 0n) {
+        throw new WalletAmountInvalidException();
+      }
+      return cents;
+    }
+    const v = Number(trimmed);
+    if (!Number.isFinite(v) || v < 0) {
+      throw new WalletAmountInvalidException();
+    }
+    return BigInt(Math.round(v * 100));
   }
-  return money(v);
-}
-
-function asNum(v: string | number): number {
-  return typeof v === 'number' ? v : Number(v);
+  if (typeof n === 'number') {
+    if (!Number.isFinite(n) || n < 0) {
+      throw new WalletAmountInvalidException();
+    }
+    return BigInt(Math.round(n * 100));
+  }
+  throw new WalletAmountInvalidException();
 }
 
 export interface LedgerCreditInput {
@@ -70,8 +93,8 @@ export class WalletLedgerService {
     if (existing) return existing;
     const created = repo.create({
       userId,
-      availableBalance: money(0),
-      frozenBalance: money(0),
+      availableBalance: '0.00',
+      frozenBalance: '0.00',
       currency: WALLET_CURRENCY_PTS,
     });
     return repo.save(created);
@@ -132,11 +155,13 @@ export class WalletLedgerService {
     manager?: EntityManager,
   ): Promise<WalletTransaction> {
     const run = async (em: EntityManager) => {
-      const amount = ledgerAmount(input.amount);
+      const amtCents = ledgerAmountCents(input.amount);
+      const amount = centsBigIntToString(amtCents, 2);
       await this.ensureWallet(input.userId, em);
       const wallet = await this.lockWallet(em, input.userId);
-      wallet.availableBalance = money(
-        asNum(wallet.availableBalance) + asNum(amount),
+      wallet.availableBalance = centsBigIntToString(
+        addCents(balanceToCents(wallet.availableBalance), amtCents),
+        2,
       );
       await em.getRepository(Wallet).save(wallet);
       return this.appendTx(em, {
@@ -160,17 +185,21 @@ export class WalletLedgerService {
     manager?: EntityManager,
   ): Promise<WalletTransaction> {
     const run = async (em: EntityManager) => {
-      const amount = ledgerAmount(input.amount);
+      const amtCents = ledgerAmountCents(input.amount);
+      const amount = centsBigIntToString(amtCents, 2);
       const wallet = await this.lockWallet(em, input.userId);
-      if (asNum(wallet.availableBalance) < asNum(amount)) {
+      const availCents = balanceToCents(wallet.availableBalance);
+      if (availCents < amtCents) {
         throw new WalletInsufficientBalanceException();
       }
-      wallet.availableBalance = money(
-        asNum(wallet.availableBalance) - asNum(amount),
+      wallet.availableBalance = centsBigIntToString(
+        subCents(availCents, amtCents),
+        2,
       );
       if (input.freeze) {
-        wallet.frozenBalance = money(
-          asNum(wallet.frozenBalance) + asNum(amount),
+        wallet.frozenBalance = centsBigIntToString(
+          addCents(balanceToCents(wallet.frozenBalance), amtCents),
+          2,
         );
       }
       await em.getRepository(Wallet).save(wallet);
@@ -195,14 +224,20 @@ export class WalletLedgerService {
     manager?: EntityManager,
   ): Promise<WalletTransaction> {
     const run = async (em: EntityManager) => {
-      const amount = ledgerAmount(input.amount);
+      const amtCents = ledgerAmountCents(input.amount);
+      const amount = centsBigIntToString(amtCents, 2);
       const wallet = await this.lockWallet(em, input.userId);
-      if (asNum(wallet.frozenBalance) < asNum(amount)) {
+      const frozenCents = balanceToCents(wallet.frozenBalance);
+      if (frozenCents < amtCents) {
         throw new WalletInsufficientBalanceException();
       }
-      wallet.frozenBalance = money(asNum(wallet.frozenBalance) - asNum(amount));
-      wallet.availableBalance = money(
-        asNum(wallet.availableBalance) + asNum(amount),
+      wallet.frozenBalance = centsBigIntToString(
+        subCents(frozenCents, amtCents),
+        2,
+      );
+      wallet.availableBalance = centsBigIntToString(
+        addCents(balanceToCents(wallet.availableBalance), amtCents),
+        2,
       );
       await em.getRepository(Wallet).save(wallet);
       return this.appendTx(em, {
@@ -226,12 +261,17 @@ export class WalletLedgerService {
     manager?: EntityManager,
   ): Promise<WalletTransaction> {
     const run = async (em: EntityManager) => {
-      const amount = ledgerAmount(input.amount);
+      const amtCents = ledgerAmountCents(input.amount);
+      const amount = centsBigIntToString(amtCents, 2);
       const wallet = await this.lockWallet(em, input.userId);
-      if (asNum(wallet.frozenBalance) < asNum(amount)) {
+      const frozenCents = balanceToCents(wallet.frozenBalance);
+      if (frozenCents < amtCents) {
         throw new WalletInsufficientBalanceException();
       }
-      wallet.frozenBalance = money(asNum(wallet.frozenBalance) - asNum(amount));
+      wallet.frozenBalance = centsBigIntToString(
+        subCents(frozenCents, amtCents),
+        2,
+      );
       await em.getRepository(Wallet).save(wallet);
       return this.appendTx(em, {
         wallet,
@@ -253,7 +293,7 @@ export class WalletLedgerService {
     toUserId: string;
     amount: number | string;
   }): Promise<{ outTx: WalletTransaction; inTx: WalletTransaction }> {
-    const amount = ledgerAmount(input.amount);
+    const amount = centsBigIntToString(ledgerAmountCents(input.amount), 2);
     return this.wallets.manager.transaction(async (em) => {
       await this.ensureWallet(input.fromUserId, em);
       await this.ensureWallet(input.toUserId, em);

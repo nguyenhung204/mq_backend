@@ -14,6 +14,11 @@ import {
   PaginationInput,
 } from '../../common/pagination';
 import {
+  centsBigIntToString,
+  parseDecimalToCentsBigInt,
+} from '../../common/money/money.util';
+import {
+  WalletAmountInvalidException,
   WalletPinInvalidException,
   WalletPinRequiredException,
   WalletRecipientNotFoundException,
@@ -222,7 +227,7 @@ export class WalletService {
     input: {
       email?: string;
       userId?: string;
-      amount: number;
+      amount: number | string;
       pin: string;
     },
   ) {
@@ -231,11 +236,15 @@ export class WalletService {
     if (recipient.id === actor.id) {
       throw new WalletTransferSelfException();
     }
-    const amount = Number(input.amount).toFixed(2);
+    const amountCents = parseDecimalToCentsBigInt(input.amount, 2);
+    if (amountCents <= 0n) {
+      throw new WalletAmountInvalidException();
+    }
+    const amount = centsBigIntToString(amountCents, 2);
     const result = await this.ledger.transferP2P({
       fromUserId: actor.id,
       toUserId: recipient.id,
-      amount: input.amount,
+      amount,
     });
 
     this.audit.info({

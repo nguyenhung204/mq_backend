@@ -227,7 +227,14 @@ export class InventoryController {
 
   @Post('transfers')
   @HttpCode(HttpStatus.CREATED)
+  @Idempotent()
   @RequirePermissions(Permission.SYNC_INVENTORY)
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description:
+      'Client UUID for this create-transfer attempt. Retry with the same key+body to replay; new transfer → new key.',
+  })
   @ApiOperation({ summary: 'Create cross-warehouse transfer (SYNC_INVENTORY)' })
   createTransfer(@CurrentUser() user: AuthUser, @Body() dto: CreateTransferDto) {
     return this.transferService.create(user.id, user.roles, dto);
@@ -261,7 +268,14 @@ export class InventoryController {
 
   @Post('transfers/:transferId/approve')
   @HttpCode(HttpStatus.OK)
+  @Idempotent()
   @RequirePermissions(Permission.SYNC_INVENTORY)
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description:
+      'Client UUID for this approve-transfer attempt. Retry with the same key to replay; another transfer → new key.',
+  })
   @ApiOperation({ summary: 'Approve transfer — deduct stock from source warehouse' })
   approveTransfer(
     @CurrentUser() user: AuthUser,
@@ -272,7 +286,14 @@ export class InventoryController {
 
   @Post('transfers/:transferId/receive')
   @HttpCode(HttpStatus.OK)
+  @Idempotent()
   @RequirePermissions(Permission.SYNC_INVENTORY)
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description:
+      'Client UUID for this receive-transfer attempt. Retry with the same key+body to replay; another transfer → new key.',
+  })
   @ApiOperation({ summary: 'Confirm receipt — add stock to destination warehouse' })
   receiveTransfer(
     @CurrentUser() user: AuthUser,

@@ -1,8 +1,12 @@
+import {
+  centsBigIntToString,
+  parseDecimalToCentsBigInt,
+} from '../../../common/money/money.util';
 import { Variant } from '../../inventory/entities/variant.entity';
 import { Product } from '../entities/product.entity';
 
-export function toPriceString(price: number): string {
-  return price.toFixed(2);
+export function toPriceString(price: number | string): string {
+  return centsBigIntToString(parseDecimalToCentsBigInt(price, 2), 2);
 }
 
 export function toVariantView(v: Variant, stockInfo?: { available: number; reserved: number }) {

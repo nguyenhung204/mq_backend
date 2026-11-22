@@ -5,7 +5,6 @@ import {
   IsArray,
   IsDateString,
   IsEnum,
-  IsNumberString,
   IsOptional,
   IsString,
   Matches,
@@ -15,6 +14,7 @@ import {
 } from 'class-validator';
 import { PromotionScope } from '../../../common/constants/promotion-scope';
 import { PromotionType } from '../../../common/constants/promotion-type';
+import { IsMoneyString } from '../../../common/money/money.validators';
 
 export class CreatePromotionDto {
   @ApiProperty({ minLength: 1, maxLength: 120 })
@@ -32,7 +32,12 @@ export class CreatePromotionDto {
       'Required for PERCENT / FIXED / VOUCHER. Ignored for FREE_SHIP (stored as 0).',
   })
   @ValidateIf((o: CreatePromotionDto) => o.type !== PromotionType.FREE_SHIP)
-  @IsNumberString()
+  @IsMoneyString({
+    allowZero: false,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '9999999999.99',
+  })
   discountValue?: string;
 
   @ApiPropertyOptional({
@@ -50,7 +55,12 @@ export class CreatePromotionDto {
 
   @ApiPropertyOptional({ description: 'Optional budget as decimal string' })
   @IsOptional()
-  @IsNumberString()
+  @IsMoneyString({
+    allowZero: false,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '999999999999.99',
+  })
   budget?: string;
 
   @ApiProperty({ example: '2026-08-01T00:00:00.000Z' })
@@ -102,7 +112,12 @@ export class UpdatePromotionDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsNumberString()
+  @IsMoneyString({
+    allowZero: false,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '9999999999.99',
+  })
   discountValue?: string;
 
   @ApiPropertyOptional({
@@ -120,7 +135,12 @@ export class UpdatePromotionDto {
   @ApiPropertyOptional({ nullable: true })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
-  @IsNumberString()
+  @IsMoneyString({
+    allowZero: false,
+    allowNegative: false,
+    maxDecimals: 2,
+    maxValue: '999999999999.99',
+  })
   budget?: string | null;
 
   @ApiPropertyOptional()
