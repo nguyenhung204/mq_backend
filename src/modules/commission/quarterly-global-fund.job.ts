@@ -400,9 +400,14 @@ export class QuarterlyGlobalFundJob {
     }
 
     // Spec 5/12: GLOBAL pays on the ranks frozen at the quarter cutoff. No snapshot (captureScheduled missed) is refused
-    // before any batch or wallet write, never silently replaced by today's ranks.
+    // before any batch or wallet write, never silently replaced by today's ranks. A quarter with no volume has nothing to
+    // pay and nothing to freeze, so it still ends as SKIPPED_NO_VOLUME (as before the gate) without capturing anything.
+    let noVolume = false;
+    let captureLate = false;
     if ((await this.rankSnapshots.count({ where: { periodKey } })) === 0) {
-      if (!opts.acceptCurrentRanks) {
+      if (await this.quarterHasNoVolume(periodKey)) {
+        noVolume = true;
+      } else if (!opts.acceptCurrentRanks) {
         const reason = `No rank snapshot for ${periodKey}; refusing to pay GLOBAL on current ranks`;
         this.audit.error({
           action: 'commission.quarterly_global',
@@ -412,29 +417,28 @@ export class QuarterlyGlobalFundJob {
           reason,
           meta: { code: ErrorCode.GLOBAL_RANK_SNAPSHOT_MISSING },
         });
-        await this.notify.toPayoutStaff(
+        // an alert failure must never mask the domain error
+        await this.notifyStaffSafely(
           'Quarterly GLOBAL fund blocked: rank snapshot missing',
           `Period ${periodKey}: ${reason}. Capture the snapshot, or re-run with acceptCurrentRanks=true.`,
-          NotificationType.COMMISSION_JOB_FAILED,
-          { periodKey },
+          periodKey,
         );
         throw new GlobalRankSnapshotMissingException(periodKey);
+      } else {
+        // nothing to freeze in a system with no users: keep the clear refusal, write no mark
+        if ((await this.users.count()) === 0) {
+          throw new GlobalRankSnapshotMissingException(periodKey);
+        }
+        // The mark goes into the batch meta, which is saved BEFORE the capture below, so a crash in between can never
+        // leave an unmarked late snapshot that a later run would pay on without the flag.
+        captureLate = true;
+        Object.assign(periodMeta, {
+          rankSnapshotCapturedLate: {
+            by: opts.actor?.email ?? opts.actor?.id ?? 'unknown',
+            at: new Date().toISOString(),
+          },
+        });
       }
-      await this.ensureRankSnapshot(periodKey);
-      const capturedLate = {
-        by: opts.actor?.email ?? opts.actor?.id ?? 'unknown',
-        at: new Date().toISOString(),
-      };
-      Object.assign(periodMeta, { rankSnapshotCapturedLate: capturedLate });
-      this.audit.warn({
-        action: 'commission.quarterly_global.rank_snapshot_captured_late',
-        outcome: 'success',
-        resourceType: 'period',
-        resourceId: periodKey,
-        actorId: opts.actor?.id,
-        actorEmail: opts.actor?.email ?? undefined,
-        meta: capturedLate,
-      });
     }
 
     const batch =
@@ -456,8 +460,26 @@ export class QuarterlyGlobalFundJob {
     }
 
     try {
-      const fxLock = await this.ensureFxLock(periodKey);
-      const paid = await this.payGlobalFunds(periodKey, fxLock);
+      if (captureLate) {
+        await this.ensureRankSnapshot(periodKey);
+        const capturedLate = (periodMeta as Record<string, unknown>).rankSnapshotCapturedLate;
+        this.audit.warn({
+          action: 'commission.quarterly_global.rank_snapshot_captured_late',
+          outcome: 'success',
+          resourceType: 'period',
+          resourceId: periodKey,
+          actorId: opts.actor?.id,
+          actorEmail: opts.actor?.email ?? undefined,
+          meta: capturedLate as Record<string, unknown>,
+        });
+        await this.notifyStaffSafely(
+          'Quarterly GLOBAL fund paid on late rank snapshot',
+          `Period ${periodKey}: ranks were captured late (current ranks) by ${opts.actor?.email ?? opts.actor?.id ?? 'unknown'}; GLOBAL pays on them.`,
+          periodKey,
+        );
+      }
+      const fxLock = noVolume ? null : await this.ensureFxLock(periodKey);
+      const paid = fxLock ? await this.payGlobalFunds(periodKey, fxLock) : false;
       if (!paid) {
         batch.status = 'COMPLETED';
         batch.meta = {
@@ -479,7 +501,7 @@ export class QuarterlyGlobalFundJob {
         ...(batch.meta ?? {}),
         ...periodMeta,
         completedAt: new Date().toISOString(),
-        fxAsOf: fxLock.asOf.toISOString(),
+        fxAsOf: fxLock?.asOf.toISOString(),
       };
       await this.batches.save(batch);
       this.audit.info({
@@ -535,7 +557,40 @@ export class QuarterlyGlobalFundJob {
       }),
     );
     if (rows.length === 0) return [];
-    return this.rankSnapshots.save(rows);
+    try {
+      return await this.rankSnapshots.save(rows);
+    } catch (err) {
+      // another run (cron vs admin) captured first: its snapshot is the one, read it back instead of failing
+      const src = (err as { driverError?: { code?: string }; code?: string } | null) ?? {};
+      if ((src.driverError?.code ?? src.code) !== '23505') throw err;
+      const winner = await this.rankSnapshots.find({ where: { periodKey } });
+      if (winner.length === 0) throw err;
+      return winner;
+    }
+  }
+
+  /** Read-only: true when the closed quarter has no eligible GMV (the same predicate payGlobalFunds sums). */
+  private async quarterHasNoVolume(periodKey: string): Promise<boolean> {
+    const { start, end } = quarterRangeSettlement(periodKey);
+    const row = await this.orders
+      .createQueryBuilder('o')
+      .select('COALESCE(SUM(o.subtotal),0)', 'gmv')
+      .where('o.sales_eligible_at IS NOT NULL')
+      .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
+      .andWhere('o.sales_eligible_at >= :start', { start })
+      .andWhere('o.sales_eligible_at < :end', { end })
+      .getRawOne<{ gmv: string }>();
+    return !(Number(row?.gmv ?? 0) > 0);
+  }
+
+  private async notifyStaffSafely(title: string, body: string, periodKey: string): Promise<void> {
+    try {
+      await this.notify.toPayoutStaff(title, body, NotificationType.COMMISSION_JOB_FAILED, { periodKey });
+    } catch (err) {
+      new Logger(QuarterlyGlobalFundJob.name).warn(
+        `staff alert for ${periodKey} not sent: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   async ensureFxLock(periodKey: string): Promise<QuarterlyFxLock> {
@@ -856,22 +911,20 @@ export class QuarterlyGlobalFundJob {
         };
       }
 
-      const share =
-        currentEligible.length > 0
-          ? Number((pool / currentEligible.length).toFixed(2))
-          : 0;
+      // same largest-remainder split as the payout, so the preview sums to the pool
+      const shares = allocateEvenlyMoney(pool, currentEligible.length);
       return {
         tier,
         status: 'PENDING' as const,
         eligibleCount: currentEligible.length,
         paidTotal: '0.00',
         companyKept: '0.00',
-        beneficiaries: currentEligible.map((u) => ({
+        beneficiaries: currentEligible.map((u, i) => ({
           userId: u.id,
           email: u.email,
           fullName: u.fullName,
           mlmRank: u.mlmRank,
-          payoutAmount: share.toFixed(2),
+          payoutAmount: (shares[i] ?? 0).toFixed(2),
           accountStatus: u.status ?? null,
         })),
       };
