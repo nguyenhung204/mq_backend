@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { RMA_WINDOW_DAYS } from '../../common/constants/order.constants';
 import { isQuarterPeriodKey, quarterRangeSettlement } from '../commission/settlement-time';
 import { assignSalesToIntervals, buildRateIntervals, calculateDividend, RateRow } from './dividend-calc';
 import { DividendLockService } from './dividend-lock.service';
@@ -92,8 +93,26 @@ export class DividendReportService {
           WHERE sales_eligible_at >= $1 AND sales_eligible_at < $2 AND status = 'REFUND_APPROVED'`,
         [start, end],
       );
+      // Spec 11/11 s2.4 "thưởng dự kiến": delivered orders still inside the return window (sales_eligible_at not set yet) whose
+      // projected reward date (delivered_at + RMA_WINDOW_DAYS) falls in this quarter. A quarter that is already locked never
+      // receives them, so nothing is projected for it.
+      const provisional: Array<{ d: string; orders: string; base_cents: string }> = lock.locked
+        ? []
+        : await manager.query(
+            `SELECT to_char(((o.delivered_at + ($4::int * INTERVAL '1 day')) AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS d,
+                    COUNT(*)::text AS orders,
+                    SUM(FLOOR(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0) * 10000 / (10000 + $3::int)))::text AS base_cents
+               FROM orders o
+               LEFT JOIN LATERAL (
+                 SELECT SUM(ROUND(x.refund_amount * 100)) AS cents FROM rma_requests x WHERE x.order_id = o.id AND x.status = 'COMPLETED'
+               ) r ON TRUE
+              WHERE o.status = 'DELIVERED' AND o.sales_eligible_at IS NULL AND o.delivered_at IS NOT NULL
+                AND o.delivered_at + ($4::int * INTERVAL '1 day') >= $1 AND o.delivered_at + ($4::int * INTERVAL '1 day') < $2
+              GROUP BY 1 ORDER BY 1`,
+            [start, end, taxBps, RMA_WINDOW_DAYS],
+          );
       const entries = await loadEntryLites(manager, quarter);
-      return { rateRows, daily, pendingRefundOrders: num(pending[0]?.n), entries };
+      return { rateRows, daily, provisional, pendingRefundOrders: num(pending[0]?.n), entries };
     });
 
     const intervals = assignSalesToIntervals(
@@ -105,6 +124,18 @@ export class DividendReportService {
       intervals: intervals.map((i) => ({ rateBps: i.rateBps, salesBaseCents: i.salesBaseCents })),
       accounts: holdings.map((h) => ({ userId: h.userId, slots: h.slots })),
     });
+    // "Dự kiến": what the orders still inside the return window would add if they all qualify. Display only: never written anywhere.
+    const rows = (d: Array<{ d: string; orders: string; base_cents: string }>) =>
+      d.map((r) => ({ date: r.d, salesBaseCents: num(r.base_cents), orderCount: num(r.orders) }));
+    const provisionalIntervals = assignSalesToIntervals(rows(data.provisional), buildRateIntervals(firstDay, lastDay, data.rateRows));
+    const withProvisional = calculateDividend({
+      intervals: assignSalesToIntervals(
+        [...rows(data.daily.map((r) => ({ d: r.d, orders: r.orders, base_cents: r.base_cents }))), ...rows(data.provisional)],
+        buildRateIntervals(firstDay, lastDay, data.rateRows),
+      ).map((i) => ({ rateBps: i.rateBps, salesBaseCents: i.salesBaseCents })),
+      accounts: holdings.map((h) => ({ userId: h.userId, slots: h.slots })),
+    });
+    const provisionalBaseCents = provisionalIntervals.reduce((a, i) => a + i.salesBaseCents, 0);
     const users = await this.slots.userInfo(calc.shares.map((s) => s.userId));
     const closed = now.getTime() >= end.getTime();
     const salesBaseCents = intervals.reduce((a, i) => a + i.salesBaseCents, 0);
@@ -165,6 +196,23 @@ export class DividendReportService {
         amount: formatCents(calc.remainderCents),
       },
       excluded: { pendingRefundOrders: data.pendingRefundOrders },
+      /**
+       * Spec 11/11 s2.4 (thuong du kien): NOT included in totals / byAccount above and never paid by itself. Delivered orders
+       * still inside the RMA_WINDOW_DAYS-day return window whose projected reward date falls in this quarter, valued with
+       * the same rates, tax and refunds as the real figures. A locked quarter has none.
+       */
+      provisional: {
+        note: 'projection, not final: each order moves to the real figures when its return window ends, and drops out if it is cancelled or refunded',
+        returnWindowDays: RMA_WINDOW_DAYS,
+        orderCount: provisionalIntervals.reduce((a, i) => a + i.orderCount, 0),
+        salesBaseCents: provisionalBaseCents,
+        salesBase: formatCents(provisionalBaseCents),
+        /** extra fund if every one of these orders qualifies: pool with them minus pool without */
+        extraPoolCents: withProvisional.poolCents - calc.poolCents,
+        extraPool: formatCents(withProvisional.poolCents - calc.poolCents),
+        poolWithProvisionalCents: withProvisional.poolCents,
+        poolWithProvisional: formatCents(withProvisional.poolCents),
+      },
       /** Informational only, NOT applied to the pool: partial refunds completed after the quarter locked. */
       refundsAfterLock: {
         refundCents: data.daily.reduce((a, r) => a + num(r.late_cents), 0),
