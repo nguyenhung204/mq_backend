@@ -151,10 +151,13 @@ const URL = process.env.TEST_DB_URL;
   });
 
   it('R4 cron capture racing an admin flag run: one snapshot set, no orphan RUNNING, paid at most once', async () => {
-    await Promise.allSettled([job.ensureRankSnapshot(Q), job.runForQuarter(Q, { acceptCurrentRanks: true, actor }), job.ensureRankSnapshot(Q)]);
+    const rs = await Promise.allSettled([job.ensureRankSnapshot(Q), job.runForQuarter(Q, { acceptCurrentRanks: true, actor }), job.ensureRankSnapshot(Q)]);
+    // the single flagged run always pays: whoever captured first, the run uses that snapshot
+    expect(rs.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
     expect(await count('quarterly_rank_snapshots')).toBe(1);
     expect(await ds.query(`SELECT 1 FROM settlement_batches WHERE status='RUNNING'`)).toHaveLength(0);
-    expect(await count('commission_ledger')).toBeLessThanOrEqual(6);
+    expect(await count('commission_ledger')).toBe(6);
+    expect(await sumLedger()).toBe(120);
   });
 
   it('R5 failure after the late capture (fx down): FAILED batch keeps the mark; a rerun without the flag completes and keeps it', async () => {
@@ -258,9 +261,9 @@ const URL = process.env.TEST_DB_URL;
         status: 'ACTIVE', mlmRank: 10, referrerId: null, regionCode: 'TW',
       } as never);
     }
-    const rows = await job.listQuarterlyOverview(8);
+    const rows = await overviewAt();
     const q = rows.find((x) => x.periodKey === Q)!;
-    expect(q).toBeDefined(); // the overview window is relative to today: move Q forward if this ever fails
+    expect(q).toBeDefined();
     for (const tier of q.globalFund.tiers) {
       expect(tier.status).toBe('PENDING');
       const amounts = tier.beneficiaries.map((b) => b.payoutAmount).sort();
@@ -367,6 +370,36 @@ const URL = process.env.TEST_DB_URL;
     notify.toPayoutStaff.mockRejectedValue(new Error('notify down'));
     await expect(job.runForQuarter(Q)).rejects.toThrow('fx boom');
     expect((await ds.query(`SELECT status, meta::jsonb->>'error' AS e FROM settlement_batches`))[0]).toEqual({ status: 'FAILED', e: 'fx boom' });
+  });
+
+  describe('quarterHasNoVolume boundaries (through SKIPPED_NO_VOLUME vs refusal, no snapshot, no flag)', () => {
+    const setOrder = (sql: string) => ds.query(`UPDATE orders SET ${sql}`);
+    const refused = () => job.runForQuarter(Q).then((r) => r.status, (e: { code?: string }) => e.code);
+
+    it('an order eligible exactly at the quarter start counts (inclusive): the quarter has volume', async () => {
+      await setOrder(`sales_eligible_at='2026-06-30T16:00:00Z'`);
+      expect(await refused()).toBe('GLOBAL_RANK_SNAPSHOT_MISSING');
+    });
+    it('an order eligible exactly at the quarter end does not count (exclusive): no volume', async () => {
+      await setOrder(`sales_eligible_at='2026-09-30T16:00:00Z'`);
+      expect(await refused()).toBe('SKIPPED_NO_VOLUME');
+    });
+    it('the last millisecond of the quarter counts', async () => {
+      await setOrder(`sales_eligible_at='2026-09-30T15:59:59.999Z'`);
+      expect(await refused()).toBe('GLOBAL_RANK_SNAPSHOT_MISSING');
+    });
+    it('the millisecond before the quarter start does not count', async () => {
+      await setOrder(`sales_eligible_at='2026-06-30T15:59:59.999Z'`);
+      expect(await refused()).toBe('SKIPPED_NO_VOLUME');
+    });
+    it('a REFUNDED order does not count', async () => {
+      await setOrder(`status='REFUNDED'`);
+      expect(await refused()).toBe('SKIPPED_NO_VOLUME');
+    });
+    it('an order never made eligible does not count', async () => {
+      await setOrder(`sales_eligible_at=NULL`);
+      expect(await refused()).toBe('SKIPPED_NO_VOLUME');
+    });
   });
 
   it('R9 after paying: ledger total is 120.00 and wallet movements exist', async () => {
