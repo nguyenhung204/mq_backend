@@ -999,6 +999,21 @@ export class GlobalRankSnapshotMissingException extends DomainException {
   }
 }
 
+/**
+ * A settlement batch of the period is RUNNING: another run is in progress, or a previous process died and left it
+ * RUNNING. Nothing is paid or written by the refused call. See docs/deployment.md (stuck RUNNING settlement batch).
+ */
+export class BatchAlreadyRunningException extends DomainException {
+  constructor(periodKey: string) {
+    super(
+      ErrorCode.BATCH_ALREADY_RUNNING,
+      `A settlement batch for ${periodKey} is already RUNNING. If a run is in progress, wait for it. If the process that started it died, confirm no run is active, set the batch to FAILED as described in the operations notes (docs/deployment.md, stuck RUNNING settlement batch), then run again`,
+      HttpStatus.CONFLICT,
+      { periodKey },
+    );
+  }
+}
+
 export class MlmRankInvalidException extends DomainException {
   constructor() {
     super(

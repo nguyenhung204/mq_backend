@@ -19,7 +19,8 @@ import { CommissionLedger } from './entities/commission-ledger.entity';
 import { QuarterlyFxLock } from './entities/quarterly-fx-lock.entity';
 import { QuarterlyRankSnapshot } from './entities/quarterly-rank-snapshot.entity';
 import { GlobalFundSettlement, SettlementBatch } from './entities/settlement-batch.entity';
-import { QuarterlyGlobalFundJob } from './quarterly-global-fund.job';
+import { BatchAlreadyRunningException } from '../../common/errors/domain.exceptions';
+import { QUARTERLY_GLOBAL_POLICY_KEY, QuarterlyGlobalFundJob } from './quarterly-global-fund.job';
 
 /**
  * Spec 5 and 12: GLOBAL of a closed quarter pays on the ranks frozen at the cutoff. Concurrent runs, the durable
@@ -252,6 +253,42 @@ const URL = process.env.TEST_DB_URL;
       const amounts = tier.beneficiaries.map((b) => b.payoutAmount).sort();
       expect(amounts).toEqual(['6.66', '6.67', '6.67']);
     }
+  });
+
+  const seedBatch = (status: 'RUNNING' | 'FAILED' | 'COMPLETED') =>
+    ds.getRepository(SettlementBatch).insert({
+      periodYearMonth: Q, policyKey: QUARTERLY_GLOBAL_POLICY_KEY, status, lockedAt: new Date(), meta: {},
+    } as never);
+
+  it('R13 a batch left RUNNING by a dead process: a 409 BATCH_ALREADY_RUNNING with the period, no side effect, with or without the flag', async () => {
+    await seedBatch('RUNNING');
+    for (const opts of [undefined, { acceptCurrentRanks: true, actor }]) {
+      const err = await job.runForQuarter(Q, opts).then(() => null, (e: unknown) => e);
+      expect(err).toBeInstanceOf(BatchAlreadyRunningException);
+      expect(err).toMatchObject({ code: 'BATCH_ALREADY_RUNNING' });
+      expect((err as BatchAlreadyRunningException).getStatus()).toBe(409);
+      const { message } = ((err as BatchAlreadyRunningException).getResponse() as { error: { message: string } }).error;
+      expect(message).toContain(Q);
+      expect(message).toContain('FAILED');
+    }
+    expect(await count('quarterly_rank_snapshots')).toBe(0);
+    expect(await count('commission_ledger')).toBe(0);
+    expect(await count('wallet_transactions')).toBe(0);
+    expect(await count('global_fund_settlements')).toBe(0);
+    expect(await count('settlement_batches')).toBe(1);
+    expect(await ds.query(`SELECT status FROM settlement_batches`)).toEqual([{ status: 'RUNNING' }]);
+  });
+
+  it('R14 after the operator sets the stuck batch to FAILED, the rerun pays exactly once and a further run is skipped', async () => {
+    await seedBatch('RUNNING');
+    await expect(job.runForQuarter(Q, { acceptCurrentRanks: true, actor })).rejects.toMatchObject({ code: 'BATCH_ALREADY_RUNNING' });
+    await ds.query(`UPDATE settlement_batches SET status='FAILED' WHERE policy_key='${QUARTERLY_GLOBAL_POLICY_KEY}' AND period_year_month='${Q}' AND status='RUNNING'`);
+    expect((await job.runForQuarter(Q, { acceptCurrentRanks: true, actor })).status).toBe('COMPLETED');
+    expect(await count('commission_ledger')).toBe(6);
+    expect(await sumLedger()).toBe(120);
+    expect((await job.runForQuarter(Q, { acceptCurrentRanks: true, actor })).status).toBe('SKIPPED_ALREADY_COMPLETED');
+    expect(await count('commission_ledger')).toBe(6);
+    expect(await count('wallet_transactions')).toBe(6);
   });
 
   it('R9 after paying: ledger total is 120.00 and wallet movements exist', async () => {

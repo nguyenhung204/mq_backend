@@ -12,7 +12,10 @@ import { NotificationType } from '../../common/constants/notification-type';
 import { OrderStatus } from '../../common/constants/order-status';
 import { UserStatus } from '../../common/constants/user-status';
 import { ErrorCode } from '../../common/errors/error-codes';
-import { GlobalRankSnapshotMissingException } from '../../common/errors/domain.exceptions';
+import {
+  BatchAlreadyRunningException,
+  GlobalRankSnapshotMissingException,
+} from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { FxService } from '../fx/fx.service';
@@ -396,7 +399,7 @@ export class QuarterlyGlobalFundJob {
       };
     }
     if (existing?.status === 'RUNNING') {
-      throw new Error(`Quarterly GLOBAL batch already RUNNING for ${periodKey}`);
+      throw new BatchAlreadyRunningException(periodKey);
     }
 
     // Spec 5/12: GLOBAL pays on the ranks frozen at the quarter cutoff. No snapshot (captureScheduled missed) is refused

@@ -8,6 +8,7 @@ import {
 } from '../../common/constants/commission.constants';
 import { NotificationType } from '../../common/constants/notification-type';
 import { OrderStatus } from '../../common/constants/order-status';
+import { BatchAlreadyRunningException } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MlmClosure } from '../mlm/entities/mlm-closure.entity';
 import { MlmRankConfigService } from '../mlm/mlm-rank-config.service';
@@ -313,7 +314,7 @@ export class MonthlyCommissionJob {
       };
     }
     if (existing?.status === 'RUNNING') {
-      throw new Error(`Settlement batch already RUNNING for ${yearMonth}`);
+      throw new BatchAlreadyRunningException(yearMonth);
     }
 
     const batch =

@@ -1,4 +1,5 @@
 import { CommissionType } from '../../common/constants/commission.constants';
+import { BatchAlreadyRunningException } from '../../common/errors/domain.exceptions';
 import { MonthlyCommissionJob } from './monthly-commission.job';
 
 describe('MonthlyCommissionJob', () => {
@@ -46,6 +47,17 @@ describe('MonthlyCommissionJob', () => {
       audit as never,
       notify as never,
     );
+  });
+
+  it('a batch left RUNNING is a 409 BATCH_ALREADY_RUNNING (not a bare Error), nothing is saved or paid', async () => {
+    batches.findOne.mockResolvedValue({ id: 'b1', status: 'RUNNING' });
+    const err = await job.runForMonth('2026-06').then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(BatchAlreadyRunningException);
+    expect(err).toMatchObject({ code: 'BATCH_ALREADY_RUNNING' });
+    expect((err as BatchAlreadyRunningException).getStatus()).toBe(409);
+    expect(((err as BatchAlreadyRunningException).getResponse() as { error: { message: string } }).error.message).toContain('2026-06');
+    expect(batches.save).not.toHaveBeenCalled();
+    expect(commissions.creditIdempotent).not.toHaveBeenCalled();
   });
 
   describe('R1: 全勤獎 (LOYALTY) removed', () => {
