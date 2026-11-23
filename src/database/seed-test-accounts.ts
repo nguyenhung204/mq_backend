@@ -57,7 +57,7 @@ import { PayoutRequest } from '../modules/wallet/entities/payout-request.entity'
 import { WalletTransaction } from '../modules/wallet/entities/wallet-transaction.entity';
 import { Wallet } from '../modules/wallet/entities/wallet.entity';
 
-const DOMAIN = '@mq.vn';
+const DOMAIN = '@mq.com';
 const PIN = '123456';
 const img = (n: number) => `/images/products/${String(n).padStart(2, '0')}.jpg`;
 
@@ -272,7 +272,7 @@ async function seed(): Promise<void> {
   console.log(`  ${shop.name}: ${catalog.length} products, warehouse ${wh.code}`);
   console.log('Done. Accounts (password TEST_ACCOUNTS_PASSWORD, wallet PIN 123456):');
   for (const u of [sa, ad, ke, cs, kho, ban, moi, a, b, c, d, mua]) console.log(`  ${u.email.padEnd(14)} ${u.roles.join(',')}`);
-  console.log('  cs1@mq.vn kho1@mq.vn ke1@mq.vn (staff bound to the test shop), khoa@mq.vn (locked)');
+  console.log('  cs1@mq.com kho1@mq.com ke1@mq.com (staff bound to the test shop), khoa@mq.com (locked)');
   await ds.destroy();
 }
 
