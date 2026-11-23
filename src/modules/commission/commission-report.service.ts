@@ -12,6 +12,7 @@ import { MlmRankConfigService, DEFAULT_RANK_CONFIGS } from '../mlm/mlm-rank-conf
 import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
 import { CommissionLedger } from './entities/commission-ledger.entity';
+import { mulHalfUpMoney } from './money-alloc';
 import { QuarterlyFxLock } from './entities/quarterly-fx-lock.entity';
 import { GlobalFundSettlement } from './entities/settlement-batch.entity';
 import {
@@ -164,7 +165,7 @@ export class CommissionReportService {
 
     // ── Global fund config ────────────────────────────────────────────────────
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
-    const globalPoolPerTier = Number((globalGmv * globalFundPercent).toFixed(2));
+    const globalPoolPerTier = mulHalfUpMoney(globalGmv, globalFundPercent);
     const globalFundTiers = await this.rankConfig.getGlobalFundTiers();
 
     // ── Group by type ─────────────────────────────────────────────────────────

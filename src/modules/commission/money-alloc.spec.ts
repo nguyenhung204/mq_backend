@@ -193,4 +193,24 @@ describe('mulHalfUpMoney (half-up on integer cents, default rule pending spec 13
     }
     expect(compared).toBeGreaterThan(200000);
   });
+
+  it('TEAM calls with a deduct: every rank pair of the default table matches the old formula on non-ties', () => {
+    const table = [0, 0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.11, 0.12, 0.13];
+    let compared = 0;
+    for (let cents = 1; cents <= 300000; cents += 11) {
+      const amount = cents / 100;
+      for (const rate of table) {
+        for (const deduct of table) {
+          const net = Math.max(0, Math.round(rate * 100) - Math.round(deduct * 100)); // whole percent points
+          // amount * net / 100 in cents = cents * net / 100: a tie when the remainder is exactly 50
+          if ((cents * net) % 100 === 50) continue;
+          expect(mulHalfUpMoney(amount, rate, deduct)).toBe(
+            Number((amount * Math.max(0, rate - deduct)).toFixed(2)),
+          );
+          compared++;
+        }
+      }
+    }
+    expect(compared).toBeGreaterThan(100000);
+  });
 });
