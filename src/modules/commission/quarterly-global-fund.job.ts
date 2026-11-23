@@ -444,17 +444,32 @@ export class QuarterlyGlobalFundJob {
       }
     }
 
-    const batch =
-      existing ??
-      (await this.batches.save(
-        this.batches.create({
-          periodYearMonth: periodKey,
-          policyKey: QUARTERLY_GLOBAL_POLICY_KEY,
-          status: 'RUNNING',
-          lockedAt: new Date(),
-          meta: { ...periodMeta },
-        }),
-      ));
+    let batch = existing;
+    if (!batch) {
+      try {
+        batch = await this.batches.save(
+          this.batches.create({
+            periodYearMonth: periodKey,
+            policyKey: QUARTERLY_GLOBAL_POLICY_KEY,
+            status: 'RUNNING',
+            lockedAt: new Date(),
+            meta: { ...periodMeta },
+          }),
+        );
+      } catch (err) {
+        // a concurrent run inserted the batch first (unique period + policy): read it back and answer like the existing-batch branches
+        const src = (err as { driverError?: { code?: string }; code?: string } | null) ?? {};
+        if ((src.driverError?.code ?? src.code) !== '23505') throw err;
+        const winner = await this.batches.findOne({
+          where: { periodYearMonth: periodKey, policyKey: QUARTERLY_GLOBAL_POLICY_KEY },
+        });
+        if (!winner) throw err;
+        if (winner.status === 'COMPLETED') {
+          return { periodKey, ...periodMeta, batchId: winner.id, status: 'SKIPPED_ALREADY_COMPLETED' };
+        }
+        throw new BatchAlreadyRunningException(periodKey);
+      }
+    }
     if (existing) {
       existing.status = 'RUNNING';
       existing.lockedAt = new Date();

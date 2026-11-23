@@ -291,6 +291,31 @@ const URL = process.env.TEST_DB_URL;
     expect(await count('wallet_transactions')).toBe(6);
   });
 
+  it('R15 the batch INSERT loses a race (unique violation): the batch is read back, RUNNING is a 409 and COMPLETED a skip, never a raw 23505', async () => {
+    const batches = (job as unknown as { batches: { findOne: (o: unknown) => Promise<unknown> } }).batches;
+    await job.ensureRankSnapshot(Q);
+    for (const [status, expected] of [['RUNNING', 'BATCH_ALREADY_RUNNING'], ['COMPLETED', 'SKIPPED_ALREADY_COMPLETED']] as const) {
+      await ds.query(`DELETE FROM settlement_batches`);
+      await seedBatch(status);
+      // the run looked before the winner inserted: it saw nothing, then its INSERT hit the unique index
+      jest.spyOn(batches, 'findOne').mockResolvedValueOnce(null);
+      const r = await job.runForQuarter(Q).then((v) => v.status, (e: { code?: string }) => e.code);
+      expect(r).toBe(expected);
+      expect(await count('commission_ledger')).toBe(0);
+    }
+  });
+
+  it('R16 eight concurrent flagged runs: every one ends paid, skipped or BATCH_ALREADY_RUNNING (no raw unique error), paid once', async () => {
+    const rs = await Promise.allSettled(Array.from({ length: 8 }, () => job.runForQuarter(Q, { acceptCurrentRanks: true, actor })));
+    for (const r of rs) {
+      if (r.status === 'rejected') expect((r.reason as { code?: string }).code).toBe('BATCH_ALREADY_RUNNING');
+    }
+    expect(rs.some((r) => r.status === 'fulfilled')).toBe(true);
+    expect(await count('commission_ledger')).toBe(6);
+    expect(await sumLedger()).toBe(120);
+    expect(await count('settlement_batches')).toBe(1);
+  });
+
   it('R9 after paying: ledger total is 120.00 and wallet movements exist', async () => {
     await job.ensureRankSnapshot(Q);
     await job.runForQuarter(Q);
