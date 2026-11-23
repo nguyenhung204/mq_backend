@@ -473,7 +473,7 @@ export class QuarterlyGlobalFundJob {
           meta: capturedLate as Record<string, unknown>,
         });
         await this.notifyStaffSafely(
-          'Quarterly GLOBAL fund paid on late rank snapshot',
+          'Quarterly GLOBAL fund: rank snapshot captured late',
           `Period ${periodKey}: ranks were captured late (current ranks) by ${opts.actor?.email ?? opts.actor?.id ?? 'unknown'}; GLOBAL pays on them.`,
           periodKey,
         );

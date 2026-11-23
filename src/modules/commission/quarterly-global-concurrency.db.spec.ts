@@ -246,6 +246,7 @@ const URL = process.env.TEST_DB_URL;
     }
     const rows = await job.listQuarterlyOverview(8);
     const q = rows.find((x) => x.periodKey === Q)!;
+    expect(q).toBeDefined(); // the overview window is relative to today: move Q forward if this ever fails
     for (const tier of q.globalFund.tiers) {
       expect(tier.status).toBe('PENDING');
       const amounts = tier.beneficiaries.map((b) => b.payoutAmount).sort();
