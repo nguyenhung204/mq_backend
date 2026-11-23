@@ -316,6 +316,14 @@ const URL = process.env.TEST_DB_URL;
     expect(await count('settlement_batches')).toBe(1);
   });
 
+  it('R17 a failure in the run AND in the staff alert keeps the original error (fx boom, not the alert error)', async () => {
+    await job.ensureRankSnapshot(Q);
+    fxFail = true;
+    notify.toPayoutStaff.mockRejectedValue(new Error('notify down'));
+    await expect(job.runForQuarter(Q)).rejects.toThrow('fx boom');
+    expect((await ds.query(`SELECT status, meta::jsonb->>'error' AS e FROM settlement_batches`))[0]).toEqual({ status: 'FAILED', e: 'fx boom' });
+  });
+
   it('R9 after paying: ledger total is 120.00 and wallet movements exist', async () => {
     await job.ensureRankSnapshot(Q);
     await job.runForQuarter(Q);

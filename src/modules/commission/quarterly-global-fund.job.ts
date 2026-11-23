@@ -113,6 +113,8 @@ export type RunQuarterlyResult = {
 
 @Injectable()
 export class QuarterlyGlobalFundJob {
+  private readonly logger = new Logger(QuarterlyGlobalFundJob.name);
+
   constructor(
     @InjectRepository(Order)
     private readonly orders: Repository<Order>,
@@ -547,12 +549,8 @@ export class QuarterlyGlobalFundJob {
         resourceId: periodKey,
         reason,
       });
-      await this.notify.toPayoutStaff(
-        'Quarterly GLOBAL fund job failed',
-        `Period ${periodKey}: ${reason}`,
-        NotificationType.COMMISSION_JOB_FAILED,
-        { periodKey },
-      );
+      // an alert failure must never mask the original error
+      await this.notifyStaffSafely('Quarterly GLOBAL fund job failed', `Period ${periodKey}: ${reason}`, periodKey);
       throw err;
     }
   }
@@ -605,7 +603,7 @@ export class QuarterlyGlobalFundJob {
     try {
       await this.notify.toPayoutStaff(title, body, NotificationType.COMMISSION_JOB_FAILED, { periodKey });
     } catch (err) {
-      new Logger(QuarterlyGlobalFundJob.name).warn(
+      this.logger.warn(
         `staff alert for ${periodKey} not sent: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
