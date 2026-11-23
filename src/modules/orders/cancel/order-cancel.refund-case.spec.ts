@@ -41,6 +41,8 @@ describe('OrderCancelService -> refund case', () => {
     requirePermission: jest.fn(),
     requireReviewScope: jest.fn(),
     assertResourceAccess: jest.fn().mockResolvedValue(undefined),
+    assertStaffShopConfinement: jest.fn().mockResolvedValue(undefined),
+    resolveStaffListShopId: jest.fn().mockResolvedValue(null),
     hasReviewScope: jest.fn().mockReturnValue(true),
   };
   const service = new OrderCancelService(

@@ -36,6 +36,17 @@ export class UsersService {
     return this.usersRepository.findById(id);
   }
 
+  /**
+   * N1: the shop a STAFF account (WAREHOUSE / CS / ACCOUNTANT with users.shop_id) is bound to, or null when it works platform-wide
+   * (platform staff without a shop, ADMIN, SUPER_ADMIN). A bound staff member reads and writes only that shop's resources, like a SELLER.
+   * Single source of truth: every ALL / APPROVE scope check on a shop resource asks this before it lets the actor through.
+   */
+  async resolveStaffBoundShopId(actorId: string, actorRoles: UserRole[]): Promise<string | null> {
+    if (actorRoles.some((r) => r === UserRole.ADMIN || r === UserRole.SUPER_ADMIN)) return null;
+    const user = await this.usersRepository.findById(actorId);
+    return user?.shopId ?? null;
+  }
+
   async findByIdOrFail(id: string): Promise<User> {
     const user = await this.usersRepository.findById(id);
     if (!user || user.status === UserStatus.DELETED) {

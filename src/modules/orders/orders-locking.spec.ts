@@ -41,6 +41,8 @@ function cancelSetup(over: Record<string, unknown> = {}) {
     requirePermission: jest.fn(),
     requireReviewScope: jest.fn(),
     assertResourceAccess: jest.fn(async () => undefined),
+    assertStaffShopConfinement: jest.fn().mockResolvedValue(undefined),
+    resolveStaffListShopId: jest.fn().mockResolvedValue(null),
     hasReviewScope: jest.fn((roles: UserRole[]) => roles.some((r) => staffRoles.has(r))),
   };
   const stock = { release: jest.fn() };

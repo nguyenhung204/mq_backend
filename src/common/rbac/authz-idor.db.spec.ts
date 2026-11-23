@@ -18,7 +18,7 @@ import { UserRole } from '../constants/user-role';
  *   - no EXISTENCE ORACLE: the answer a stranger gets for a real id equals the answer for an id that does not exist (status, error
  *     code, message). Pinned `it.failing` where it does not (KNOWN_ORACLE_LEAKS), with the repro in the title.
  * Every fixture is built per test (new users, shop, rows): safe under --randomize and repeated runs.
- * Shop-bound STAFF (WAREHOUSE / CS / ACCOUNTANT with users.shop_id) are a separate, documented ambiguity, see the last describe.
+ * Shop-bound STAFF (WAREHOUSE / CS / ACCOUNTANT with users.shop_id) are confined to their own shop (decision N1), see the shop-bound describe.
  */
 
 // Routes of the case table where a stranger still learns that the id exists (403 / 409 for a real id, 404 for a ghost).
@@ -154,49 +154,182 @@ describe('IDOR over HTTP (AREA E-1/E-2)', () => {
   });
 
   // ── shop-bound STAFF (users.shop_id = shop B) acting on shop A ───────────────────────────────────────────────────────
-  // Handover 5.2: "mỗi nhân viên thuộc MỘT shop"; database-design: staff belong to a shop through users.shop_id. The matrix gives
-  // WAREHOUSE / CS / ACCOUNTANT scope ALL (owner decision: the matrix is right) and PLATFORM staff (no shop) legitimately work on
-  // every shop. What the matrix cannot say is whether a staff member BOUND to a shop may write on another shop. The same service
-  // already confines the READ of a slip to the staff's own shop (GET /inventory/slips/:id -> 404) but not its approve.
-  // Reads are recorded as observed (ambiguous). WRITES are pinned `it.failing` as a DECISION NEEDED: admin-inventory.confinement.http.spec asserts
-  // that WAREHOUSE (a PLATFORM account, no shop) is unconfined, which is right; it does not say what an account BOUND to a shop may do. If the
-  // owner decides that bound staff are platform-wide too, delete the pins and turn them into OBSERVED rows like the reads.
-  describe('shop-bound staff on another shop (E-1: DECISION NEEDED, not a confirmed bug)', () => {
+  // Owner decision N1 (2026-11-23): a staff member (WAREHOUSE / CS / ACCOUNTANT) BOUND to a shop (users.shop_id set) reads and writes
+  // ONLY the resources of that shop, like a SELLER (handover 5.2: "mỗi nhân viên thuộc MỘT shop"). PLATFORM staff (no shop) keep the
+  // ALL scope of the matrix on every shop (admin-inventory.confinement.http.spec). The role-permission matrix is unchanged.
+  // Reads and writes are refused with 403/404, the row stays byte for byte, and no owner data leaks; the same staff still works on its own shop.
+  describe('shop-bound staff on another shop (N1: confined to the own shop, like a seller)', () => {
     const byKey = (key: string) => IDOR_CASES.find((c) => c.key === key) as IdorCase;
     const staffOf = (role: 'wh' | 'cs' | 'acc') => w.B.staff[role];
-    const run = async (key: string, who: Actor) => {
+    const roleName = { wh: UserRole.WAREHOUSE, cs: UserRole.CS, acc: UserRole.ACCOUNTANT } as const;
+    const routes = loadRouteTable();
+    const run = async (key: string, who: Actor | ((s: SideWorld) => Actor)) => {
       const c = byKey(key);
       const A = await buildSide(t, 'A', c.side);
       await c.prep?.(t, A);
-      return send(who, c, c.params(A), A);
+      return { A, c, res: await send(typeof who === 'function' ? who(A) : who, c, c.params(A), A) };
     };
 
-    // observed 2026-11-23 (flows: first run of this spec): reads that succeed for staff bound to ANOTHER shop
+    // E-1 reads and writes that used to succeed for staff bound to ANOTHER shop (14 writes + 6 reads); now refused
     it.each([
       ['GET /orders/:orderId', 'wh'], ['GET /orders/:orderId', 'cs'], ['GET /orders/:orderId', 'acc'],
       ['GET /rma/:rmaId', 'wh'], ['GET /rma/:rmaId', 'cs'], ['GET /inventory/transfers/:transferId', 'wh'],
-    ] as const)('OBSERVED (ambiguous): %s as %s of shop B is served 200', async (key, role) => {
-      expect((await run(key, staffOf(role))).status).toBe(200);
-    });
-
-    it('positive control: PLATFORM staff (no shop) approves a slip of any shop', async () => {
-      expect((await run('POST /inventory/slips/:slipId/approve', w.platform.wh)).status).toBe(200);
-    });
-
-    it('OBSERVED: the read of a SLIP is confined to the staff shop today (404); a transfer read is not (200, above): the service is not consistent', async () => {
-      expect((await run('GET /inventory/slips/:slipId', staffOf('wh'))).status).toBe(404);
-    });
-
-    // E-1 repro: warehouse staff of shop B, POST /inventory/slips/<slip of shop A>/approve -> 200 and A's stock moves. Expected 403/404.
-    it.failing.each([
       ['POST /inventory/slips/:slipId/approve', 'wh'], ['POST /inventory/slips/:slipId/reject', 'wh'],
       ['POST /inventory/transfers/:transferId/approve', 'wh'], ['POST /inventory/transfers/:transferId/receive', 'wh'],
       ['POST /inventory/transfers/:transferId/cancel', 'wh'],
       ['POST /rma/:rmaId/approve', 'wh'], ['POST /rma/:rmaId/approve', 'cs'], ['POST /rma/:rmaId/reject', 'cs'],
       ['POST /rma/:rmaId/return-received', 'wh'], ['POST /rma/:rmaId/accept-return', 'cs'], ['POST /rma/:rmaId/reject-return', 'cs'],
       ['POST /rma/:rmaId/goods-return-shipped', 'wh'], ['POST /rma/:rmaId/goods-return-tracking', 'cs'], ['POST /rma/:rmaId/refund-sent', 'cs'],
-    ] as const)('E-1 (decision needed) %s as %s of shop B must not act on shop A (403/404)', async (key, role) => {
-      expect([403, 404]).toContain((await run(key, staffOf(role))).status);
+    ] as const)('E-1 %s as %s of shop B must not act on shop A (403/404), row unchanged', async (key, role) => {
+      const c = byKey(key);
+      const A = await buildSide(t, 'A', c.side);
+      await c.prep?.(t, A);
+      const before = await snapshot(c, A);
+      const res = await send(staffOf(role), c, c.params(A), A);
+      expect([403, 404]).toContain(res.status);
+      expect(res.text).not.toContain(A.sentinel);
+      expect(await snapshot(c, A)).toEqual(before);
+    });
+
+    it('GET /cs/customers/:userId (+ /orders): CS bound to shop B cannot read a customer who only bought from shop A', async () => {
+      for (const key of ['GET /cs/customers/:userId', 'GET /cs/customers/:userId/orders']) {
+        const { A, res } = await run(key, staffOf('cs'));
+        expect([403, 404]).toContain(res.status);
+        expect(res.text).not.toContain(A.sentinel);
+        expect(res.text).not.toContain(A.buyer.email);
+      }
+    });
+
+    // Payout scope is NOT part of N1 (agent L1 owns wallet / payout; brief: do not touch). These rows still leak to a shop-bound ACCOUNTANT
+    // (PAYOUT_SELLER is approve-scope for ACCOUNTANT, resolveOwnShopId returns null): pinned `it.failing` so they cannot disappear silently; flip when decided.
+    const PAYOUT_SCOPE_PENDING = new Set(['GET /admin/payouts/:payoutId', 'GET /admin/finance/shops/:shopId/fee-periods']);
+
+    // Sweep: EVERY row of the case table, every shop-B staff role the guard lets through, against a shop-A resource.
+    describe.each(IDOR_CASES.map((c) => [c.key, c] as const))('sweep %s', (key, c) => {
+      const route = routes.find((r) => r.key === key)!;
+      const roles = (['wh', 'cs', 'acc'] as const).filter((r) => guardAllows(route, [roleName[r]]));
+      if (roles.length === 0) {
+        it('no shop-staff role passes the guard (nothing to sweep)', () => undefined);
+        return;
+      }
+      const sweepIt = PAYOUT_SCOPE_PENDING.has(key) ? it.failing.each : it.each;
+      sweepIt(roles)('%s of shop B: refused (403/404), no data, row unchanged', async (role) => {
+        const A = await buildSide(t, 'A', c.side);
+        await c.prep?.(t, A);
+        const before = await snapshot(c, A);
+        const res = await send(staffOf(role), c, c.params(A), A);
+        expect({ key, role, status: res.status, ok: [403, 404].includes(res.status) }).toEqual({ key, role, status: res.status, ok: true });
+        expect(res.text).not.toContain(A.sentinel);
+        expect(res.text).not.toContain(A.shopId);
+        expect(await snapshot(c, A)).toEqual(before);
+      });
+    });
+
+    // Lists / desks: a shop-bound staff account sees ONLY its own shop; platform staff see every shop.
+    describe('lists of the staff desks', () => {
+      const desks: Array<[path: string, roles: Array<'wh' | 'cs' | 'acc'>]> = [
+        ['/admin/orders', ['wh', 'cs', 'acc']], ['/orders', ['wh', 'cs', 'acc']], ['/admin/rma', ['wh', 'cs']], ['/rma', ['wh', 'cs']],
+        ['/admin/inventory/slips', ['wh']], ['/admin/shops', ['wh', 'acc']], ['/admin/refund-cases', ['cs', 'acc']], ['/cs/customers', ['cs', 'acc']],
+      ];
+      it.each(desks.flatMap(([path, roles]) => roles.map((r) => [path, r] as const)))('GET %s as %s of shop B: no row of shop A', async (path, role) => {
+        const A = await buildSide(t, 'A');
+        const res = await t.call(staffOf(role), 'GET', path, { query: { pageSize: '100' } });
+        expect({ path, role, status: res.status }).toEqual({ path, role, status: 200 });
+        expect(res.text).not.toContain(A.shopId);
+        expect(res.text).not.toContain(A.sentinel);
+        expect(res.text).not.toContain(A.buyer.email);
+      });
+      it.each(desks.flatMap(([path, roles]) => roles.map((r) => [path, r] as const)).filter(([p]) => p !== '/orders' && p !== '/rma'))(
+        'GET %s as platform %s: sees shop A',
+        async (path, role) => {
+          const A = await buildSide(t, 'A');
+          const res = await t.call(w.platform[role], 'GET', path, { query: { pageSize: '100' } });
+          expect({ path, role, status: res.status }).toEqual({ path, role, status: 200 });
+          expect(res.text).toContain(path === '/cs/customers' ? A.buyer.email : A.shopId);
+        },
+      );
+      it('GET /inventory/slips?shopId=<shop A> as WAREHOUSE bound to shop B: the requested shop is ignored, only shop B is listed', async () => {
+        const A = await buildSide(t, 'A');
+        const res = await t.call(staffOf('wh'), 'GET', '/inventory/slips', { query: { shopId: A.shopId } });
+        expect(res.status).toBe(200);
+        expect(res.text).not.toContain(A.sentinel);
+        expect(res.text).not.toContain(A.slipId);
+        const platform = await t.call(w.platform.wh, 'GET', '/inventory/slips', { query: { shopId: A.shopId } });
+        expect(platform.status).toBe(200);
+        expect(platform.text).toContain(A.slipId); // platform WAREHOUSE still picks any shop
+      });
+      it.each(['wh', 'cs'] as const)('GET /products?shopId=<shop A> as %s bound to shop B: the requested shop is ignored, no product of shop A (hidden ones included)', async (role) => {
+        const A = await buildSide(t, 'A');
+        const bound = await t.call(staffOf(role), 'GET', '/products', { query: { shopId: A.shopId, pageSize: '100' } });
+        const platform = await t.call(w.platform[role], 'GET', '/products', { query: { shopId: A.shopId, pageSize: '100' } });
+        expect([bound.status, platform.status]).toEqual([200, 200]);
+        expect(bound.text).not.toContain(A.hiddenProductId);
+        expect(bound.text).not.toContain(A.productId);
+        expect(bound.text).not.toContain(A.sentinel);
+        expect(platform.text).toContain(A.hiddenProductId); // platform staff still browse any shop
+      });
+      it('GET /admin/orders/fulfillment-complaints: bound staff see the complaints of their shop only', async () => {
+        const A = await buildSide(t, 'A');
+        // SQL: an open complaint of the buyer of shop A about their paid order
+        const complaintId = await t.ins('order_fulfillment_complaints', { order_id: A.paidOrderId, buyer_id: A.buyer.id, shop_id: A.shopId, reason: `late ${A.sentinel}`, status: 'OPEN' });
+        const bound = await t.call(staffOf('cs'), 'GET', '/admin/orders/fulfillment-complaints');
+        const platform = await t.call(w.platform.cs, 'GET', '/admin/orders/fulfillment-complaints');
+        expect([bound.status, platform.status]).toEqual([200, 200]);
+        expect(bound.text).not.toContain(complaintId);
+        expect(platform.text).toContain(complaintId);
+      });
+      it.each(['cs', 'acc'] as const)('GET /admin/refund-cases/summary as %s of shop B counts shop B only (platform: every shop)', async (role) => {
+        const A = await buildSide(t, 'A');
+        const bound = await t.call(staffOf(role), 'GET', '/admin/refund-cases/summary');
+        const onlyB = await t.call(w.platform[role], 'GET', '/admin/refund-cases/summary', { query: { shopId: w.B.shopId } });
+        const all = await t.call(w.platform[role], 'GET', '/admin/refund-cases/summary');
+        const asked = await t.call(staffOf(role), 'GET', '/admin/refund-cases/summary', { query: { shopId: A.shopId } });
+        expect([bound.status, onlyB.status, all.status, asked.status]).toEqual([200, 200, 200, 200]);
+        const strip = (r: Res) => JSON.stringify({ ...r.body.data, window: undefined, asOf: undefined });
+        expect(strip(bound)).toEqual(strip(onlyB));
+        expect(strip(asked)).toEqual(strip(onlyB)); // a requested foreign shopId is ignored
+        expect(all.body.data.counts.total).toBeGreaterThan(bound.body.data.counts.total);
+      });
+      it('GET /admin/orders, /admin/rma, /orders and /rma as shop-bound staff of shop A: their own shop is listed (positive control)', async () => {
+        const A = await buildSide(t, 'A');
+        for (const path of ['/admin/orders', '/admin/rma', '/orders', '/rma']) {
+          const res = await t.call(A.staff.cs, 'GET', path, { query: { pageSize: '100' } });
+          expect({ path, status: res.status, ownShop: res.text.includes(A.shopId) }).toEqual({ path, status: 200, ownShop: true });
+        }
+      });
+    });
+
+    // Positive controls: the same staff still works on ITS OWN shop, and platform staff (no shop) on any shop.
+    describe.each([
+      ['GET /orders/:orderId', ['wh', 'cs', 'acc']], ['GET /rma/:rmaId', ['wh', 'cs']], ['GET /inventory/transfers/:transferId', ['wh']],
+      ['POST /inventory/slips/:slipId/approve', ['wh']], ['POST /inventory/slips/:slipId/reject', ['wh']],
+      ['POST /inventory/transfers/:transferId/approve', ['wh']], ['POST /inventory/transfers/:transferId/cancel', ['wh']],
+      ['POST /rma/:rmaId/approve', ['wh', 'cs']], ['POST /rma/:rmaId/reject', ['cs']], ['POST /rma/:rmaId/return-received', ['wh']],
+      ['POST /rma/:rmaId/accept-return', ['cs']], ['POST /rma/:rmaId/reject-return', ['cs']],
+      ['POST /rma/:rmaId/goods-return-shipped', ['wh']], ['POST /rma/:rmaId/goods-return-tracking', ['cs']], ['POST /rma/:rmaId/refund-sent', ['cs']],
+      ['POST /inventory/transfers/:transferId/receive', ['wh']],
+    ] as const)('positive %s', (key, who) => {
+      const c = byKey(key);
+      const served = (status: number, mode: IdorCase['ownerMode']) =>
+        mode === 'ok' ? status >= 200 && status < 300 : ![401, 403, 404].includes(status) && status < 500;
+      it.each(who)('%s bound to the SAME shop is served', async (role) => {
+        const { res } = await run(key, (A) => A.staff[role]);
+        expect({ key, role, status: res.status, ok: served(res.status, c.ownerMode) }).toEqual({ key, role, status: res.status, ok: true });
+      });
+      it.each(who)('%s PLATFORM staff (no shop) is served on any shop', async (role) => {
+        const { res } = await run(key, w.platform[role]);
+        expect({ key, role, status: res.status, ok: served(res.status, c.ownerMode) }).toEqual({ key, role, status: res.status, ok: true });
+      });
+    });
+
+    it('platform CS reads a customer of any shop (positive control for /cs/customers)', async () => {
+      const { res } = await run('GET /cs/customers/:userId', w.platform.cs);
+      expect(res.status).toBe(200);
+    });
+
+    it('the read of a SLIP and of a transfer are both confined (the service is now consistent)', async () => {
+      expect((await run('GET /inventory/slips/:slipId', staffOf('wh'))).res.status).toBe(404);
+      expect([403, 404]).toContain((await run('GET /inventory/transfers/:transferId', staffOf('wh'))).res.status);
     });
   });
 

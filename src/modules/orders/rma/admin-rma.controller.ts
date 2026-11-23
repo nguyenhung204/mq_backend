@@ -42,7 +42,7 @@ export class AdminRmaController {
   @ApiOperation({ summary: 'Admin/CS RMA inbox (optional escalated filter)' })
   list(@CurrentUser() user: AuthUser, @Query() query: ListRmaQueryDto) {
     const pagination = normalizePagination(query.page, query.pageSize);
-    return this.rmaService.listAdmin(user.roles, {
+    return this.rmaService.listAdmin(user.id, user.roles, {
       status: query.status,
       escalated: query.escalated,
       ...pagination,
@@ -56,7 +56,7 @@ export class AdminRmaController {
     @CurrentUser() user: AuthUser,
     @Param('rmaId', ParseUUIDPipe) rmaId: string,
   ) {
-    return this.rmaService.getAdminById(user.roles, rmaId);
+    return this.rmaService.getAdminById(user.id, user.roles, rmaId);
   }
 
   @Post(':rmaId/approve')

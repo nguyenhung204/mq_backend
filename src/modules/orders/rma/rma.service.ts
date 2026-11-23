@@ -293,11 +293,15 @@ export class RmaService {
   }
 
   async listAdmin(
+    actorId: string,
     actorRoles: UserRole[],
     input: PaginationInput & { status?: RmaStatus; escalated?: boolean },
   ) {
     this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
+    // N1: staff bound to a shop review that shop's RMAs only
+    const boundShopId = await this.access.resolveStaffListShopId(actorId, actorRoles);
     return this.listEnriched({
+      shopId: boundShopId ?? undefined,
       status: input.status,
       escalated: input.escalated,
       page: input.page,
@@ -340,8 +344,8 @@ export class RmaService {
     });
   }
 
-  async getAdminById(actorRoles: UserRole[], rmaId: string) {
-    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
+  async getAdminById(actorId: string, actorRoles: UserRole[], rmaId: string) {
+    await this.requireRmaForReview(actorId, actorRoles, rmaId);
     return this.getEnriched(rmaId);
   }
 
@@ -378,8 +382,8 @@ export class RmaService {
     await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
     // Choosing the amount decides how much third-party commission is clawed back, so it is gated HERE
     // (every route and caller): ADMIN / SUPER_ADMIN, or a seller of THIS shop (the access check above
-    // enforced the shop for SHOP scope) who holds no ALL-scope staff role (CS / WAREHOUSE / ACCOUNTANT
-    // can reach any shop's RMA).
+    // enforced the shop for SHOP scope) who holds no ALL-scope staff role (CS / WAREHOUSE / ACCOUNTANT: the ALL scopes
+    // of PLATFORM staff reach any shop's RMA; staff bound to a shop reach only their own, N1).
     if (refundAmount !== undefined && !this.mayChooseRefundAmount(actorRoles)) {
       throw new RmaRefundAmountInvalidException(
         'Only ADMIN / SUPER_ADMIN or the seller of the shop may set a partial refundAmount',
@@ -839,8 +843,7 @@ export class RmaService {
     rmaId: string,
     reason: string,
   ) {
-    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireRmaForReview(actorId, actorRoles, rmaId);
     const disputeReason = reason.trim();
     if (disputeReason.length < 3) {
       throw new RmaNotPendingException('Dispute reason is required');
@@ -916,8 +919,7 @@ export class RmaService {
     decision: 'REFUND_PENDING' | 'GOODS_RETURN_PENDING' | 'CLOSED',
     note?: string,
   ) {
-    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireRmaForReview(actorId, actorRoles, rmaId);
     if (existing.status !== RmaStatus.DISPUTED) {
       throw new RmaNotPendingException('RMA must be DISPUTED');
     }
@@ -1282,8 +1284,7 @@ export class RmaService {
     rmaId: string,
     note?: string,
   ) {
-    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireRmaForReview(actorId, actorRoles, rmaId);
     if (
       existing.status !== RmaStatus.GOODS_RETURN_PENDING &&
       existing.status !== RmaStatus.GOODS_RETURN_SHIPPED
@@ -1477,8 +1478,7 @@ export class RmaService {
     /** what the refund CASE event records (an admin override reason stays out of the party-visible RMA note) */
     caseNote?: string,
   ) {
-    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireRmaForReview(actorId, actorRoles, rmaId);
     if (!FORCE_COMPLETE_FROM.includes(existing.status)) {
       throw new RmaNotPendingException(
         'Only REFUND_SENT / REFUND_PENDING / DISPUTED can be force-completed',
@@ -1527,8 +1527,7 @@ export class RmaService {
     rmaId: string,
     note?: string,
   ) {
-    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireRmaForReview(actorId, actorRoles, rmaId);
     if (existing.status !== RmaStatus.APPROVED) {
       throw new RmaNotPendingException('Only APPROVED RMA can be abandoned-closed');
     }
@@ -1970,6 +1969,29 @@ export class RmaService {
     const rma = await this.rmaRepo.findById(rmaId);
     if (!rma) throw new RmaNotFoundException();
     return rma;
+  }
+
+  /** N1 helpers for the refund-case desk, which already depends on this service: the shop a bound staff account is limited to (null = none). */
+  staffShopLimit(actorId: string, actorRoles: UserRole[]): Promise<string | null> {
+    return this.access.resolveStaffListShopId(actorId, actorRoles);
+  }
+
+  /** N1: 404 when a staff account bound to another shop asks for a refund case of this shop. */
+  async assertStaffShopOrNotFound(actorId: string, actorRoles: UserRole[], shopId: string): Promise<void> {
+    const bound = await this.access.resolveStaffListShopId(actorId, actorRoles);
+    if (bound && bound !== shopId) throw new RmaNotFoundException();
+  }
+
+  /** Review-scope desk (admin / CS / warehouse): the RMA, unless a staff member bound to another shop asks for it (N1). */
+  private async requireRmaForReview(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+  ): Promise<RmaRequest> {
+    this.access.requireReviewScope(actorRoles, Permission.PROCESS_RMA);
+    const existing = await this.requireRma(rmaId);
+    await this.access.assertStaffShopConfinement(actorId, actorRoles, existing.shopId);
+    return existing;
   }
 
   private mayChooseRefundAmount(roles: UserRole[]): boolean {

@@ -25,6 +25,8 @@ export interface InsertShopData {
 
 export interface ListShopsFilter extends PaginationInput {
   status?: ShopStatus;
+  /** N1: limit the list to one shop (a staff account bound to it) */
+  onlyShopId?: string;
 }
 
 @Injectable()
@@ -85,6 +87,9 @@ export class ShopsRepository {
 
     if (filter.status) {
       qb.where('shop.status = :status', { status: filter.status });
+    }
+    if (filter.onlyShopId) {
+      qb.andWhere('shop.id = :onlyShopId', { onlyShopId: filter.onlyShopId });
     }
 
     const { skip, take } = getSkipTake(filter);

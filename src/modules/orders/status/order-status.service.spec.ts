@@ -240,6 +240,7 @@ describe('OrderStatusService', () => {
     it('M-2: SELLER+WAREHOUSE cannot confirm/deliver another shop order; own shop still works', async () => {
       const shopsService = {
         resolveShopForInventoryActor: jest.fn().mockResolvedValue({ id: 'shop-own' }),
+        resolveStaffBoundShopId: jest.fn().mockResolvedValue(null),
       };
       const multi = new OrderStatusService(
         dataSource as never,
@@ -279,6 +280,7 @@ describe('OrderStatusService', () => {
     describe('real-access role x step x shop table', () => {
       const shopsService = {
         resolveShopForInventoryActor: jest.fn().mockResolvedValue({ id: 'shop-own' }),
+        resolveStaffBoundShopId: jest.fn().mockResolvedValue(null),
       };
       const real2 = new OrderStatusService(
         dataSource as never,

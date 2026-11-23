@@ -486,6 +486,11 @@ export class ShopsService {
    * - Staff (user.shopId) → that shop
    * - Seller owner → shops.owner_id
    */
+  /** N1: the shop a bound staff account is confined to (null = platform-wide); see UsersService.resolveStaffBoundShopId. */
+  resolveStaffBoundShopId(actorId: string, actorRoles: UserRole[]): Promise<string | null> {
+    return this.usersService.resolveStaffBoundShopId(actorId, actorRoles);
+  }
+
   async resolveShopForInventoryActor(actorId: string): Promise<Shop> {
     const user = await this.usersService.findById(actorId);
     if (user?.shopId) {
@@ -507,6 +512,7 @@ export class ShopsService {
    * Resolve shop for inventory with ALL-scope support.
    * - Scope ALL (WAREHOUSE/ADMIN/SUPER_ADMIN): may specify any shopId via param.
    *   If no shopId param provided, falls back to user.shopId (WAREHOUSE default shop).
+   *   N1: a staff account BOUND to a shop (users.shop_id) is confined to it: the param is ignored, like SELLER.
    * - Scope SHOP (SELLER): ignores requestedShopId, uses own shop.
    */
   async resolveShopForInventory(
@@ -519,7 +525,12 @@ export class ShopsService {
       throw new ShopNotEligibleException('No inventory access');
     }
 
-    if (permScope === PermissionScope.ALL && requestedShopId) {
+    // N1: bound staff ignore a requested shopId (like SELLER) and fall through to their own shop
+    if (
+      permScope === PermissionScope.ALL &&
+      requestedShopId &&
+      !(await this.usersService.resolveStaffBoundShopId(actorId, actorRoles))
+    ) {
       const shop = await this.shopsRepository.findById(requestedShopId);
       if (!shop || shop.status !== ShopStatus.APPROVED || shop.isSuspended) {
         throw new ShopNotEligibleException('Shop not available');

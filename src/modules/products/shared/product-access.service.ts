@@ -35,7 +35,12 @@ export class ProductAccessService {
   ): Promise<Shop> {
     // ALL-scope roles (WAREHOUSE, ADMIN, SUPER_ADMIN) can specify a shop
     const scope = resolvePermissionScope(ownerRoles, Permission.VIEW_PROD_BKG);
-    if (scope === PermissionScope.ALL && requestedShopId) {
+    // N1: a staff account bound to a shop (users.shop_id) ignores a requested shopId and works on its own shop, like a seller
+    if (
+      scope === PermissionScope.ALL &&
+      requestedShopId &&
+      !(await this.usersService.resolveStaffBoundShopId(ownerId, ownerRoles))
+    ) {
       const shop = await this.shopsRepository.findById(requestedShopId);
       if (!shop || shop.status !== ShopStatus.APPROVED || shop.isSuspended) {
         throw new ShopNotEligibleException();

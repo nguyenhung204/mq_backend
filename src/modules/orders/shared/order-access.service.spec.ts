@@ -12,11 +12,13 @@ describe('OrderAccessService', () => {
   const rbac = new RbacService();
   const shopsService = {
     resolveShopForInventoryActor: jest.fn(),
+    resolveStaffBoundShopId: jest.fn().mockResolvedValue(null),
   };
   const access = new OrderAccessService(rbac, shopsService as never);
 
   beforeEach(() => {
     jest.clearAllMocks();
+    shopsService.resolveStaffBoundShopId.mockResolvedValue(null); // platform staff unless a test binds one (--randomize safe)
   });
 
   describe('assertResourceAccess', () => {
@@ -67,6 +69,60 @@ describe('OrderAccessService', () => {
           deniedAs: 'not_found',
         }),
       ).rejects.toBeInstanceOf(OrderNotFoundException);
+    });
+
+    describe('N1: staff bound to a shop (users.shop_id) are confined like a seller', () => {
+      const base = {
+        permission: Permission.VIEW_ORDER,
+        buyerId: 'anyone',
+        deniedAs: 'not_found' as const,
+      };
+
+      it('refuses a bound CS on another shop, serves the same CS on its own shop', async () => {
+        shopsService.resolveStaffBoundShopId.mockResolvedValue('shop-1');
+        const cs = { actorId: 'cs-1', actorRoles: [UserRole.CS], ...base };
+        await expect(access.assertResourceAccess({ ...cs, shopId: 'shop-2' })).rejects.toBeInstanceOf(OrderNotFoundException);
+        await expect(access.assertResourceAccess({ ...cs, shopId: 'shop-1' })).resolves.toBeUndefined();
+        expect(shopsService.resolveStaffBoundShopId).toHaveBeenCalledWith('cs-1', [UserRole.CS]);
+      });
+
+      it('APPROVE scope (allowApprove) is confined too', async () => {
+        shopsService.resolveStaffBoundShopId.mockResolvedValue('shop-1');
+        await expect(
+          access.assertResourceAccess({
+            actorId: 'cs-1', actorRoles: [UserRole.CS], permission: Permission.CANCEL_ORDER, buyerId: 'x', shopId: 'shop-2', allowApprove: true,
+          }),
+        ).rejects.toBeInstanceOf(ForbiddenActionException);
+      });
+
+      it('a bound staff member keeps the SELF check on a purchase of their own', async () => {
+        shopsService.resolveStaffBoundShopId.mockResolvedValue('shop-1');
+        await expect(
+          access.assertResourceAccess({ actorId: 'u-1', actorRoles: [UserRole.BUYER, UserRole.CS], ...base, buyerId: 'u-1', shopId: 'shop-2' }),
+        ).resolves.toBeUndefined();
+      });
+
+      it('platform staff (no shop) reach every shop', async () => {
+        shopsService.resolveStaffBoundShopId.mockResolvedValue(null);
+        await expect(
+          access.assertResourceAccess({ actorId: 'wh-1', actorRoles: [UserRole.WAREHOUSE], ...base, shopId: 'shop-2' }),
+        ).resolves.toBeUndefined();
+      });
+
+      it('lists: bound staff get their shop filter, platform staff none', async () => {
+        shopsService.resolveStaffBoundShopId.mockResolvedValue('shop-1');
+        await expect(access.resolveListFilter('cs-1', [UserRole.CS], Permission.VIEW_ORDER)).resolves.toEqual({ shopId: 'shop-1' });
+        shopsService.resolveStaffBoundShopId.mockResolvedValue(null);
+        await expect(access.resolveListFilter('cs-1', [UserRole.CS], Permission.VIEW_ORDER)).resolves.toEqual({});
+      });
+
+      it('assertStaffShopConfinement: refuses another shop for a bound actor, nothing for platform / admin', async () => {
+        shopsService.resolveStaffBoundShopId.mockResolvedValue('shop-1');
+        await expect(access.assertStaffShopConfinement('wh-1', [UserRole.WAREHOUSE], 'shop-2')).rejects.toBeInstanceOf(ForbiddenActionException);
+        await expect(access.assertStaffShopConfinement('wh-1', [UserRole.WAREHOUSE], 'shop-1')).resolves.toBeUndefined();
+        shopsService.resolveStaffBoundShopId.mockResolvedValue(null);
+        await expect(access.assertStaffShopConfinement('wh-1', [UserRole.WAREHOUSE], 'shop-2')).resolves.toBeUndefined();
+      });
     });
 
     it('allows admin ALL without shop resolve', async () => {

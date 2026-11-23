@@ -39,7 +39,7 @@ describe('InventoryTransferService', () => {
     transaction: jest.fn(),
   };
   const audit = { info: jest.fn(), error: jest.fn() };
-  const shopsService = { resolveShopForInventoryActor: jest.fn() };
+  const shopsService = { resolveShopForInventoryActor: jest.fn(), resolveStaffBoundShopId: jest.fn().mockResolvedValue(null) };
 
   const service = new InventoryTransferService(
     transferRepo as never,

@@ -487,7 +487,7 @@ export class InventoryTransferService {
     return transfer;
   }
 
-  /** null = ALL scope (no shop restriction); otherwise the caller's own shop id. */
+  /** null = platform-wide ALL scope (no shop restriction); otherwise the caller's own shop id (N1: also a staff account bound to a shop). */
   private async callerShopId(
     actorId: string,
     roles: UserRole[],
@@ -496,7 +496,7 @@ export class InventoryTransferService {
       resolvePermissionScope(roles, Permission.SYNC_INVENTORY) ===
       PermissionScope.ALL
     ) {
-      return null;
+      return this.shopsService.resolveStaffBoundShopId(actorId, roles);
     }
     const shop = await this.shopsService.resolveShopForInventoryActor(actorId);
     return shop.id;

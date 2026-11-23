@@ -43,6 +43,7 @@ const URL = process.env.TEST_DB_URL;
     markRefundSent: jest.fn(),
     confirmCompleted: jest.fn(),
     forceComplete: jest.fn(),
+    staffShopLimit: jest.fn().mockResolvedValue(null), // N1: platform staff / admin: no shop limit
   };
   const NOW = new Date('2026-11-20T04:00:00.000Z');
   const U = (n: number) =>

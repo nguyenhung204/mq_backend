@@ -57,7 +57,7 @@ export class AdminOrdersController {
   })
   list(@CurrentUser() user: AuthUser, @Query() query: AdminListOrdersQueryDto) {
     const pagination = normalizePagination(query.page, query.pageSize);
-    return this.ordersService.listAdmin(user.roles, {
+    return this.ordersService.listAdmin(user.id, user.roles, {
       status: query.status,
       shopId: query.shopId,
       paymentEscalated: query.paymentEscalated,
@@ -99,7 +99,7 @@ export class AdminOrdersController {
   @RequirePermissions(Permission.VIEW_ORDER)
   @ApiOperation({ summary: 'Admin/CS list open fulfillment complaints' })
   listFulfillmentComplaints(@CurrentUser() user: AuthUser) {
-    return this.fulfillmentComplaints.listOpen(user.roles);
+    return this.fulfillmentComplaints.listOpen(user.id, user.roles);
   }
 
   @Post('shipping-quote')

@@ -249,6 +249,12 @@ describe('audit trail of money and permission changes (AREA E-5)', () => {
   });
 
   it('every audit row of these operations carries a timestamp and an actor (no anonymous money / permission change)', async () => {
+    // self-sufficient (random test order): make one audited money change here and wait for its row, so the table is never empty
+    const A = await buildSide(t, 'A');
+    const n = await count('admin.wallet.adjust');
+    const res = await t.call(w.superAdmin, 'POST', '/admin/wallet/adjust', { body: { userId: A.buyer.id, amount: '1.00', note: 'audit completeness probe' } });
+    expect(res.status).toBe(200);
+    await rowAfter('admin.wallet.adjust', n, res.body.data.txId);
     const rows: Array<{ action: string; actor_id: string | null; ts: Date | null }> = await t.ds.query(
       `SELECT action, actor_id, ts FROM audit_logs WHERE action LIKE 'admin.%'`,
     );

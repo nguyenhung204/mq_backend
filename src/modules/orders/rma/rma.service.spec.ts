@@ -58,6 +58,8 @@ describe('RmaService (seller-first)', () => {
     requirePermission: jest.fn(),
     requireReviewScope: jest.fn(),
     assertResourceAccess: jest.fn().mockResolvedValue(undefined),
+    assertStaffShopConfinement: jest.fn().mockResolvedValue(undefined),
+    resolveStaffListShopId: jest.fn().mockResolvedValue(null),
     resolveListFilter: jest.fn().mockResolvedValue({ shopId: 'shop-1' }),
   };
   const audit = { info: jest.fn(), error: jest.fn() };

@@ -93,10 +93,15 @@ export class OrderFulfillmentComplaintsService {
     };
   }
 
-  async listOpen(actorRoles: UserRole[]) {
+  async listOpen(actorId: string, actorRoles: UserRole[]) {
     this.access.requireAllScope(actorRoles, Permission.VIEW_ORDER);
+    // N1: staff bound to a shop see that shop's complaints only
+    const boundShopId = await this.access.resolveStaffListShopId(actorId, actorRoles);
     const rows = await this.complaints.find({
-      where: { status: OrderFulfillmentComplaintStatus.OPEN },
+      where: {
+        status: OrderFulfillmentComplaintStatus.OPEN,
+        ...(boundShopId ? { shopId: boundShopId } : {}),
+      },
       order: { createdAt: 'DESC' },
       take: 100,
     });

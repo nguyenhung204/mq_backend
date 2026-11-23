@@ -33,6 +33,7 @@ describe('AdminShopsService', () => {
   const usersService = {
     findByIdOrFail: jest.fn(),
     findById: jest.fn(),
+    resolveStaffBoundShopId: jest.fn().mockResolvedValue(null),
   };
   const notificationCenter = { dispatch: jest.fn() };
   const mailService = { send: jest.fn() };

@@ -128,6 +128,13 @@ export class OrderCancelService {
         shopId: existing.shopId,
         allowApprove: true,
       });
+    } else {
+      // N1: the admin path skips the resource check above; a staff member bound to another shop is still refused
+      await this.access.assertStaffShopConfinement(
+        actorId,
+        actorRoles,
+        existing.shopId,
+      );
     }
 
     // M9: buyer/seller may cancel PENDING only; staff may also cancel

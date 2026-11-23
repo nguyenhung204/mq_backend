@@ -88,7 +88,7 @@ const URL = process.env.TEST_DB_URL;
     }
     await ds.query(`INSERT INTO shops (id, owner_id, name, tax_id, country_code, document_url) VALUES ($1,$2,'S','11111111','TW','u')`, [SHOP, OWNER]);
     recorder = new RefundCaseRecorder(audit as never, notify as never);
-    const svc = new RefundCasesService(ds, recorder, { markRefundSent, confirmCompleted: jest.fn(), forceComplete: jest.fn() } as never, { get: async () => null } as never);
+    const svc = new RefundCasesService(ds, recorder, { markRefundSent, confirmCompleted: jest.fn(), forceComplete: jest.fn(), staffShopLimit: jest.fn().mockResolvedValue(null) } as never, { get: async () => null } as never);
     const mod = await Test.createTestingModule({
       controllers: [RefundCasesController, AdminRefundCasesController],
       providers: [{ provide: RefundCasesService, useValue: svc }],

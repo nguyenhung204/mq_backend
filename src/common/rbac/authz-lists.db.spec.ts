@@ -254,12 +254,13 @@ describe('leaks through lists, filters, search, exports and mass assignment (ARE
       expect(res.text).not.toContain(A.owner.id);
     });
 
-    // OBSERVED (spec ambiguity E-1, same root as the staff rows in authz-idor): /cs/customers is platform-wide for the CS role. A CS
-    // account BOUND to shop B reads the profile and the orders (all shops) of a customer of shop A.
-    it('OBSERVED: CS bound to shop B reads a shop-A customer (200)', async () => {
+    // N1 (owner decision 2026-11-23): a CS account BOUND to shop B is confined to shop B like a seller: a customer of shop A is "not found" / refused.
+    // PLATFORM CS (no shop) keeps the platform-wide view (authz-idor.db.spec: shop-bound staff describe).
+    it('CS bound to shop B cannot read a shop-A customer (403/404); platform CS can', async () => {
       const A = await buildSide(t, 'A');
       for (const path of [`/cs/customers/${A.buyer.id}`, `/cs/customers/${A.buyer.id}/orders`]) {
-        expect((await t.call(w.B.staff.cs, 'GET', path)).status).toBe(200);
+        expect([403, 404]).toContain((await t.call(w.B.staff.cs, 'GET', path)).status);
+        expect((await t.call(w.platform.cs, 'GET', path)).status).toBe(200);
       }
       // the customer himself and another buyer: 403 at the guard (SELF / none); the seller of THIS shop is a legitimate reader (SHOP scope), strangers: authz-idor
       for (const who of [A.buyer, w.B.buyer]) expect((await t.call(who, 'GET', `/cs/customers/${A.buyer.id}`)).status).toBe(403);

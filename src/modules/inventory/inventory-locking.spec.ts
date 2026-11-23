@@ -83,7 +83,7 @@ describe('P2: inventory slip locking', () => {
       } as never,
       warehouseInvRepo as never,
       ledgerRepo as never,
-      {} as never,
+      { resolveStaffBoundShopId: jest.fn().mockResolvedValue(null) } as never, // N1: platform staff, nothing bound
       { can: jest.fn(() => true) } as never,
       audit as never,
       notify as never,
@@ -193,7 +193,7 @@ describe('P2/P3: inventory transfer locking and receive validation', () => {
       db as never,
       audit as never,
       notify as never,
-      {} as never,
+      { resolveStaffBoundShopId: jest.fn().mockResolvedValue(null) } as never, // N1: platform staff, nothing bound
     );
     return { db, service, stock, ledger, ledgerRepo, warehouseInvRepo, transferRepo, variantRepo };
   }

@@ -217,8 +217,9 @@ export class InventorySlipService {
   ) {
     const permScope = resolvePermissionScope(actorRoles, Permission.EDIT_INVENTORY);
     if (permScope === PermissionScope.ALL) {
-      // WAREHOUSE / ADMIN / SUPER_ADMIN → no shop constraint
-      return this.processInternal(actorId, slipId, action, null);
+      // WAREHOUSE / ADMIN / SUPER_ADMIN → no shop constraint, except N1: a staff account bound to a shop is confined to it
+      const bound = await this.shopsService.resolveStaffBoundShopId(actorId, actorRoles);
+      return this.processInternal(actorId, slipId, action, bound);
     }
     const shop = await this.shopsService.resolveShopForInventory(actorId, actorRoles);
     return this.processInternal(actorId, slipId, action, shop.id);

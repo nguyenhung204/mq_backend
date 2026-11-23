@@ -51,7 +51,7 @@ export class AdminInventoryService {
 
   /**
    * Shop the caller is confined to, or null when unrestricted.
-   * ALL / APPROVE (WAREHOUSE, ADMIN, SUPER_ADMIN) keep cross-shop access; any other
+   * ALL / APPROVE (WAREHOUSE, ADMIN, SUPER_ADMIN) keep cross-shop access unless the account is bound to a shop (N1); any other
    * non-NONE scope (SELLER = SHOP) is limited to their own shop, like InventorySlipService.process.
    * A requested shopId that is not the caller's own shop is refused.
    */
@@ -65,7 +65,13 @@ export class AdminInventoryService {
       throw new ShopNotEligibleException('No inventory access');
     }
     if (scope === PermissionScope.ALL || scope === PermissionScope.APPROVE) {
-      return null;
+      // N1: a staff account bound to a shop (users.shop_id) is confined to it, like a seller; platform staff and admins stay unrestricted
+      const bound = await this.shopsService.resolveStaffBoundShopId(actor.id, actor.roles);
+      if (!bound) return null;
+      if (requestedShopId && requestedShopId !== bound) {
+        throw new ShopNotEligibleException('Shop not available');
+      }
+      return bound;
     }
     const own = await this.shopsService.resolveShopForInventoryActor(actor.id);
     if (requestedShopId && requestedShopId !== own.id) {

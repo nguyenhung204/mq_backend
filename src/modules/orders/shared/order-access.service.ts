@@ -73,6 +73,37 @@ export class OrderAccessService {
     }
   }
 
+  /**
+   * N1: a staff account BOUND to a shop (users.shop_id) is confined to that shop's resources even where the matrix says ALL / APPROVE;
+   * platform staff (no shop) and ADMIN / SUPER_ADMIN stay platform-wide. Throws as `deniedAs` when `shopId` is another shop.
+   * Use it on every review / admin path that carries no other resource check.
+   */
+  async assertStaffShopConfinement(
+    actorId: string,
+    actorRoles: UserRole[],
+    shopId: string,
+    deniedAs: OrderAccessDeniedAs = 'forbidden',
+  ): Promise<void> {
+    const bound = await this.shopsService.resolveStaffBoundShopId(
+      actorId,
+      actorRoles,
+    );
+    if (bound && bound !== shopId) this.deny(deniedAs);
+  }
+
+  /** N1: the shop a platform-wide list must be limited to for this actor (null = no limit). */
+  resolveStaffListShopId(
+    actorId: string,
+    actorRoles: UserRole[],
+  ): Promise<string | null> {
+    return this.shopsService.resolveStaffBoundShopId(actorId, actorRoles);
+  }
+
+  private deny(deniedAs: OrderAccessDeniedAs): never {
+    if (deniedAs === 'not_found') throw new OrderNotFoundException();
+    throw new ForbiddenActionException();
+  }
+
   async assertResourceAccess(
     input: AssertOrderResourceAccessInput,
   ): Promise<void> {
@@ -81,8 +112,17 @@ export class OrderAccessService {
       input.permission,
     );
 
-    if (scopes.has(PermissionScope.ALL)) return;
-    if (input.allowApprove && scopes.has(PermissionScope.APPROVE)) return;
+    // N1: ALL / APPROVE only reach every shop for platform staff; a bound staff member falls through to the SELF / SHOP checks below.
+    if (
+      scopes.has(PermissionScope.ALL) ||
+      (input.allowApprove && scopes.has(PermissionScope.APPROVE))
+    ) {
+      const bound = await this.shopsService.resolveStaffBoundShopId(
+        input.actorId,
+        input.actorRoles,
+      );
+      if (!bound || bound === input.shopId) return;
+    }
 
     if (
       input.buyerId &&
@@ -103,10 +143,7 @@ export class OrderAccessService {
       }
     }
 
-    if (input.deniedAs === 'not_found') {
-      throw new OrderNotFoundException();
-    }
-    throw new ForbiddenActionException();
+    this.deny(input.deniedAs ?? 'forbidden');
   }
 
   /**
@@ -125,7 +162,16 @@ export class OrderAccessService {
     const scopes = this.collectGrantedScopes(actorRoles, permission);
 
     if (scopes.has(PermissionScope.ALL)) {
-      return {};
+      // N1: a staff account bound to a shop lists that shop only; platform staff see every shop
+      const bound = await this.shopsService.resolveStaffBoundShopId(
+        actorId,
+        actorRoles,
+      );
+      if (!bound) return {};
+      if (view === OrderListView.BUYER && scopes.has(PermissionScope.SELF)) {
+        return { buyerId: actorId };
+      }
+      return { shopId: bound };
     }
 
     if (view === OrderListView.BUYER) {

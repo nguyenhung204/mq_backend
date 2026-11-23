@@ -54,6 +54,7 @@ const URL = process.env.TEST_DB_URL;
       markRefundSent: jest.fn(),
       confirmCompleted: jest.fn(),
       forceComplete: jest.fn(),
+    staffShopLimit: jest.fn().mockResolvedValue(null), // N1: platform staff / admin: no shop limit
     };
 
     beforeAll(async () => {

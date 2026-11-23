@@ -136,7 +136,7 @@ const URL = process.env.TEST_DB_URL;
     cases = new RefundCasesService(
       ds,
       recorder,
-      {} as never,
+      { staffShopLimit: async () => null } as never, // N1: platform staff / admin: no shop limit
       { get: async () => null } as never,
     );
   });

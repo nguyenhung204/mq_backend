@@ -21,6 +21,8 @@ describe('RmaService partial refund (R3)', () => {
     requirePermission: jest.fn(),
     requireReviewScope: jest.fn(),
     assertResourceAccess: jest.fn(),
+    assertStaffShopConfinement: jest.fn().mockResolvedValue(undefined),
+    resolveStaffListShopId: jest.fn().mockResolvedValue(null),
   };
   const audit = { info: jest.fn(), error: jest.fn() };
   const events = { emit: jest.fn() };

@@ -32,8 +32,9 @@ describe('CsCustomersService (N2: seller sees only own-shop customers)', () => {
   };
   const rmaOrm = { count: jest.fn().mockResolvedValue(0) };
   const shopsOrm = { findOne: jest.fn() };
+  const usersService = { resolveStaffBoundShopId: jest.fn() };
   const service = new CsCustomersService(
-    {} as never,
+    usersService as never,
     new RbacService(),
     usersOrm as never,
     ordersOrm as never,
@@ -48,6 +49,7 @@ describe('CsCustomersService (N2: seller sees only own-shop customers)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     shopsOrm.findOne.mockResolvedValue({ id: 'shop-1', ownerId: 'seller-1' });
+    usersService.resolveStaffBoundShopId.mockResolvedValue(null); // platform staff unless a test binds one
     usersOrm.findOne.mockResolvedValue(buyerUser);
     ordersOrm.find.mockResolvedValue([]);
     ordersOrm.findAndCount.mockResolvedValue([[], 0]);
@@ -70,6 +72,23 @@ describe('CsCustomersService (N2: seller sees only own-shop customers)', () => {
     qb.andWhere.mockClear();
     await service.search(cs, { status: 'DELETED' });
     expect(qb.andWhere.mock.calls.some(([sql]) => String(sql).includes('u.status = :status'))).toBe(false);
+  });
+
+  it('N1: CS bound to a shop is limited to that shop customers (EXISTS clause, no seller lookup)', async () => {
+    usersService.resolveStaffBoundShopId.mockResolvedValueOnce('shop-bound');
+    await service.search(cs, {});
+    expect(usersService.resolveStaffBoundShopId).toHaveBeenCalledWith('cs-1', [UserRole.CS]);
+    expect(
+      qb.andWhere.mock.calls.some(([sql]) => String(sql).includes('EXISTS')),
+    ).toBe(true);
+    expect(shopsOrm.findOne).not.toHaveBeenCalled();
+  });
+
+  it('N1: CS bound to a shop gets "not found" for a customer who never ordered in that shop', async () => {
+    usersService.resolveStaffBoundShopId.mockResolvedValueOnce('shop-bound');
+    ordersOrm.count.mockResolvedValue(0);
+    await expect(service.getDetail(cs, 'b1')).rejects.toBeInstanceOf(UserNotFoundException);
+    expect(ordersOrm.count).toHaveBeenCalledWith({ where: { buyerId: 'b1', shopId: 'shop-bound' } });
   });
 
   it('CS search is unrestricted', async () => {

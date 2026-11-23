@@ -128,7 +128,9 @@ export class AdminShopsService {
 
   async list(actor: AuthUser, filter: ListShopsFilter) {
     this.assertCanReadAdminShops(actor);
-    const result = await this.shopsRepository.list(filter);
+    // N1: a staff account bound to a shop sees that shop only (shop picker of the inventory desk)
+    const bound = await this.usersService.resolveStaffBoundShopId(actor.id, actor.roles);
+    const result = await this.shopsRepository.list(bound ? { ...filter, onlyShopId: bound } : filter);
 
     // Batch fetch owners to avoid N+1
     const ownerIds = [...new Set(result.items.map((s) => s.ownerId))];
@@ -147,6 +149,9 @@ export class AdminShopsService {
 
   async getById(actor: AuthUser, shopId: string) {
     this.assertCanReadAdminShops(actor);
+    // N1: another shop looks like "not found" to a staff account bound to a shop
+    const bound = await this.usersService.resolveStaffBoundShopId(actor.id, actor.roles);
+    if (bound && bound !== shopId) throw new ShopNotFoundException();
     const shop = await this.findShopOrFail(shopId);
     const owner = await this.usersService.findById(shop.ownerId);
     return {

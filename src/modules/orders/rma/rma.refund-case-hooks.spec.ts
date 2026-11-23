@@ -45,6 +45,8 @@ describe('RmaService -> refund case hooks', () => {
     requirePermission: jest.fn(),
     requireReviewScope: jest.fn(),
     assertResourceAccess: jest.fn().mockResolvedValue(undefined),
+    assertStaffShopConfinement: jest.fn().mockResolvedValue(undefined),
+    resolveStaffListShopId: jest.fn().mockResolvedValue(null),
   };
   const service = new RmaService(
     dataSource as never,

@@ -108,7 +108,7 @@ describe('/admin/inventory confinement (HTTP, real guards)', () => {
         { provide: ShopsRepository, useValue: { findByIds: async () => [] } },
         {
           provide: ShopsService,
-          useValue: { resolveShopForInventoryActor: async (id: string) => ({ id: OWN_SHOP[id] }) },
+          useValue: { resolveShopForInventoryActor: async (id: string) => ({ id: OWN_SHOP[id] }), resolveStaffBoundShopId: async () => null /* N1: platform staff and admins are not bound */ },
         },
         { provide: UsersService, useValue: { findByIds: async () => [] } },
         { provide: VariantRepository, useValue: { findBySkus: async () => [] } },

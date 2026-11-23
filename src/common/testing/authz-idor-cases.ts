@@ -107,6 +107,7 @@ export const IDOR_CASES: IdorCase[] = [
   { key: 'POST /rma/:rmaId/confirm-completed', res: 'buyer', params: rma, body: () => note, ownerMode: 'reach', touches: rmaRow, prep: rmaTo('REFUND_SENT') },
   // ── refund cases: only the two parties (a stranger must look like "no such case") ───────────────────────────────────
   { key: 'GET /refund-cases/:id', res: 'buyer', params: rc, ownerMode: 'ok', also: (s) => [s.owner] },
+  { key: 'GET /admin/refund-cases/:id', res: 'shop', owner: admin, params: rc, ownerMode: 'ok' },
   { key: 'POST /refund-cases/:id/mark-paid', res: 'shop', params: rc, body: () => ({ note: 'sent', reference: 'REF1' }), ownerMode: 'reach', touches: row('refund_cases', (s) => s.refundCaseId), prep: rmaTo('REFUND_PENDING', { refund_proof_url: 'https://files.test/refund-proof.webp' }) },
   { key: 'POST /refund-cases/:id/confirm', res: 'buyer', params: rc, body: () => ({}), ownerMode: 'reach', touches: row('refund_cases', (s) => s.refundCaseId), prep: caseMarkedPaid },
   { key: 'POST /refund-cases/:id/dispute', res: 'buyer', params: rc, body: () => ({ note: 'the money did not arrive' }), ownerMode: 'ok', touches: row('refund_cases', (s) => s.refundCaseId), prep: caseMarkedPaid },

@@ -31,6 +31,8 @@ describe('OrderCancelService', () => {
     requirePermission: jest.fn(),
     requireReviewScope: jest.fn(),
     assertResourceAccess: jest.fn(),
+    assertStaffShopConfinement: jest.fn().mockResolvedValue(undefined),
+    resolveStaffListShopId: jest.fn().mockResolvedValue(null),
     hasReviewScope: jest.fn().mockReturnValue(false),
   };
   const usersService = {
@@ -196,6 +198,18 @@ describe('OrderCancelService', () => {
     );
     expect(mailService.send).toHaveBeenCalled();
     expect(stock.release).toHaveBeenCalled();
+  });
+
+  it('N1: the admin path asks the staff shop confinement before it cancels, and stops when it refuses', async () => {
+    orderRepo.findById.mockResolvedValue({ ...paidOrder });
+    access.assertStaffShopConfinement.mockRejectedValueOnce(new ForbiddenActionException());
+
+    await expect(
+      service.cancelAsAdmin('cs-1', [UserRole.CS], 'order-1', 'Admin cancel'),
+    ).rejects.toBeInstanceOf(ForbiddenActionException);
+
+    expect(access.assertStaffShopConfinement).toHaveBeenCalledWith('cs-1', [UserRole.CS], paidOrder.shopId);
+    expect(stock.release).not.toHaveBeenCalled();
   });
 
   it('rejects missing order', async () => {

@@ -184,7 +184,7 @@ export class CsCustomersService {
     };
   }
 
-  /** null = unrestricted (CS/Accountant/Admin); otherwise the seller's own shop id. */
+  /** null = unrestricted (platform CS/Accountant/Admin); otherwise the own shop id (seller, or staff bound to a shop). */
   private async resolveShopRestriction(actor: ActorRef): Promise<string | null> {
     if (!this.rbac.can(actor.roles, Permission.VIEW_CUST_DATA)) {
       throw new ForbiddenActionException();
@@ -193,7 +193,8 @@ export class CsCustomersService {
     // Fail closed: only platform-wide grants are unrestricted; SHOP, SELF or
     // anything unexpected is limited to the caller's own shop's customers.
     if (scope === PermissionScope.ALL || scope === PermissionScope.APPROVE) {
-      return null;
+      // N1: a CS / accountant bound to a shop (users.shop_id) sees that shop's customers only
+      return this.usersService.resolveStaffBoundShopId(actor.id, actor.roles);
     }
     const shop = await this.shopsOrm.findOne({ where: { ownerId: actor.id } });
     if (!shop) throw new ForbiddenActionException();

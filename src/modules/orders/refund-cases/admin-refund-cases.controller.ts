@@ -55,6 +55,7 @@ export class AdminRefundCasesController {
       parseRefundCaseFilter(q),
       normalizePagination(q.page, q.pageSize),
       user.roles,
+      user.id,
     );
   }
 
@@ -64,15 +65,15 @@ export class AdminRefundCasesController {
     summary:
       'Counters (open / awaiting buyer / disputed / closed / overdue) and amounts per currency for the same filters',
   })
-  summary(@Query() q: RefundCaseFilterDto) {
-    return this.cases.summary(parseRefundCaseFilter(q));
+  summary(@CurrentUser() user: AuthUser, @Query() q: RefundCaseFilterDto) {
+    return this.cases.summary(parseRefundCaseFilter(q), user.roles, user.id);
   }
 
   @Get(':id')
   @RequirePermissions(Permission.VIEW_REFUND_CASES)
   @ApiOperation({ summary: 'Refund case detail with the full event history' })
   get(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.cases.getAdmin(id, user.roles);
+    return this.cases.getAdmin(id, user.roles, user.id);
   }
 
   @Post(':id/override')
