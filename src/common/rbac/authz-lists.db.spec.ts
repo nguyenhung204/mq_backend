@@ -293,6 +293,33 @@ describe('leaks through lists, filters, search, exports and mass assignment (ARE
       for (const m of markersOf(w.B)) expect(csv).not.toContain(m);
     });
 
+    it('N1: refund-case CSV export (and its summary): an accountant attached to shop B gets only shop B cases, a shopId for shop A in the query is overwritten; a platform accountant and a super admin still get both shops', async () => {
+      const day = new Date().toISOString().slice(0, 10);
+      const from = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10); // the range is capped at 366 days
+      const query = (extra: object = {}) => ({ from, to: day, ...extra });
+      const csvOf = async (who: Actor, extra: object = {}) => {
+        const res = await t.call(who, 'GET', '/admin/accounting-export/refund-cases', { query: query(extra) });
+        expect(res.status).toBe(200);
+        expect(res.text).toContain('case_id'); // positive control: a real CSV came back (the accounting export streams it in the response)
+        return res.text;
+      };
+      const bound = await csvOf(w.B.staff.acc);
+      expect(bound).toContain(w.B.sentinel); // its own shop's case is in the file
+      expect(bound).not.toContain(w.A.sentinel);
+      expect(bound).not.toContain(w.A.shopId);
+      const forced = await csvOf(w.B.staff.acc, { shopId: w.A.shopId }); // the foreign shop id is not trusted
+      expect(forced).not.toContain(w.A.sentinel);
+      expect(forced).not.toContain(w.A.shopId);
+      const sum = await t.call(w.B.staff.acc, 'GET', '/admin/accounting-export/refund-cases/summary', { query: query({ shopId: w.A.shopId }) });
+      expect(sum.status).toBe(200);
+      expect(JSON.stringify(sum.body)).not.toContain(w.A.shopId);
+      for (const who of [w.platform.acc, await t.actorFor((await t.mkUser({ roles: ['SUPER_ADMIN'] })).id)]) {
+        const all = await csvOf(who);
+        expect(all).toContain(w.A.sentinel);
+        expect(all).toContain(w.B.sentinel);
+      }
+    });
+
     it('accounting exports are staff only: buyer, seller and shop-staff of another shop get 403 (no CSV is produced)', async () => {
       t.uploads.length = 0;
       for (const who of [w.A.buyer, w.A.owner, w.A.staff.cs, w.A.staff.wh]) {

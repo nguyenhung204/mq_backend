@@ -17,6 +17,8 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { parseRefundCaseFilter } from '../orders/refund-cases/refund-case-query';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { UsersService } from '../users/users.service';
+import type { RefundCaseFilter } from '../orders/refund-cases/refund-case-query';
 import {
   AccountingExportService,
   ExportPlan,
@@ -48,7 +50,19 @@ export class AccountingExportController {
   constructor(
     private readonly exports: AccountingExportService,
     private readonly regions: RegionsService,
+    private readonly users: UsersService,
   ) {}
+
+  /**
+   * N1: staff attached to a shop (users.shop_id) export only that shop's refund cases (the tracking list is already
+   * confined the same way); platform staff and ADMIN/SUPER_ADMIN keep the whole platform. A shopId in the query is
+   * overwritten, never trusted.
+   */
+  private async confineRefundFilter(user: AuthUser, filter: RefundCaseFilter): Promise<RefundCaseFilter> {
+    const bound = await this.users.resolveStaffBoundShopId(user.id, user.roles);
+    if (bound) filter.shopId = bound;
+    return filter;
+  }
 
   /** C3a: a region filter must name a known region (a typo must not look like an empty month). */
   private async checkRegion(region?: string) {
@@ -83,9 +97,8 @@ export class AccountingExportController {
     @Res({ passthrough: true }) res: Response,
   ) {
     await this.checkRegion(q.region);
-    return this.exports
-      .refundCasesPlan(parseRefundCaseFilter(q, { requireRange: true }))
-      .then((p) => this.send(p, user, res));
+    const filter = await this.confineRefundFilter(user, parseRefundCaseFilter(q, { requireRange: true }));
+    return this.exports.refundCasesPlan(filter).then((p) => this.send(p, user, res));
   }
 
   @Get('refund-cases/summary')
@@ -94,15 +107,12 @@ export class AccountingExportController {
     summary:
       'Row count and totals of the refund-case export for the same filters',
   })
-  async refundCasesSummary(@Query() q: RefundCaseExportFilterDto) {
+  async refundCasesSummary(@CurrentUser() user: AuthUser, @Query() q: RefundCaseExportFilterDto) {
     await this.checkRegion(q.region);
+    const filter = await this.confineRefundFilter(user, parseRefundCaseFilter(q, { requireRange: true }));
     return {
       message: 'OK',
-      data: await this.exports.summary(
-        await this.exports.refundCasesPlan(
-          parseRefundCaseFilter(q, { requireRange: true }),
-        ),
-      ),
+      data: await this.exports.summary(await this.exports.refundCasesPlan(filter)),
     };
   }
 

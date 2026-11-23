@@ -117,7 +117,13 @@ const URL = process.env.TEST_DB_URL;
         { provide: 'RegionsService', useValue: {} },
       ],
     })
-      .useMocker((token) => (String(token).includes('RegionsService') ? { assertKnown: async (c: string) => ({ code: c }) } : {}))
+      .useMocker((token) =>
+        String(token).includes('RegionsService')
+          ? { assertKnown: async (c: string) => ({ code: c }) }
+          : String(token).includes('UsersService')
+            ? { resolveStaffBoundShopId: async () => null } // N1: platform staff / admin: no shop limit
+            : {},
+      )
       .overrideGuard(JwtAuthGuard)
       .useValue({
         canActivate: (ctx: { switchToHttp: () => { getRequest: () => { user?: unknown } } }) => {

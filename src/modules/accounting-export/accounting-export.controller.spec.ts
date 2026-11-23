@@ -49,7 +49,7 @@ describe('AccountingExportController', () => {
       return { code: c };
     }),
   };
-  const ctrl = new AccountingExportController(exports as never, regions as never);
+  const ctrl = new AccountingExportController(exports as never, regions as never, { resolveStaffBoundShopId: jest.fn().mockResolvedValue(null) } as never);
 
   it('streams a UTF-8 CSV attachment with no-store caching', async () => {
     const res = { set: jest.fn(), once: jest.fn() };
@@ -113,7 +113,7 @@ describe('region filter of the exports (C3a)', () => {
         return { code: c };
       }),
     };
-    return { exports, regions, ctrl: new AccountingExportController(exports as never, regions as never) };
+    return { exports, regions, ctrl: new AccountingExportController(exports as never, regions as never, { resolveStaffBoundShopId: jest.fn().mockResolvedValue(null) } as never) };
   };
   const range = { from: '2026-10-01', to: '2026-10-31' };
 
@@ -122,7 +122,7 @@ describe('region filter of the exports (C3a)', () => {
     const res = { set: jest.fn(), once: jest.fn() } as never;
     const calls: Array<() => Promise<unknown>> = [
       () => ctrl.refundCases(user, { ...range, region: 'US' } as RefundCaseExportFilterDto, res),
-      () => ctrl.refundCasesSummary({ ...range, region: 'US' } as RefundCaseExportFilterDto),
+      () => ctrl.refundCasesSummary(user, { ...range, region: 'US' } as RefundCaseExportFilterDto),
       () => ctrl.commission(user, { ...range, region: 'US' } as CommissionExportDto, res),
       () => ctrl.commissionSummary({ ...range, region: 'US' } as CommissionExportDto),
       () => ctrl.wallet(user, { ...range, region: 'US' } as WalletExportDto, res),
@@ -220,7 +220,7 @@ describe('AccountingExportController lease (C2 fix)', () => {
           dispose,
         }),
       };
-      const ctrl = new AccountingExportController(exports as never, { assertKnown: jest.fn() } as never);
+      const ctrl = new AccountingExportController(exports as never, { assertKnown: jest.fn() } as never, { resolveStaffBoundShopId: jest.fn().mockResolvedValue(null) } as never);
       const res = new EventEmitter() as EventEmitter & { set: jest.Mock };
       res.set = jest.fn();
       await ctrl.commission({ id: 'u1' } as AuthUser, { from: '2026-10-01', to: '2026-10-31' } as CommissionExportDto, res as never);
