@@ -31,7 +31,7 @@ import type {
   GlobalFundOverview,
   GlobalFundTierBreakdown,
 } from './monthly-commission.job';
-import { allocateEvenlyMoney } from './money-alloc';
+import { allocateEvenlyMoney, mulHalfUpMoney } from './money-alloc';
 import {
   endOfSettlementDay,
   fxLockDateSettlement,
@@ -258,7 +258,7 @@ export class QuarterlyGlobalFundJob {
         suggestedAction = 'RE_RUN_IDEMPOTENT';
       }
 
-      const poolPerTier = Number((gmv * globalFundPercent).toFixed(2));
+      const poolPerTier = mulHalfUpMoney(gmv, globalFundPercent);
       const periodSnaps = snapsByKey.get(periodKey) ?? [];
       const snapUsers = this.usersFromSnapshots(periodSnaps, userById);
       const quarterEnd = quarterCutoffAt(periodKey);
@@ -578,7 +578,7 @@ export class QuarterlyGlobalFundJob {
     if (gmv <= 0) return false;
 
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
-    const fundAmount = Number((gmv * globalFundPercent).toFixed(2));
+    const fundAmount = mulHalfUpMoney(gmv, globalFundPercent);
     const snapshots = await this.ensureRankSnapshot(periodKey);
     const lock = fxLock ?? (await this.ensureFxLock(periodKey));
 

@@ -560,9 +560,8 @@ const URL = process.env.TEST_DB_URL;
 
   // Half-cent ties. The written rules give no rounding rule for a TEAM line ([SPEC 13.6] is an open item: "lam tron tung phan
   // thuong hay chi tong cuoi"), so the oracle uses the ordinary half-up. [SPEC 10] forbids ordinary floating point for money.
-  // production = Number((volume * (rate - maxPaidBelow)).toFixed(2)) and fund = Number((gmv * 0.02).toFixed(2)), which on
-  // binary floats rounds an exact half cent DOWN in about one case of three (measured below). Those two cases are written as
-  // it.failing: green while the code differs from the oracle, they turn red the day the code is fixed (then drop `.failing`).
+  // Production (mulHalfUpMoney) rounds half-up once on integer cents: the default rule until the customer answers 13.6.
+  // The old binary-float toFixed rounded an exact half cent DOWN in about one case of three; the two ties below pin the fix.
   const tieWorld = async (rankLeaf: number, rankUp: number, sub: string, sub2?: string) => {
     const X = fixedId(0xb1), Y = fixedId(0xb2);
     const users: MUser[] = [
@@ -583,7 +582,7 @@ const URL = process.env.TEST_DB_URL;
     await verifyAgainst(team, 'tie up');
   });
 
-  it.failing('TEAM tie (SPEC AMBIGUOUS + float): 1234.50 x 11% = 135.795, oracle half-up 135.80, code gives 135.79', async () => {
+  it('TEAM tie (SPEC AMBIGUOUS, default half-up): 1234.50 x 11% = 135.795 -> 135.80', async () => {
     const { users, orders } = await tieWorld(1, 8, '1234.50');
     const team = oracleTeam(users, orders, '2026-07');
     expect(team.map((r) => fmt(r.twd))).toEqual(['135.80']);
@@ -591,7 +590,7 @@ const URL = process.env.TEST_DB_URL;
     await verifyAgainst(team, 'tie down');
   });
 
-  it.failing('GLOBAL fund tie (SPEC AMBIGUOUS + float): GMV 1235.75 x 2% = 24.715, oracle half-up 24.72, code gives 24.71', async () => {
+  it('GLOBAL fund tie (SPEC AMBIGUOUS, default half-up): GMV 1235.75 x 2% = 24.715 -> 24.72', async () => {
     const { users, orders } = await tieWorld(1, 10, '1234.50', '1.25');
     const g = oracleGlobal(users, orders, '2026Q3');
     expect(fmt(g.pool)).toBe('24.72');

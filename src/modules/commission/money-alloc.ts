@@ -22,6 +22,51 @@ export function allocateEvenlyMoney(pool: number, n: number): number[] {
   return allocateEvenlyMinor(totalMinor, n).map((m) => Number((m / 100).toFixed(2)));
 }
 
+/** Exact decimal expansion of a finite number's shortest string form: value = digits / 10^scale (sign dropped). */
+function toDecimalParts(x: number): { digits: bigint; scale: number } {
+  const [mant, exp = '0'] = String(Math.abs(x)).split('e');
+  const [int, frac = ''] = mant.split('.');
+  // shift the decimal point by the exponent so BigInt never sees an exponent form
+  const shift = Number(exp);
+  const scale = frac.length - shift;
+  const digits = BigInt(int + frac);
+  return scale >= 0
+    ? { digits, scale }
+    : { digits: digits * 10n ** BigInt(-scale), scale: 0 };
+}
+
+/**
+ * amount * (rate - deduct) in whole minor units (cents), rounded HALF-UP (an exact half cent goes up) ONCE at the end.
+ * Computed with BigInt on the decimal strings, so binary-float error (1234.50 * 0.11 = 135.79499...) never decides a tie.
+ * Default rounding rule, pending the customer's answer to spec 13.6 ("round each bonus line or only the final total");
+ * spec 10 forbids ordinary floating point for money. Non-finite input passes through as before; a rate that is not above
+ * `deduct` pays 0; a negative amount is rounded on its magnitude and keeps its sign.
+ */
+export function mulHalfUpMoney(amount: number, rate: number, deduct = 0): number {
+  if (!Number.isFinite(amount) || !Number.isFinite(rate) || !Number.isFinite(deduct)) {
+    return amount * Math.max(0, rate - deduct);
+  }
+  const a = toDecimalParts(amount);
+  const r = toDecimalParts(rate);
+  const d = toDecimalParts(deduct);
+  const rs = Math.max(r.scale, d.scale);
+  const net =
+    r.digits * 10n ** BigInt(rs - r.scale) * (rate < 0 ? -1n : 1n) -
+    d.digits * 10n ** BigInt(rs - d.scale) * (deduct < 0 ? -1n : 1n);
+  if (net <= 0n || a.digits === 0n) return 0;
+  const prod = a.digits * net; // value = prod / 10^(a.scale + rs)
+  const s = a.scale + rs;
+  let cents: bigint;
+  if (s <= 2) {
+    cents = prod * 10n ** BigInt(2 - s);
+  } else {
+    const div = 10n ** BigInt(s - 2);
+    cents = (prod + div / 2n) / div;
+  }
+  const out = Number(`${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`);
+  return amount < 0 ? -out : out;
+}
+
 export function previousYearMonthUtc(yearMonth: string): string {
   const [y, m] = yearMonth.split('-').map(Number);
   const d = new Date(Date.UTC(y, m - 2, 1));
