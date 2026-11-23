@@ -130,6 +130,5 @@ export function calcTwoNodeTeamPay(
 ): number {
   const meRate = teamPercentForRank(meRank, rateTable);
   const f1Rate = teamPercentForRank(f1Rank, rateTable);
-  const diff = Math.max(0, meRate - f1Rate);
   return mulHalfUpMoney(volume, meRate, f1Rate);
 }
