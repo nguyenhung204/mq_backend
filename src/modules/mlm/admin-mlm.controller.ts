@@ -856,7 +856,7 @@ export class AdminMlmController {
       actorEmail: actor.email,
       resourceType: 'period',
       resourceId: periodKey,
-      meta: result,
+      meta: { ...result, acceptCurrentRanks: dto.acceptCurrentRanks === true },
     });
     return {
       message: 'Quarterly GLOBAL fund job completed',

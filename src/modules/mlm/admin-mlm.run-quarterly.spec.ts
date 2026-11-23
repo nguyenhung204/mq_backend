@@ -25,4 +25,19 @@ describe('POST /admin/mlm/commissions/run-quarterly passes the explicit late-sna
     await controller.runQuarterly(actor as never, { periodKey: '2026Q3', acceptCurrentRanks: true });
     expect(runForQuarter).toHaveBeenCalledWith('2026Q3', { acceptCurrentRanks: true, actor });
   });
+
+  it('the admin audit records whether the flag was used', async () => {
+    await controller.runQuarterly(actor as never, { periodKey: '2026Q3', acceptCurrentRanks: true });
+    expect(audit.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'admin.mlm.commissions.run_quarterly',
+        meta: expect.objectContaining({ acceptCurrentRanks: true }),
+      }),
+    );
+    audit.info.mockClear();
+    await controller.runQuarterly(actor as never, { periodKey: '2026Q3' });
+    expect(audit.info).toHaveBeenCalledWith(
+      expect.objectContaining({ meta: expect.objectContaining({ acceptCurrentRanks: false }) }),
+    );
+  });
 });
