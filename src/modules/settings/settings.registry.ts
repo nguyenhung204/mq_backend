@@ -146,6 +146,17 @@ export const SETTING_DEFS = {
       'C5 guard: the FIRST dividend quarter the automatic credit may settle, encoded YYYYQ (20264 = 2026 Q4; year 2000..2100, last digit 1..4). While it is empty NOTHING is settled even if dividendAutoCreditEnabled is on; quarters before it are never settled (the client may already have paid them by hand). Set it BEFORE turning the switch on. A COMPLETED or FAILED settlement is never touched by a later change.',
     nullMeaning: 'Not set: the automatic credit settles nothing (the run route answers 409 DIVIDEND_AUTO_CREDIT_FROM_REQUIRED).',
   },
+  shippingFeeTwd: {
+    kind: 'decimal',
+    min: 0,
+    max: 1_000_000,
+    decimals: 2,
+    nullable: false,
+    // Spec 11/11 s2.2: the shipping fee comes from the fee set-up. Default 5.00 = the former flat stub, so nothing changes until edited.
+    default: 5,
+    description:
+      'Shipping fee in TWD (0..1,000,000, 2 decimals) charged on every checkout and recorded on the order (spec 11/11: "Set up các loại phí"). Orders already placed keep the fee they were created with. Default 5.00.',
+  },
   taxRatePercent: {
     kind: 'decimal',
     min: 0,

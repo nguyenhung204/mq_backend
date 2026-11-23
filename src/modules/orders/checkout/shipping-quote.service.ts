@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { SettingsService } from '../../settings/settings.service';
 import { OrderShippingAddress } from '../entities/order.entity';
 
 export interface ShippingQuoteInput {
@@ -12,12 +13,13 @@ export interface ShippingQuoteResult {
   fee: string;
 }
 
-/** Flat-fee stub — replace with carrier API later. */
+/** Flat fee read from the `shippingFeeTwd` setting (admin-editable, default 5.00). Replace with a carrier API later. */
 @Injectable()
 export class ShippingQuoteService {
-  private readonly flatFeeTwd = '5.00';
+  constructor(private readonly settings: SettingsService) {}
 
   async quote(_input: ShippingQuoteInput): Promise<ShippingQuoteResult> {
-    return { fee: this.flatFeeTwd };
+    const fee = await this.settings.get<number>('shippingFeeTwd');
+    return { fee: fee.toFixed(2) };
   }
 }
