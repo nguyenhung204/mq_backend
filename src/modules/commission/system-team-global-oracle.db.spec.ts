@@ -193,6 +193,11 @@ const URL = process.env.TEST_DB_URL;
   let commissions: CommissionLedgerService;
   let monthly: MonthlyCommissionJob;
   let quarterly: QuarterlyGlobalFundJob;
+  // as the crons do: the 00:00 capture, then the 02:00 run (runForQuarter refuses a closed quarter with no snapshot)
+  const runQuarter = async (key: string) => {
+    await quarterly.ensureRankSnapshot(key);
+    return quarterly.runForQuarter(key);
+  };
   const prevHold = process.env.COMMISSION_PAYOUT_HOLD;
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   const notify = { toUser: jest.fn(), toPayoutStaff: jest.fn() };
@@ -437,7 +442,7 @@ const URL = process.env.TEST_DB_URL;
     expect(Object.fromEntries([...per].map(([k, v]) => [k, fmt(v)]))).toEqual({
       [A]: '2672.00', [B]: '752.00', [C]: '192.00', [G]: '432.00', [F]: '1712.00',
     });
-    expect((await quarterly.runForQuarter('2026Q3')).status).toBe('COMPLETED');
+    expect((await runQuarter('2026Q3')).status).toBe('COMPLETED');
     await verifyAgainst(g.rows, 'small GLOBAL');
     await verifySettlements('2026Q3', g);
   });
@@ -457,7 +462,7 @@ const URL = process.env.TEST_DB_URL;
     expect(t5).toEqual(['142.86', '142.86', '142.86', '142.86', '142.86', '142.85', '142.85']);
     expect(g.rows.filter((r) => r.tier === 6).map((r) => fmt(r.twd))).toEqual(['333.34', '333.33', '333.33']);
     expect(g.tiers[5]).toEqual({ tier: 10, status: 'COMPANY_KEPT', eligible: 0, paid: 0n });
-    await quarterly.runForQuarter('2026Q3');
+    await runQuarter('2026Q3');
     await verifyAgainst(g.rows, 'leftover GLOBAL');
     await verifySettlements('2026Q3', g);
     // every fund pays out exactly its pool (no cent lost / invented) except the empty one
@@ -483,7 +488,7 @@ const URL = process.env.TEST_DB_URL;
     const g = oracleGlobal(users, orders, '2026Q3'); // oracle uses the ranks of the freeze
     expect(g.rows.some((r) => r.ben === E || r.ben === H)).toBe(false);
     expect(g.rows.some((r) => r.ben === A)).toBe(true);
-    await quarterly.runForQuarter('2026Q3');
+    await runQuarter('2026Q3');
     await verifyAgainst(g.rows, 'snapshot GLOBAL');
     await verifySettlements('2026Q3', g);
     const ledgerRanks = await ds.query(`SELECT beneficiary_user_id b, MAX(beneficiary_rank) r FROM commission_ledger GROUP BY 1`);
@@ -493,7 +498,7 @@ const URL = process.env.TEST_DB_URL;
   it('GLOBAL FX lock: dated the first day after the quarter, taken once, never re-fetched; weekend date falls back to a working day', async () => {
     const users = smallUsers();
     await insertWorld(users, smallOrders());
-    await quarterly.runForQuarter('2026Q3');
+    await runQuarter('2026Q3');
     const lock = await ds.getRepository(QuarterlyFxLock).findOneOrFail({ where: { periodKey: '2026Q3' } });
     // [SPEC 6]: rate date = day right after the quarter end = 2026-10-01 (Thu) 00:00 Taipei = 2026-09-30T16:00:00Z
     expect(lock.fxDate.toISOString()).toBe('2026-09-30T16:00:00.000Z');
@@ -505,7 +510,7 @@ const URL = process.env.TEST_DB_URL;
     // a forced re-run (batch FAILED, funds not yet settled) must not fetch a new rate
     await ds.query(`UPDATE settlement_batches SET status = 'FAILED'`);
     await ds.query(`DELETE FROM global_fund_settlements`);
-    await quarterly.runForQuarter('2026Q3');
+    await runQuarter('2026Q3');
     expect(asOfCalls).toHaveLength(1);
     // [SPEC 13.3 default]: 2023Q1 ends Fri 2023-03-31, the next day Sat 2023-04-01 is a weekend -> nearest earlier working day (Fri)
     const wk = await quarterly.ensureFxLock('2023Q1');
@@ -531,30 +536,30 @@ const URL = process.env.TEST_DB_URL;
       await monthly.runForMonth(m);
     }
     exp.push(...oracleGlobal(users, orders, '2026Q3').rows);
-    await quarterly.runForQuarter('2026Q3');
+    await runQuarter('2026Q3');
     await verifyAgainst(exp, 'before re-run');
     const before = await snapshotRows();
     // (a) plain re-run: the completed batch is honoured
     for (const m of ['2026-07', '2026-08', '2026-09']) expect((await monthly.runForMonth(m)).status).toBe('SKIPPED_ALREADY_COMPLETED');
-    expect((await quarterly.runForQuarter('2026Q3')).status).toBe('SKIPPED_ALREADY_COMPLETED');
+    expect((await runQuarter('2026Q3')).status).toBe('SKIPPED_ALREADY_COMPLETED');
     expect(await snapshotRows()).toEqual(before);
     // (b0) batch lock opened again but the six fund settlements still stand: they are not settled twice
     await ds.query(`UPDATE settlement_batches SET status = 'FAILED'`);
-    await quarterly.runForQuarter('2026Q3');
+    await runQuarter('2026Q3');
     expect(await ds.getRepository(GlobalFundSettlement).count()).toBe(6);
     expect(await snapshotRows()).toEqual(before);
     // (b) forced: batch lock opened again, GLOBAL funds forgotten -> only the per-row idempotency key protects the money
     await ds.query(`UPDATE settlement_batches SET status = 'FAILED'`);
     await ds.query(`DELETE FROM global_fund_settlements`);
     for (const m of ['2026-07', '2026-08', '2026-09']) await monthly.runForMonth(m);
-    await quarterly.runForQuarter('2026Q3');
+    await runQuarter('2026Q3');
     expect(await snapshotRows()).toEqual(before);
     await verifyAgainst(exp, 'after forced re-run');
     // (c) ranks and a snapshot-relevant status change after the freeze do not change a re-run either
     await ds.query(`UPDATE settlement_batches SET status = 'FAILED' WHERE policy_key LIKE 'quarterly%'`);
     await ds.query(`DELETE FROM global_fund_settlements`);
     await ds.query(`UPDATE users SET mlm_rank = 10 WHERE id = $1`, [E]);
-    await quarterly.runForQuarter('2026Q3');
+    await runQuarter('2026Q3');
     expect(await snapshotRows()).toEqual(before);
   });
 
@@ -594,7 +599,7 @@ const URL = process.env.TEST_DB_URL;
     const { users, orders } = await tieWorld(1, 10, '1234.50', '1.25');
     const g = oracleGlobal(users, orders, '2026Q3');
     expect(fmt(g.pool)).toBe('24.72');
-    await quarterly.runForQuarter('2026Q3');
+    await runQuarter('2026Q3');
     await verifyAgainst(g.rows, 'tie fund');
   });
 
@@ -680,7 +685,7 @@ const URL = process.env.TEST_DB_URL;
     expect(g.gmv).toBeGreaterThan(0n);
     expect(g.rows.length).toBeGreaterThan(20);
     exp.push(...g.rows);
-    expect((await quarterly.runForQuarter('2026Q3')).status).toBe('COMPLETED');
+    expect((await runQuarter('2026Q3')).status).toBe('COMPLETED');
 
     const res = await verifyAgainst(exp, 'large');
     await verifySettlements('2026Q3', g);
@@ -694,10 +699,10 @@ const URL = process.env.TEST_DB_URL;
 
     // idempotency of GLOBAL on the big data (ranks have moved since the freeze, the frozen snapshot decides)
     const before = await snapshotRows();
-    expect((await quarterly.runForQuarter('2026Q3')).status).toBe('SKIPPED_ALREADY_COMPLETED');
+    expect((await runQuarter('2026Q3')).status).toBe('SKIPPED_ALREADY_COMPLETED');
     await ds.query(`UPDATE settlement_batches SET status = 'FAILED' WHERE policy_key LIKE 'quarterly%'`);
     await ds.query(`DELETE FROM global_fund_settlements`);
-    await quarterly.runForQuarter('2026Q3');
+    await runQuarter('2026Q3');
     expect(await snapshotRows()).toEqual(before);
     await verifyAgainst(exp, 'large after re-run');
   });

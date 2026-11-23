@@ -204,7 +204,8 @@ describe('Recognized GMV contract — dashboard = commission = settlement', () =
         save: jest.fn(),
         create: jest.fn(),
       } as never,
-      { find: jest.fn().mockResolvedValue([]), save: jest.fn(), create: jest.fn() } as never,
+      // a frozen rank snapshot exists (payGlobalFunds never captures one itself)
+      { find: jest.fn().mockResolvedValue([{ userId: 'u1', mlmRank: 5, accountStatus: 'ACTIVE' }]), save: jest.fn(), create: jest.fn() } as never,
       { findOne: jest.fn().mockResolvedValue({ asOf: new Date() }) } as never,
       { creditIdempotent: jest.fn() } as never,
       { getGlobalFundTiers: jest.fn().mockResolvedValue([5]) } as never,

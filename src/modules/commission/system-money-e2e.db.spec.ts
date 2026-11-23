@@ -993,6 +993,7 @@ const URL = process.env.TEST_DB_URL;
       expect(sumTeamRoot).toBe(expTeamRoot);
 
       // Quarterly GLOBAL 2026Q3: GMV = 15000.00, 2% = 300.00 TWD -> rootUpline (R6)
+      await quarterlyJob.ensureRankSnapshot('2026Q3'); // the 00:00 capture before the 02:00 run
       await quarterlyJob.runForQuarter('2026Q3');
       const globalRoot = await ds.getRepository(CommissionLedger).findOneOrFail({
         where: { beneficiaryUserId: rootUpline, type: CommissionType.GLOBAL },

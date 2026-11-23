@@ -148,7 +148,8 @@ const URL = process.env.TEST_DB_URL;
     );
   }
   function quarterly(g: string) {
-    const snaps: any[] = [];
+    // the rank snapshot the 00:00 cron froze before the 02:00 run (payGlobalFunds never captures)
+    const snaps: any[] = [{ periodKey: periodKeyForInstant(ELIGIBLE), userId: g, mlmRank: 6, accountStatus: 'ACTIVE' }];
     const job = new QuarterlyGlobalFundJob(
       ordersRepo() as never,
       { find: async () => [{ id: g, mlmRank: 6, status: 'ACTIVE' }] } as never,

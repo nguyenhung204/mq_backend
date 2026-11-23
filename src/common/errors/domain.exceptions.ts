@@ -987,6 +987,18 @@ export class PayoutPaidCannotFailException extends DomainException {
   }
 }
 
+/** A closed quarter has no rank snapshot: GLOBAL must not silently pay on today's ranks (spec 5, 12). */
+export class GlobalRankSnapshotMissingException extends DomainException {
+  constructor(periodKey: string) {
+    super(
+      ErrorCode.GLOBAL_RANK_SNAPSHOT_MISSING,
+      `No rank snapshot exists for ${periodKey}; GLOBAL would be paid on current ranks. Capture the snapshot, or an admin may re-run with acceptCurrentRanks=true`,
+      HttpStatus.CONFLICT,
+      { periodKey },
+    );
+  }
+}
+
 export class MlmRankInvalidException extends DomainException {
   constructor() {
     super(

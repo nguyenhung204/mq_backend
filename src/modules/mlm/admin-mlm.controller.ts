@@ -141,6 +141,15 @@ class RunQuarterlyGlobalDto {
     message: 'periodKey must be yyyyQn (e.g. 2026Q2)',
   })
   periodKey?: string;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'Only when the closed quarter has no rank snapshot: capture the CURRENT ranks (marked "captured late" with your name) and pay on them. Default false refuses the run.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  acceptCurrentRanks?: boolean;
 }
 
 class QuarterlyOverviewQueryDto {
@@ -836,7 +845,10 @@ export class AdminMlmController {
     @Body() dto: RunQuarterlyGlobalDto,
   ) {
     const periodKey = dto.periodKey ?? previousQuarterPeriodKey();
-    const result = await this.quarterlyGlobalJob.runForQuarter(periodKey);
+    const result = await this.quarterlyGlobalJob.runForQuarter(periodKey, {
+      acceptCurrentRanks: dto.acceptCurrentRanks === true,
+      actor: { id: actor.id, email: actor.email },
+    });
     this.audit.info({
       action: 'admin.mlm.commissions.run_quarterly',
       outcome: 'success',

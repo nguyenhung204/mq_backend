@@ -11,6 +11,8 @@ import { FX_BASE_CURRENCY, FX_QUOTE_CURRENCIES } from '../../common/constants/cu
 import { NotificationType } from '../../common/constants/notification-type';
 import { OrderStatus } from '../../common/constants/order-status';
 import { UserStatus } from '../../common/constants/user-status';
+import { ErrorCode } from '../../common/errors/error-codes';
+import { GlobalRankSnapshotMissingException } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { FxService } from '../fx/fx.service';
@@ -313,7 +315,17 @@ export class QuarterlyGlobalFundJob {
     return out;
   }
 
-  async runForQuarter(periodKey: string): Promise<RunQuarterlyResult> {
+  /**
+   * `opts.acceptCurrentRanks` (admin only, default false): for a closed quarter with no rank snapshot, capture today's
+   * ranks and mark the snapshot 'captured late' in the batch meta + audit. Without it such a quarter is refused.
+   */
+  async runForQuarter(
+    periodKey: string,
+    opts: {
+      acceptCurrentRanks?: boolean;
+      actor?: { id: string; email?: string | null };
+    } = {},
+  ): Promise<RunQuarterlyResult> {
     const { start, end } = quarterRangeSettlement(periodKey);
     const periodMeta = {
       timezone: SETTLEMENT_TIMEZONE,
@@ -387,6 +399,44 @@ export class QuarterlyGlobalFundJob {
       throw new Error(`Quarterly GLOBAL batch already RUNNING for ${periodKey}`);
     }
 
+    // Spec 5/12: GLOBAL pays on the ranks frozen at the quarter cutoff. No snapshot (captureScheduled missed) is refused
+    // before any batch or wallet write, never silently replaced by today's ranks.
+    if ((await this.rankSnapshots.count({ where: { periodKey } })) === 0) {
+      if (!opts.acceptCurrentRanks) {
+        const reason = `No rank snapshot for ${periodKey}; refusing to pay GLOBAL on current ranks`;
+        this.audit.error({
+          action: 'commission.quarterly_global',
+          outcome: 'failure',
+          resourceType: 'period',
+          resourceId: periodKey,
+          reason,
+          meta: { code: ErrorCode.GLOBAL_RANK_SNAPSHOT_MISSING },
+        });
+        await this.notify.toPayoutStaff(
+          'Quarterly GLOBAL fund blocked: rank snapshot missing',
+          `Period ${periodKey}: ${reason}. Capture the snapshot, or re-run with acceptCurrentRanks=true.`,
+          NotificationType.COMMISSION_JOB_FAILED,
+          { periodKey },
+        );
+        throw new GlobalRankSnapshotMissingException(periodKey);
+      }
+      await this.ensureRankSnapshot(periodKey);
+      const capturedLate = {
+        by: opts.actor?.email ?? opts.actor?.id ?? 'unknown',
+        at: new Date().toISOString(),
+      };
+      Object.assign(periodMeta, { rankSnapshotCapturedLate: capturedLate });
+      this.audit.warn({
+        action: 'commission.quarterly_global.rank_snapshot_captured_late',
+        outcome: 'success',
+        resourceType: 'period',
+        resourceId: periodKey,
+        actorId: opts.actor?.id,
+        actorEmail: opts.actor?.email ?? undefined,
+        meta: capturedLate,
+      });
+    }
+
     const batch =
       existing ??
       (await this.batches.save(
@@ -406,7 +456,6 @@ export class QuarterlyGlobalFundJob {
     }
 
     try {
-      await this.ensureRankSnapshot(periodKey);
       const fxLock = await this.ensureFxLock(periodKey);
       const paid = await this.payGlobalFunds(periodKey, fxLock);
       if (!paid) {
@@ -533,6 +582,9 @@ export class QuarterlyGlobalFundJob {
     periodKey: string,
     fxLock?: QuarterlyFxLock | null,
   ): Promise<boolean> {
+    // Never captures: a missing snapshot stops the payout (runForQuarter normally refuses earlier); checked before the base snapshot so a refusal writes nothing.
+    const snapshots = await this.rankSnapshots.find({ where: { periodKey } });
+    if (snapshots.length === 0) throw new GlobalRankSnapshotMissingException(periodKey);
     const { start, end } = quarterRangeSettlement(periodKey);
     const baseAt = new Date(); // instant the GMV base is read (kept in meta for rows without a run id)
     const gmvQuery = (orders: Repository<Order>) =>
@@ -579,7 +631,6 @@ export class QuarterlyGlobalFundJob {
 
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
     const fundAmount = mulHalfUpMoney(gmv, globalFundPercent);
-    const snapshots = await this.ensureRankSnapshot(periodKey);
     const lock = fxLock ?? (await this.ensureFxLock(periodKey));
 
     const globalFundTiers =

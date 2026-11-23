@@ -36,6 +36,7 @@ describe('QuarterlyGlobalFundJob', () => {
   }> = [];
   const rankSnapshots = {
     find: jest.fn(async () => storedSnaps),
+    count: jest.fn(async () => storedSnaps.length),
     save: jest.fn(async (rows: typeof storedSnaps) => {
       storedSnaps = Array.isArray(rows) ? rows : [rows];
       return storedSnaps;
@@ -61,7 +62,7 @@ describe('QuarterlyGlobalFundJob', () => {
     }),
     getLatestRates: jest.fn(),
   };
-  const audit = { info: jest.fn(), error: jest.fn() };
+  const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   const notify = { toUser: jest.fn(), toPayoutStaff: jest.fn() };
 
   let job: QuarterlyGlobalFundJob;
@@ -147,9 +148,10 @@ describe('QuarterlyGlobalFundJob', () => {
     });
 
     it('GMV base = sales_eligible_at in GMT+8 quarter, exclude REFUNDED', async () => {
-      users.find.mockResolvedValue([]);
+      users.find.mockResolvedValue([member('u1', 5)]);
       globalSettlements.findOne.mockResolvedValue({ id: 'skip-payout' });
 
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       await job.payGlobalFunds(Q, FX_LOCK as never);
 
       const qb = orders.createQueryBuilder.mock.results[0]?.value as {
@@ -176,6 +178,7 @@ describe('QuarterlyGlobalFundJob', () => {
         member('u3', 10),
       ]);
 
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       await job.payGlobalFunds(Q, FX_LOCK as never);
 
       expect(rankConfig.getGlobalFundTiers).toHaveBeenCalled();
@@ -191,6 +194,7 @@ describe('QuarterlyGlobalFundJob', () => {
     it('GBL-ZERO-GMV: GMV = 0 → không phân phối', async () => {
       setupGmv('0');
       users.find.mockResolvedValue([member('u1', 10)]);
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       const paid = await job.payGlobalFunds(Q, FX_LOCK as never);
       expect(paid).toBe(false);
       expect(commissions.creditIdempotent).not.toHaveBeenCalled();
@@ -198,6 +202,7 @@ describe('QuarterlyGlobalFundJob', () => {
 
     it('GBL-COMPANY-KEPT: không ai đủ ĐK tier → COMPANY_KEPT', async () => {
       users.find.mockResolvedValue([member('u1', 3)]);
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       await job.payGlobalFunds(Q, FX_LOCK as never);
       expect(commissions.creditIdempotent).not.toHaveBeenCalled();
       expect(globalSettlements.save).toHaveBeenCalledWith(
@@ -209,6 +214,7 @@ describe('QuarterlyGlobalFundJob', () => {
       setupGmv('1000000000.00');
       rankConfig.getGlobalFundTiers.mockResolvedValue([5]);
       users.find.mockResolvedValue(workbook1BUsers());
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       await job.payGlobalFunds(Q, FX_LOCK as never);
       expect(commissions.creditIdempotent).toHaveBeenCalledTimes(8);
       const calls = commissions.creditIdempotent.mock.calls.map(
@@ -220,6 +226,7 @@ describe('QuarterlyGlobalFundJob', () => {
     it('CONF-37: R7 stack quỹ R5+R6+R7 → 17,500,000 TWD', async () => {
       setupGmv('1000000000.00');
       users.find.mockResolvedValue(workbook1BUsers());
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       await job.payGlobalFunds(Q, FX_LOCK as never);
       const r7Credits = (
         commissions.creditIdempotent.mock.calls as [
@@ -242,6 +249,7 @@ describe('QuarterlyGlobalFundJob', () => {
       });
 
       it('CONF-WB-STEP1: R5–R8 chi 20M; R9/R10 COMPANY_KEPT', async () => {
+        await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
         await job.payGlobalFunds(Q, FX_LOCK as never);
         const calls = commissions.creditIdempotent.mock.calls as GlobalCreditCall[];
         expect(calls).toHaveLength(15);
@@ -257,6 +265,7 @@ describe('QuarterlyGlobalFundJob', () => {
       });
 
       it('CONF-WB-STEP2: cộng dồn 2.5 / 7.5 / 17.5 / 37.5 triệu', async () => {
+        await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
         await job.payGlobalFunds(Q, FX_LOCK as never);
         const calls = commissions.creditIdempotent.mock.calls as GlobalCreditCall[];
         expect(userTotal(calls, 'r51')).toBe(2_500_000);
@@ -266,6 +275,7 @@ describe('QuarterlyGlobalFundJob', () => {
       });
 
       it('CONF-WB-STEP3: chi 80M + giữ 40M = 120M', async () => {
+        await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
         await job.payGlobalFunds(Q, FX_LOCK as never);
         const calls = commissions.creditIdempotent.mock.calls as GlobalCreditCall[];
         expect(totalPaid(calls)).toBe(80_000_000);
@@ -285,6 +295,7 @@ describe('QuarterlyGlobalFundJob', () => {
       financeConfig.getGlobalFundPercent.mockResolvedValue(0.03);
       rankConfig.getGlobalFundTiers.mockResolvedValue([5]);
       users.find.mockResolvedValue([member('u1', 5)]);
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       await job.payGlobalFunds(Q, FX_LOCK as never);
       expect(commissions.creditIdempotent).toHaveBeenCalledWith(
         expect.objectContaining({ payoutAmount: 3000 }),
@@ -299,6 +310,7 @@ describe('QuarterlyGlobalFundJob', () => {
           return Promise.resolve(null);
         },
       );
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       await job.payGlobalFunds(Q, FX_LOCK as never);
       const keys = commissions.creditIdempotent.mock.calls.map(
         (c: [{ idempotencyKey: string }]) => c[0].idempotencyKey,
@@ -310,6 +322,7 @@ describe('QuarterlyGlobalFundJob', () => {
       rankConfig.getGlobalFundTiers.mockResolvedValue([5, 6]);
       users.find.mockResolvedValue([member('u1', 6)]);
       globalSettlements.findOne.mockResolvedValue({ id: 'exists' });
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       await job.payGlobalFunds(Q, FX_LOCK as never);
       expect(commissions.creditIdempotent).not.toHaveBeenCalled();
     });
@@ -321,6 +334,7 @@ describe('QuarterlyGlobalFundJob', () => {
         member('uB', 6),
         member('uC', 7),
       ]);
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       await job.payGlobalFunds(Q, FX_LOCK as never);
       const allCredits = commissions.creditIdempotent.mock.calls as [
         { beneficiaryUserId: string; payoutAmount: number },
@@ -345,6 +359,7 @@ describe('QuarterlyGlobalFundJob', () => {
         },
       ];
       users.find.mockResolvedValue([member('u1', 8)]);
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       await job.payGlobalFunds(Q, FX_LOCK as never);
       expect(commissions.creditIdempotent).not.toHaveBeenCalled();
       expect(globalSettlements.save).toHaveBeenCalledWith(
@@ -363,13 +378,15 @@ describe('QuarterlyGlobalFundJob', () => {
           periodKey: Q,
         },
       ];
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       await job.payGlobalFunds(Q, FX_LOCK as never);
       expect(commissions.creditIdempotent).not.toHaveBeenCalled();
     });
 
     it('đơn eligible sang quý sau không vào GMV quý này (range Q2)', async () => {
       const qb = setupGmv('0');
-      users.find.mockResolvedValue([]);
+      users.find.mockResolvedValue([member('u1', 5)]);
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       await job.payGlobalFunds(Q, FX_LOCK as never);
       const { start, end } = quarterRangeSettlement(Q);
       expect(qb.andWhere).toHaveBeenCalledWith('o.sales_eligible_at >= :start', {
@@ -394,6 +411,7 @@ describe('QuarterlyGlobalFundJob', () => {
         },
       ];
       users.find.mockResolvedValue([member('u1', 10)]);
+      await job.ensureRankSnapshot(Q); // as the 00:00 cron does before the 02:00 run
       await job.payGlobalFunds(Q, FX_LOCK as never);
       expect(rankSnapshots.save).not.toHaveBeenCalled();
       expect(commissions.creditIdempotent).toHaveBeenCalledWith(
