@@ -890,9 +890,10 @@ export class QuarterlyGlobalFundJob {
     ).map((tier) => {
       const rows = byTier.get(tier) ?? [];
       const settlement = input.settlementsByTier.get(tier);
-      const currentEligible = input.users.filter(
-        (u) => u.mlmRank >= tier && u.status === UserStatus.ACTIVE,
-      );
+      // same userId order as the payout, so each preview line equals what that member is paid
+      const currentEligible = input.users
+        .filter((u) => u.mlmRank >= tier && u.status === UserStatus.ACTIVE)
+        .sort((a, b) => a.id.localeCompare(b.id));
 
       if (settlement?.status === 'COMPANY_KEPT') {
         return {

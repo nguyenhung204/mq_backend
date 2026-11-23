@@ -237,6 +237,19 @@ const URL = process.env.TEST_DB_URL;
     expect(audit.warn).not.toHaveBeenCalled();
   });
 
+  // the overview window is relative to "now": pin only the Date so the quarter never drops out of the window
+  const overviewAt = async () => {
+    jest.useFakeTimers({
+      now: new Date('2026-11-23T00:00:00.000Z'),
+      doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'],
+    });
+    try {
+      return await job.listQuarterlyOverview(8);
+    } finally {
+      jest.useRealTimers();
+    }
+  };
+
   it('R11 the PENDING preview splits the pool like the payout (largest remainder, sums to the pool)', async () => {
     for (let i = 0; i < 2; i++) {
       const id = randomUUID();
@@ -254,6 +267,38 @@ const URL = process.env.TEST_DB_URL;
       expect(amounts).toEqual(['6.66', '6.67', '6.67']);
     }
   });
+
+  it.each([1, 2, 3, 7, 13])(
+    'R12 preview beneficiary by beneficiary equals the payout (N=%i extra members, 3 GMVs), before and after the snapshot',
+    async (extra) => {
+      // ids inserted in DESCENDING order: any preview that follows insertion order instead of userId order differs
+      const ids = Array.from({ length: extra }, (_, i) => `00000000-0000-4000-8000-${String(100 + i).padStart(12, '0')}`).reverse();
+      for (const id of ids) {
+        await ds.getRepository(User).insert({
+          id, email: `${id}@mq.test`, passwordHash: 'h', fullName: 'x', roles: [UserRole.BUYER],
+          status: 'ACTIVE', mlmRank: 10, referrerId: null, regionCode: 'TW',
+        } as never);
+        await walletLedger.ensureWallet(id);
+      }
+      const tier5 = async () => (await overviewAt()).find((x) => x.periodKey === Q)!.globalFund.tiers.find((t) => t.tier === 5)!;
+      const wipe = () => ds.query(`DELETE FROM settlement_batches; DELETE FROM quarterly_rank_snapshots; DELETE FROM commission_ledger; DELETE FROM wallet_transactions; DELETE FROM global_fund_settlements; DELETE FROM quarterly_fx_locks; DELETE FROM commission_base_orders`);
+      for (const gmv of ['1000.00', '1000.07', '33.33']) {
+        await wipe();
+        await ds.query(`UPDATE orders SET subtotal='${gmv}'`);
+        const before = await tier5();
+        await job.ensureRankSnapshot(Q);
+        const afterSnap = await tier5();
+        await job.runForQuarter(Q);
+        const rows = await ds.query(`SELECT beneficiary_user_id AS u, payout_amount AS a FROM commission_ledger WHERE meta::jsonb->>'tier'='5'`);
+        const paid = new Map<string, string>(rows.map((r: { u: string; a: string }) => [r.u, Number(r.a).toFixed(2)]));
+        expect(paid.size).toBe(extra + 1);
+        for (const view of [before, afterSnap]) {
+          expect(view.beneficiaries).toHaveLength(extra + 1);
+          for (const b of view.beneficiaries) expect(b.payoutAmount).toBe(paid.get(b.userId));
+        }
+      }
+    },
+  );
 
   const seedBatch = (status: 'RUNNING' | 'FAILED' | 'COMPLETED') =>
     ds.getRepository(SettlementBatch).insert({
