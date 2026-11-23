@@ -850,7 +850,7 @@ const URL = process.env.TEST_DB_URL;
         ).not.toMatch(/INTERNAL/);
       }
       expect(
-        JSON.stringify((await svc.getAdmin(r.caseId)).data.events),
+        JSON.stringify((await svc.getAdmin(r.caseId, [UserRole.ADMIN], 'spec-actor')).data.events),
       ).toMatch(/INTERNAL/);
       const p = await rmaCase();
       await svc.override(admin, p.caseId, {
@@ -926,17 +926,17 @@ const URL = process.env.TEST_DB_URL;
         await svc.listAdmin(parseRefundCaseFilter({ from: '2026-11-01' }), {
           page: 1,
           pageSize: 5,
-        })
+        }, [UserRole.ADMIN], 'spec-actor')
       ).data;
       expect(list.window).toEqual({
         from: '2026-10-31T16:00:00.000Z',
         to: '2027-11-01T16:00:00.000Z',
       });
       expect(
-        (await svc.summary(parseRefundCaseFilter({ from: '2026-11-01' }))).data
+        (await svc.summary(parseRefundCaseFilter({ from: '2026-11-01' }), [UserRole.ADMIN], 'spec-actor')).data
           .window,
       ).not.toBeNull();
-      expect((await svc.summary({})).data.window).toBeNull();
+      expect((await svc.summary({}, [UserRole.ADMIN], 'spec-actor')).data.window).toBeNull();
     });
 
     it('stamps follow the round: re-marking clears disputed_at, confirming clears it too; RMA_SYNC events are redacted for parties and recorded as STAFF', async () => {
@@ -998,7 +998,7 @@ const URL = process.env.TEST_DB_URL;
         expect(JSON.stringify(ev)).not.toMatch(/INTERNAL/);
         expect(ev[1].note).toBe('Updated by support');
       }
-      expect(JSON.stringify((await svc.getAdmin(c)).data.events)).toMatch(
+      expect(JSON.stringify((await svc.getAdmin(c, [UserRole.ADMIN], 'spec-actor')).data.events)).toMatch(
         /INTERNAL/,
       );
     });
@@ -1048,7 +1048,7 @@ const URL = process.env.TEST_DB_URL;
       await ds.query(
         'ALTER TABLE refund_cases ENABLE TRIGGER trg_refund_cases_guard',
       );
-      expect((await svc.getAdmin(c)).data.ageDays).toBe(2);
+      expect((await svc.getAdmin(c, [UserRole.ADMIN], 'spec-actor')).data.ageDays).toBe(2);
     });
 
     it('syncRmaSent only mirrors from OPEN / BUYER_DISPUTED: from SELLER_MARKED_PAID or CLOSED it writes nothing', async () => {

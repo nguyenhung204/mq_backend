@@ -2,7 +2,7 @@ jest.mock('archiver', () => ({ ZipArchive: class {} }));
 
 import 'reflect-metadata';
 import { AuthzApp, Actor, bootAuthzApp, errShape, Res, uuid } from '../testing/authz-app-kit';
-import { IDOR_CASES, IdorCase, fill, ownerOf } from '../testing/authz-idor-cases';
+import { IDOR_CASES, IdorCase, fill, obligationOn, ownerOf } from '../testing/authz-idor-cases';
 import { buildSide, buildWorld, SideWorld, World } from '../testing/authz-world';
 import { guardAllows, loadRouteTable } from '../testing/route-table';
 import { UserRole } from '../constants/user-role';
@@ -200,10 +200,6 @@ describe('IDOR over HTTP (AREA E-1/E-2)', () => {
       }
     });
 
-    // Payout scope is NOT part of N1 (agent L1 owns wallet / payout; brief: do not touch). These rows still leak to a shop-bound ACCOUNTANT
-    // (PAYOUT_SELLER is approve-scope for ACCOUNTANT, resolveOwnShopId returns null): pinned `it.failing` so they cannot disappear silently; flip when decided.
-    const PAYOUT_SCOPE_PENDING = new Set(['GET /admin/payouts/:payoutId', 'GET /admin/finance/shops/:shopId/fee-periods']);
-
     // Sweep: EVERY row of the case table, every shop-B staff role the guard lets through, against a shop-A resource.
     describe.each(IDOR_CASES.map((c) => [c.key, c] as const))('sweep %s', (key, c) => {
       const route = routes.find((r) => r.key === key)!;
@@ -212,8 +208,7 @@ describe('IDOR over HTTP (AREA E-1/E-2)', () => {
         it('no shop-staff role passes the guard (nothing to sweep)', () => undefined);
         return;
       }
-      const sweepIt = PAYOUT_SCOPE_PENDING.has(key) ? it.failing.each : it.each;
-      sweepIt(roles)('%s of shop B: refused (403/404), no data, row unchanged', async (role) => {
+      it.each(roles)('%s of shop B: refused (403/404), no data, row unchanged', async (role) => {
         const A = await buildSide(t, 'A', c.side);
         await c.prep?.(t, A);
         const before = await snapshot(c, A);
@@ -299,6 +294,206 @@ describe('IDOR over HTTP (AREA E-1/E-2)', () => {
       });
     });
 
+
+    // ── N1 round 2: money desks (payouts, fee periods, refund obligations, settlements, finance reports) and the admin dashboard ──
+    describe('money desks and dashboard (N1 round 2)', () => {
+      const asked = (r: Res) => ({ status: r.status, code: r.body?.data?.code });
+
+      it('GET /admin/payouts as ACCOUNTANT of shop B: only shop B payouts, the shopId asked for is ignored; platform ACCOUNTANT sees shop A', async () => {
+        const A = await buildSide(t, 'A');
+        const bound = await t.call(staffOf('acc'), 'GET', '/admin/payouts', { query: { pageSize: '100' } });
+        const askedA = await t.call(staffOf('acc'), 'GET', '/admin/payouts', { query: { shopId: A.shopId, pageSize: '100' } });
+        const platform = await t.call(w.platform.acc, 'GET', '/admin/payouts', { query: { shopId: A.shopId, pageSize: '100' } });
+        expect([bound.status, askedA.status, platform.status]).toEqual([200, 200, 200]);
+        for (const r of [bound, askedA]) {
+          expect(r.text).not.toContain(A.sellerPayoutId);
+          expect(r.text).toContain(w.B.sellerPayoutId);
+        }
+        expect(platform.text).toContain(A.sellerPayoutId);
+      });
+
+      it('GET /admin/finance/fee-periods and /shops/:shopId/fee-periods: bound ACCOUNTANT reads own shop only (foreign shopId = 404 like a ghost shop), platform reads any', async () => {
+        const A = await buildSide(t, 'A');
+        // SQL: a collected fee mark per shop
+        await t.ins('platform_fee_period_marks', { shop_id: A.shopId, year_month: '2026-09', marked_at: new Date(), marked_by: w.admin.id, note: `mark ${A.sentinel}` });
+        await t.ins('platform_fee_period_marks', { shop_id: w.B.shopId, year_month: '2026-09', marked_at: new Date(), marked_by: w.admin.id, note: 'mark of B' });
+        const own = await t.call(staffOf('acc'), 'GET', '/admin/finance/fee-periods');
+        expect(own.status).toBe(200);
+        expect(own.text).toContain('mark of B');
+        expect(own.text).not.toContain(A.shopId);
+        expect(own.text).not.toContain(A.sentinel);
+        const foreign = await t.call(staffOf('acc'), 'GET', '/admin/finance/fee-periods', { query: { shopId: A.shopId } });
+        const ghost = await t.call(staffOf('acc'), 'GET', '/admin/finance/fee-periods', { query: { shopId: uuid() } });
+        expect(asked(foreign)).toEqual(asked(ghost));
+        expect([403, 404]).toContain(foreign.status);
+        const platform = await t.call(w.platform.acc, 'GET', `/admin/finance/shops/${A.shopId}/fee-periods`);
+        expect(platform.status).toBe(200);
+        expect(platform.text).toContain(A.shopId);
+      });
+
+      it('POST mark-collected / approve / reject of a foreign shop answer exactly like a ghost id (no existence oracle), nothing is written', async () => {
+        const A = await buildSide(t, 'A');
+        const acc = staffOf('acc');
+        const cases: Array<[string, string, string, unknown]> = [
+          ['POST', `/admin/payouts/${A.sellerPayoutId}/approve`, `/admin/payouts/${uuid()}/approve`, undefined],
+          ['POST', `/admin/payouts/${A.sellerPayoutId}/reject`, `/admin/payouts/${uuid()}/reject`, { reason: 'probe' }],
+          ['POST', `/admin/finance/shops/${A.shopId}/fee-periods/2026-10/mark-collected`, `/admin/finance/shops/${uuid()}/fee-periods/2026-10/mark-collected`, {}],
+        ];
+        for (const [method, real, ghost, body] of cases) {
+          const r = await t.call(acc, method, real, { body });
+          const g = await t.call(acc, method, ghost, { body });
+          expect({ real, ...errShape(r) }).toEqual({ real, ...errShape({ ...g, text: g.text }) });
+        }
+        expect((await t.ds.query('SELECT status FROM seller_payouts WHERE id=$1', [A.sellerPayoutId]))[0].status).toBe('PENDING');
+        expect(await t.ds.query('SELECT 1 FROM platform_fee_period_marks WHERE shop_id=$1', [A.shopId])).toHaveLength(0);
+      });
+
+      it('refund obligations: list shows only shop B for the bound ACCOUNTANT (total and page too), every shop for platform; detail of a foreign one is 404', async () => {
+        const A = await buildSide(t, 'A');
+        await obligationOn(t, A);
+        await obligationOn(t, w.B);
+        const bound = await t.call(staffOf('acc'), 'GET', '/admin/orders/refund-obligations', { query: { pageSize: '100' } });
+        const platform = await t.call(w.platform.acc, 'GET', '/admin/orders/refund-obligations', { query: { pageSize: '100' } });
+        expect([bound.status, platform.status]).toEqual([200, 200]);
+        expect(bound.text).not.toContain(A.paidOrderId);
+        expect(bound.text).not.toContain(A.shopId);
+        expect(bound.text).toContain(w.B.paidOrderId);
+        expect(platform.text).toContain(A.paidOrderId);
+        expect(platform.text).toContain(w.B.paidOrderId);
+        const ids = (r: Res) => (r.body.data.items ?? r.body.data).map((x: { shopId: string }) => x.shopId);
+        expect(new Set(ids(bound))).toEqual(new Set([w.B.shopId]));
+        expect(bound.body.meta?.total ?? bound.body.data.meta?.total).toBeLessThan(platform.body.meta?.total ?? platform.body.data.meta?.total);
+        const foreign = await t.call(staffOf('acc'), 'GET', `/admin/orders/refund-obligations/${A.paidOrderId}`);
+        const ghost = await t.call(staffOf('acc'), 'GET', `/admin/orders/refund-obligations/${uuid()}`);
+        expect(asked(foreign)).toEqual(asked(ghost));
+        expect(foreign.status).toBe(404);
+        expect((await t.call(staffOf('acc'), 'GET', `/admin/orders/refund-obligations/${w.B.paidOrderId}`)).status).toBe(200);
+      });
+
+      it('GET /admin/settlements: bound ACCOUNTANT sees its own shop settlements only (shopId asked for is ignored), platform sees every shop', async () => {
+        const A = await buildSide(t, 'A');
+        const C = await buildSide(t, 'B');
+        // SQL: one pending settlement per shop (unique per order)
+        const sA = await t.ins('seller_settlements', { shop_id: A.shopId, order_id: A.deliveredOrderId, amount: '100.00', currency: 'TWD', status: 'PENDING_RECONCILE' });
+        const sC = await t.ins('seller_settlements', { shop_id: C.shopId, order_id: C.deliveredOrderId, amount: '100.00', currency: 'TWD', status: 'PENDING_RECONCILE' });
+        const bound = await t.call(C.staff.acc, 'GET', '/admin/settlements', { query: { pageSize: '100' } });
+        const askedA = await t.call(C.staff.acc, 'GET', '/admin/settlements', { query: { shopId: A.shopId, pageSize: '100' } });
+        const platform = await t.call(w.platform.acc, 'GET', '/admin/settlements', { query: { pageSize: '100' } });
+        expect([bound.status, askedA.status, platform.status]).toEqual([200, 200, 200]);
+        for (const r of [bound, askedA]) {
+          expect(r.text).not.toContain(sA);
+          expect(r.text).not.toContain(A.shopId);
+          expect(r.text).toContain(sC);
+        }
+        expect(platform.text).toContain(sA);
+        expect(platform.text).toContain(sC);
+      });
+
+      it('GET /finance/transactions as ACCOUNTANT of shop B: orders and payouts of shop B only, the shopId asked for is ignored; platform sees shop A', async () => {
+        const A = await buildSide(t, 'A');
+        const bound = await t.call(staffOf('acc'), 'GET', '/finance/transactions', { query: { pageSize: '100' } });
+        const askedA = await t.call(staffOf('acc'), 'GET', '/finance/transactions', { query: { shopId: A.shopId, pageSize: '100' } });
+        const platform = await t.call(w.platform.acc, 'GET', '/finance/transactions', { query: { shopId: A.shopId, pageSize: '100' } });
+        const shopView = await t.call(staffOf('acc'), 'GET', '/finance/transactions', { query: { view: 'shop', shopId: A.shopId, pageSize: '100' } });
+        expect([bound.status, askedA.status, platform.status, shopView.status]).toEqual([200, 200, 200, 200]);
+        for (const r of [bound, askedA, shopView]) {
+          expect(r.text).not.toContain(A.shopId);
+          expect(r.text).not.toContain(A.sentinel);
+          expect(r.text).toContain(w.B.shopId);
+        }
+        expect(platform.text).toContain(A.shopId);
+      });
+
+      // ── admin dashboard: bound staff get the numbers of their own shop, platform staff the whole marketplace ──
+      describe('admin dashboard', () => {
+        // Two fresh shops X and Y (the shared side B is used by other tests and would blur exact numbers).
+        const money = async (side: SideWorld) => {
+          // SQL: the delivered order (subtotal 100.00) is sales eligible now: it counts in GMV and top shops
+          await t.ds.query(`UPDATE orders SET sales_eligible_at = now() WHERE id = $1`, [side.deliveredOrderId]);
+          // SQL: one pending settlement for the delivered order
+          await t.ins('seller_settlements', { shop_id: side.shopId, order_id: side.deliveredOrderId, amount: '100.00', currency: 'TWD', status: 'PENDING_RECONCILE' });
+        };
+        const d = (r: Res) => r.body.data;
+
+        it('GET /admin/dashboard (queues + snapshot): exact numbers of the own shop for CS / ACCOUNTANT / WAREHOUSE bound to it; platform CS sees more', async () => {
+          const X = await buildSide(t, 'A');
+          const Y = await buildSide(t, 'B');
+          await money(X);
+          await money(Y);
+          const q = { sections: 'queues,snapshot' };
+          const cs = await t.call(X.staff.cs, 'GET', '/admin/dashboard', { query: q });
+          const acc = await t.call(X.staff.acc, 'GET', '/admin/dashboard', { query: q });
+          const wh = await t.call(X.staff.wh, 'GET', '/admin/dashboard', { query: q });
+          const platform = await t.call(w.platform.cs, 'GET', '/admin/dashboard', { query: q });
+          expect([cs.status, acc.status, wh.status, platform.status]).toEqual([200, 200, 200, 200]);
+          // X: 3 orders created now (PENDING, PAID, DELIVERED), inbox = the PAID one, one REQUESTED RMA
+          expect(d(cs).snapshot).toMatchObject({ ordersToday: 3, ordersThisWeek: 3 });
+          expect(d(wh).snapshot).toMatchObject({ ordersToday: 3, ordersThisWeek: 3 });
+          expect(d(cs).queues.ordersPending.count).toBe(1);
+          expect(d(cs).queues.rmaPending.count).toBe(1);
+          expect(d(wh).queues.rmaPending.count).toBe(1);
+          // ACCOUNTANT: settlements, seller payouts and GMV of X only
+          expect(d(acc).queues.settlementsPendingReconcile).toMatchObject({ count: 1, amount: '100.00' });
+          expect(d(acc).queues.sellerPayoutsPending.count).toBe(1);
+          expect(d(acc).snapshot).toMatchObject({ ordersToday: 3, gmvPlatformTotal: '100.00', gmvDeliveredThisMonth: '100.00', gmvIncurredThisMonth: '100.00' });
+          // platform staff: the whole marketplace (at least X and Y: 6 orders today)
+          expect(d(platform).snapshot.ordersToday).toBeGreaterThanOrEqual(6);
+          expect(d(platform).queues.ordersPending.count).toBeGreaterThanOrEqual(2);
+          expect(d(platform).queues.rmaPending.count).toBeGreaterThanOrEqual(2);
+        });
+
+        it('GET /admin/dashboard as platform ACCOUNTANT: settlements / payouts / GMV cover both shops', async () => {
+          const X = await buildSide(t, 'A');
+          const Y = await buildSide(t, 'B');
+          await money(X);
+          await money(Y);
+          const res = await t.call(w.platform.acc, 'GET', '/admin/dashboard', { query: { sections: 'queues,snapshot' } });
+          expect(res.status).toBe(200);
+          expect(d(res).queues.settlementsPendingReconcile.count).toBeGreaterThanOrEqual(2);
+          expect(d(res).queues.sellerPayoutsPending.count).toBeGreaterThanOrEqual(2);
+          expect(Number(d(res).snapshot.gmvPlatformTotal)).toBeGreaterThanOrEqual(200);
+        });
+
+        it('top-shops / gmv-chart / orders-chart / order-status: the bound CS sees its own shop only, platform CS sees every shop', async () => {
+          const X = await buildSide(t, 'A');
+          const Y = await buildSide(t, 'B');
+          await money(X);
+          await money(Y);
+          for (const who of ['cs', 'wh', 'acc'] as const) {
+            const top = await t.call(X.staff[who], 'GET', '/admin/dashboard/top-shops', { query: { limit: '50' } });
+            expect(top.status).toBe(200);
+            expect(d(top).items).toEqual([{ shopId: X.shopId, shopName: expect.any(String), revenue: '100.00', orderCount: 1 }]);
+            expect(top.text).not.toContain(Y.shopId);
+          }
+          const gmv = await t.call(X.staff.cs, 'GET', '/admin/dashboard/gmv-chart', { query: { range: '7d' } });
+          expect(d(gmv).current).toEqual([{ date: expect.any(String), gmv: '100.00', orderCount: 1 }]);
+          const orders = await t.call(X.staff.cs, 'GET', '/admin/dashboard/orders-chart', { query: { range: '7d' } });
+          expect(d(orders).current.reduce((a: number, r: { count: number }) => a + r.count, 0)).toBe(3);
+          const status = await t.call(X.staff.cs, 'GET', '/admin/dashboard/order-status', { query: { range: '7d' } });
+          expect(Object.fromEntries(d(status).distribution.map((r: { status: string; count: number }) => [r.status, r.count]))).toEqual({ PENDING: 1, PAID: 1, DELIVERED: 1 });
+
+          const pTop = await t.call(w.platform.cs, 'GET', '/admin/dashboard/top-shops', { query: { limit: '50' } });
+          expect(pTop.status).toBe(200);
+          const shops = d(pTop).items.map((i: { shopId: string }) => i.shopId);
+          expect(shops).toEqual(expect.arrayContaining([X.shopId, Y.shopId]));
+          const pGmv = await t.call(w.platform.cs, 'GET', '/admin/dashboard/gmv-chart', { query: { range: '7d' } });
+          expect(Number(d(pGmv).current.reduce((a: number, r: { gmv: string }) => a + Number(r.gmv), 0))).toBeGreaterThanOrEqual(200);
+          const pStatus = await t.call(w.platform.cs, 'GET', '/admin/dashboard/order-status', { query: { range: '7d' } });
+          expect(d(pStatus).distribution.reduce((a: number, r: { count: number }) => a + r.count, 0)).toBeGreaterThanOrEqual(6);
+        });
+
+        it('ADMIN and SUPER_ADMIN with a users.shop_id still get the platform-wide dashboard', async () => {
+          const X = await buildSide(t, 'A');
+          const Y = await buildSide(t, 'B');
+          await money(X);
+          await money(Y);
+          const adminOnAShop = await t.mkUser({ roles: ['ADMIN'], shopId: X.shopId });
+          const top = await t.call(adminOnAShop, 'GET', '/admin/dashboard/top-shops', { query: { limit: '50' } });
+          expect(d(top).items.map((i: { shopId: string }) => i.shopId)).toEqual(expect.arrayContaining([X.shopId, Y.shopId]));
+        });
+      });
+    });
+
     // Positive controls: the same staff still works on ITS OWN shop, and platform staff (no shop) on any shop.
     describe.each([
       ['GET /orders/:orderId', ['wh', 'cs', 'acc']], ['GET /rma/:rmaId', ['wh', 'cs']], ['GET /inventory/transfers/:transferId', ['wh']],
@@ -308,6 +503,10 @@ describe('IDOR over HTTP (AREA E-1/E-2)', () => {
       ['POST /rma/:rmaId/accept-return', ['cs']], ['POST /rma/:rmaId/reject-return', ['cs']],
       ['POST /rma/:rmaId/goods-return-shipped', ['wh']], ['POST /rma/:rmaId/goods-return-tracking', ['cs']], ['POST /rma/:rmaId/refund-sent', ['cs']],
       ['POST /inventory/transfers/:transferId/receive', ['wh']],
+      // N1 round 2 (money): the accountant of the shop works on its own shop's payouts / fee periods / refund obligations; platform accountant on any shop
+      ['GET /admin/payouts/:payoutId', ['acc']], ['POST /admin/payouts/:payoutId/approve', ['acc']], ['POST /admin/payouts/:payoutId/reject', ['acc']],
+      ['GET /admin/finance/shops/:shopId/fee-periods', ['acc']], ['POST /admin/finance/shops/:shopId/fee-periods/:yearMonth/mark-collected', ['acc']],
+      ['GET /admin/orders/refund-obligations/:id', ['acc']],
     ] as const)('positive %s', (key, who) => {
       const c = byKey(key);
       const served = (status: number, mode: IdorCase['ownerMode']) =>

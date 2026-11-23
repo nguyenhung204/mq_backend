@@ -11,6 +11,7 @@ describe('SellerSettlementService', () => {
   };
   const shopsService = {
     resolveShopForInventoryActor: jest.fn(),
+    resolveStaffBoundShopId: jest.fn(),
   };
   const rbac = {
     can: jest.fn(),
@@ -25,6 +26,7 @@ describe('SellerSettlementService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    shopsService.resolveStaffBoundShopId.mockResolvedValue(null); // N1: platform staff / admin: no shop limit
     rbac.can.mockReturnValue(true);
     settlementRepo.list.mockResolvedValue({
       items: [
@@ -91,14 +93,14 @@ describe('SellerSettlementService', () => {
     rbac.getScope.mockReturnValue(PermissionScope.SHOP);
 
     await expect(
-      service.listAdmin([UserRole.SELLER], { page: 1, pageSize: 20 }),
+      service.listAdmin('u1', [UserRole.SELLER], { page: 1, pageSize: 20 }),
     ).rejects.toBeInstanceOf(ForbiddenActionException);
   });
 
   it('admin list can filter by shopId', async () => {
     rbac.getScope.mockReturnValue(PermissionScope.ALL);
 
-    await service.listAdmin([UserRole.ADMIN], {
+    await service.listAdmin('u1', [UserRole.ADMIN], {
       page: 1,
       pageSize: 20,
       shopId: 'shop-9',
@@ -107,5 +109,16 @@ describe('SellerSettlementService', () => {
     expect(settlementRepo.list).toHaveBeenCalledWith(
       expect.objectContaining({ shopId: 'shop-9' }),
     );
+  });
+
+  it('N1: a staff account bound to a shop lists that shop only, whatever shopId it asks for', async () => {
+    rbac.getScope.mockReturnValue(PermissionScope.ALL);
+    shopsService.resolveStaffBoundShopId.mockResolvedValue('shop-own');
+
+    await service.listAdmin('acc-1', [UserRole.ACCOUNTANT], { page: 1, pageSize: 20, shopId: 'shop-9' });
+
+    expect(shopsService.resolveStaffBoundShopId).toHaveBeenCalledWith('acc-1', [UserRole.ACCOUNTANT]);
+    expect(settlementRepo.list).toHaveBeenCalledWith(expect.objectContaining({ shopId: 'shop-own' }));
+    expect(settlementRepo.sumAmount).toHaveBeenCalledWith(expect.objectContaining({ shopId: 'shop-own' }));
   });
 });

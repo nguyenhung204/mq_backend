@@ -73,7 +73,7 @@ export async function buildSide(t: AuthzApp, side: Side, opts: SideOpts = {}): P
   });
   const mkStaff = (role: string) => mkUser({ roles: [role], shopId, fullName: `${role} ${sentinel}` });
   const staff = { wh: await mkStaff('WAREHOUSE'), cs: await mkStaff('CS'), acc: await mkStaff('ACCOUNTANT') };
-  const tag = randomUUID().slice(0, 6); // codes are unique per table
+  const tag = randomUUID().replace(/-/g, '').slice(0, 12); // codes are unique per table (6 hex chars collided now and then over thousands of sides)
   const warehouseId = await ins('warehouses', { shop_id: shopId, code: `WH-${tag}-1`, country_code: 'TW' });
   const warehouseId2 = await ins('warehouses', { shop_id: shopId, code: `WH-${tag}-2`, country_code: 'TW' });
   const productId = await ins('products', {

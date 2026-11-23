@@ -28,7 +28,7 @@ export class AdminSettlementsController {
     @Query() query: AdminListSettlementsQueryDto,
   ) {
     const pagination = normalizePagination(query.page, query.pageSize);
-    return this.settlements.listAdmin(user.roles, {
+    return this.settlements.listAdmin(user.id, user.roles, {
       status: query.status,
       shopId: query.shopId,
       ...pagination,

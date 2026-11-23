@@ -529,7 +529,7 @@ const URL = process.env.TEST_DB_URL;
         string,
         unknown
       >;
-      const st = (await svc.getAdmin(caseId!)).data as Record<string, unknown>;
+      const st = (await svc.getAdmin(caseId!, [UserRole.ADMIN], 'spec-actor')).data as Record<string, unknown>;
       expect(b.buyer).toBeUndefined();
       expect(JSON.stringify(b)).not.toMatch(
         /actorId|actorEmail|owner@example|staff@example/,
@@ -1197,6 +1197,8 @@ const URL = process.env.TEST_DB_URL;
         await svc.listAdmin(
           parseRefundCaseFilter({ buyerId: U(9001), ...f } as never),
           { page: 1, pageSize: size },
+          [UserRole.ADMIN],
+          'spec-actor',
         )
       ).data;
     };
@@ -1274,7 +1276,7 @@ const URL = process.env.TEST_DB_URL;
 
     it('summary counters and per-currency amounts are DB aggregates of the same filter', async () => {
       overdueDays = 7;
-      const s = (await svc.summary({ buyerId: U(9001) })).data;
+      const s = (await svc.summary({ buyerId: U(9001) }, [UserRole.ADMIN], 'spec-actor')).data;
       expect(s.counts).toEqual({
         open: 2,
         awaitingBuyer: 1,
@@ -1297,7 +1299,7 @@ const URL = process.env.TEST_DB_URL;
         },
       ]);
       // ... with a filter
-      const partial = (await svc.summary({ buyerId: U(9001), partial: true }))
+      const partial = (await svc.summary({ buyerId: U(9001), partial: true }, [UserRole.ADMIN], 'spec-actor'))
         .data;
       expect(partial.counts.total).toBe(1);
       expect(partial.amounts[0]).toMatchObject({
@@ -1307,7 +1309,7 @@ const URL = process.env.TEST_DB_URL;
     });
 
     it('detail has the event history with who/when/from/to', async () => {
-      const d = (await svc.getAdmin(ids.c, [UserRole.ADMIN])).data;
+      const d = (await svc.getAdmin(ids.c, [UserRole.ADMIN], 'spec-actor')).data;
       expect(d.events.map((e) => [e.kind, e.from, e.to])).toEqual([
         ['CREATED', null, 'OPEN'],
         ['SELLER_MARK_PAID', 'OPEN', 'SELLER_MARKED_PAID'],
@@ -1315,8 +1317,8 @@ const URL = process.env.TEST_DB_URL;
       ]);
       expect(d.shop).toEqual({ id: U(9003), name: 'Track Shop' });
       expect(d.actions).toEqual(['OVERRIDE']);
-      expect((await svc.getAdmin(ids.c, [UserRole.CS])).data.actions).toEqual([]); // CS / ACCOUNTANT read, they cannot override
-      await expectCode(svc.getAdmin(U(999998)), 404, 'REFUND_CASE_NOT_FOUND');
+      expect((await svc.getAdmin(ids.c, [UserRole.CS], 'spec-actor')).data.actions).toEqual([]); // CS / ACCOUNTANT read, they cannot override
+      await expectCode(svc.getAdmin(U(999998), [UserRole.ADMIN], 'spec-actor'), 404, 'REFUND_CASE_NOT_FOUND');
     });
 
     it('INV-R5-ish: the summary equals what the list adds up to (cents, per currency)', async () => {
@@ -1325,7 +1327,7 @@ const URL = process.env.TEST_DB_URL;
         (a, i) => a + BigInt(i.amount.replace('.', '')),
         0n,
       );
-      const s = (await svc.summary({ buyerId: U(9001) })).data;
+      const s = (await svc.summary({ buyerId: U(9001) }, [UserRole.ADMIN], 'spec-actor')).data;
       expect(BigInt(s.amounts[0].total.replace('.', ''))).toBe(sum);
       expect(s.counts.total).toBe(all.length);
     });

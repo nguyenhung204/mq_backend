@@ -31,13 +31,19 @@ describe('AdminDashboardService', () => {
     getScope: jest.fn(),
   };
 
+  const users = { resolveStaffBoundShopId: jest.fn() };
+
   const service = new AdminDashboardService(
     repo as unknown as AdminDashboardRepository,
     rbac as unknown as RbacService,
+    users as never,
   );
+
+  const as = (...roles: UserRole[]) => ({ id: 'actor-1', roles });
 
   beforeEach(() => {
     jest.clearAllMocks();
+    users.resolveStaffBoundShopId.mockResolvedValue(null); // N1: platform staff / admin: no shop limit
   });
 
   it('returns only shopsPending for admin with APPROVE_SELLER scope', async () => {
@@ -49,7 +55,7 @@ describe('AdminDashboardService', () => {
     );
     repo.countShopsPending.mockResolvedValue(12);
 
-    const result = await service.build([UserRole.ADMIN], new Set(['queues']));
+    const result = await service.build(as(UserRole.ADMIN), new Set(['queues']));
 
     expect(result.data.queues).toEqual({
       shopsPending: { count: 12, href: '/admin/shops?status=PENDING' },
@@ -76,8 +82,7 @@ describe('AdminDashboardService', () => {
       amount: '500.00',
     });
 
-    const result = await service.build(
-      [UserRole.ACCOUNTANT],
+    const result = await service.build(as(UserRole.ACCOUNTANT),
       new Set(['queues']),
     );
 
@@ -114,8 +119,7 @@ describe('AdminDashboardService', () => {
     repo.countStaffPending.mockResolvedValue(0);
     repo.countFinanceConfigsPending.mockResolvedValue(0);
 
-    const result = await service.build(
-      [UserRole.SUPER_ADMIN],
+    const result = await service.build(as(UserRole.SUPER_ADMIN),
       new Set(['queues']),
     );
 
@@ -152,8 +156,7 @@ describe('AdminDashboardService', () => {
     repo.countSuspendedShops.mockResolvedValue(3);
     repo.countActiveProducts.mockResolvedValue(890);
 
-    const result = await service.build(
-      [UserRole.SUPER_ADMIN],
+    const result = await service.build(as(UserRole.SUPER_ADMIN),
       new Set(['queues', 'snapshot']),
     );
 
@@ -180,8 +183,7 @@ describe('AdminDashboardService', () => {
       },
     );
 
-    const result = await service.build(
-      [UserRole.BUYER, UserRole.SELLER],
+    const result = await service.build(as(UserRole.BUYER, UserRole.SELLER),
       new Set(['queues', 'snapshot']),
     );
 
@@ -189,5 +191,66 @@ describe('AdminDashboardService', () => {
     expect(result.data.snapshot).toEqual({});
     expect(repo.countRmaPending).not.toHaveBeenCalled();
     expect(repo.countSellerPayoutsPending).not.toHaveBeenCalled();
+  });
+
+  describe('N1: staff bound to a shop', () => {
+    const allScope = () =>
+      rbac.getScope.mockImplementation((_roles: UserRole[], permission: string) =>
+        permission === 'VIEW_ORDER' || permission === 'VIEW_TRANSACT' || permission === 'PROCESS_RMA'
+          ? PermissionScope.ALL
+          : permission === 'PAYOUT_SELLER'
+            ? PermissionScope.APPROVE
+            : PermissionScope.NONE,
+      );
+
+    it('every shop-bearing tile is asked for the bound shop only', async () => {
+      allScope();
+      users.resolveStaffBoundShopId.mockResolvedValue('shop-own');
+      repo.countOrdersInbox.mockResolvedValue(1);
+      repo.countRmaPending.mockResolvedValue(1);
+      repo.countSettlementsPendingReconcile.mockResolvedValue({ count: 1, amount: '1.00' });
+      repo.countSellerPayoutsPending.mockResolvedValue(1);
+      repo.countOrdersSince.mockResolvedValue(1);
+      repo.sumGmvIncurredThisMonth.mockResolvedValue('1.00');
+      repo.sumGmvPlatformTotal.mockResolvedValue('1.00');
+      repo.sumGmvDeliveredThisMonthUtc.mockResolvedValue('1.00');
+
+      await service.build(as(UserRole.ACCOUNTANT), new Set(['queues', 'snapshot']));
+
+      expect(users.resolveStaffBoundShopId).toHaveBeenCalledWith('actor-1', [UserRole.ACCOUNTANT]);
+      expect(repo.countOrdersInbox).toHaveBeenCalledWith('shop-own');
+      expect(repo.countRmaPending).toHaveBeenCalledWith('shop-own');
+      expect(repo.countSettlementsPendingReconcile).toHaveBeenCalledWith('shop-own');
+      expect(repo.countSellerPayoutsPending).toHaveBeenCalledWith('shop-own');
+      expect(repo.countOrdersSince).toHaveBeenNthCalledWith(1, expect.any(Date), 'shop-own');
+      expect(repo.countOrdersSince).toHaveBeenNthCalledWith(2, expect.any(Date), 'shop-own');
+      expect(repo.sumGmvIncurredThisMonth).toHaveBeenCalledWith('shop-own');
+      expect(repo.sumGmvPlatformTotal).toHaveBeenCalledWith('shop-own');
+      expect(repo.sumGmvDeliveredThisMonthUtc).toHaveBeenCalledWith('shop-own');
+    });
+
+    it('platform staff / ADMIN: the repo is asked without a shop', async () => {
+      allScope();
+      repo.countOrdersInbox.mockResolvedValue(9);
+      await service.build(as(UserRole.CS), new Set(['queues']));
+      expect(repo.countOrdersInbox).toHaveBeenCalledWith(undefined);
+    });
+
+    it('charts and top shops are asked for the bound shop only', async () => {
+      allScope();
+      users.resolveStaffBoundShopId.mockResolvedValue('shop-own');
+      const r = repo as unknown as Record<string, jest.Mock>;
+      for (const m of ['gmvTimeSeries', 'ordersTimeSeries', 'orderStatusDistribution', 'topShopsByRevenue']) r[m] = jest.fn().mockResolvedValue([]);
+
+      await service.getGmvChart(as(UserRole.CS), '7d');
+      await service.getOrdersChart(as(UserRole.CS), '7d');
+      await service.getOrderStatusDistribution(as(UserRole.CS), '7d');
+      await service.getTopShops(as(UserRole.CS), { limit: 5 });
+
+      expect(r.gmvTimeSeries).toHaveBeenCalledWith(expect.any(Date), expect.any(Date), 'day', 'shop-own');
+      expect(r.ordersTimeSeries).toHaveBeenCalledWith(expect.any(Date), expect.any(Date), 'day', 'shop-own');
+      expect(r.orderStatusDistribution).toHaveBeenCalledWith(expect.any(Date), expect.any(Date), 'shop-own');
+      expect(r.topShopsByRevenue).toHaveBeenCalledWith(expect.any(Date), expect.any(Date), 5, 'shop-own');
+    });
   });
 });

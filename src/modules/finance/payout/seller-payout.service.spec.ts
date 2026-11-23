@@ -37,6 +37,7 @@ describe('SellerPayoutService', () => {
       id: 'owner-1',
       email: 'seller@example.com',
     }),
+    resolveStaffBoundShopId: jest.fn().mockResolvedValue(null), // N1: platform staff / admin: no shop limit
   };
 
   const service = new SellerPayoutService(
@@ -427,6 +428,37 @@ describe('SellerPayoutService', () => {
       await service.list(accountant, { page: 1, pageSize: 20 });
       expect(payoutRepo.list).toHaveBeenCalledWith({ page: 1, pageSize: 20 });
       expect(shopsRepo.findByOwnerId).not.toHaveBeenCalled();
+    });
+
+    describe('N1: accountant bound to a shop', () => {
+      const slip = (shopId: string) => ({
+        id: 'pay-9', shopId, status: PayoutStatus.PENDING, createdByUserId: 'someone-else', periodStart: new Date('2026-07-01'), periodEnd: new Date('2026-07-31'),
+        grossRevenue: '100.00', platformFee: '10.00', shippingFee: '5.00', netAmount: '85.00', currency: 'TWD', rejectionReason: null,
+        approvedByUserId: null, completedAt: null, gatewayRef: null, createdAt: new Date(), updatedAt: new Date(),
+      });
+      beforeEach(() => usersService.resolveStaffBoundShopId.mockResolvedValue('shop-own'));
+      afterEach(() => usersService.resolveStaffBoundShopId.mockResolvedValue(null));
+
+      it('list is forced to the bound shop, overriding a requested foreign shopId', async () => {
+        await service.list(accountant, { page: 1, pageSize: 20, shopId: 'shop-other' });
+        expect(payoutRepo.list).toHaveBeenCalledWith(expect.objectContaining({ shopId: 'shop-own' }));
+      });
+
+      it('detail, approve and reject of another shop slip are not found and change nothing', async () => {
+        payoutRepo.findById.mockResolvedValue(slip('shop-other'));
+        await expect(service.get(accountant, 'pay-9')).rejects.toBeInstanceOf(PayoutNotFoundException);
+        await expect(service.approve(accountant, 'pay-9')).rejects.toBeInstanceOf(PayoutNotFoundException);
+        await expect(service.reject(accountant, 'pay-9', 'no')).rejects.toBeInstanceOf(PayoutNotFoundException);
+        expect(payoutRepo.approvePending).not.toHaveBeenCalled();
+        expect(payoutRepo.rejectPending).not.toHaveBeenCalled();
+      });
+
+      it('approve and reject of the own shop slip are served', async () => {
+        payoutRepo.findById.mockResolvedValue(slip('shop-own'));
+        shopsRepo.findById.mockResolvedValue({ id: 'shop-own', ownerId: 'owner-1' });
+        await expect(service.approve(accountant, 'pay-9')).resolves.toBeDefined();
+        await expect(service.reject(accountant, 'pay-9', 'no')).resolves.toBeDefined();
+      });
     });
 
     it('detail of another shop slip is not found for the seller', async () => {

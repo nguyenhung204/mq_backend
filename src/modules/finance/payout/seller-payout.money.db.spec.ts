@@ -59,7 +59,7 @@ const RUN = Boolean(process.env.TEST_DB_URL);
       { info: jest.fn(), warn: jest.fn(), error: jest.fn() } as never,
       { dispatch: jest.fn().mockResolvedValue(undefined) } as never,
       { send: jest.fn().mockResolvedValue(undefined) } as never,
-      { findByIdOrFail: async () => ({ email: 'o@x.io' }) } as never,
+      { findByIdOrFail: async () => ({ email: 'o@x.io' }), resolveStaffBoundShopId: async () => null } as never, // N1: platform staff / admin: no shop limit
       { find: async (o: { where: { id: { value: string[] } } }) => o.where.id.value.map((id) => ({ id, shippingFee: shippingByOrder.get(id) ?? '0.00', code: id.slice(0, 6) })) } as never,
     );
   }, 60000);

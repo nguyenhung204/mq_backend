@@ -316,7 +316,7 @@ const URL = process.env.TEST_DB_URL;
         (summary as unknown as { amounts: Array<{ total: string }> }).amounts[0]
           .total,
       ).toBe(`${db / 100n}.${String(db % 100n).padStart(2, '0')}`);
-      const listSummary = (await cases.summary(filter)).data;
+      const listSummary = (await cases.summary(filter, [UserRole.ADMIN], 'spec-actor')).data;
       expect(listSummary.amounts[0].total).toBe(
         (summary as unknown as { amounts: Array<{ total: string }> }).amounts[0]
           .total,
@@ -366,7 +366,7 @@ const URL = process.env.TEST_DB_URL;
             0n,
           );
           const w = parseRefundCaseFilter({ buyerId: buyer, ...extra });
-          const sqlSum = (await cases.summary(w)).data.amounts.reduce(
+          const sqlSum = (await cases.summary(w, [UserRole.ADMIN], 'spec-actor')).data.amounts.reduce(
             (a, x) => a + cents(x.total),
             0n,
           );

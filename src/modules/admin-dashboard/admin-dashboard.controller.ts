@@ -31,35 +31,35 @@ export class AdminDashboardController {
   })
   get(@CurrentUser() actor: AuthUser, @Query() query: AdminDashboardQueryDto) {
     const sections = parseDashboardSections(query.sections);
-    return this.dashboard.build(actor.roles, sections);
+    return this.dashboard.build(actor, sections);
   }
 
   @Get('gmv-chart')
   @RequirePermissions(Permission.VIEW_ORDER)
   @ApiOperation({ summary: 'GMV time series (delivered orders) — daily or monthly' })
   gmvChart(@CurrentUser() actor: AuthUser, @Query() query: AdminChartQueryDto) {
-    return this.dashboard.getGmvChart(actor.roles, query.range);
+    return this.dashboard.getGmvChart(actor, query.range);
   }
 
   @Get('orders-chart')
   @RequirePermissions(Permission.VIEW_ORDER)
   @ApiOperation({ summary: 'Orders count time series — daily or monthly' })
   ordersChart(@CurrentUser() actor: AuthUser, @Query() query: AdminChartQueryDto) {
-    return this.dashboard.getOrdersChart(actor.roles, query.range);
+    return this.dashboard.getOrdersChart(actor, query.range);
   }
 
   @Get('order-status')
   @RequirePermissions(Permission.VIEW_ORDER)
   @ApiOperation({ summary: 'Order status distribution (pie chart data)' })
   orderStatus(@CurrentUser() actor: AuthUser, @Query() query: AdminChartQueryDto) {
-    return this.dashboard.getOrderStatusDistribution(actor.roles, query.range);
+    return this.dashboard.getOrderStatusDistribution(actor, query.range);
   }
 
   @Get('top-shops')
   @RequirePermissions(Permission.VIEW_ORDER)
   @ApiOperation({ summary: 'Top shops by delivered revenue' })
   topShops(@CurrentUser() actor: AuthUser, @Query() query: TopShopsQueryDto) {
-    return this.dashboard.getTopShops(actor.roles, {
+    return this.dashboard.getTopShops(actor, {
       range: query.range,
       limit: query.limit,
     });

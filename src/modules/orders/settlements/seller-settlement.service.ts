@@ -53,6 +53,7 @@ export class SellerSettlementService {
 
   /** Admin / accountant — VIEW_TRANSACT ALL; optional shopId. */
   async listAdmin(
+    actorId: string,
     actorRoles: UserRole[],
     input: PaginationInput & {
       status?: SettlementStatus;
@@ -69,8 +70,10 @@ export class SellerSettlementService {
       throw new ForbiddenActionException();
     }
 
+    // N1: a staff account bound to a shop lists that shop's settlements only (the shopId asked for is ignored)
+    const bound = await this.shopsService.resolveStaffBoundShopId(actorId, actorRoles);
     return this.listInternal({
-      shopId: input.shopId,
+      shopId: bound ?? input.shopId,
       status: input.status,
       page: input.page,
       pageSize: input.pageSize,

@@ -42,16 +42,23 @@ export class OrderRefundObligationsService {
   }
 
   async list(
-    actor: Pick<AuthUser, 'roles'>,
+    actor: Pick<AuthUser, 'id' | 'roles'>,
     filter: PaginationInput & { status?: RefundObligationStatus },
   ) {
     this.assertCanView(actor);
-    const [rows, total] = await this.obligations.findAndCount({
-      where: filter.status ? { status: filter.status } : {},
-      order: { createdAt: 'DESC', id: 'DESC' },
-      skip: (filter.page - 1) * filter.pageSize,
-      take: filter.pageSize,
-    });
+    // N1: a staff account bound to a shop sees the obligations of that shop's orders only (the obligation has no shop column: join the order)
+    const bound = await this.usersService.resolveStaffBoundShopId(actor.id, actor.roles);
+    const qb = this.obligations.createQueryBuilder('ob');
+    if (filter.status) qb.andWhere('ob.status = :status', { status: filter.status });
+    if (bound) {
+      qb.andWhere('ob.order_id IN (SELECT o.id FROM orders o WHERE o.shop_id = :bound)', { bound });
+    }
+    const [rows, total] = await qb
+      .orderBy('ob.created_at', 'DESC')
+      .addOrderBy('ob.id', 'DESC')
+      .skip((filter.page - 1) * filter.pageSize)
+      .take(filter.pageSize)
+      .getManyAndCount();
     const views = await this.enrich(rows);
     return {
       message: 'Refund obligations retrieved successfully',
@@ -62,11 +69,14 @@ export class OrderRefundObligationsService {
     };
   }
 
-  async getById(actor: Pick<AuthUser, 'roles'>, id: string) {
+  async getById(actor: Pick<AuthUser, 'id' | 'roles'>, id: string) {
     this.assertCanView(actor);
     const row = await this.obligations.findOne({ where: { id } });
     if (!row) throw new OrderNotFoundException();
     const [view] = await this.enrich([row]);
+    // N1: another shop's obligation looks like a missing one to a staff account bound to a shop
+    const bound = await this.usersService.resolveStaffBoundShopId(actor.id, actor.roles);
+    if (bound && view.shopId !== bound) throw new OrderNotFoundException();
     return { message: 'Refund obligation retrieved successfully', data: view };
   }
 

@@ -10,6 +10,7 @@ import { resolvePermissionScope } from '../../../common/rbac/role-permission.mat
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { ShopsRepository } from '../../shops/shops.repository';
+import { UsersService } from '../../users/users.service';
 import { PlatformFeePeriodMark } from '../entities/platform-fee-period-mark.entity';
 
 @Injectable()
@@ -19,6 +20,7 @@ export class PlatformFeePeriodMarksService {
     private readonly marks: Repository<PlatformFeePeriodMark>,
     private readonly shopsRepo: ShopsRepository,
     private readonly audit: AuditLogger,
+    private readonly usersService: UsersService,
   ) {}
 
   async list(
@@ -36,6 +38,13 @@ export class PlatformFeePeriodMarksService {
       filter = { ...filter, shopId: own.id };
     } else if (scope !== PermissionScope.ALL && scope !== PermissionScope.APPROVE) {
       throw new ForbiddenActionException();
+    } else {
+      // N1: a staff account bound to a shop reads that shop's marks only, like a SELLER; platform staff / ADMIN read any shop
+      const bound = await this.usersService.resolveStaffBoundShopId(actor.id, actor.roles);
+      if (bound) {
+        if (filter.shopId && filter.shopId !== bound) throw new ShopNotFoundException();
+        filter = { ...filter, shopId: bound };
+      }
     }
     const qb = this.marks.createQueryBuilder('m');
     if (filter.shopId) {
@@ -62,6 +71,9 @@ export class PlatformFeePeriodMarksService {
     yearMonth: string,
     note?: string,
   ) {
+    // N1: a staff account bound to another shop cannot mark this shop's fee period; same answer as a shop that does not exist
+    const bound = await this.usersService.resolveStaffBoundShopId(actor.id, actor.roles);
+    if (bound && bound !== shopId) throw new ShopNotFoundException();
     const shop = await this.shopsRepo.findById(shopId);
     if (!shop) throw new ShopNotFoundException();
 

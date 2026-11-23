@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
-import { AccountPendingActivationException, UserNotFoundException } from '../../common/errors/domain.exceptions';
+import { AccountPendingActivationException, ForbiddenActionException, UserNotFoundException } from '../../common/errors/domain.exceptions';
 import { PaginatedResult } from '../../common/pagination';
 import { sessionPermissionGrants } from '../../common/rbac/role-permission.matrix';
 import { User } from './entities/user.entity';
@@ -44,7 +44,9 @@ export class UsersService {
   async resolveStaffBoundShopId(actorId: string, actorRoles: UserRole[]): Promise<string | null> {
     if (actorRoles.some((r) => r === UserRole.ADMIN || r === UserRole.SUPER_ADMIN)) return null;
     const user = await this.usersRepository.findById(actorId);
-    return user?.shopId ?? null;
+    // fail closed: an actor that cannot be looked up gets no platform-wide access
+    if (!user) throw new ForbiddenActionException();
+    return user.shopId ?? null;
   }
 
   async findByIdOrFail(id: string): Promise<User> {

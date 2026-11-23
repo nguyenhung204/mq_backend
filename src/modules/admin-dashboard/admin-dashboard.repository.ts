@@ -72,44 +72,50 @@ export class AdminDashboardRepository {
     return this.products.count({ where: { status: ProductStatus.PENDING } });
   }
 
-  countOrdersInbox(): Promise<number> {
-    return this.orders
+  // N1: every method below that reads orders / RMA / settlements / seller payouts takes an optional `shopId`: a staff account bound to a
+  // shop passes its shop and gets that shop's numbers only; undefined (platform staff, ADMIN) keeps the platform-wide query.
+
+  countOrdersInbox(shopId?: string): Promise<number> {
+    const qb = this.orders
       .createQueryBuilder('o')
       .where('o.status IN (:...statuses)', {
         statuses: [...ORDER_INBOX_STATUSES],
-      })
-      .getCount();
+      });
+    if (shopId) qb.andWhere('o.shop_id = :shopId', { shopId });
+    return qb.getCount();
   }
 
-  countRmaPending(): Promise<number> {
+  countRmaPending(shopId?: string): Promise<number> {
+    const shop = shopId ? { shopId } : {};
     return this.rma.count({
       where: [
-        { status: RmaStatus.REQUESTED },
-        { status: RmaStatus.PENDING },
+        { status: RmaStatus.REQUESTED, ...shop },
+        { status: RmaStatus.PENDING, ...shop },
       ],
     });
   }
 
-  async countSettlementsPendingReconcile(): Promise<{
+  async countSettlementsPendingReconcile(shopId?: string): Promise<{
     count: number;
     amount: string;
   }> {
-    const row = await this.settlements
+    const qb = this.settlements
       .createQueryBuilder('s')
       .select('COUNT(*)', 'count')
       .addSelect('COALESCE(SUM(s.amount::numeric), 0)', 'amount')
       .where('s.status = :status', {
         status: SettlementStatus.PENDING_RECONCILE,
-      })
-      .getRawOne<{ count: string; amount: string }>();
+      });
+    if (shopId) qb.andWhere('s.shop_id = :shopId', { shopId });
+    const row = await qb.getRawOne<{ count: string; amount: string }>();
     return {
       count: Number(row?.count ?? 0),
       amount: Number(row?.amount ?? 0).toFixed(2),
     };
   }
 
-  countSellerPayoutsPending(): Promise<number> {
-    return this.sellerPayouts.count({ where: { status: PayoutStatus.PENDING } });
+  countSellerPayoutsPending(shopId?: string): Promise<number> {
+    return this.sellerPayouts.count({ where: { status: PayoutStatus.PENDING, ...(shopId ? { shopId } : {}) } });
   }
 
   async countWalletPayoutsPending(): Promise<{
@@ -154,20 +160,21 @@ export class AdminDashboardRepository {
     });
   }
 
-  countOrdersSince(since: Date): Promise<number> {
-    return this.orders
+  countOrdersSince(since: Date, shopId?: string): Promise<number> {
+    const qb = this.orders
       .createQueryBuilder('o')
-      .where('o.created_at >= :since', { since })
-      .getCount();
+      .where('o.created_at >= :since', { since });
+    if (shopId) qb.andWhere('o.shop_id = :shopId', { shopId });
+    return qb.getCount();
   }
 
   /** Delivered GMV this settlement month (ops / incurred — not yet 7-day gate). */
-  async sumGmvIncurredThisMonth(): Promise<string> {
+  async sumGmvIncurredThisMonth(shopId?: string): Promise<string> {
     const { y, m } = wallClockSettlement();
     const { start, end } = monthRangeSettlement(
       `${y}-${String(m).padStart(2, '0')}`,
     );
-    const row = await this.orders
+    const qb = this.orders
       .createQueryBuilder('o')
       .select('COALESCE(SUM(o.subtotal::numeric), 0)', 'gmv')
       .where('o.delivered_at IS NOT NULL')
@@ -179,26 +186,27 @@ export class AdminDashboardRepository {
           OrderStatus.REFUND_APPROVED,
           OrderStatus.REFUNDED,
         ],
-      })
-      .getRawOne<{ gmv: string }>();
+      });
+    if (shopId) qb.andWhere('o.shop_id = :shopId', { shopId });
+    const row = await qb.getRawOne<{ gmv: string }>();
     return Number(row?.gmv ?? 0).toFixed(2);
   }
 
   /** Platform GMV this settlement month — sales-eligible only. */
-  async sumGmvDeliveredThisMonthUtc(): Promise<string> {
+  async sumGmvDeliveredThisMonthUtc(shopId?: string): Promise<string> {
     const { y, m } = wallClockSettlement();
     const { start, end } = monthRangeSettlement(
       `${y}-${String(m).padStart(2, '0')}`,
     );
-    return this.sumSalesEligibleGmv(start, end);
+    return this.sumSalesEligibleGmv(start, end, shopId);
   }
 
   /** All-time platform GMV (sales-eligible, not refunded). */
-  async sumGmvPlatformTotal(): Promise<string> {
-    return this.sumSalesEligibleGmv();
+  async sumGmvPlatformTotal(shopId?: string): Promise<string> {
+    return this.sumSalesEligibleGmv(undefined, undefined, shopId);
   }
 
-  private async sumSalesEligibleGmv(start?: Date, end?: Date): Promise<string> {
+  private async sumSalesEligibleGmv(start?: Date, end?: Date, shopId?: string): Promise<string> {
     const qb = this.orders
       .createQueryBuilder('o')
       .select('COALESCE(SUM(o.subtotal::numeric), 0)', 'gmv')
@@ -206,6 +214,7 @@ export class AdminDashboardRepository {
       .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED });
     if (start) qb.andWhere('o.sales_eligible_at >= :start', { start });
     if (end) qb.andWhere('o.sales_eligible_at < :end', { end });
+    if (shopId) qb.andWhere('o.shop_id = :shopId', { shopId });
     const row = await qb.getRawOne<{ gmv: string }>();
     return Number(row?.gmv ?? 0).toFixed(2);
   }
@@ -233,13 +242,14 @@ export class AdminDashboardRepository {
     from: Date,
     to: Date,
     groupBy: 'day' | 'month',
+    shopId?: string,
   ): Promise<{ date: string; gmv: string; orderCount: number }[]> {
     const trunc =
       groupBy === 'day'
         ? "date_trunc('day', o.sales_eligible_at)"
         : "date_trunc('month', o.sales_eligible_at)";
 
-    const rows = await this.orders
+    const qb = this.orders
       .createQueryBuilder('o')
       .select(trunc, 'date')
       .addSelect('COALESCE(SUM(o.subtotal::numeric), 0)', 'gmv')
@@ -247,7 +257,9 @@ export class AdminDashboardRepository {
       .where('o.sales_eligible_at IS NOT NULL')
       .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
       .andWhere('o.sales_eligible_at >= :from', { from })
-      .andWhere('o.sales_eligible_at < :to', { to })
+      .andWhere('o.sales_eligible_at < :to', { to });
+    if (shopId) qb.andWhere('o.shop_id = :shopId', { shopId });
+    const rows = await qb
       .groupBy('date')
       .orderBy('date', 'ASC')
       .getRawMany<{ date: string; gmv: string; orderCount: string }>();
@@ -266,18 +278,21 @@ export class AdminDashboardRepository {
     from: Date,
     to: Date,
     groupBy: 'day' | 'month',
+    shopId?: string,
   ): Promise<{ date: string; count: number }[]> {
     const trunc =
       groupBy === 'day'
         ? "date_trunc('day', o.created_at)"
         : "date_trunc('month', o.created_at)";
 
-    const rows = await this.orders
+    const qb = this.orders
       .createQueryBuilder('o')
       .select(trunc, 'date')
       .addSelect('COUNT(*)::int', 'count')
       .where('o.created_at >= :from', { from })
-      .andWhere('o.created_at < :to', { to })
+      .andWhere('o.created_at < :to', { to });
+    if (shopId) qb.andWhere('o.shop_id = :shopId', { shopId });
+    const rows = await qb
       .groupBy('date')
       .orderBy('date', 'ASC')
       .getRawMany<{ date: string; count: string }>();
@@ -294,13 +309,16 @@ export class AdminDashboardRepository {
   async orderStatusDistribution(
     from: Date,
     to: Date,
+    shopId?: string,
   ): Promise<{ status: string; count: number }[]> {
-    const rows = await this.orders
+    const qb = this.orders
       .createQueryBuilder('o')
       .select('o.status', 'status')
       .addSelect('COUNT(*)::int', 'count')
       .where('o.created_at >= :from', { from })
-      .andWhere('o.created_at < :to', { to })
+      .andWhere('o.created_at < :to', { to });
+    if (shopId) qb.andWhere('o.shop_id = :shopId', { shopId });
+    const rows = await qb
       .groupBy('o.status')
       .orderBy('count', 'DESC')
       .getRawMany<{ status: string; count: string }>();
@@ -315,8 +333,9 @@ export class AdminDashboardRepository {
     from: Date,
     to: Date,
     limit = 10,
+    onlyShopId?: string,
   ): Promise<{ shopId: string; shopName: string; revenue: string; orderCount: number }[]> {
-    const rows = await this.orders
+    const qb = this.orders
       .createQueryBuilder('o')
       .innerJoin(Shop, 's', 's.id = o.shop_id')
       .select('o.shop_id', 'shopId')
@@ -326,7 +345,9 @@ export class AdminDashboardRepository {
       .where('o.sales_eligible_at IS NOT NULL')
       .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
       .andWhere('o.sales_eligible_at >= :from', { from })
-      .andWhere('o.sales_eligible_at < :to', { to })
+      .andWhere('o.sales_eligible_at < :to', { to });
+    if (onlyShopId) qb.andWhere('o.shop_id = :onlyShopId', { onlyShopId });
+    const rows = await qb
       .groupBy('o.shop_id')
       .addGroupBy('s.name')
       .orderBy('revenue', 'DESC')

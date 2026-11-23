@@ -223,11 +223,11 @@ export class RefundCasesService {
   async listAdmin(
     filter: RefundCaseFilter,
     page: PaginationInput,
-    roles: readonly UserRole[] = [],
-    actorId?: string,
+    roles: readonly UserRole[],
+    actorId: string,
   ) {
     // N1: a staff account bound to a shop sees that shop's cases only (the shopId filter is overridden)
-    const bound = actorId ? await this.rma.staffShopLimit(actorId, [...roles]) : null;
+    const bound = await this.rma.staffShopLimit(actorId, [...roles]);
     return {
       message: 'Refund cases retrieved successfully',
       data: await this.page(bound ? { ...filter, shopId: bound } : filter, page, 'STAFF', adminRoleOf([...roles]) != null),
@@ -274,11 +274,11 @@ export class RefundCasesService {
   /** Counters and amounts per currency for the same filters as the list (DB aggregates). */
   async summary(
     filterIn: RefundCaseFilter,
-    roles: readonly UserRole[] = [],
-    actorId?: string,
+    roles: readonly UserRole[],
+    actorId: string,
   ) {
     // N1: a staff account bound to a shop counts that shop's cases only
-    const bound = actorId ? await this.rma.staffShopLimit(actorId, [...roles]) : null;
+    const bound = await this.rma.staffShopLimit(actorId, [...roles]);
     const filter = bound ? { ...filterIn, shopId: bound } : filterIn;
     const now = this.now();
     const overdueDays = await this.overdueDays();
@@ -302,16 +302,14 @@ export class RefundCasesService {
     };
   }
 
-  async getAdmin(id: string, roles: readonly UserRole[] = [], actorId?: string) {
+  async getAdmin(id: string, roles: readonly UserRole[], actorId: string) {
     const now = this.now();
     const overdueDays = await this.overdueDays();
     const row = await this.loadRow(id);
     if (!row) throw notFound();
     // N1: another shop's case looks like "not found" to a staff account bound to a shop
-    if (actorId) {
-      const bound = await this.rma.staffShopLimit(actorId, [...roles]);
-      if (bound && bound !== (row.shop_id as string)) throw notFound();
-    }
+    const bound = await this.rma.staffShopLimit(actorId, [...roles]);
+    if (bound && bound !== (row.shop_id as string)) throw notFound();
     const events = await this.events(id, true);
     return {
       message: 'Refund case retrieved successfully',

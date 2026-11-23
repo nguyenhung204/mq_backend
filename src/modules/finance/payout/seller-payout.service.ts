@@ -153,6 +153,7 @@ export class SellerPayoutService {
   async approve(actor: AuthUser, payoutId: string) {
     this.assertCanApprove(actor);
     const payout = await this.findOrFail(payoutId);
+    await this.assertWithinStaffShop(actor, payout);
     const { selfApproved } = assertMakerChecker(actor, payout.createdByUserId);
     if (payout.status !== PayoutStatus.PENDING) {
       throw new PayoutNotPendingException();
@@ -196,6 +197,7 @@ export class SellerPayoutService {
   async reject(actor: AuthUser, payoutId: string, reason: string) {
     this.assertCanApprove(actor);
     const payout = await this.findOrFail(payoutId);
+    await this.assertWithinStaffShop(actor, payout);
     const { selfApproved } = assertMakerChecker(actor, payout.createdByUserId);
     if (payout.status !== PayoutStatus.PENDING) {
       throw new PayoutNotPendingException();
@@ -293,11 +295,20 @@ export class SellerPayoutService {
     }
   }
 
-  /** null = platform-wide reader (ALL/APPROVE); SHOP scope → the caller's own shop id. */
+  /**
+   * N1: a staff account bound to a shop (users.shop_id) decides only that shop's reconciliations; another shop's slip looks "not found"
+   * (the same answer as an id that does not exist). Platform staff and ADMIN / SUPER_ADMIN are not bound.
+   */
+  private async assertWithinStaffShop(actor: AuthUser, payout: SellerPayout): Promise<void> {
+    const bound = await this.usersService.resolveStaffBoundShopId(actor.id, actor.roles);
+    if (bound && bound !== payout.shopId) throw new PayoutNotFoundException();
+  }
+
+  /** null = platform-wide reader (ALL/APPROVE, not bound to a shop); SHOP scope or a shop-bound staff account → that shop id. */
   private async resolveOwnShopId(actor: AuthUser): Promise<string | null> {
     const scope = resolvePermissionScope(actor.roles, Permission.PAYOUT_SELLER);
     if (scope === PermissionScope.ALL || scope === PermissionScope.APPROVE) {
-      return null;
+      return this.usersService.resolveStaffBoundShopId(actor.id, actor.roles);
     }
     if (scope !== PermissionScope.SHOP) {
       throw new ForbiddenActionException();

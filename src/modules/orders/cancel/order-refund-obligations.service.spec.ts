@@ -20,14 +20,24 @@ describe('OrderRefundObligationsService (read only)', () => {
     status: RefundObligationStatus.OPEN,
     createdAt: new Date('2026-11-01T00:00:00Z'),
   };
-  const repo = { findAndCount: jest.fn(), findOne: jest.fn() };
+  const qb = {
+    andWhere: jest.fn().mockReturnThis(),
+    orderBy: jest.fn().mockReturnThis(),
+    addOrderBy: jest.fn().mockReturnThis(),
+    skip: jest.fn().mockReturnThis(),
+    take: jest.fn().mockReturnThis(),
+    getManyAndCount: jest.fn(),
+  };
+  const repo = { createQueryBuilder: jest.fn(() => qb), findOne: jest.fn() };
   const orderRepo = { findByIds: jest.fn() };
-  const users = { findByIds: jest.fn() };
-  const finance = { roles: [UserRole.ACCOUNTANT] };
+  const users = { findByIds: jest.fn(), resolveStaffBoundShopId: jest.fn() };
+  const finance = { id: 'acc-1', roles: [UserRole.ACCOUNTANT] };
   const svc = new OrderRefundObligationsService(repo as never, orderRepo as never, users as never);
 
   beforeEach(() => {
-    repo.findAndCount.mockReset().mockResolvedValue([[row], 1]);
+    jest.clearAllMocks();
+    qb.getManyAndCount.mockReset().mockResolvedValue([[row], 1]);
+    users.resolveStaffBoundShopId.mockReset().mockResolvedValue(null); // N1: platform staff / admin: no shop limit
     repo.findOne.mockReset().mockResolvedValue(row);
     orderRepo.findByIds.mockReset().mockResolvedValue([
       { id: 'o-1', code: 'ORD-1', status: 'CANCELLED', shopId: 's-1', buyerId: 'b-1' },
@@ -37,9 +47,11 @@ describe('OrderRefundObligationsService (read only)', () => {
 
   it('lists newest first with paging and order/buyer context', async () => {
     const res = await svc.list(finance, { page: 2, pageSize: 10 });
-    expect(repo.findAndCount).toHaveBeenCalledWith(
-      expect.objectContaining({ skip: 10, take: 10, where: {}, order: { createdAt: 'DESC', id: 'DESC' } }),
-    );
+    expect(qb.skip).toHaveBeenCalledWith(10);
+    expect(qb.take).toHaveBeenCalledWith(10);
+    expect(qb.orderBy).toHaveBeenCalledWith('ob.created_at', 'DESC');
+    expect(qb.addOrderBy).toHaveBeenCalledWith('ob.id', 'DESC');
+    expect(qb.andWhere).not.toHaveBeenCalled(); // platform: no status, no shop filter
     expect(res.data.meta.total).toBe(1);
     expect(res.data.items[0]).toEqual(
       expect.objectContaining({
@@ -57,9 +69,23 @@ describe('OrderRefundObligationsService (read only)', () => {
 
   it('filters by status', async () => {
     await svc.list(finance, { page: 1, pageSize: 20, status: RefundObligationStatus.OPEN });
-    expect(repo.findAndCount).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { status: 'OPEN' } }),
-    );
+    expect(qb.andWhere).toHaveBeenCalledWith('ob.status = :status', { status: 'OPEN' });
+  });
+
+  describe('N1: staff bound to a shop', () => {
+    it('list is restricted to the orders of the bound shop (SQL filter, so total and paging stay right)', async () => {
+      users.resolveStaffBoundShopId.mockResolvedValue('s-1');
+      await svc.list(finance, { page: 1, pageSize: 20 });
+      expect(users.resolveStaffBoundShopId).toHaveBeenCalledWith('acc-1', [UserRole.ACCOUNTANT]);
+      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('o.shop_id = :bound'), { bound: 's-1' });
+    });
+
+    it('detail of an obligation of the own shop is served, of another shop is 404 like a missing one', async () => {
+      users.resolveStaffBoundShopId.mockResolvedValue('s-1');
+      await expect(svc.getById(finance, 'ob-1')).resolves.toBeDefined();
+      users.resolveStaffBoundShopId.mockResolvedValue('s-2');
+      await expect(svc.getById(finance, 'ob-1')).rejects.toBeInstanceOf(OrderNotFoundException);
+    });
   });
 
   it('detail returns one enriched row, 404 when missing', async () => {
@@ -87,7 +113,7 @@ describe('OrderRefundObligationsService (read only)', () => {
       ['WAREHOUSE', UserRole.WAREHOUSE, false],
       ['BUYER', UserRole.BUYER, false],
     ])('%s -> allowed=%s', async (_n, role, ok) => {
-      const call = svc.list({ roles: [role] }, { page: 1, pageSize: 10 });
+      const call = svc.list({ id: 'u', roles: [role] }, { page: 1, pageSize: 10 });
       if (ok) await expect(call).resolves.toBeDefined();
       else await expect(call).rejects.toBeInstanceOf(ForbiddenActionException);
     });
@@ -96,11 +122,11 @@ describe('OrderRefundObligationsService (read only)', () => {
       setRuntimePermissionOverrides(
         new Map([[permissionOverrideKey(UserRole.SELLER, Permission.APPROVE_PAYOUT), PermissionScope.SHOP]]),
       );
-      await expect(svc.list({ roles: [UserRole.SELLER] }, { page: 1, pageSize: 10 })).rejects.toBeInstanceOf(
+      await expect(svc.list({ id: 'u', roles: [UserRole.SELLER] }, { page: 1, pageSize: 10 })).rejects.toBeInstanceOf(
         ForbiddenActionException,
       );
-      await expect(svc.getById({ roles: [UserRole.SELLER] }, 'ob-1')).rejects.toBeInstanceOf(ForbiddenActionException);
-      expect(repo.findAndCount).not.toHaveBeenCalled();
+      await expect(svc.getById({ id: 'u', roles: [UserRole.SELLER] }, 'ob-1')).rejects.toBeInstanceOf(ForbiddenActionException);
+      expect(repo.createQueryBuilder).not.toHaveBeenCalled();
     });
   });
 });

@@ -11,6 +11,7 @@ import { Product } from '../products/entities/product.entity';
 import { Shop } from '../shops/entities/shop.entity';
 import { DsarRequest } from '../users/entities/dsar-request.entity';
 import { User } from '../users/entities/user.entity';
+import { UsersModule } from '../users/users.module';
 import { PayoutRequest } from '../wallet/entities/payout-request.entity';
 import { AdminDashboardController } from './admin-dashboard.controller';
 import { AdminDashboardRepository } from './admin-dashboard.repository';
@@ -33,6 +34,7 @@ import { CronJobsService } from './cron-jobs.service';
       FinanceConfig,
     ]),
     RbacModule,
+    UsersModule,
   ],
   controllers: [AdminDashboardController],
   providers: [AdminDashboardRepository, AdminDashboardService, CronJobsService],

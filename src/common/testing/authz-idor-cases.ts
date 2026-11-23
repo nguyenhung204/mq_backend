@@ -58,7 +58,17 @@ export const caseMarkedPaid = async (t: AuthzApp, s: SideWorld) => {
   });
 };
 
+// SQL: a refund obligation of the paid order of the side (its id is the order id: the case table has one id per route and no other fixture field to carry it)
+export const obligationOn = async (t: AuthzApp, s: SideWorld) => {
+  await t.ds.query(
+    `INSERT INTO order_refund_obligations (id, order_id, amount, currency, reason, status) VALUES ($1,$1,'105.00','TWD',$2,'OPEN') ON CONFLICT DO NOTHING`,
+    [s.paidOrderId, `cancelled ${s.sentinel}`],
+  );
+};
+
 const admin = (_s: SideWorld, w: World) => w.admin;
+// CONFIG_FEE (needed by mark-collected) is held by ACCOUNTANT and SUPER_ADMIN only, not ADMIN (matrix)
+const superAdmin = (_s: SideWorld, w: World) => w.superAdmin;
 const note = { note: 'authz probe note' };
 const reason = { reason: 'authz probe reason' };
 const ord = (s: SideWorld) => ({ orderId: s.orderId });
@@ -167,7 +177,12 @@ export const IDOR_CASES: IdorCase[] = [
   { key: 'POST /admin/inventory/slips/:slipId/reject', res: 'shop', params: (s) => ({ slipId: s.slipId }), body: () => ({}), ownerMode: 'ok', touches: row('inventory_slips', (s) => s.slipId) },
   { key: 'POST /admin/orders/:orderId/cancel', res: 'shop', owner: admin, params: ord, body: () => reason, ownerMode: 'ok', touches: orderRow },
   { key: 'GET /admin/payouts/:payoutId', res: 'shop', params: (s) => ({ payoutId: s.sellerPayoutId }), ownerMode: 'ok' },
+  // N1 round 2 (money): the shop reconciliation desk. The seller of the shop passes the guard of the read routes but must not decide its own payout
+  { key: 'POST /admin/payouts/:payoutId/approve', res: 'shop', owner: admin, params: (s) => ({ payoutId: s.sellerPayoutId }), ownerMode: 'ok', touches: row('seller_payouts', (s) => s.sellerPayoutId), extraAttackers: (s) => [['sellerA-own-shop', s.owner]] },
+  { key: 'POST /admin/payouts/:payoutId/reject', res: 'shop', owner: admin, params: (s) => ({ payoutId: s.sellerPayoutId }), body: () => reason, ownerMode: 'ok', touches: row('seller_payouts', (s) => s.sellerPayoutId), extraAttackers: (s) => [['sellerA-own-shop', s.owner]] },
   { key: 'GET /admin/finance/shops/:shopId/fee-periods', res: 'shop', params: (s) => ({ shopId: s.shopId }), ownerMode: 'ok' },
+  { key: 'POST /admin/finance/shops/:shopId/fee-periods/:yearMonth/mark-collected', res: 'shop', owner: superAdmin, params: (s) => ({ shopId: s.shopId, yearMonth: '2026-10' }), body: () => note, ownerMode: 'ok', touches: row('platform_fee_period_marks.shop_id', (s) => s.shopId) },
+  { key: 'GET /admin/orders/refund-obligations/:id', res: 'shop', owner: admin, params: (s) => ({ id: s.paidOrderId }), ownerMode: 'ok', prep: obligationOn },
   { key: 'PATCH /admin/promotions/:promotionId', res: 'shop', owner: admin, params: (s) => ({ promotionId: s.promotionId }), body: () => ({ name: 'Changed by probe' }), ownerMode: 'reach', touches: row('promotions', (s) => s.promotionId) },
   { key: 'GET /admin/shops/:shopId', res: 'shop', owner: admin, params: (s) => ({ shopId: s.shopId }), ownerMode: 'ok' },
 ];

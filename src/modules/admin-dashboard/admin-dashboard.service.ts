@@ -2,6 +2,8 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Permission, PermissionScope } from '../../common/constants/permissions';
 import { UserRole } from '../../common/constants/user-role';
 import { RbacService } from '../../common/rbac/rbac.service';
+import { AuthUser } from '../auth/strategies/jwt.strategy';
+import { UsersService } from '../users/users.service';
 import {
   AdminChartRange,
   TopShopsRange,
@@ -12,6 +14,9 @@ import {
   startOfUtcWeek,
 } from './admin-dashboard.repository';
 import { AdminDashboardSection } from './dto/admin-dashboard-query.dto';
+
+/** The caller of a dashboard read: id + roles (an AuthUser fits). */
+export type DashboardActor = Pick<AuthUser, 'id' | 'roles'>;
 
 export type DashboardCountTile = {
   count: number;
@@ -50,10 +55,21 @@ export class AdminDashboardService {
   constructor(
     private readonly repo: AdminDashboardRepository,
     private readonly rbac: RbacService,
+    private readonly usersService: UsersService,
   ) {}
 
+  /**
+   * N1: the shop a staff account bound to a shop (users.shop_id) is confined to. The order / RMA / settlement / payout / GMV numbers of
+   * the dashboard are then that shop's only; undefined = platform staff and ADMIN / SUPER_ADMIN: the whole marketplace, as before.
+   * Other tiles are unchanged: wallet payouts, DSAR, staff, fee configs, users have no shop; shops / products / promotions pending and the
+   * active-shop / product counts are shop-owned but only ADMIN / SUPER_ADMIN reach them (matrix: WAREHOUSE, CS, ACCOUNTANT have no grant).
+   */
+  private async boundShop(actor: DashboardActor): Promise<string | undefined> {
+    return (await this.usersService.resolveStaffBoundShopId(actor.id, actor.roles)) ?? undefined;
+  }
+
   async build(
-    roles: UserRole[],
+    actor: DashboardActor,
     sections: Set<AdminDashboardSection>,
   ): Promise<{
     message: string;
@@ -63,10 +79,12 @@ export class AdminDashboardService {
       generatedAt: string;
     };
   }> {
+    const roles = actor.roles;
+    const shopId = await this.boundShop(actor);
     const [queues, snapshot] = await Promise.all([
-      sections.has('queues') ? this.buildQueues(roles) : Promise.resolve(undefined),
+      sections.has('queues') ? this.buildQueues(roles, shopId) : Promise.resolve(undefined),
       sections.has('snapshot')
-        ? this.buildSnapshot(roles)
+        ? this.buildSnapshot(roles, shopId)
         : Promise.resolve(undefined),
     ]);
 
@@ -82,6 +100,7 @@ export class AdminDashboardService {
 
   private async buildQueues(
     roles: UserRole[],
+    shopId?: string,
   ): Promise<AdminDashboardQueues> {
     type Task = {
       key: keyof AdminDashboardQueues;
@@ -114,7 +133,7 @@ export class AdminDashboardService {
       tasks.push({
         key: 'ordersPending',
         run: async () => ({
-          count: await this.repo.countOrdersInbox(),
+          count: await this.repo.countOrdersInbox(shopId),
           href: '/admin/orders',
         }),
       });
@@ -124,7 +143,7 @@ export class AdminDashboardService {
       tasks.push({
         key: 'rmaPending',
         run: async () => ({
-          count: await this.repo.countRmaPending(),
+          count: await this.repo.countRmaPending(shopId),
           href: '/admin/rma?status=REQUESTED',
         }),
       });
@@ -135,7 +154,7 @@ export class AdminDashboardService {
         key: 'settlementsPendingReconcile',
         run: async () => {
           const { count, amount } =
-            await this.repo.countSettlementsPendingReconcile();
+            await this.repo.countSettlementsPendingReconcile(shopId);
           return {
             count,
             amount,
@@ -149,7 +168,7 @@ export class AdminDashboardService {
       tasks.push({
         key: 'sellerPayoutsPending',
         run: async () => ({
-          count: await this.repo.countSellerPayoutsPending(),
+          count: await this.repo.countSellerPayoutsPending(shopId),
           href: '/admin/seller-payouts?status=PENDING',
         }),
       });
@@ -232,6 +251,7 @@ export class AdminDashboardService {
 
   private async buildSnapshot(
     roles: UserRole[],
+    shopId?: string,
   ): Promise<Partial<AdminDashboardSnapshot>> {
     type Task = {
       key: keyof AdminDashboardSnapshot;
@@ -244,11 +264,11 @@ export class AdminDashboardService {
       tasks.push(
         {
           key: 'ordersToday',
-          run: () => this.repo.countOrdersSince(startOfUtcDay()),
+          run: () => this.repo.countOrdersSince(startOfUtcDay(), shopId),
         },
         {
           key: 'ordersThisWeek',
-          run: () => this.repo.countOrdersSince(startOfUtcWeek()),
+          run: () => this.repo.countOrdersSince(startOfUtcWeek(), shopId),
         },
       );
     }
@@ -260,15 +280,15 @@ export class AdminDashboardService {
       tasks.push(
         {
           key: 'gmvIncurredThisMonth',
-          run: () => this.repo.sumGmvIncurredThisMonth(),
+          run: () => this.repo.sumGmvIncurredThisMonth(shopId),
         },
         {
           key: 'gmvPlatformTotal',
-          run: () => this.repo.sumGmvPlatformTotal(),
+          run: () => this.repo.sumGmvPlatformTotal(shopId),
         },
         {
           key: 'gmvDeliveredThisMonth',
-          run: () => this.repo.sumGmvDeliveredThisMonthUtc(),
+          run: () => this.repo.sumGmvDeliveredThisMonthUtc(shopId),
         },
       );
     }
@@ -319,30 +339,30 @@ export class AdminDashboardService {
 
   // ─── Chart endpoints ──────────────────────────────────────────────
 
-  async getGmvChart(roles: UserRole[], range: AdminChartRange = '30d') {
-    this.assertAllScope(roles, Permission.VIEW_ORDER);
+  async getGmvChart(actor: DashboardActor, range: AdminChartRange = '30d') {
+    this.assertAllScope(actor.roles, Permission.VIEW_ORDER);
     const { from, to, groupBy } = resolveAdminChartRange(range);
-    const current = await this.repo.gmvTimeSeries(from, to, groupBy);
+    const current = await this.repo.gmvTimeSeries(from, to, groupBy, await this.boundShop(actor));
     return {
       message: 'GMV chart retrieved successfully',
       data: { range, groupBy, current, generatedAt: new Date().toISOString() },
     };
   }
 
-  async getOrdersChart(roles: UserRole[], range: AdminChartRange = '30d') {
-    this.assertAllScope(roles, Permission.VIEW_ORDER);
+  async getOrdersChart(actor: DashboardActor, range: AdminChartRange = '30d') {
+    this.assertAllScope(actor.roles, Permission.VIEW_ORDER);
     const { from, to, groupBy } = resolveAdminChartRange(range);
-    const current = await this.repo.ordersTimeSeries(from, to, groupBy);
+    const current = await this.repo.ordersTimeSeries(from, to, groupBy, await this.boundShop(actor));
     return {
       message: 'Orders chart retrieved successfully',
       data: { range, groupBy, current, generatedAt: new Date().toISOString() },
     };
   }
 
-  async getOrderStatusDistribution(roles: UserRole[], range: AdminChartRange = '30d') {
-    this.assertAllScope(roles, Permission.VIEW_ORDER);
+  async getOrderStatusDistribution(actor: DashboardActor, range: AdminChartRange = '30d') {
+    this.assertAllScope(actor.roles, Permission.VIEW_ORDER);
     const { from, to } = resolveAdminChartRange(range);
-    const distribution = await this.repo.orderStatusDistribution(from, to);
+    const distribution = await this.repo.orderStatusDistribution(from, to, await this.boundShop(actor));
     return {
       message: 'Order status distribution retrieved successfully',
       data: { range, distribution, generatedAt: new Date().toISOString() },
@@ -350,16 +370,16 @@ export class AdminDashboardService {
   }
 
   async getTopShops(
-    roles: UserRole[],
+    actor: DashboardActor,
     options: { range?: TopShopsRange; limit?: number },
   ) {
-    this.assertAllScope(roles, Permission.VIEW_ORDER);
+    this.assertAllScope(actor.roles, Permission.VIEW_ORDER);
     const range = options.range ?? '30d';
     const limit = options.limit ?? 10;
     const days = range === '7d' ? 7 : range === '30d' ? 30 : 90;
     const now = new Date();
     const from = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-    const items = await this.repo.topShopsByRevenue(from, now, limit);
+    const items = await this.repo.topShopsByRevenue(from, now, limit, await this.boundShop(actor));
     return {
       message: 'Top shops retrieved successfully',
       data: { range, items, generatedAt: new Date().toISOString() },

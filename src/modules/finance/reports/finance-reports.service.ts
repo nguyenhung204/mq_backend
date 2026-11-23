@@ -17,6 +17,7 @@ import { AuthUser } from '../../auth/strategies/jwt.strategy';
 import { Order } from '../../orders/entities/order.entity';
 import { ShopsRepository } from '../../shops/shops.repository';
 import { UsersRepository } from '../../users/users.repository';
+import { UsersService } from '../../users/users.service';
 import { SellerPayout } from '../entities/seller-payout.entity';
 import {
   ExportFinanceReportDto,
@@ -69,6 +70,7 @@ export class FinanceReportsService {
     private readonly usersRepo: UsersRepository,
     private readonly storage: StorageService,
     private readonly audit: AuditLogger,
+    private readonly usersService: UsersService,
   ) {}
 
   async list(actor: AuthUser, query: ListFinanceTransactionsQueryDto) {
@@ -228,8 +230,10 @@ export class FinanceReportsService {
       if (!hasSelf && !hasAll) throw new ForbiddenActionException();
       return { buyerId: actor.id };
     }
+    // N1: a staff account bound to a shop (users.shop_id) reports on that shop only, whatever shopId it asks for; platform staff / ADMIN keep every shop
+    const bound = hasAll ? await this.usersService.resolveStaffBoundShopId(actor.id, actor.roles) : null;
     if (view === 'shop') {
-      if (hasAll) return { shopId };
+      if (hasAll) return { shopId: bound ?? shopId };
       if (!hasShop) throw new ForbiddenActionException();
       const shop = await this.shopsRepo.findByOwnerId(actor.id);
       if (!shop) throw new ForbiddenActionException();
@@ -237,7 +241,7 @@ export class FinanceReportsService {
     }
 
     if (hasAll) {
-      return { shopId };
+      return { shopId: bound ?? shopId };
     }
     if (hasShop) {
       const shop = await this.shopsRepo.findByOwnerId(actor.id);
