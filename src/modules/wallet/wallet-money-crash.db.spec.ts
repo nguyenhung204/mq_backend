@@ -181,6 +181,80 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
     expect(await balances(env, u)).toEqual({ avail: '0.00', frozen: '0.00' });
   });
 
+  describe('L1 (RISK-F2): resolve(FAILED) is refused once the order may be at the bank', () => {
+    const count = (id: string, reason: WalletTxReason) => env.ds.getRepository(WalletTransaction).countBy({ refId: id, reason });
+    const status = async (id: string) => (await env.ds.getRepository(PayoutRequest).findOneByOrFail({ id })).status;
+    const stuckProcessing = async (u: string, amount = '30.00') => {
+      const admin = adminActor();
+      await fund(env, u, amount);
+      const id = await withdraw(env, u, amount);
+      await env.payouts.approve(admin, id);
+      env.gateway.mode = 'throw';
+      await expect(env.payouts.process(admin, id)).rejects.toThrow('gateway timeout'); // outcome unknown, row stays PROCESSING
+      return id;
+    };
+
+    it('PROCESSING (gateway outcome unknown): FAILED is refused with the new 409, wallet and ledger unchanged, then COMPLETED works once and replays', async () => {
+      const admin = adminActor();
+      const u = randomUUID();
+      const id = await stuckProcessing(u);
+      const txBefore = await env.ds.getRepository(WalletTransaction).countBy({ userId: u });
+      for (let i = 0; i < 2; i++) {
+        expect(await code(env.payouts.resolve(admin, id, { outcome: 'FAILED', note: 'maybe not sent' }))).toBe('PAYOUT_SENT_TO_BANK_CANNOT_FAIL');
+      }
+      expect(await status(id)).toBe('PROCESSING');
+      expect(await balances(env, u)).toEqual({ avail: '0.00', frozen: '30.00' });
+      expect(await env.ds.getRepository(WalletTransaction).countBy({ userId: u })).toBe(txBefore);
+      expect(await count(id, WalletTxReason.WITHDRAW_RELEASE)).toBe(0);
+      // after reconciling with the bank: it paid -> COMPLETED with the bank reference (idempotent)
+      await env.payouts.resolve(admin, id, { outcome: 'COMPLETED', gatewayRef: 'BANK-9', note: 'bank statement BANK-9' });
+      await env.payouts.resolve(admin, id, { outcome: 'COMPLETED', gatewayRef: 'BANK-9', note: 'replay' });
+      expect(await status(id)).toBe('COMPLETED');
+      expect(await balances(env, u)).toEqual({ avail: '0.00', frozen: '0.00' });
+      expect(await count(id, WalletTxReason.WITHDRAW_COMPLETE)).toBe(1);
+      // FAILED after COMPLETED is the old invalid-status refusal, still no release
+      expect(await code(env.payouts.resolve(admin, id, { outcome: 'FAILED', note: 'too late' }))).toBe('MLM_USER_PAYOUT_INVALID_STATUS');
+      expect(await count(id, WalletTxReason.WITHDRAW_RELEASE)).toBe(0);
+    });
+
+    it('PROCESSING row that already has a gateway reference keeps the older PAYOUT_PAID_CANNOT_FAIL code', async () => {
+      const admin = adminActor();
+      const id = await stuckProcessing(randomUUID());
+      await env.ds.query('UPDATE payout_requests SET gateway_ref = $1 WHERE id = $2', ['REF-SET', id]); // SQL: row carries a ref, as after a partial write
+      expect(await code(env.payouts.resolve(admin, id, { outcome: 'FAILED', note: 'ref present' }))).toBe('PAYOUT_PAID_CANNOT_FAIL');
+    });
+
+    it('APPROVED (never sent): resolve is not applicable (unchanged INVALID_STATUS, nothing moves); the legitimate unsent exits still release exactly once', async () => {
+      const admin = adminActor();
+      const u = randomUUID();
+      await fund(env, u, '30.00');
+      const id = await withdraw(env, u, '30.00');
+      await env.payouts.approve(admin, id);
+      expect(await code(env.payouts.resolve(admin, id, { outcome: 'FAILED', note: 'not sent yet' }))).toBe('MLM_USER_PAYOUT_INVALID_STATUS');
+      expect(await status(id)).toBe('APPROVED');
+      expect(await balances(env, u)).toEqual({ avail: '0.00', frozen: '30.00' });
+      expect(env.gateway.calls).toEqual([]);
+      // gateway answers a definite failure -> PAY_FAILED, points back once
+      env.gateway.mode = 'fail';
+      await env.payouts.process(admin, id);
+      expect(await status(id)).toBe('PAY_FAILED');
+      expect(await balances(env, u)).toEqual({ avail: '30.00', frozen: '0.00' });
+      expect(await count(id, WalletTxReason.WITHDRAW_RELEASE)).toBe(1);
+      expect(await count(id, WalletTxReason.WITHDRAW_COMPLETE)).toBe(0);
+    });
+
+    it('PENDING (never sent): reject still releases the points exactly once', async () => {
+      const admin = adminActor();
+      const u = randomUUID();
+      await fund(env, u, '30.00');
+      const id = await withdraw(env, u, '30.00');
+      await env.payouts.reject(admin, id, 'not eligible');
+      expect(await status(id)).toBe('REJECTED');
+      expect(await balances(env, u)).toEqual({ avail: '30.00', frozen: '0.00' });
+      expect(await count(id, WalletTxReason.WITHDRAW_RELEASE)).toBe(1);
+    });
+  });
+
   it('process: gateway reports failure, the release crashes -> stays PROCESSING with frozen intact (no half release)', async () => {
     const admin = adminActor();
     const u = randomUUID();

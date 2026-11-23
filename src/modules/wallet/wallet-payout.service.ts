@@ -12,6 +12,7 @@ import {
   MlmUserPayoutNotFoundException,
   PayoutGatewayRefRequiredException,
   PayoutPaidCannotFailException,
+  PayoutSentToBankCannotFailException,
   WalletAmountInvalidException,
   WalletAmountTooLargeException,
 } from '../../common/errors/domain.exceptions';
@@ -471,7 +472,8 @@ export class WalletPayoutService {
    * has been checked by a human. Direct SUPER_ADMIN action (PROCESS_PAYOUT),
    * not an approval step.
    *  - COMPLETED: money did leave -> completeFrozen, status COMPLETED.
-   *  - FAILED: money did not leave -> releaseFrozen, status PAY_FAILED.
+   *  - FAILED: refused (409) for every row this method can reach: PROCESSING
+   *    (sent / in flight / unknown) and PAID_UNRECONCILED. See L1 below.
    * Row-locked and idempotent: repeating the same outcome on an already
    * resolved row returns it unchanged (no second ledger move, no second
    * notification); the opposite outcome on a resolved row is a 409.
@@ -520,6 +522,18 @@ export class WalletPayoutService {
           Boolean(locked.gatewayRef))
       ) {
         throw new PayoutPaidCannotFailException();
+      }
+
+      // L1/RISK-F2: a PROCESSING row was claimed by process() and may be inside
+      // the gateway call right now, or the call ended with an unknown outcome.
+      // Checked under the same row lock process() claims with, so there is no
+      // window between this check and the claim. FAILED returns the points
+      // while the bank may still pay; it is never a one-click choice.
+      if (
+        input.outcome === 'FAILED' &&
+        locked.status === PayoutRequestStatus.PROCESSING
+      ) {
+        throw new PayoutSentToBankCannotFailException();
       }
 
       const previousStatus = locked.status;

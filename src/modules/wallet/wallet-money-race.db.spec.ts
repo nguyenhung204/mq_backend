@@ -39,7 +39,7 @@ import {
  *  B-RACE-8  same commission key concurrently: credited once  commission-ledger.service.ts creditIdempotent + unique key     'creditIdempotent'
  *  B-RACE-9  flush of held commission concurrently: once      commission-ledger.service.ts flushPendingCredits               'flushPendingCredits'
  *  B-RACE-10 first credit of a brand-new wallet, in parallel  wallet-ledger.service.ts ensureWallet                          'new wallet'
- *  B-RACE-11 resolve(FAILED) while process() gateway call in flight (design risk F2)  wallet-payout.service.ts recordUnreconciled  'RISK'
+ *  B-RACE-11 resolve(FAILED) while process() gateway call in flight (L1: refused 409)  wallet-payout.service.ts resolve  'GREEN'
  */
 const RUN_DB = Boolean(process.env.TEST_DB_URL);
 const ITER = 12;
@@ -247,6 +247,20 @@ const ITER = 12;
       await expect(env.payouts.process(admin, id)).rejects.toThrow('gateway timeout'); // stays PROCESSING
       return id;
     };
+    // L1: COMPLETED twice (the only outcome allowed on a sent/unknown payout) -> one move, one replay
+    for (let i = 0; i < 6; i++) {
+      const u = randomUUID();
+      const id = await stuck(u);
+      const res = await Promise.all([
+        code(env.payouts.resolve(admin, id, { outcome: 'COMPLETED', gatewayRef: 'REF-1', note: 'bank yes' })),
+        code(env.payouts.resolve(admin, id, { outcome: 'COMPLETED', gatewayRef: 'REF-1', note: 'bank yes' })),
+      ]);
+      expect(res).toEqual(['OK', 'OK']);
+      expect(await balances(env, u)).toEqual({ avail: '0.00', frozen: '0.00' });
+      expect(await pool.getRepository(WalletTransaction).countBy({ refId: id, reason: WalletTxReason.WITHDRAW_COMPLETE })).toBe(1);
+      expect(await pool.getRepository(WalletTransaction).countBy({ refId: id, reason: WalletTxReason.WITHDRAW_RELEASE })).toBe(0);
+    }
+    // L1: FAILED twice on a PROCESSING row -> both refused, nothing moves
     for (let i = 0; i < 6; i++) {
       const u = randomUUID();
       const id = await stuck(u);
@@ -254,10 +268,12 @@ const ITER = 12;
         code(env.payouts.resolve(admin, id, { outcome: 'FAILED', note: 'bank no' })),
         code(env.payouts.resolve(admin, id, { outcome: 'FAILED', note: 'bank no' })),
       ]);
-      expect(res).toEqual(['OK', 'OK']);
-      expect(await balances(env, u)).toEqual({ avail: '30.00', frozen: '0.00' });
-      expect(await pool.getRepository(WalletTransaction).countBy({ refId: id, reason: WalletTxReason.WITHDRAW_RELEASE })).toBe(1);
+      expect(res).toEqual([ErrorCode.PAYOUT_SENT_TO_BANK_CANNOT_FAIL, ErrorCode.PAYOUT_SENT_TO_BANK_CANNOT_FAIL]);
+      expect(await balances(env, u)).toEqual({ avail: '0.00', frozen: '30.00' });
+      expect((await pool.getRepository(PayoutRequest).findOneByOrFail({ id })).status).toBe('PROCESSING');
+      expect(await pool.getRepository(WalletTransaction).countBy({ refId: id, reason: WalletTxReason.WITHDRAW_RELEASE })).toBe(0);
     }
+    // L1: COMPLETED vs FAILED at once: COMPLETED always wins; FAILED is the new 409 (it locked first) or INVALID_STATUS (COMPLETED committed first); never a release
     for (let i = 0; i < 6; i++) {
       const u = randomUUID();
       const id = await stuck(u);
@@ -265,9 +281,10 @@ const ITER = 12;
         code(env.payouts.resolve(admin, id, { outcome: 'COMPLETED', gatewayRef: 'REF-1', note: 'bank yes' })),
         code(env.payouts.resolve(admin, id, { outcome: 'FAILED', note: 'bank no' })),
       ]);
-      expect(sorted([c, f])).toEqual(sorted(['OK', ErrorCode.MLM_USER_PAYOUT_INVALID_STATUS]));
-      const b = await balances(env, u);
-      expect(c === 'OK' ? b : b).toEqual(c === 'OK' ? { avail: '0.00', frozen: '0.00' } : { avail: '30.00', frozen: '0.00' });
+      expect(c).toBe('OK');
+      expect([ErrorCode.PAYOUT_SENT_TO_BANK_CANNOT_FAIL, ErrorCode.MLM_USER_PAYOUT_INVALID_STATUS]).toContain(f);
+      expect(await balances(env, u)).toEqual({ avail: '0.00', frozen: '0.00' });
+      expect(await pool.getRepository(WalletTransaction).countBy({ refId: id, reason: WalletTxReason.WITHDRAW_RELEASE })).toBe(0);
     }
   });
 
@@ -352,13 +369,10 @@ const ITER = 12;
   });
 
   /**
-   * RISK-F2 (design / spec ambiguity with money impact). wallet-payout.service.ts recordUnreconciled(): when an operator resolves
-   * FAILED while the gateway call is still in flight and the bank then pays, the points go back to the member although the bank paid.
-   * The F2 refusal (PAYOUT_PAID_CANNOT_FAIL) only covers a row that already carries a gateway reference.
-   * Green part = what the code guarantees today (flagged for ops, wallet not changed twice, no COMPLETE row, bank called once);
-   * the it.failing below is the SAFE invariant and stays red until the owner decides.
+   * RISK-F2 / L1 (owner decision 2026-11-23): resolve(FAILED) is refused (409 PAYOUT_SENT_TO_BANK_CANNOT_FAIL) while the payout is
+   * PROCESSING (claimed by process(), possibly inside the gateway call). The bank paying afterwards must leave the points frozen->completed once.
    */
-  const inFlightResolve = async () => {
+  const inFlightResolve = async (outcome: 'FAILED' | 'COMPLETED') => {
     const admin = adminActor();
     const u = randomUUID();
     await fund(env, u, '30.00');
@@ -367,20 +381,51 @@ const ITER = 12;
     env.gateway.gate = deferred();
     const proc = env.payouts.process(admin, id);
     await env.gateway.entered.promise; // process() has claimed PROCESSING and is inside the gateway (no sleep)
-    await env.payouts.resolve(admin, id, { outcome: 'FAILED', note: 'operator thinks it failed' });
-    env.gateway.gate.resolve();
-    return { u, id, out: await proc };
+    let resolved: string;
+    try {
+      resolved = await code(env.payouts.resolve(admin, id, { outcome, gatewayRef: 'OPS-REF', note: 'operator decision during call' }));
+    } finally {
+      env.gateway.gate.resolve();
+    }
+    return { u, id, resolved, out: await proc };
   };
-  it('RISK-F2 (current behaviour): resolve(FAILED) during the gateway call -> flagged paid_after_manual_resolve, bank called once, no COMPLETE row', async () => {
-    const { id, out } = await inFlightResolve();
-    expect(out.message).toMatch(/already been resolved manually/);
-    expect((await pool.getRepository(PayoutRequest).findOneByOrFail({ id })).status).toBe('PAY_FAILED');
+  it('RISK-F2/L1: resolve(FAILED) during the gateway call is refused (409), bank pays once, points end COMPLETED, nothing released', async () => {
+    env.audit.error.mockClear(); // the audit spy is shared by the whole file: only THIS call may be judged (random order)
+    const { u, id, resolved, out } = await inFlightResolve('FAILED');
+    expect(resolved).toBe(ErrorCode.PAYOUT_SENT_TO_BANK_CANNOT_FAIL);
+    expect(out.message).toBe('Payout processed');
+    expect((await pool.getRepository(PayoutRequest).findOneByOrFail({ id })).status).toBe('COMPLETED');
     expect(env.gateway.calls).toEqual([id]);
-    expect(env.audit.error).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin.wallet.payout.paid_after_manual_resolve' }));
-    expect(await pool.getRepository(WalletTransaction).countBy({ refId: id, reason: WalletTxReason.WITHDRAW_COMPLETE })).toBe(0);
-  });
-  it.failing('RISK-F2 (safe invariant, RED today): once the bank has paid, the points must NOT be back in available', async () => {
-    const { u } = await inFlightResolve();
     expect(await balances(env, u)).toEqual({ avail: '0.00', frozen: '0.00' });
+    expect(await pool.getRepository(WalletTransaction).countBy({ refId: id, reason: WalletTxReason.WITHDRAW_COMPLETE })).toBe(1);
+    expect(await pool.getRepository(WalletTransaction).countBy({ refId: id, reason: WalletTxReason.WITHDRAW_RELEASE })).toBe(0);
+    expect(env.audit.error).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'admin.wallet.payout.paid_after_manual_resolve' }));
+  });
+  it('L1: resolve(COMPLETED) during the gateway call is still allowed; the late bank success is flagged, wallet moved once', async () => {
+    const { u, id, resolved, out } = await inFlightResolve('COMPLETED');
+    expect(resolved).toBe('OK');
+    expect(out.message).toMatch(/already been resolved manually/);
+    expect(await balances(env, u)).toEqual({ avail: '0.00', frozen: '0.00' });
+    expect(await pool.getRepository(WalletTransaction).countBy({ refId: id, reason: WalletTxReason.WITHDRAW_COMPLETE })).toBe(1);
+    expect(await pool.getRepository(WalletTransaction).countBy({ refId: id, reason: WalletTxReason.WITHDRAW_RELEASE })).toBe(0);
+  });
+  it('L1: process() and resolve(FAILED) started together (x12): points are never returned; resolve is refused whichever side locks first', async () => {
+    const admin = adminActor();
+    for (let i = 0; i < ITER; i++) {
+      const u = randomUUID();
+      await fund(env, u, '30.00');
+      const id = await withdraw(env, u, '30.00');
+      await env.payouts.approve(admin, id);
+      const [p, r] = await Promise.all([
+        code(env.payouts.process(admin, id)),
+        code(env.payouts.resolve(admin, id, { outcome: 'FAILED', note: 'racing operator' })),
+      ]);
+      expect(p).toBe('OK');
+      expect([ErrorCode.PAYOUT_SENT_TO_BANK_CANNOT_FAIL, ErrorCode.MLM_USER_PAYOUT_INVALID_STATUS]).toContain(r);
+      expect(await balances(env, u)).toEqual({ avail: '0.00', frozen: '0.00' });
+      expect(await pool.getRepository(WalletTransaction).countBy({ refId: id, reason: WalletTxReason.WITHDRAW_RELEASE })).toBe(0);
+      expect(await pool.getRepository(WalletTransaction).countBy({ refId: id, reason: WalletTxReason.WITHDRAW_COMPLETE })).toBe(1);
+    }
+    expect(env.gateway.calls.length).toBe(ITER);
   });
 });

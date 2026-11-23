@@ -3,11 +3,8 @@ import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
 import { MlmUserPayoutInvalidStatusException } from '../../common/errors/domain.exceptions';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { ForbiddenActionException, PayoutPaidCannotFailException } from '../../common/errors/domain.exceptions';
-import {
-  PAY_FAILED_PUBLIC_REASON,
-  WalletPayoutService,
-} from './wallet-payout.service';
+import { ForbiddenActionException, PayoutPaidCannotFailException, PayoutSentToBankCannotFailException } from '../../common/errors/domain.exceptions';
+import { WalletPayoutService } from './wallet-payout.service';
 
 type Row = Record<string, any>;
 
@@ -165,13 +162,29 @@ describe('WalletPayoutService.resolve (payout-resolve)', () => {
     expect(res.data.gatewayRef).toBe('BANK-77');
   });
 
-  it('PROCESSING -> FAILED: releaseFrozen once and the owner-visible reason', async () => {
+  it('L1: PROCESSING -> FAILED is refused with PAYOUT_SENT_TO_BANK_CANNOT_FAIL: no ledger move, no notification, row untouched', async () => {
     const h = harness({ status: PayoutRequestStatus.PROCESSING });
-    const res = await h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'no debit on statement' });
-    expect(res.data.status).toBe(PayoutRequestStatus.PAY_FAILED);
-    expect(res.data.rejectionReason).toBe(PAY_FAILED_PUBLIC_REASON);
-    expect(h.ledger.releaseFrozen).toHaveBeenCalledTimes(1);
+    await expect(
+      h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'no debit on statement' }),
+    ).rejects.toMatchObject({ code: 'PAYOUT_SENT_TO_BANK_CANNOT_FAIL', status: 409 });
+    await expect(
+      h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'no debit on statement' }),
+    ).rejects.toBeInstanceOf(PayoutSentToBankCannotFailException);
+    expect(h.ledger.releaseFrozen).not.toHaveBeenCalled();
     expect(h.ledger.completeFrozen).not.toHaveBeenCalled();
+    expect(h.notify.toUser).not.toHaveBeenCalled();
+    expect(h.audit.info).not.toHaveBeenCalled();
+    expect(h.db.status).toBe(PayoutRequestStatus.PROCESSING);
+    expect(h.db.gatewayRef).toBeNull();
+  });
+
+  it('L1: after the bank is checked, PROCESSING -> COMPLETED (with the bank ref) still works', async () => {
+    const h = harness({ status: PayoutRequestStatus.PROCESSING });
+    await expect(h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'first guess' })).rejects.toBeDefined();
+    const res = await h.svc.resolve(superAdmin, 'p1', { outcome: 'COMPLETED', gatewayRef: 'BANK-1', note: 'statement shows BANK-1' });
+    expect(res.data.status).toBe(PayoutRequestStatus.COMPLETED);
+    expect(h.ledger.completeFrozen).toHaveBeenCalledTimes(1);
+    expect(h.ledger.releaseFrozen).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -212,18 +225,31 @@ describe('WalletPayoutService.resolve (payout-resolve)', () => {
   it('two simultaneous resolves move the money exactly once (row lock)', async () => {
     const h = harness({ status: PayoutRequestStatus.PROCESSING });
     const results = await Promise.allSettled([
-      h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'run one' }),
-      h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'run two' }),
+      h.svc.resolve(superAdmin, 'p1', { outcome: 'COMPLETED', gatewayRef: 'R1', note: 'run one' }),
+      h.svc.resolve(superAdmin, 'p1', { outcome: 'COMPLETED', gatewayRef: 'R1', note: 'run two' }),
     ]);
     expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
-    expect(h.ledger.releaseFrozen).toHaveBeenCalledTimes(1);
+    expect(h.ledger.completeFrozen).toHaveBeenCalledTimes(1);
+  });
+
+  it('L1: simultaneous FAILED + COMPLETED on PROCESSING: COMPLETED wins, FAILED never releases', async () => {
+    const h = harness({ status: PayoutRequestStatus.PROCESSING });
+    const [c, f] = await Promise.allSettled([
+      h.svc.resolve(superAdmin, 'p1', { outcome: 'COMPLETED', gatewayRef: 'R1', note: 'bank yes' }),
+      h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'bank no' }),
+    ]);
+    expect(c.status).toBe('fulfilled');
+    expect(f.status).toBe('rejected');
+    expect(h.ledger.completeFrozen).toHaveBeenCalledTimes(1);
+    expect(h.ledger.releaseFrozen).not.toHaveBeenCalled();
+    expect(h.db.status).toBe(PayoutRequestStatus.COMPLETED);
   });
 
   it('a failing ledger move rolls the status change back', async () => {
     const h = harness({ status: PayoutRequestStatus.PROCESSING });
-    h.ledger.releaseFrozen.mockRejectedValueOnce(new Error('ledger down'));
+    h.ledger.completeFrozen.mockRejectedValueOnce(new Error('ledger down'));
     await expect(
-      h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'try it' }),
+      h.svc.resolve(superAdmin, 'p1', { outcome: 'COMPLETED', gatewayRef: 'R1', note: 'try it' }),
     ).rejects.toThrow('ledger down');
     expect(h.db.status).toBe(PayoutRequestStatus.PROCESSING);
   });
@@ -232,16 +258,44 @@ describe('WalletPayoutService.resolve (payout-resolve)', () => {
     const h = harness({ status: PayoutRequestStatus.PROCESSING });
     const owner: AuthUser = { ...admin, id: 'u1' };
     await expect(
-      h.svc.resolve(owner, 'p1', { outcome: 'FAILED', note: 'mine!' }),
+      h.svc.resolve(owner, 'p1', { outcome: 'COMPLETED', gatewayRef: 'R1', note: 'mine!' }),
     ).rejects.toBeInstanceOf(ForbiddenActionException);
     const rootOwner: AuthUser = { ...superAdmin, id: 'u1' };
-    await h.svc.resolve(rootOwner, 'p1', { outcome: 'FAILED', note: 'mine!' });
+    await h.svc.resolve(rootOwner, 'p1', { outcome: 'COMPLETED', gatewayRef: 'R1', note: 'mine!' });
     expect(h.audit.info).toHaveBeenCalledWith(
       expect.objectContaining({ meta: expect.objectContaining({ selfApproved: true }) }),
     );
   });
 
-  it('resolve FAILED during an in-flight process(): a late gateway success never re-opens the payout', async () => {
+  it('L1: resolve FAILED during an in-flight process() is refused; the gateway then pays and the payout completes once', async () => {
+    const h = harness({ status: PayoutRequestStatus.APPROVED });
+    let releaseGateway!: () => void;
+    const gate = new Promise<void>((res) => (releaseGateway = res));
+    h.gateway.transfer.mockImplementationOnce(async () => {
+      await gate;
+      return { success: true as const, gatewayRef: 'LATE-REF' };
+    });
+    const processing = h.svc.process(admin, 'p1');
+    while (h.db.status !== PayoutRequestStatus.PROCESSING) {
+      await new Promise((r) => setImmediate(r));
+    }
+    const refused = await h.svc
+      .resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'gateway hung, no debit' })
+      .then(() => null, (e: unknown) => e);
+    releaseGateway();
+    expect(refused).toBeInstanceOf(PayoutSentToBankCannotFailException);
+    const res = await processing;
+    expect(res.message).toBe('Payout processed');
+    expect(h.db.status).toBe(PayoutRequestStatus.COMPLETED);
+    expect(h.db.gatewayRef).toBe('LATE-REF');
+    expect(h.ledger.completeFrozen).toHaveBeenCalledTimes(1);
+    expect(h.ledger.releaseFrozen).not.toHaveBeenCalled();
+    expect(h.audit.error).not.toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'admin.wallet.payout.paid_after_manual_resolve' }),
+    );
+  });
+
+  it('resolve COMPLETED during an in-flight process(): a late gateway success is flagged and never moves the wallet twice', async () => {
     const h = harness({ status: PayoutRequestStatus.APPROVED });
     let releaseGateway!: () => void;
     const gate = new Promise<void>((res) => (releaseGateway = res));
@@ -255,19 +309,19 @@ describe('WalletPayoutService.resolve (payout-resolve)', () => {
     while (h.db.status !== PayoutRequestStatus.PROCESSING) {
       await new Promise((r) => setImmediate(r));
     }
-    await h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'gateway hung, no debit' });
-    expect(h.db.status).toBe(PayoutRequestStatus.PAY_FAILED);
+    await h.svc.resolve(superAdmin, 'p1', { outcome: 'COMPLETED', gatewayRef: 'OPS-REF', note: 'bank shows the debit' });
+    expect(h.db.status).toBe(PayoutRequestStatus.COMPLETED);
 
     releaseGateway();
     const res = await processing;
 
-    expect(h.db.status).toBe(PayoutRequestStatus.PAY_FAILED); // not PAID_UNRECONCILED
-    expect(h.ledger.releaseFrozen).toHaveBeenCalledTimes(1);
-    expect(h.ledger.completeFrozen).not.toHaveBeenCalled();
+    expect(h.db.status).toBe(PayoutRequestStatus.COMPLETED); // not PAID_UNRECONCILED
+    expect(h.ledger.completeFrozen).toHaveBeenCalledTimes(1);
+    expect(h.ledger.releaseFrozen).not.toHaveBeenCalled();
     expect(h.audit.error).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'admin.wallet.payout.paid_after_manual_resolve',
-        meta: expect.objectContaining({ gatewayRef: 'LATE-REF', currentStatus: PayoutRequestStatus.PAY_FAILED }),
+        meta: expect.objectContaining({ gatewayRef: 'LATE-REF', currentStatus: PayoutRequestStatus.COMPLETED }),
       }),
     );
     expect(h.notify.toPayoutStaff).toHaveBeenCalledWith(
@@ -278,11 +332,11 @@ describe('WalletPayoutService.resolve (payout-resolve)', () => {
     );
     expect(res.message).toMatch(/already been resolved manually/);
 
-    // a later COMPLETED cannot run completeFrozen on funds that were released
+    // a later FAILED cannot release funds that were already completed
     await expect(
-      h.svc.resolve(superAdmin, 'p1', { outcome: 'COMPLETED', gatewayRef: 'X', note: 'try again' }),
+      h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'try again' }),
     ).rejects.toBeInstanceOf(MlmUserPayoutInvalidStatusException);
-    expect(h.ledger.completeFrozen).not.toHaveBeenCalled();
+    expect(h.ledger.releaseFrozen).not.toHaveBeenCalled();
   });
 
   it('F2: FAILED on PAID_UNRECONCILED is refused (the bank paid): no ledger move, row untouched', async () => {
@@ -327,8 +381,8 @@ describe('WalletPayoutService.resolve (payout-resolve)', () => {
   it('a notification failure after commit does not fail the resolve; it is audited', async () => {
     const h = harness({ status: PayoutRequestStatus.PROCESSING });
     h.notify.toUser.mockRejectedValueOnce(new Error('smtp down'));
-    const res = await h.svc.resolve(superAdmin, 'p1', { outcome: 'FAILED', note: 'no debit seen' });
-    expect(res.data.status).toBe(PayoutRequestStatus.PAY_FAILED);
+    const res = await h.svc.resolve(superAdmin, 'p1', { outcome: 'COMPLETED', gatewayRef: 'R1', note: 'debit seen' });
+    expect(res.data.status).toBe(PayoutRequestStatus.COMPLETED);
     expect(h.audit.error).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'admin.wallet.payout.resolve_notify', reason: 'smtp down' }),
     );

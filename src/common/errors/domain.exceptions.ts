@@ -987,6 +987,20 @@ export class PayoutPaidCannotFailException extends DomainException {
   }
 }
 
+/**
+ * The payout is PROCESSING: the order was claimed and may already be at the bank/gateway. FAILED would return the points
+ * while the bank may still pay (double payment). Reconcile with the bank first. See docs/deployment.md (payout sent to the bank).
+ */
+export class PayoutSentToBankCannotFailException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.PAYOUT_SENT_TO_BANK_CANNOT_FAIL,
+      'This payout was already sent to the bank/gateway (or its outcome is unknown), so it cannot be marked FAILED: the points would be returned while the bank may still pay. Reconcile with the bank first: if it paid, resolve as COMPLETED with the bank reference; if the bank confirms nothing was sent, follow the manual procedure in docs/deployment.md (payout sent to the bank)',
+      HttpStatus.CONFLICT,
+    );
+  }
+}
+
 /** A closed quarter has no rank snapshot: GLOBAL must not silently pay on today's ranks (spec 5, 12). */
 export class GlobalRankSnapshotMissingException extends DomainException {
   constructor(periodKey: string) {
