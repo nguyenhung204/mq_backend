@@ -340,14 +340,14 @@ describe('route authorization enumeration', () => {
     // C1-9 payment date edit: CONFIG_SYS without approval marker = SUPER_ADMIN only; the history read is like settings reads
     ['PATCH /admin/orders/:orderId/paid-at', F, F, T, F, F, F, F],
     ['GET /admin/orders/:orderId/paid-at-history', F, T, T, F, F, F, F],
-    // R2b-e dividend: reads = VIEW_MLM_COMSN (staff only on /admin), writes = CONFIG_MLM without approval marker (SUPER_ADMIN only)
+    // R2b-e dividend: reads = VIEW_MLM_COMSN (staff only on /admin), writes = CONFIG_MLM without approval marker (SUPER_ADMIN only) for rates; slots and transfers = MANAGE_DIVIDEND_SLOTS (ADMIN and SUPER_ADMIN)
     ['GET /admin/dividend/rates', T, T, T, F, F, F, F],
     ['GET /admin/dividend/slots', T, T, T, F, F, F, F],
     ['GET /admin/dividend/slots/history', T, T, T, F, F, F, F],
     ['GET /admin/dividend/quarters/:quarter/report', T, T, T, F, F, F, F],
     ['POST /admin/dividend/rates', F, F, T, F, F, F, F],
-    ['POST /admin/dividend/slots', F, F, T, F, F, F, F],
-    ['POST /admin/dividend/slots/transfer', F, F, T, F, F, F, F],
+    ['POST /admin/dividend/slots', F, T, T, F, F, F, F],
+    ['POST /admin/dividend/slots/transfer', F, T, T, F, F, F, F],
     // C5 dividend settlements: reads = VIEW_MLM_COMSN; the run route = CONFIG_MLM without approval marker (SUPER_ADMIN only)
     ['GET /admin/dividend/settlements', T, T, T, F, F, F, F],
     ['GET /admin/dividend/settlements/:quarter', T, T, T, F, F, F, F],

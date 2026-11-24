@@ -108,6 +108,8 @@ export const ROLE_PERMISSION_MATRIX: Record<Permission, RoleScopeMap> = {
   [Permission.VIEW_MLM_TREE]: row(N, S, S, N, N, A, A, A),
   [Permission.VIEW_MLM_COMSN]: row(N, S, S, N, N, A, A, A),
   [Permission.CONFIG_MLM]: row(N, N, N, N, N, P, N, A),
+  // customer Q4: "suất do admin nhập, admin chuyển" -> ADMIN and SUPER_ADMIN set and transfer slots; rates, settings and the settlement run stay SUPER_ADMIN (CONFIG_MLM / CONFIG_SYS)
+  [Permission.MANAGE_DIVIDEND_SLOTS]: row(N, N, N, N, N, N, A, A),
   [Permission.APPROVE_MLM]: row(N, N, N, N, N, P, N, A),
   [Permission.VIEW_LEADERBD]: row(A, A, A, N, N, A, A, A),
   [Permission.VIEW_WALLET]: row(N, S, S, N, N, A, A, A),

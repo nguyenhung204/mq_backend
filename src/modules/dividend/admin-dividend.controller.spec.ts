@@ -17,11 +17,10 @@ describe('AdminDividendController metadata and DTOs', () => {
   const proto = AdminDividendController.prototype as unknown as Record<string, () => void>;
   const meta = (key: string, name: string) => Reflect.getMetadata(key, proto[name]) as unknown;
 
-  it('every write is idempotent-keyed and needs CONFIG_MLM; every read needs VIEW_MLM_COMSN', () => {
-    for (const w of ['createRate', 'setSlots', 'transfer']) {
-      expect(meta(IDEMPOTENT_KEY, w)).toBe(true);
-      expect(meta(PERMISSIONS_KEY, w)).toEqual([Permission.CONFIG_MLM]);
-    }
+  it('every write is idempotent-keyed: rates need CONFIG_MLM (SUPER_ADMIN), slots and transfers need MANAGE_DIVIDEND_SLOTS (ADMIN too); every read needs VIEW_MLM_COMSN', () => {
+    for (const w of ['createRate', 'setSlots', 'transfer']) expect(meta(IDEMPOTENT_KEY, w)).toBe(true);
+    expect(meta(PERMISSIONS_KEY, 'createRate')).toEqual([Permission.CONFIG_MLM]);
+    for (const w of ['setSlots', 'transfer']) expect(meta(PERMISSIONS_KEY, w)).toEqual([Permission.MANAGE_DIVIDEND_SLOTS]);
     for (const r of ['listRates', 'listSlots', 'slotHistory', 'quarterReport']) {
       expect(meta(IDEMPOTENT_KEY, r)).toBeUndefined();
       expect(meta(PERMISSIONS_KEY, r)).toEqual([Permission.VIEW_MLM_COMSN]);

@@ -28,8 +28,8 @@ const IDEMPOTENCY_HEADER = {
  * Dividend (加盟主分紅) admin API (CR 11/11 R2b-e). Preview/report only: nothing
  * here touches wallet, ledger or orders.
  * Reads: VIEW_MLM_COMSN (ACCOUNTANT, ADMIN, SUPER_ADMIN).
- * Writes: CONFIG_MLM without @ApprovalAction, so only SUPER_ADMIN (ALL scope);
- * an APPROVE-scope role is refused on a mutating route. BUYER/SELLER get 403.
+ * Writes: slots and transfers = MANAGE_DIVIDEND_SLOTS (ADMIN and SUPER_ADMIN, customer Q4 "admin nhập / chuyển suất"); rates = CONFIG_MLM
+ * without @ApprovalAction, so only SUPER_ADMIN (ALL scope). An APPROVE-scope role is refused on a mutating route. BUYER/SELLER get 403.
  */
 @ApiTags('AdminDividend')
 @ApiCookieAuth()
@@ -76,7 +76,7 @@ export class AdminDividendController {
   @Post('slots')
   @HttpCode(HttpStatus.CREATED)
   @Idempotent()
-  @RequirePermissions(Permission.CONFIG_MLM)
+  @RequirePermissions(Permission.MANAGE_DIVIDEND_SLOTS)
   @ApiHeader(IDEMPOTENCY_HEADER)
   @ApiOperation({ summary: 'Set the slots of a root account from a quarter on (new version; a locked quarter is rejected)' })
   async setSlots(@CurrentUser() actor: AuthUser, @Body() dto: SetDividendSlotsDto) {
@@ -86,7 +86,7 @@ export class AdminDividendController {
   @Post('slots/transfer')
   @HttpCode(HttpStatus.CREATED)
   @Idempotent()
-  @RequirePermissions(Permission.CONFIG_MLM)
+  @RequirePermissions(Permission.MANAGE_DIVIDEND_SLOTS)
   @ApiHeader(IDEMPOTENCY_HEADER)
   @ApiOperation({ summary: 'Transfer slots between two root accounts (two linked legs, one transaction)' })
   async transfer(@CurrentUser() actor: AuthUser, @Body() dto: TransferDividendSlotsDto) {

@@ -204,6 +204,7 @@ describe('RBAC Matrix — ACCOUNTANT', () => {
     [Permission.CONFIG_FEE, P],
     [Permission.CONFIG_PAYMENT, P],
     [Permission.CONFIG_MLM, P],
+    [Permission.MANAGE_DIVIDEND_SLOTS, N], // reads the dividend, never writes slots
     // Phase 1 (A2): mark-paid is Accountant's approval action
     [Permission.APPROVE_MLM, P],
     [Permission.VIEW_PROFILE, S],
@@ -277,6 +278,7 @@ describe('RBAC Matrix — ADMIN', () => {
     [Permission.APPROVE_MLM, N],
     [Permission.CONFIG_PAYMENT, N],
     [Permission.CONFIG_MLM, N],
+    [Permission.MANAGE_DIVIDEND_SLOTS, A], // customer Q4: admin sets and transfers slots (rates / settings / run stay SUPER_ADMIN)
     [Permission.CONFIG_SECURE, N],
     [Permission.PROCESS_PAYOUT, N],
     [Permission.UPGRADE_SELLER, N],
@@ -313,6 +315,7 @@ describe('RBAC Matrix — SUPER_ADMIN', () => {
     [Permission.CONFIG_PAYMENT, A],
     [Permission.EXPORT_REPORT, A],
     [Permission.CONFIG_MLM, A],
+    [Permission.MANAGE_DIVIDEND_SLOTS, A],
     [Permission.APPROVE_MLM, A],
     [Permission.VIEW_WALLET, A],
     [Permission.TRANSFER_P2P, A],
