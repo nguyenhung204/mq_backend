@@ -202,8 +202,9 @@ const URL = process.env.TEST_DB_URL;
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   const notify = { toUser: jest.fn(), toPayoutStaff: jest.fn() };
   const asOfCalls: Date[] = [];
+  let latestUsd = 0.0312; // the "live" rate; a test moves it away from the locked 0.0312 to prove GLOBAL does not use it
   const fxStub = {
-    getLatestRates: async () => ({ rates: { TWD: 1, USD: 0.0312 }, asOf: '2026-11-22T00:00:00.000Z' }),
+    getLatestRates: async () => ({ rates: { TWD: 1, USD: latestUsd }, asOf: '2026-11-22T00:00:00.000Z' }),
     resolveRatesAsOf: async (asOf: Date) => {
       asOfCalls.push(asOf);
       return {
@@ -445,6 +446,22 @@ const URL = process.env.TEST_DB_URL;
     expect((await runQuarter('2026Q3')).status).toBe('COMPLETED');
     await verifyAgainst(g.rows, 'small GLOBAL');
     await verifySettlements('2026Q3', g);
+  });
+
+  it('GLOBAL points use the rate LOCKED for the quarter, not the live rate of the day the run (or hold flush) happens [spec 6: no rate of the approval day]', async () => {
+    const users = smallUsers();
+    const orders = smallOrders();
+    await insertWorld(users, orders);
+    const g = oracleGlobal(users, orders, '2026Q3'); // oracle converts with the locked 0.0312 (FX_NUM 312)
+    latestUsd = 0.04; // the live rate moved after the quarter was locked
+    try {
+      expect((await runQuarter('2026Q3')).status).toBe('COMPLETED');
+      await verifyAgainst(g.rows, 'GLOBAL with a moved live rate');
+      const metas = await ds.query(`SELECT DISTINCT (meta->>'fxRateTwdUsd')::numeric AS r FROM commission_ledger WHERE type = 'GLOBAL'`);
+      expect(metas.map((m: { r: string }) => Number(m.r))).toEqual([0.0312]);
+    } finally {
+      latestUsd = 0.0312;
+    }
   });
 
   it('GLOBAL leftover cents: 1000.00 pool over 3 and 7 members, odd cents go to the first ids; empty fund is COMPANY_KEPT', async () => {

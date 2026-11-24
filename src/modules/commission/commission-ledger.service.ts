@@ -195,7 +195,8 @@ export class CommissionLedgerService {
       return this.ledger.save(row);
     }
 
-    const pointsMeta = await this.buildPointsMeta(amountTwd);
+    // a caller may pin the conversion rate in meta.fxRateTwdUsd (GLOBAL: the rate locked for the quarter); otherwise the latest rate
+    const pointsMeta = await this.buildPointsMeta(amountTwd, input.meta ?? null);
     const hold = isCommissionPayoutHeld();
     const meta = {
       ...(input.meta ?? {}),
