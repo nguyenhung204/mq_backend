@@ -9,6 +9,8 @@ import { AdminDividendSettlementController } from './admin-dividend-settlement.c
 import { DividendArmingListener } from './dividend-arming.listener';
 import { DividendAutoCreditJob } from './dividend-auto-credit.job';
 import { DividendCreditsController } from './dividend-credits.controller';
+import { DividendMyEstimateController } from './dividend-my-estimate.controller';
+import { DividendMyEstimateService } from './dividend-my-estimate.service';
 import { DividendSettlementQueryService } from './dividend-settlement-query.service';
 import { DividendSettlementService } from './dividend-settlement.service';
 import { DividendModule } from './dividend.module';
@@ -29,7 +31,7 @@ import { DividendSettlementItem } from './entities/dividend-settlement-item.enti
     RbacModule,
     LoggingModule,
   ],
-  controllers: [AdminDividendSettlementController, DividendCreditsController],
-  providers: [DividendSettlementService, DividendSettlementQueryService, DividendAutoCreditJob, DividendArmingListener],
+  controllers: [AdminDividendSettlementController, DividendCreditsController, DividendMyEstimateController],
+  providers: [DividendSettlementService, DividendSettlementQueryService, DividendMyEstimateService, DividendAutoCreditJob, DividendArmingListener],
 })
 export class DividendSettlementModule {}

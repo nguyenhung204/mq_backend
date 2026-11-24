@@ -354,6 +354,7 @@ describe('route authorization enumeration', () => {
     ['POST /admin/dividend/settlements/:quarter/run', F, F, T, F, F, F, F],
     // C5 owner routes (VIEW_WALLET, like the wallet): the account comes from the token, no id of another account is accepted
     ['GET /dividend/credits', T, T, T, F, F, T, T],
+    ['GET /dividend/my-estimate', T, T, T, F, F, T, T],
     ['GET /dividend/credits/:id', T, T, T, F, F, T, T],
     // direct config writes
     ['PUT /admin/fx/rates', F, F, T, F, F, F, F],

@@ -20,3 +20,11 @@ export class MyDividendCreditsQueryDto extends PaginationQueryDto {
   @Matches(QUARTER_RE)
   quarter?: string;
 }
+
+/** GET /dividend/my-estimate: my slots and expected dividend for one quarter (default: the current one) */
+export class MyDividendEstimateQueryDto {
+  @ApiPropertyOptional({ example: '2026Q4' })
+  @IsOptional()
+  @Matches(QUARTER_RE)
+  quarter?: string;
+}
