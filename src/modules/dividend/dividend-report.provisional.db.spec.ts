@@ -25,12 +25,21 @@ const Q4 = '2026Q4';
     await kit.ds.query(`DELETE FROM orders`);
   });
 
-  /** an order still in its return window: delivered, no reward date yet */
-  const waiting = async (total: string, shipping: string, deliveredAt: string, status = 'DELIVERED') => {
+  /** an order still in its return window: delivered and paid, no reward date yet */
+  const waiting = async (total: string, shipping: string, deliveredAt: string, status = 'DELIVERED', paid = true) => {
     const id = await kit.mkOrder(total, { shipping, status });
-    await kit.ds.query(`UPDATE orders SET sales_eligible_at = NULL, delivered_at = $2 WHERE id = $1`, [id, deliveredAt]);
+    await kit.ds.query(
+      `UPDATE orders SET sales_eligible_at = NULL, delivered_at = $2::timestamptz, paid_at = CASE WHEN $3 THEN $2::timestamptz - interval '2 days' ELSE NULL END WHERE id = $1`,
+      [id, deliveredAt, paid],
+    );
     return id;
   };
+  const rma = (orderId: string, status: string) =>
+    kit.ds.query(
+      `INSERT INTO rma_requests (order_id, buyer_id, shop_id, status, reason, status_changed_at, bank_info, refund_amount)
+       SELECT id, buyer_id, shop_id, $2, 'r', now(), '{"bankName":"b","accountNumber":"1","accountName":"a"}'::jsonb, '0.00' FROM orders WHERE id = $1`,
+      [orderId, status],
+    );
 
   it('counts only waiting DELIVERED orders whose reward date falls in the quarter, and never changes the real figures', async () => {
     await kit.addSlots(await kit.mkUser(10), 10, Q4);
@@ -56,6 +65,20 @@ const Q4 = '2026Q4';
     expect(rep.provisional.returnWindowDays).toBe(7);
     // nothing was written
     expect(await kit.ds.query(`SELECT 1 FROM dividend_settlements`)).toHaveLength(0);
+  });
+
+  it('leaves out what can never become eligible: an open return request, an unpaid order; a closed request does not block', async () => {
+    await kit.addSlots(await kit.mkUser(10), 10, Q4);
+    await waiting('1000.00', '0.00', '2026-11-12T04:00:00.000Z'); // counts: 1000.00
+    const withOpenRma = await waiting('2000.00', '0.00', '2026-11-12T04:00:00.000Z');
+    await rma(withOpenRma, 'REQUESTED'); // open request: not eligible while it runs
+    await waiting('4000.00', '0.00', '2026-11-12T04:00:00.000Z', 'DELIVERED', false); // paid_at NULL: the real gate never marks it eligible
+    const withClosedRma = await waiting('500.00', '0.00', '2026-11-12T04:00:00.000Z');
+    await rma(withClosedRma, 'REJECTED'); // a rejected request no longer blocks the order: counts (500.00)
+    const rep = await kit.report.report(Q4);
+    expect(rep.provisional.orderCount).toBe(2);
+    expect(rep.provisional.salesBaseCents).toBe(150_000);
+    expect(rep.provisional.extraPoolCents).toBe(15_000); // 10% of 1500.00
   });
 
   it('is 0 for a quarter with no waiting order and for a quarter that is already locked', async () => {

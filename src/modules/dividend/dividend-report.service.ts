@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { RMA_WINDOW_DAYS } from '../../common/constants/order.constants';
+import { ACTIVE_RMA_STATUSES } from '../../common/constants/rma-status';
 import { isQuarterPeriodKey, quarterRangeSettlement } from '../commission/settlement-time';
 import { assignSalesToIntervals, buildRateIntervals, calculateDividend, RateRow } from './dividend-calc';
 import { DividendLockService } from './dividend-lock.service';
@@ -99,17 +100,20 @@ export class DividendReportService {
       const provisional: Array<{ d: string; orders: string; base_cents: string }> = lock.locked
         ? []
         : await manager.query(
-            `SELECT to_char(((o.delivered_at + ($4::int * INTERVAL '1 day')) AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS d,
+            `SELECT to_char(((o.delivered_at + make_interval(hours => $4::int * 24)) AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS d,
                     COUNT(*)::text AS orders,
                     SUM(FLOOR(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0) * 10000 / (10000 + $3::int)))::text AS base_cents
                FROM orders o
                LEFT JOIN LATERAL (
                  SELECT SUM(ROUND(x.refund_amount * 100)) AS cents FROM rma_requests x WHERE x.order_id = o.id AND x.status = 'COMPLETED'
                ) r ON TRUE
-              WHERE o.status = 'DELIVERED' AND o.sales_eligible_at IS NULL AND o.delivered_at IS NOT NULL
-                AND o.delivered_at + ($4::int * INTERVAL '1 day') >= $1 AND o.delivered_at + ($4::int * INTERVAL '1 day') < $2
+              -- the same gates as the real eligibility (OrderSalesEligibilityService.isEligibleCandidate): paid, delivered, no open return /
+              -- refund request. 168 h (not a calendar day) = the UTC maths of rmaWindowEndsAt, whatever the session time zone.
+              WHERE o.status = 'DELIVERED' AND o.sales_eligible_at IS NULL AND o.delivered_at IS NOT NULL AND o.paid_at IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM rma_requests a WHERE a.order_id = o.id AND a.status::text = ANY($5::text[]))
+                AND o.delivered_at + make_interval(hours => $4::int * 24) >= $1 AND o.delivered_at + make_interval(hours => $4::int * 24) < $2
               GROUP BY 1 ORDER BY 1`,
-            [start, end, taxBps, RMA_WINDOW_DAYS],
+            [start, end, taxBps, RMA_WINDOW_DAYS, [...ACTIVE_RMA_STATUSES]],
           );
       const entries = await loadEntryLites(manager, quarter);
       return { rateRows, daily, provisional, pendingRefundOrders: num(pending[0]?.n), entries };
