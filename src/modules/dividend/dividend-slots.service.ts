@@ -200,13 +200,24 @@ export class DividendSlotsService {
           requested: slots,
         });
       }
-      if (from.expiresAt) {
-        throw dividendInsufficient('Expiring slots cannot be transferred; the source holding has an expiry', {
-          expiresAt: from.expiresAt.toISOString(),
-        });
-      }
+      // A holding has ONE expiry for all its slots. The moved slots keep the expiry of the source (null = none); the source keeps its
+      // expiry for what is left. The receiver can only take them when that does not mix two expiries in one holding: it is empty
+      // (it gets the moved slots' expiry) or its slots already expire at the very same moment. Otherwise the moved slots would silently
+      // start expiring (or stop expiring) with the receiver's: refuse and say why.
       const toBase = to?.slots ?? 0;
-      const toExpiry = to && to.slots > 0 ? to.expiresAt : null;
+      const toExpiry = toBase > 0 ? to!.expiresAt : null;
+      const movedExpiry = from.expiresAt;
+      if (toBase > 0 && (movedExpiry?.getTime() ?? null) !== (toExpiry?.getTime() ?? null)) {
+        throw dividendInvalid(
+          'The receiving account holds slots with a different expiry; one holding has one expiry, so slots with another expiry cannot be added to it',
+          {
+            field: 'toUserId',
+            movedExpiresAt: movedExpiry ? movedExpiry.toISOString() : null,
+            receiverExpiresAt: toExpiry ? toExpiry.toISOString() : null,
+          },
+        );
+      }
+      const outExpiry = from.slots - slots > 0 ? from.expiresAt : null;
       const transferId = randomUUID();
       const insert = (userId: string, newSlots: number, expires: Date | null, kind: string, counterparty: string) =>
         manager.query(
@@ -215,8 +226,8 @@ export class DividendSlotsService {
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ${ENTRY_COLUMNS}`,
           [userId, quarter, newSlots, expires, kind, transferId, counterparty, reason, actor.id],
         ) as Promise<EntryDbRow[]>;
-      const [outLeg] = await insert(fromUserId, from.slots - slots, null, 'TRANSFER_OUT', toUserId);
-      const [inLeg] = await insert(toUserId, toBase + slots, toExpiry, 'TRANSFER_IN', fromUserId);
+      const [outLeg] = await insert(fromUserId, from.slots - slots, outExpiry, 'TRANSFER_OUT', toUserId);
+      const [inLeg] = await insert(toUserId, toBase + slots, movedExpiry, 'TRANSFER_IN', fromUserId);
       this.assertCaps(entries, [toEntryLite(outLeg), toEntryLite(inLeg)], quarter, now, caps);
       return { transferId, outLeg, inLeg, fromBefore: from.slots, toBefore: toBase };
     });
