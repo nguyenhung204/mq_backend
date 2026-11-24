@@ -109,6 +109,14 @@ export class DividendSlotsService {
           field: 'expiresAt',
         });
       }
+      // The dividend uses the slots held at the END of the quarter: a holding that expires on or before that instant is worth 0
+      // there, so it would never be paid (and it would slip past the per-account cap, which is checked on the same holdings).
+      if (expiresAt.getTime() <= quarterRangeSettlement(quarter).end.getTime()) {
+        throw dividendInvalid(
+          'expiresAt must be after the end of the quarter the change applies from: slots that expire earlier count as 0 at quarter end and would never be paid',
+          { field: 'expiresAt', quarterEnd: quarterRangeSettlement(quarter).end.toISOString() },
+        );
+      }
     }
     const caps = await this.caps();
 

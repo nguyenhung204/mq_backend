@@ -294,10 +294,28 @@ const URL = process.env.TEST_DB_URL;
 
     it('expiry: slots stop counting at the end of the quarter they expire in; earlier quarters keep them', async () => {
       await user(1);
-      await slots.setSlots(ADMIN, { userId: U(1), slots: 5, expiresAt: new Date('2026-12-15T00:00:00Z'), reason: 'trial' });
-      expect((await slots.holdings('2026Q4')).items).toEqual([expect.objectContaining({ slots: 0, expiresAt: '2026-12-15T00:00:00.000Z' })]);
+      // expires inside 2027Q1: 2026Q4 still holds the 5 slots at its end, 2027Q1 holds 0
+      await slots.setSlots(ADMIN, { userId: U(1), slots: 5, expiresAt: new Date('2027-02-15T00:00:00Z'), reason: 'trial' });
+      expect((await slots.holdings('2026Q4')).items).toEqual([expect.objectContaining({ slots: 5, expiresAt: '2027-02-15T00:00:00.000Z' })]);
+      expect((await slots.holdings('2027Q1')).items).toEqual([expect.objectContaining({ slots: 0, expiresAt: '2027-02-15T00:00:00.000Z' })]);
       const entries = await ds.query(`SELECT slots, expires_at FROM dividend_slot_entries`);
       expect(entries).toHaveLength(1); // expiry is data, no row was rewritten
+    });
+
+    it('an expiry on or before the end of the quarter it applies from is refused: such slots count 0 at quarter end (and would slip past the cap)', async () => {
+      await user(1);
+      for (const at of ['2026-12-15T00:00:00Z', '2026-12-31T16:00:00Z' /* exactly the end of 2026Q4 (Taipei) */]) {
+        await expect(slots.setSlots(ADMIN, { userId: U(1), slots: 1000, expiresAt: new Date(at), reason: 'x' })).rejects.toMatchObject({
+          response: { error: { code: 'DIVIDEND_INPUT_INVALID' } },
+        });
+      }
+      // one millisecond after the end is accepted (and then the cap of 100 binds)
+      caps = { maxSlotsPerAccount: 100, maxTotalSlots: null };
+      await expect(slots.setSlots(ADMIN, { userId: U(1), slots: 1000, expiresAt: new Date('2026-12-31T16:00:00.001Z'), reason: 'x' })).rejects.toMatchObject({
+        response: { error: { code: 'DIVIDEND_SLOT_CAP_EXCEEDED' } },
+      });
+      await slots.setSlots(ADMIN, { userId: U(1), slots: 100, expiresAt: new Date('2026-12-31T16:00:00.001Z'), reason: 'x' });
+      expect(await ds.query(`SELECT count(*)::int AS n FROM dividend_slot_entries`)).toEqual([{ n: 1 }]);
     });
 
     it('caps from settings: per-account and total bind new writes (set and transfer receiver)', async () => {
