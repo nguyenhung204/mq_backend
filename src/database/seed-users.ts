@@ -1,3 +1,6 @@
+/**
+ * Role accounts (admin, accountant, CS, warehouse, seller, buyer ...). CREATE-ONLY unless SEED_UPDATE_EXISTING=1.
+ */
 import 'dotenv/config';
 import * as argon2 from 'argon2';
 import { DataSource } from 'typeorm';
@@ -106,6 +109,12 @@ async function seed(): Promise<void> {
   for (const item of seedUsers) {
     const email = item.email.toLowerCase();
     const existing = await usersRepository.findOne({ where: { email } });
+    // CREATE-ONLY by default: an account that already exists keeps its password, roles and status (a deploy on a database in
+    // use must not reset what people have changed). SEED_UPDATE_EXISTING=1 re-applies the seed values (throw-away databases).
+    if (existing && process.env.SEED_UPDATE_EXISTING !== '1') {
+      console.log(`  exists   ${email.padEnd(28)} left unchanged`);
+      continue;
+    }
     const passwordHash = await hashPassword(item.password);
 
     if (existing) {

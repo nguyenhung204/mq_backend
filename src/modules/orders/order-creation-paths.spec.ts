@@ -48,6 +48,7 @@ describe('order creation paths (C3a INV-G8)', () => {
       [
         'database/seed-demo.ts',
         'database/seed-ucase-commission.ts',
+        'database/seeding/dividend-q3-demo.ts',
         'modules/orders/checkout/checkout.service.ts',
         'modules/orders/shared/order.repository.ts',
       ].sort(),
