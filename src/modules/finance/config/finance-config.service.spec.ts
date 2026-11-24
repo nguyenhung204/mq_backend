@@ -32,6 +32,28 @@ describe('FinanceConfigService', () => {
     audit as unknown as AuditLogger,
   );
 
+  describe('getGlobalFundPercent', () => {
+    it.each([
+      ['2.0000', 0.02],
+      ['0.0000', 0], // an admin who saved 0% gets no fund, not the 2% fallback
+      ['0', 0],
+      ['5.5000', 0.055],
+      ['100.0000', 1],
+    ])('active commissionPercent %s -> %s', async (stored, expected) => {
+      repo.findActive.mockResolvedValueOnce({ commissionPercent: stored });
+      expect(await service.getGlobalFundPercent()).toBe(expected);
+    });
+
+    it('no active config, or an unreadable / negative value -> the 2% fallback', async () => {
+      repo.findActive.mockResolvedValueOnce(null);
+      expect(await service.getGlobalFundPercent()).toBe(0.02);
+      for (const bad of ['abc', '-1', 'NaN']) {
+        repo.findActive.mockResolvedValueOnce({ commissionPercent: bad });
+        expect(await service.getGlobalFundPercent()).toBe(0.02);
+      }
+    });
+  });
+
   const superAdmin: AuthUser = {
     id: 'sa-1',
     email: 'sa@example.com',

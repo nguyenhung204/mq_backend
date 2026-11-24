@@ -163,7 +163,9 @@ export class FinanceConfigService {
     const active = await this.repo.findActive();
     if (!active) return 0.02;
     const pct = Number(active.commissionPercent);
-    if (!Number.isFinite(pct) || pct <= 0) return 0.02;
+    // 0 is a valid percent (M13: [0, 100]): an admin who saves 0% means no fund, not the 2% fallback. Only a missing or
+    // unreadable value falls back.
+    if (!Number.isFinite(pct) || pct < 0) return 0.02;
     return pct / 100;
   }
 

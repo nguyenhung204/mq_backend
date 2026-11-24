@@ -367,6 +367,16 @@ describe('QuarterlyGlobalFundJob', () => {
       );
     });
 
+    it('fund percent 0% pays nothing (an admin who saved 0 means no fund)', async () => {
+      setupGmv('100000.00');
+      financeConfig.getGlobalFundPercent.mockResolvedValue(0);
+      users.find.mockResolvedValue([member('u1', 5)]);
+      await job.ensureRankSnapshot(Q);
+      await job.payGlobalFunds(Q, FX_LOCK as never);
+      expect(commissions.creditIdempotent).not.toHaveBeenCalled();
+      expect(globalSettlements.save).toHaveBeenCalledWith(expect.objectContaining({ poolAmount: '0.00', paidTotal: '0.00' }));
+    });
+
     it('LOCKED tại snapshot không chia quỹ', async () => {
       setupGmv('100000.00');
       rankConfig.getGlobalFundTiers.mockResolvedValue([5]);
