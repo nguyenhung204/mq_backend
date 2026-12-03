@@ -6,8 +6,8 @@ import { UserRole } from '../../../common/constants/user-role';
 import { RmaRefundAmountInvalidException } from '../../../common/errors/domain.exceptions';
 import { RmaService } from './rma.service';
 
-/** R3: partial refund must not mark the order REFUNDED, must not reverse commissions. */
-describe('RmaService partial refund (R3)', () => {
+/** MQ-02: only whole-order refunds are approved. Completion still handles partial rows approved before MQ-02. */
+describe('RmaService refund amount (MQ-02)', () => {
   const dataSource = { transaction: jest.fn() };
   const rmaRepo = {
     findById: jest.fn(),
@@ -109,106 +109,55 @@ describe('RmaService partial refund (R3)', () => {
   describe('approve', () => {
     beforeEach(() => rmaRepo.findById.mockResolvedValue({ ...rmaBase }));
 
-    it('stores a partial amount (2 decimals) and flags it partial in the audit row', async () => {
+    it.each([
+      [[UserRole.SELLER]],
+      [[UserRole.ADMIN]],
+      [[UserRole.SUPER_ADMIN]],
+      [[UserRole.CS]],
+      [[UserRole.WAREHOUSE]],
+    ])('MQ-02: roles %j cannot refund less or more than the total, nothing is written', async (roles) => {
+      for (const amt of ['250.00', '999.99', '1000.01', '0']) {
+        withManagerRows(rmaBase, orderBase);
+        await expect(service.approve('s', roles, 'rma-1', undefined, amt)).rejects.toMatchObject({
+          response: { error: { code: 'RMA_PARTIAL_REFUND_NOT_ALLOWED' } },
+        });
+      }
+      expect(orderRepo.save).not.toHaveBeenCalled();
+      expect(rmaRepo.save).not.toHaveBeenCalled();
+    });
+
+    it.each([[undefined], ['1000'], ['1000.00']])('amount %s approves the whole total, kept verbatim', async (amt) => {
       withManagerRows(rmaBase, orderBase);
-      const r = await service.approve('s', [UserRole.ADMIN], 'rma-1', 'ok', '250.5');
-      expect(r.data.refundAmount).toBe('250.50');
+      const r = await service.approve('s', [UserRole.SELLER], 'rma-1', 'ok', amt);
+      expect(r.data.refundAmount).toBe('1000.00');
       expect(r.data.refundCurrency).toBe('TWD');
       expect(orderRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({ status: OrderStatus.REFUND_APPROVED }),
         expect.anything(),
       );
-      expect(audit.info).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: 'rma.approve',
-          meta: expect.objectContaining({ partial: true, refundAmount: '250.50' }),
-        }),
-      );
     });
 
-    // C1-3 (client E4), narrowed by review: the amount decides third-party commission clawback, so it is
-    // gated in the SERVICE (both approve routes): ADMIN / SUPER_ADMIN, or the seller of the shop.
-    it.each([[[UserRole.SELLER]], [[UserRole.ADMIN]], [[UserRole.SUPER_ADMIN]]])(
-      'roles %j may set a partial refundAmount',
-      async (roles) => {
-        withManagerRows(rmaBase, orderBase);
-        const r = await service.approve('s', roles, 'rma-1', undefined, '250.00');
-        expect(r.data.refundAmount).toBe('250.00');
-        expect(audit.info).toHaveBeenCalledWith(
-          expect.objectContaining({ meta: expect.objectContaining({ partial: true }) }),
-        );
-      },
-    );
-
-    it.each([
-      [[UserRole.CS]],
-      [[UserRole.WAREHOUSE]],
-      [[UserRole.ACCOUNTANT]],
-      [[UserRole.SELLER, UserRole.CS]],
-      [[UserRole.SELLER, UserRole.WAREHOUSE]],
-      [[UserRole.BUYER]],
-    ])('roles %j cannot set refundAmount (RMA_REFUND_AMOUNT_INVALID), nothing is written', async (roles) => {
-      withManagerRows(rmaBase, orderBase);
-      await expect(service.approve('s', roles, 'rma-1', undefined, '250.00')).rejects.toMatchObject({
-        response: { error: { code: 'RMA_REFUND_AMOUNT_INVALID' } },
-      });
-      expect(orderRepo.save).not.toHaveBeenCalled();
-      expect(rmaRepo.save).not.toHaveBeenCalled();
-    });
-
-    it('CS / WAREHOUSE may still approve the full remaining amount (no refundAmount)', async () => {
-      for (const role of [UserRole.CS, UserRole.WAREHOUSE]) {
-        withManagerRows(rmaBase, orderBase);
-        const r = await service.approve('s', [role], 'rma-1');
-        expect(r.data.refundAmount).toBe('1000.00');
-      }
-    });
-
-    it('a seller is still bound by the remaining amount and by shop access', async () => {
-      withManagerRows(rmaBase, orderBase);
-      await expect(service.approve('s', [UserRole.SELLER], 'rma-1', undefined, '1000.01')).rejects.toBeInstanceOf(
-        RmaRefundAmountInvalidException,
-      );
-      expect(orderRepo.save).not.toHaveBeenCalled();
+    it('shop access is still required', async () => {
       withManagerRows(rmaBase, orderBase);
       access.assertResourceAccess.mockRejectedValueOnce(new Error('not your shop'));
-      await expect(service.approve('other', [UserRole.SELLER], 'rma-1', undefined, '10.00')).rejects.toBeDefined();
+      await expect(service.approve('other', [UserRole.SELLER], 'rma-1')).rejects.toBeDefined();
       expect(rmaRepo.save).not.toHaveBeenCalled();
     });
 
-    it('a seller approving without refundAmount still gets the full-refund approve', async () => {
-      withManagerRows(rmaBase, orderBase);
-      const r = await service.approve('s', [UserRole.SELLER], 'rma-1');
-      expect(r.data.refundAmount).toBe('1000.00');
-    });
-
-    it('default is the whole total, kept verbatim, and not partial', async () => {
-      withManagerRows(rmaBase, orderBase);
-      const r = await service.approve('s', [UserRole.SELLER], 'rma-1');
-      expect(r.data.refundAmount).toBe('1000.00');
-      expect(audit.info).toHaveBeenCalledWith(
-        expect.objectContaining({ meta: expect.objectContaining({ partial: false }) }),
-      );
-    });
-
-    it.each(['1000.01', '0', '0.00', '99999'])('rejects %s (above the total or not positive)', async (amt) => {
-      withManagerRows(rmaBase, orderBase);
-      await expect(service.approve('s', [UserRole.ADMIN], 'rma-1', undefined, amt)).rejects.toBeInstanceOf(
-        RmaRefundAmountInvalidException,
-      );
-      expect(orderRepo.save).not.toHaveBeenCalled();
-      expect(rmaRepo.save).not.toHaveBeenCalled();
-    });
-
-    it('the amount already refunded by an earlier completed RMA counts against the total', async () => {
+    it('an order with a pre-MQ-02 partial refund: approving refunds exactly what is left', async () => {
       rmaRepo.sumCompletedRefundCents.mockResolvedValue(40000);
       withManagerRows(rmaBase, orderBase);
-      const def = await service.approve('s', [UserRole.SELLER], 'rma-1');
-      expect(def.data.refundAmount).toBe('600.00');
+      const r = await service.approve('s', [UserRole.SELLER], 'rma-1');
+      expect(r.data.refundAmount).toBe('600.00');
+    });
+
+    it('nothing left to refund: RMA_REFUND_AMOUNT_INVALID', async () => {
+      rmaRepo.sumCompletedRefundCents.mockResolvedValue(100000);
       withManagerRows(rmaBase, orderBase);
-      await expect(
-        service.approve('s', [UserRole.SUPER_ADMIN], 'rma-1', undefined, '600.01'),
-      ).rejects.toBeInstanceOf(RmaRefundAmountInvalidException);
+      await expect(service.approve('s', [UserRole.ADMIN], 'rma-1')).rejects.toBeInstanceOf(
+        RmaRefundAmountInvalidException,
+      );
+      expect(rmaRepo.save).not.toHaveBeenCalled();
     });
   });
 

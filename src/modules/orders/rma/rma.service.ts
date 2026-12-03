@@ -28,6 +28,7 @@ import {
   RmaNotFoundException,
   RmaEscalationRequiredException,
   RmaNotPendingException,
+  RmaPartialRefundNotAllowedException,
   RmaRefundAmountInvalidException,
   RmaWindowExpiredException,
 } from '../../../common/errors/domain.exceptions';
@@ -380,17 +381,7 @@ export class RmaService {
       throw new RmaNotPendingException();
     }
     await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
-    // Choosing the amount decides how much third-party commission is clawed back, so it is gated HERE
-    // (every route and caller): ADMIN / SUPER_ADMIN, or a seller of THIS shop (the access check above
-    // enforced the shop for SHOP scope) who holds no ALL-scope staff role (CS / WAREHOUSE / ACCOUNTANT: the ALL scopes
-    // of PLATFORM staff reach any shop's RMA; staff bound to a shop reach only their own, N1).
-    if (refundAmount !== undefined && !this.mayChooseRefundAmount(actorRoles)) {
-      throw new RmaRefundAmountInvalidException(
-        'Only ADMIN / SUPER_ADMIN or the seller of the shop may set a partial refundAmount',
-      );
-    }
-
-    const { rma, order, partial } = await this.dataSource.transaction(async (manager) => {
+    const { rma, order } = await this.dataSource.transaction(async (manager) => {
       const rma = await manager.findOne(RmaRequest, {
         where: { id: rmaId },
         lock: { mode: 'pessimistic_write' },
@@ -409,23 +400,23 @@ export class RmaService {
         throw new RmaNotAllowedException();
       }
 
-      // R3: refundAmount <= what is left of the order total (default: all of it).
-      // Compared in cents; earlier COMPLETED partial refunds of the order count.
+      // MQ-02: only a whole order is refunded. A caller may still send the amount, but only the order total.
+      if (refundAmount !== undefined && moneyToCents(refundAmount) !== moneyToCents(order.total)) {
+        throw new RmaPartialRefundNotAllowedException({ orderTotal: order.total, requested: refundAmount });
+      }
+      // What is left is refunded. It is below the total only for an order with a partial refund from before MQ-02.
       const priorCents = await this.rmaRepo.sumCompletedRefundCents(
         order.id,
         rma.id,
         manager,
       );
-      const decision = decideRefundCents(order.total, priorCents, refundAmount);
+      const decision = decideRefundCents(order.total, priorCents);
       if (!decision) {
-        throw new RmaRefundAmountInvalidException(
-          'refundAmount must be greater than 0 and at most the amount still refundable on the order',
-          {
-            orderTotal: order.total,
-            alreadyRefunded: centsToMoney(priorCents),
-            requested: refundAmount ?? null,
-          },
-        );
+        throw new RmaRefundAmountInvalidException('Nothing is left to refund on this order', {
+          orderTotal: order.total,
+          alreadyRefunded: centsToMoney(priorCents),
+          requested: refundAmount ?? null,
+        });
       }
 
       const fromStatus = order.status;
@@ -445,20 +436,13 @@ export class RmaService {
 
       this.applyStatus(rma, RmaStatus.APPROVED);
       // S3/R3: record what is owed (default the whole remaining total); no wallet movement.
-      rma.refundAmount =
-        refundAmount === undefined && priorCents === 0
-          ? order.total
-          : centsToMoney(decision.refundCents);
+      rma.refundAmount = priorCents === 0 ? order.total : centsToMoney(decision.refundCents);
       rma.refundCurrency = order.currency;
       rma.reviewerId = actorId;
       rma.reviewNote = note ?? null;
       rma.decidedAt = new Date();
       const savedRma = await this.rmaRepo.save(rma, manager);
-      return {
-        rma: savedRma,
-        order,
-        partial: !isFullRefund(decision.totalCents, priorCents, decision.refundCents),
-      };
+      return { rma: savedRma, order };
     });
 
     await this.notifyBuyerDecision(rma, order, true);
@@ -474,7 +458,6 @@ export class RmaService {
         orderId: order.id,
         refundAmount: rma.refundAmount,
         refundCurrency: rma.refundCurrency,
-        partial,
       },
     });
 
@@ -1789,6 +1772,7 @@ export class RmaService {
         }
       }
 
+      // MQ-02: new refunds are always whole. The partial branch only serves rows approved before MQ-02 with a smaller amount.
       // R3: a refund below what is left of the order total is PARTIAL. The order
       // goes back to DELIVERED (same pattern as a closed RMA) and keeps its sales
       // eligibility: no REFUNDED status, no clearOnRefund. Its commissions are
@@ -1992,12 +1976,6 @@ export class RmaService {
     const existing = await this.requireRma(rmaId);
     await this.access.assertStaffShopConfinement(actorId, actorRoles, existing.shopId);
     return existing;
-  }
-
-  private mayChooseRefundAmount(roles: UserRole[]): boolean {
-    if (roles.some((r) => r === UserRole.ADMIN || r === UserRole.SUPER_ADMIN)) return true;
-    const allScopeStaff = [UserRole.CS, UserRole.WAREHOUSE, UserRole.ACCOUNTANT];
-    return roles.includes(UserRole.SELLER) && !roles.some((r) => allScopeStaff.includes(r));
   }
 
   private async assertShopOrReviewAccess(

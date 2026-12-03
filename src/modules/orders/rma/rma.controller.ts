@@ -81,7 +81,6 @@ export class RmaController {
     @Param('rmaId', ParseUUIDPipe) rmaId: string,
     @Body() dto: ApproveRmaDto,
   ) {
-    // C1-3: the seller of the shop may choose a partial refundAmount (<= remaining)
     return this.rmaService.approve(user.id, user.roles, rmaId, dto.note, dto.refundAmount);
   }
 

@@ -143,7 +143,6 @@ export class AccountingExportService {
         'source',
         'source_ref',
         'status_now',
-        'is_partial',
         'shop_id',
         'shop_name',
         'buyer_id',
@@ -244,7 +243,7 @@ export class AccountingExportService {
         params.push(size);
         const rows = await q(
           `SELECT c.id AS case_id, c.created_at::text AS k, c.created_at, o.code AS order_code, c.source_type, c.source_id, c.status AS status_now,
-                  c.is_partial, c.shop_id, s.name AS shop_name, c.buyer_id, b.full_name AS buyer_name, b.email AS buyer_email,
+                  c.shop_id, s.name AS shop_name, c.buyer_id, b.full_name AS buyer_name, b.email AS buyer_email,
                   e.seq, e.at AS event_at, e.kind, e.from_status, e.to_status, e.actor_role, e.actor_id, e.on_behalf_of, e.note, e.reference,
                   c.amount_cents::text AS amount_cents, c.currency, c.display_amount_cents::text AS display_cents, c.display_currency, c.fx_rate, o.region_code AS region
            ${EV} ${where} ORDER BY c.created_at, c.id, e.seq LIMIT $${params.length}`,
@@ -262,7 +261,6 @@ export class AccountingExportService {
         str(r.source_type),
         str(r.source_id),
         str(r.status_now),
-        r.is_partial ? 'true' : 'false',
         str(r.shop_id),
         str(r.shop_name),
         str(r.buyer_id),

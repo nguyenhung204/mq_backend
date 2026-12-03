@@ -635,6 +635,18 @@ export class RmaRefundAmountInvalidException extends DomainException {
   }
 }
 
+/** MQ-02: only a whole order can be refunded. */
+export class RmaPartialRefundNotAllowedException extends DomainException {
+  constructor(details?: unknown) {
+    super(
+      ErrorCode.RMA_PARTIAL_REFUND_NOT_ALLOWED,
+      'Partial refunds are not allowed: the whole order is refunded (omit refundAmount)',
+      HttpStatus.BAD_REQUEST,
+      details,
+    );
+  }
+}
+
 export class InvalidRmaEvidenceException extends DomainException {
   constructor(message = 'Invalid RMA evidence image') {
     super(ErrorCode.INVALID_RMA_EVIDENCE, message, HttpStatus.BAD_REQUEST);

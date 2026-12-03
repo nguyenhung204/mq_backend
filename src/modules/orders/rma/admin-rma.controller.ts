@@ -62,7 +62,7 @@ export class AdminRmaController {
   @Post(':rmaId/approve')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.PROCESS_RMA)
-  @ApiOperation({ summary: 'Admin override approve REQUESTED RMA; optional partial refundAmount (<= remaining)' })
+  @ApiOperation({ summary: 'Admin override approve REQUESTED RMA; always refunds the whole order' })
   approve(
     @CurrentUser() user: AuthUser,
     @Param('rmaId', ParseUUIDPipe) rmaId: string,

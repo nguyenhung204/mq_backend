@@ -61,9 +61,9 @@ import { RmaService } from './rma.service';
  * Sources (spec text):
  *  - RMA window: 7 days after delivery (order.constants RMA_WINDOW_DAYS = 7; Dac_ta "het thoi han tra hang"; TEST-GUIDE C1-e).
  *    SPEC AMBIGUOUS: the text says "within 7 days", it does not say whether the exact 7x24h instant still counts.
- *  - TEST-GUIDE C1-a: partial refundAmount: ADMIN or the SELLER of the shop; CS / WAREHOUSE with an amount -> 400 RMA_REFUND_AMOUNT_INVALID;
- *    CS without an amount (full) is allowed. Decision "RBAC matrix on the server is right".
- *  - TEST-GUIDE C1-b: clawback floor(C x R_cum / T) - previous, refunds add up; full refund = 100%.
+ *  - MQ-02 (replaces C1-a): whole-order refunds only; any amount other than the total -> 400 RMA_PARTIAL_REFUND_NOT_ALLOWED.
+ *    CS may approve. Decision "RBAC matrix on the server is right".
+ *  - TEST-GUIDE C1-b (now only for partial rows approved before MQ-02): clawback floor(C x R_cum / T) - previous, refunds add up; full refund = 100%.
  *  - TEST-GUIDE C2-a: case OPEN -> SELLER_MARKED_PAID -> buyer confirm -> CLOSED; 3 disputes then 409 DISPUTE_LIMIT; override needs a reason;
  *    the shop owner who is also the buyer cannot confirm alone; the events are append-only.
  */
@@ -204,6 +204,11 @@ const URL = process.env.TEST_DB_URL;
       type: CommissionType.REFERRAL, beneficiaryUserId: user, beneficiaryRank: 3, payoutAmount: twd, baseAmount: subtotal, ratePercent: 5,
       idempotencyKey: `REFERRAL:${orderId}`, sourceOrderId: orderId, sourceBuyerId: buyer,
     });
+  /** A partial refund as approved before MQ-02: the API no longer creates one, so the stored amount is rewritten. */
+  async function approveLegacyPartial(seller: string, rmaId: string, amount: string) {
+    await rmaSvc.approve(seller, [UserRole.SELLER], rmaId, 'partial');
+    await ds.query(`UPDATE rma_requests SET refund_amount = $1 WHERE id = $2`, [amount, rmaId]);
+  }
   /** approve -> ship -> receive -> accept: the RMA is REFUND_PENDING and its case is OPEN */
   async function toRefundPending(rmaId: string, buyer: string, seller: string) {
     await rmaSvc.markReturnShipped(buyer, [UserRole.BUYER], rmaId, { trackingCode: `TRK-${rmaId.slice(0, 4)}` });
@@ -253,9 +258,9 @@ const URL = process.env.TEST_DB_URL;
   });
 
   // ===========================================================================================
-  // R. who may approve, whole and partial (real RBAC + shop access)
+  // R. who may approve; only the whole order (real RBAC + shop access)
   // ===========================================================================================
-  describe('R approve: whole / partial by role (real RBAC)', () => {
+  describe('R approve: whole order only, by role (real RBAC)', () => {
     type Who = { name: string; roles: UserRole[]; own?: 'A' | 'B' };
     const people: Who[] = [
       { name: 'seller of the shop', roles: [UserRole.SELLER], own: 'A' },
@@ -268,10 +273,7 @@ const URL = process.env.TEST_DB_URL;
       { name: 'SELLER + CS', roles: [UserRole.SELLER, UserRole.CS], own: 'A' },
       { name: 'BUYER', roles: [UserRole.BUYER] },
     ];
-    // ACCOUNTANT has no PROCESS_RMA cell in the server matrix (decision: the matrix is right), so it is refused before the amount rule
-    // (FORBIDDEN, not RMA_REFUND_AMOUNT_INVALID) with or without an amount. The amount is blocked for it either way.
-    // PARTIAL (with an amount): who may. Decision: ADMIN / SUPER_ADMIN, or the seller of THIS shop without staff roles.
-    const mayPartial = new Set(['seller of the shop', 'ADMIN', 'SUPER_ADMIN']);
+    // ACCOUNTANT has no PROCESS_RMA cell in the server matrix (decision: the matrix is right), so it is refused with FORBIDDEN.
     // WHOLE (no amount): the seller of the shop and every staff role that reaches the RMA; not another shop's seller, not a buyer.
     const mayWhole = new Set(['seller of the shop', 'ADMIN', 'SUPER_ADMIN', 'CS', 'WAREHOUSE', 'SELLER + CS']);
 
@@ -292,22 +294,13 @@ const URL = process.env.TEST_DB_URL;
       expect(await ds.getRepository(OrderStatusHistory).count({ where: { orderId, toStatus: OrderStatus.REFUND_APPROVED } })).toBe(0);
     };
 
-    it.each(people.map((p) => [p.name, p] as const))('%s: PARTIAL approve (250.00 of 1000.00)', async (_n, who) => {
+    it.each(people.map((p) => [p.name, p] as const))('%s: PARTIAL approve (250.00 of 1000.00) is refused', async (_n, who) => {
       const { o, rma, actor } = await setup(who);
-      const attempt = rmaSvc.approve(actor, who.roles, rma.id, 'ok', '250.00');
-      if (mayPartial.has(who.name)) {
-        const r = await attempt;
-        expect(r.data.refundAmount).toBe('250.00');
-        expect((await orderRow(o.id)).status).toBe(OrderStatus.REFUND_APPROVED);
-        expect((await orderRow(o.id)).total).toBe('1000.00');
-      } else {
-        const e = await attempt.then(() => null, (x: unknown) => x);
-        expect(e).not.toBeNull();
-        // CS / WAREHOUSE / ACCOUNTANT / SELLER+CS carrying an amount: the documented code; other refusals (shop access, role) are any refusal
-        if (['CS', 'WAREHOUSE', 'SELLER + CS'].includes(who.name)) expect(code(e)).toBe('RMA_REFUND_AMOUNT_INVALID');
-        if (who.name === 'ACCOUNTANT') expect(code(e)).toBe('FORBIDDEN');
-        await untouched(o.id, rma.id);
-      }
+      const e = await rmaSvc.approve(actor, who.roles, rma.id, 'ok', '250.00').then(() => null, (x: unknown) => x);
+      expect(e).not.toBeNull();
+      if (mayWhole.has(who.name)) expect(code(e)).toBe('RMA_PARTIAL_REFUND_NOT_ALLOWED');
+      if (who.name === 'ACCOUNTANT') expect(code(e)).toBe('FORBIDDEN');
+      await untouched(o.id, rma.id);
     });
 
     it.each(people.map((p) => [p.name, p] as const))('%s: WHOLE approve (no amount)', async (_n, who) => {
@@ -335,7 +328,7 @@ const URL = process.env.TEST_DB_URL;
   });
 
   // ===========================================================================================
-  // L. lifecycle: partial then the rest, commission clawback by the oracle, case, CSV
+  // L. an order partially refunded BEFORE MQ-02: the rest is refunded, commission clawback by the oracle, case, CSV
   // ===========================================================================================
   it('L1 lifecycle: partial 3333.33, then the whole remaining 6656.67: clawback = floor(C x R_cum / T) - prev at each step, REFUNDED + VOID at the end; refund-case CSV reconciles', async () => {
     const upline = await mkUser('upline', [UserRole.SELLER]);
@@ -348,9 +341,9 @@ const URL = process.env.TEST_DB_URL;
     const ref = await referral(upline, buyer, o.id, 499.5, 9990); // 499.50 points
     const C = c100('499.50');
 
-    // ---- partial #1 (the seller chooses the amount)
+    // ---- partial #1, approved before MQ-02
     const rma1 = (await createRma(buyer, o.id)).data;
-    await rmaSvc.approve(sellerOwner, [UserRole.SELLER], rma1.id, 'partial', '3333.33');
+    await approveLegacyPartial(sellerOwner, rma1.id, '3333.33');
     const case1 = await toRefundPending(rma1.id, buyer, sellerOwner);
     expect(case1.status).toBe(RefundCaseStatus.OPEN);
     expect(case1.isPartial).toBe(true);
@@ -407,8 +400,7 @@ const URL = process.env.TEST_DB_URL;
     const c1 = data.filter((r) => r.case_id === case1.id);
     expect(c1.map((r) => Number(r.event_seq))).toEqual(c1.map((_r, i) => i + 1)); // 1..n, no gap
     expect(c1[0].event_kind).toBe('CREATED');
-    expect(c1[0].is_partial).toBe('true');
-    expect(data.filter((r) => r.case_id === case2.id)[0].is_partial).toBe('true');
+    expect(rows[0]).not.toContain('is_partial'); // MQ-02: no partial kind in the accounting file
     // hostile text from names / notes / references never starts with = + - @ (apostrophe in front)
     for (const r of data) for (const k of ['buyer_name', 'shop_name', 'note', 'reference'] as const) expect(/^[=+@\t\r]|^-(?!\d+(\.\d+)?$)/.test(r[k])).toBe(false);
     expect(data.some((r) => r.buyer_name === "'@buyer")).toBe(true);
@@ -432,7 +424,7 @@ const URL = process.env.TEST_DB_URL;
     const buyerA = auth(buyer, [UserRole.BUYER]);
     const o = await mkOrder(buyer, shop, '1000.00');
     const rma = (await createRma(buyer, o.id)).data;
-    await rmaSvc.approve(sellerOwner, [UserRole.SELLER], rma.id, 'ok', '400.00');
+    await rmaSvc.approve(sellerOwner, [UserRole.SELLER], rma.id, 'ok');
     const c = await toRefundPending(rma.id, buyer, sellerOwner);
     await cases.markPaid(seller, c.id, { note: 'paid 1' });
     for (let i = 1; i <= 3; i += 1) {
@@ -470,7 +462,7 @@ const URL = process.env.TEST_DB_URL;
     // the shop owner who is also the buyer cannot confirm alone (409 SELF_DEALING)
     const o2 = await mkOrder(sellerOwner, shop, '500.00');
     const rma2 = (await createRma(sellerOwner, o2.id)).data;
-    await rmaSvc.approve(admin, [UserRole.ADMIN], rma2.id, 'ok', '100.00');
+    await rmaSvc.approve(admin, [UserRole.ADMIN], rma2.id, 'ok');
     const c2 = await toRefundPending(rma2.id, sellerOwner, sellerOwner);
     await cases.markPaid(seller, c2.id, { note: 'paid' });
     const self = await cases.confirm(auth(sellerOwner, [UserRole.SELLER, UserRole.BUYER]), c2.id, {}).then(() => null, (x: unknown) => x);

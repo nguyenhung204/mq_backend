@@ -731,7 +731,7 @@ const URL = process.env.TEST_DB_URL;
             : 'FAIL',
       });
 
-      // ── S2: Partial Refunds (Seller chooses amount) + refund_cases CLOSED + floor formula ─
+      // ── S2: partial refunds approved before MQ-02 + refund_cases CLOSED + floor formula ─
       // Recent delivered order (2 days ago, within 7-day RMA window) so RmaService.create succeeds
       const buyer2 = await mkUser({
         email: 'buyer2@mq.test',
@@ -771,7 +771,9 @@ const URL = process.env.TEST_DB_URL;
           bankInfo: { bankName: 'Cathay', accountNumber: '111222', accountName: 'Buyer2' },
         })
       ).data;
-      await rmaSvc.approve(sellerOwner, [UserRole.SELLER], rma1.id, 'Approve 3333.33', '3333.33');
+      // a partial approved before MQ-02: the API no longer creates one, so the stored amount is rewritten
+      await rmaSvc.approve(sellerOwner, [UserRole.SELLER], rma1.id, 'Approve');
+      await ds.query(`UPDATE rma_requests SET refund_amount = '3333.33' WHERE id = $1`, [rma1.id]);
       await rmaSvc.markReturnShipped(buyer2, [UserRole.BUYER], rma1.id, { trackingCode: 'TRK-1' });
       await rmaSvc.markReturnReceived(sellerOwner, [UserRole.SELLER], rma1.id);
       await rmaSvc.acceptReturn(sellerOwner, [UserRole.SELLER], rma1.id);
@@ -818,7 +820,9 @@ const URL = process.env.TEST_DB_URL;
           bankInfo: { bankName: 'Cathay', accountNumber: '111222', accountName: 'Buyer2' },
         })
       ).data;
-      await rmaSvc.approve(sellerOwner, [UserRole.SELLER], rma2.id, 'Approve 2222.22', '2222.22');
+      // a partial approved before MQ-02: the API no longer creates one, so the stored amount is rewritten
+      await rmaSvc.approve(sellerOwner, [UserRole.SELLER], rma2.id, 'Approve');
+      await ds.query(`UPDATE rma_requests SET refund_amount = '2222.22' WHERE id = $1`, [rma2.id]);
       await rmaSvc.markReturnShipped(buyer2, [UserRole.BUYER], rma2.id, { trackingCode: 'TRK-2' });
       await rmaSvc.markReturnReceived(sellerOwner, [UserRole.SELLER], rma2.id);
       await rmaSvc.acceptReturn(sellerOwner, [UserRole.SELLER], rma2.id);
