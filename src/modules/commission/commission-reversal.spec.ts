@@ -3,7 +3,6 @@ import {
   CommissionLedgerStatus,
   CommissionType,
 } from '../../common/constants/commission.constants';
-import { NotificationType } from '../../common/constants/notification-type';
 import { WalletInsufficientBalanceException } from '../../common/errors/domain.exceptions';
 import { WalletTransaction } from '../wallet/entities/wallet-transaction.entity';
 import { CommissionLedgerService } from './commission-ledger.service';
@@ -103,7 +102,7 @@ function makeHarness(opts: { available: number; hold?: boolean }) {
       return tx;
     }),
     debitAvailable: jest.fn(async (input: Row) => {
-      if (wallet.available < Number(input.amount))
+      if (wallet.available < Number(input.amount) && !input.allowNegative)
         throw new WalletInsufficientBalanceException();
       wallet.available -= Number(input.amount);
       wallet.debits.push(input);
@@ -212,45 +211,21 @@ describe('commission reversal (M1, R1)', () => {
       expect(h.walletLedger.debitAvailable).toHaveBeenCalledTimes(1);
     });
 
-    it('shortfall fails closed: no debit, no negative, row stays CREDITED + pending flag, audited, admins notified', async () => {
+    it('shortfall: debits the full amount at once and the wallet goes negative (MQ-04)', async () => {
       process.env.COMMISSION_PAYOUT_HOLD = 'false';
       const h = makeHarness({ available: 0 });
       const row = await credit(h);
       h.wallet.available = 10; // beneficiary already spent 21 of 31
       const rev = await h.svc.reverseBySourceOrderIdempotent('ord-1');
 
-      expect(rev).toBeNull();
-      expect(h.wallet.available).toBe(10);
-      expect(h.wallet.debits).toHaveLength(0);
-      const stored = h.ledgerRows.find((r) => r.id === row.id)!;
-      expect(stored.status).toBe(CommissionLedgerStatus.CREDITED);
-      expect(stored.meta.reversalPending).toBe(true);
-      expect(stored.meta.reversalPendingReason).toBe('insufficient_available_balance');
-      expect(h.audit.error).toHaveBeenCalledWith(
-        expect.objectContaining({ action: 'commission.reversal.failed', resourceId: row.id }),
-      );
-      expect(h.notify.toPayoutStaff).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.any(String),
-        NotificationType.COMMISSION_JOB_FAILED,
-        expect.anything(),
-      );
-      expect(h.ledgerRows.some((r) => String(r.idempotencyKey).startsWith('REVERSE:'))).toBe(false);
-    });
-
-    it('retry after the balance recovers completes the reversal and clears the pending flag', async () => {
-      process.env.COMMISSION_PAYOUT_HOLD = 'false';
-      const h = makeHarness({ available: 0 });
-      const row = await credit(h);
-      h.wallet.available = 10;
-      await h.svc.reverseBySourceOrderIdempotent('ord-1');
-      h.wallet.available = 31;
-      const rev = await h.svc.reverseBySourceOrderIdempotent('ord-1');
       expect(rev?.status).toBe(CommissionLedgerStatus.VOID);
-      expect(h.wallet.available).toBe(0);
+      expect(h.walletLedger.debitAvailable.mock.calls[0][0]).toMatchObject({ amount: '31.00', allowNegative: true });
+      expect(h.wallet.available).toBe(-21);
       const stored = h.ledgerRows.find((r) => r.id === row.id)!;
       expect(stored.status).toBe(CommissionLedgerStatus.VOID);
       expect(stored.meta.reversalPending).toBeUndefined();
+      expect(h.audit.error).not.toHaveBeenCalled();
+      expect(h.notify.toPayoutStaff).not.toHaveBeenCalled();
     });
 
     it('unknown credited points fails closed instead of debiting the TWD amount', async () => {
@@ -290,31 +265,34 @@ describe('commission reversal (M1, R1)', () => {
   describe('M1 retry sweep (ORDER_REFUNDED fires once)', () => {
     // the sweep reads its candidates through ledger.query (served by the harness)
     const withSweepQb = (_h: ReturnType<typeof makeHarness>) => undefined;
+    /** a row left parked on a shortfall by the pre-MQ-04 code */
+    const parkLegacy = (h: ReturnType<typeof makeHarness>) =>
+      Object.assign(h.ledgerRows[0].meta, {
+        reversalPending: true,
+        reversalPendingReason: 'insufficient_available_balance',
+      });
 
     const failedAudits = (h: ReturnType<typeof makeHarness>) =>
       h.audit.error.mock.calls
         .map((c: any[]) => c[0])
         .filter((a: any) => a.action === 'commission.reversal.failed');
 
-    it('N28: a changed shortfall reason on retry is audited once more, the same reason is not', async () => {
+    it('N28: a changed parking reason on retry is audited once more, the same reason is not', async () => {
       process.env.COMMISSION_PAYOUT_HOLD = 'false';
       const h = makeHarness({ available: 0 });
       await credit(h);
-      h.wallet.available = 10;
-      await h.svc.reverseBySourceOrderIdempotent('ord-1'); // parked: insufficient_available_balance
-      withSweepQb(h);
-      await h.svc.retryPendingReversals();
-      expect(failedAudits(h)).toHaveLength(1); // same reason: silent
-      // reason changes: the credit tx and ledger points become unreadable
+      parkLegacy(h);
+      // the credit tx and ledger points are unreadable
       h.walletTxs.length = 0;
       h.ledgerRows[0].walletTxId = 'gone';
       delete h.ledgerRows[0].meta.points;
+      withSweepQb(h);
       await h.svc.retryPendingReversals();
       const audits = failedAudits(h);
-      expect(audits).toHaveLength(2);
-      expect(audits[1]).toMatchObject({ reason: 'credited_points_unknown', meta: expect.objectContaining({ retry: true }) });
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({ reason: 'credited_points_unknown', meta: expect.objectContaining({ retry: true }) });
       await h.svc.retryPendingReversals();
-      expect(failedAudits(h)).toHaveLength(2);
+      expect(failedAudits(h)).toHaveLength(1);
     });
 
     describe('unexpected errors on retry (N26, N29, stale meta)', () => {
@@ -322,11 +300,9 @@ describe('commission reversal (M1, R1)', () => {
         process.env.COMMISSION_PAYOUT_HOLD = 'false';
         const h = makeHarness({ available: 0 });
         await credit(h);
-        h.wallet.available = 10;
-        await h.svc.reverseBySourceOrderIdempotent('ord-1');
+        parkLegacy(h);
         withSweepQb(h);
         h.audit.error.mockClear();
-        h.wallet.available = 100; // enough, but the debit blows up
         return h;
       };
 
@@ -412,17 +388,6 @@ describe('commission reversal (M1, R1)', () => {
         expect(failedAudits(h)).toHaveLength(1);
       });
 
-      it('parking again for a balance shortfall replaces the stale error marker', async () => {
-        const h = await parked();
-        h.walletLedger.debitAvailable.mockRejectedValueOnce(new Error('boom'));
-        await h.svc.retryPendingReversals();
-        expect(h.ledgerRows[0].meta.reversalRetryError).toBe('boom');
-        h.walletLedger.debitAvailable.mockRejectedValueOnce(new WalletInsufficientBalanceException());
-        await h.svc.retryPendingReversals();
-        expect(h.ledgerRows[0].meta.reversalPending).toBe(true);
-        expect(h.ledgerRows[0].meta.reversalRetryError).toBeUndefined();
-      });
-
       it('a later successful reversal clears the stale error marker', async () => {
         const h = await parked();
         h.walletLedger.debitAvailable.mockRejectedValueOnce(new Error('boom'));
@@ -436,9 +401,11 @@ describe('commission reversal (M1, R1)', () => {
 
     it('hourly retries of a still-stuck row do not add audit rows (retention-exempt action)', async () => {
       process.env.COMMISSION_PAYOUT_HOLD = 'false';
-      const h = makeHarness({ available: 0 });
+      const h = makeHarness({ available: 50 });
       await credit(h);
-      h.wallet.available = 10;
+      h.walletTxs.length = 0;
+      h.ledgerRows[0].walletTxId = 'gone';
+      delete h.ledgerRows[0].meta.points;
       await h.svc.reverseBySourceOrderIdempotent('ord-1'); // parks it, audits once
       withSweepQb(h);
       const failed = () =>
@@ -449,23 +416,19 @@ describe('commission reversal (M1, R1)', () => {
       for (let i = 0; i < 24; i++) await h.svc.retryPendingReversals();
       expect(failed()).toBe(1);
       expect(h.ledgerRows[0].meta.reversalAttempts).toBe(25); // still counted on the row
+      expect(h.notify.toPayoutStaff).toHaveBeenCalledTimes(1); // only the first failure notifies
     });
 
-    it('a parked reversal completes once the balance recovers, without a new refund event', async () => {
+    it('a row parked before MQ-04 is collected by the sweep without a new refund event', async () => {
       process.env.COMMISSION_PAYOUT_HOLD = 'false';
       const h = makeHarness({ available: 0 });
       const row = await credit(h);
       h.wallet.available = 10;
-      await h.svc.reverseBySourceOrderIdempotent('ord-1'); // parks it
+      parkLegacy(h);
       withSweepQb(h);
 
-      await expect(h.svc.retryPendingReversals()).resolves.toEqual({ retried: 1, reversed: 0 });
-      expect(h.wallet.available).toBe(10);
-      expect(h.notify.toPayoutStaff).toHaveBeenCalledTimes(1); // only the first failure notifies
-
-      h.wallet.available = 31;
       await expect(h.svc.retryPendingReversals()).resolves.toEqual({ retried: 1, reversed: 1 });
-      expect(h.wallet.available).toBe(0);
+      expect(h.wallet.available).toBe(-21);
       expect(h.ledgerRows.find((r) => r.id === row.id)!.status).toBe(
         CommissionLedgerStatus.VOID,
       );

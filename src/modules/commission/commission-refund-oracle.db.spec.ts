@@ -289,7 +289,7 @@ const URL = process.env.TEST_DB_URL;
     expect(await ds.getRepository(Wallet).count()).toBe(0);
   });
 
-  it('wallet shortfall on a TEAM clawback fails closed (nothing debited, marker not advanced), the sweep finishes it exactly once after a top-up', async () => {
+  it('wallet shortfall on a TEAM clawback: debited in full at once, the wallet goes negative, the sweep adds nothing (MQ-04)', async () => {
     const buyer = randomUUID();
     const u = randomUUID();
     const o = await mkOrder(buyer, '1000.00', '1000.00');
@@ -298,16 +298,12 @@ const URL = process.env.TEST_DB_URL;
     await walletLedger.debitAvailable({ userId: u, amount: money(p), reason: WalletTxReason.ADJUST }); // spent everything
     await complete(o, '1000.00');
     const r = await svc.reconcileRefundForOrder(o);
-    expect(r.parked).toBe(1);
-    expect(await debited(u)).toBe(0n);
-    expect(await balance(u)).toBe(0);
-    expect((await ds.query('SELECT commission_refund_applied_cents AS c FROM orders WHERE id=$1', [o]))[0].c).toBe('0');
-    await walletLedger.credit({ userId: u, amount: money(p), reason: WalletTxReason.ADJUST });
-    expect((await svc.retryPendingReversals()).reversed).toBe(1);
+    expect(r.parked).toBe(0);
+    const owed = oraclePts(p, 100000n, 200000n, 100000n, 100000n);
     await svc.retryPendingReversals();
-    expect(await debited(u)).toBe(oraclePts(p, 100000n, 200000n, 100000n, 100000n));
+    expect(await debited(u)).toBe(owed);
+    expect(await balance(u)).toBe(-Number(owed) / 100);
     expect((await ds.query('SELECT commission_refund_applied_cents AS c FROM orders WHERE id=$1', [o]))[0].c).toBe('100000');
-    expect(await balance(u)).toBeGreaterThanOrEqual(0);
   });
 
   it('concurrent triggers (approve twice / confirm + force) debit a TEAM row once', async () => {

@@ -19,7 +19,7 @@ import { CommissionLedger } from './entities/commission-ledger.entity';
 
 /**
  * C1-1 on real Postgres: proportional reversal of commissions on refunds,
- * idempotency, row locking, fail-closed shortfall, exact points.
+ * idempotency, row locking, shortfall goes negative (MQ-04), exact points.
  */
 const URL = process.env.TEST_DB_URL;
 (URL ? describe : describe.skip)('commission refund reversal (C1-1, real DB)', () => {
@@ -227,7 +227,7 @@ const URL = process.env.TEST_DB_URL;
     expect(await balance(u)).toBeCloseTo(0, 2);
   });
 
-  it('shortfall fails closed (no debit, never negative), then the hourly sweep finishes it once funds are back (INV-D)', async () => {
+  it('shortfall: the whole clawback is debited at once and the wallet goes negative (MQ-04, INV-D)', async () => {
     const o = await mkOrder('1000.00');
     const u = randomUUID();
     await credit(o, u, 1000);
@@ -237,45 +237,33 @@ const URL = process.env.TEST_DB_URL;
     await complete(o, '1000.00');
     await ds.query(`UPDATE orders SET status='REFUNDED' WHERE id=$1`, [o]);
     const r = await svc.reconcileRefundForOrder(o);
-    expect(r.parked).toBe(1);
-    expect(await balance(u)).toBeCloseTo(1, 2);
-    let row = await rowOf(o);
-    expect(row.status).toBe(CommissionLedgerStatus.CREDITED);
-    expect(row.meta?.reversalPending).toBe(true);
-    expect(await debitsOf(u)).toEqual([]);
-    // sweep with still no funds: stays parked, no extra audit failure row for the same reason
-    const failedBefore = audit.error.mock.calls.length;
+    expect(r).toMatchObject({ reversed: 1, parked: 0 });
     await svc.retryPendingReversals();
-    expect(audit.error.mock.calls.length).toBe(failedBefore);
-    // top up, the sweep reverses exactly once
-    await walletLedger.credit({ userId: u, amount: (pts - 1).toFixed(2), reason: WalletTxReason.ADJUST });
-    const sweep = await svc.retryPendingReversals();
-    expect(sweep.reversed).toBe(1);
-    await svc.retryPendingReversals();
+    expect(await balance(u)).toBeCloseTo(-(pts - 1), 2);
     expect(await debitsOf(u)).toEqual([pts]);
-    row = await rowOf(o);
+    const row = await rowOf(o);
     expect(row.status).toBe(CommissionLedgerStatus.VOID);
     expect(row.meta?.reversalPending).toBeUndefined();
   });
 
-  it('a partially reversed row that is parked on a later shortfall is NOT fully debited by the retry', async () => {
+  it('a row parked for a shortfall before MQ-04 is collected by the hourly sweep, into a negative balance', async () => {
     const o = await mkOrder('1000.00');
     const u = randomUUID();
     await credit(o, u, 1000);
     const pts = await creditedPts(u);
-    await complete(o, '300.00');
-    await svc.reconcileRefundForOrder(o); // 30% debited
-    const first = (await debitsOf(u))[0];
-    await walletLedger.debitAvailable({ userId: u, amount: (pts - first - 0.5).toFixed(2), reason: WalletTxReason.ADJUST });
-    await complete(o, '400.00'); // 70% total
-    await svc.reconcileRefundForOrder(o); // needs ~40% more: shortfall, parked
-    expect(await debitsOf(u)).toEqual([first]);
-    await svc.retryPendingReversals(); // still short: nothing debited, never the full amount
-    expect(await debitsOf(u)).toEqual([first]);
-    expect(await balance(u)).toBeGreaterThanOrEqual(0);
+    await walletLedger.debitAvailable({ userId: u, amount: pts.toFixed(2), reason: WalletTxReason.ADJUST });
+    await complete(o, '1000.00');
+    await ds.query(
+      `UPDATE commission_ledger SET meta = COALESCE(meta, '{}'::jsonb) || '{"reversalPending":true,"reversalPendingReason":"insufficient_available_balance"}'::jsonb WHERE source_order_id = $1`,
+      [o],
+    );
+    expect((await svc.retryPendingReversals()).reversed).toBe(1);
+    await svc.retryPendingReversals();
+    expect(await debitsOf(u)).toEqual([pts]);
+    expect(await balance(u)).toBeCloseTo(-pts, 2);
     const row = await rowOf(o);
-    expect(row.status).toBe(CommissionLedgerStatus.CREDITED);
-    expect((row.meta as any).refund.byOrder[o].applied).toBe(30000);
+    expect(row.status).toBe(CommissionLedgerStatus.VOID);
+    expect(row.meta?.reversalPending).toBeUndefined();
   });
 
   it('concurrent reconciles of the same order debit once (pessimistic row lock)', async () => {

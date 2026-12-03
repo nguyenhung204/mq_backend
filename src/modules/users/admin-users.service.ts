@@ -81,10 +81,19 @@ export class AdminUsersService {
       pageSize: input.pageSize,
     });
 
+    // MQ-04: admins see the member's wallet, negative balances included
+    const wallets = result.items.length
+      ? await this.wallets.find({ where: { userId: In(result.items.map((u) => u.id)) } })
+      : [];
+    const balanceOf = new Map(wallets.map((w) => [w.userId, w.availableBalance]));
+
     return {
       message: 'Users retrieved successfully',
       data: toPaginatedData(
-        result.items.map((user) => this.usersService.toProfile(user)),
+        result.items.map((user) => ({
+          ...this.usersService.toProfile(user),
+          walletAvailableBalance: balanceOf.get(user.id) ?? '0.00',
+        })),
         result.total,
         { page: result.page, pageSize: result.pageSize },
       ),

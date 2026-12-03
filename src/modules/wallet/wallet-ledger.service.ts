@@ -10,6 +10,7 @@ import {
 import {
   WalletAmountInvalidException,
   WalletInsufficientBalanceException,
+  WalletNegativeBalanceException,
   WalletNotFoundException,
 } from '../../common/errors/domain.exceptions';
 import {
@@ -73,6 +74,8 @@ export interface LedgerCreditInput {
 export interface LedgerDebitAvailableInput extends LedgerCreditInput {
   /** When true, move from available to frozen instead of removing funds. */
   freeze?: boolean;
+  /** MQ-04: commission clawback only. The debit is taken in full even if available goes below zero. */
+  allowNegative?: boolean;
 }
 
 @Injectable()
@@ -189,7 +192,9 @@ export class WalletLedgerService {
       const amount = centsBigIntToString(amtCents, 2);
       const wallet = await this.lockWallet(em, input.userId);
       const availCents = balanceToCents(wallet.availableBalance);
-      if (availCents < amtCents) {
+      // a freeze (withdraw) never overdraws, whatever the caller asks
+      if (availCents < amtCents && (!input.allowNegative || input.freeze)) {
+        if (availCents < 0n) throw new WalletNegativeBalanceException();
         throw new WalletInsufficientBalanceException();
       }
       wallet.availableBalance = centsBigIntToString(

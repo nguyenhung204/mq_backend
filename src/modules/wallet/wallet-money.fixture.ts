@@ -231,6 +231,7 @@ const OPEN_PAYOUT_STATUSES = ['PENDING', 'APPROVED', 'PROCESSING', 'PAID_UNRECON
 const COMMISSION_REASONS = ['REFERRAL', 'TEAM', 'GLOBAL'];
 
 interface TxRow {
+  meta: Record<string, unknown> | null;
   id: string;
   wallet_id: string;
   user_id: string;
@@ -248,7 +249,7 @@ interface TxRow {
  * Whole-schema reconciliation. Returns a list of violations (empty = all hold). Rules:
  *  I1 wallet.available = sum(IN) - sum(OUT excluding WITHDRAW_COMPLETE); wallet.frozen = FREEZE - RELEASE - COMPLETE
  *     (wallet_ledger semantics: wallet-ledger.service.ts debitAvailable/releaseFrozen/completeFrozen)
- *  I2 no negative wallet or transaction snapshot (wallets entity CHECK chk_wallets_balances_non_negative)
+ *  I2 frozen never negative; available negative only through a commission clawback (MQ-04; CHECK chk_wallets_frozen_non_negative)
  *  I3 frozen balance of a user = sum(amount) of that user's open payouts (PENDING/APPROVED/PROCESSING/PAID_UNRECONCILED)
  *  I4 dedupe per reason: payout_request: one FREEZE and at most one terminal move per payout, terminal move matches status;
  *     P2P: one IN + one OUT per pair id, same amount, crossed counterparties; commission credit: one tx per ledger row;
@@ -266,7 +267,7 @@ export async function globalViolations(
   const wallets: Array<{ id: string; user_id: string; available_balance: string; frozen_balance: string }> =
     await ds.query('SELECT id, user_id, available_balance, frozen_balance FROM wallets');
   const txs: TxRow[] = await ds.query(
-    `SELECT id, wallet_id, user_id, direction, reason, amount, available_after, frozen_after, ref_type, ref_id, counterparty_user_id
+    `SELECT id, wallet_id, user_id, direction, reason, amount, available_after, frozen_after, ref_type, ref_id, counterparty_user_id, meta
        FROM wallet_transactions`,
   );
   const byWallet = new Map<string, TxRow[]>();
@@ -287,7 +288,9 @@ export async function globalViolations(
       else if (t.reason !== 'WITHDRAW_COMPLETE') avail -= a;
       if (t.reason === 'WITHDRAW_FREEZE') frozen += a;
       if (t.reason === 'WITHDRAW_RELEASE' || t.reason === 'WITHDRAW_COMPLETE') frozen -= a;
-      if (oc(t.available_after) < 0n || oc(t.frozen_after) < 0n) v.push(`I2 negative snapshot in tx ${t.id}`);
+      // MQ-04: only a commission clawback may take available (further) below zero
+      const overdraft = t.direction === 'OUT' && oc(t.available_after) < 0n && (t.meta as { reversal?: boolean } | null)?.reversal !== true;
+      if (overdraft || oc(t.frozen_after) < 0n) v.push(`I2 negative snapshot in tx ${t.id}`);
       if (a < 0n) v.push(`I2 negative amount in tx ${t.id}`);
     }
     if (avail !== oc(w.available_balance)) {
@@ -296,7 +299,7 @@ export async function globalViolations(
     if (frozen !== oc(w.frozen_balance)) {
       v.push(`I1 wallet ${w.user_id} frozen ${w.frozen_balance} != sum(tx) ${of(frozen)}`);
     }
-    if (oc(w.available_balance) < 0n || oc(w.frozen_balance) < 0n) v.push(`I2 negative wallet ${w.user_id}`);
+    if (oc(w.frozen_balance) < 0n) v.push(`I2 negative frozen ${w.user_id}`);
     if (list.length > 0) {
       const matchesLast = list.some(
         (t) => oc(t.available_after) === oc(w.available_balance) && oc(t.frozen_after) === oc(w.frozen_balance),

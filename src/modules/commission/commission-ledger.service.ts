@@ -14,7 +14,6 @@ import { RmaStatus } from '../../common/constants/rma-status';
 import { WalletTxReason } from '../../common/constants/wallet.constants';
 import {
   CommissionAlreadyCreditedException,
-  WalletInsufficientBalanceException,
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { FxService } from '../fx/fx.service';
@@ -836,7 +835,8 @@ export class CommissionLedgerService {
   /**
    * Hourly sweep: orders whose refunded cents are above their applied marker (see
    * reconcileRefundForOrder), least recently tried first (NULL = never tried / re-queued) so
-   * permanently parked orders rotate to the back and cannot starve the rest. Covers wallet shortfalls (parked rows), lost events and
+   * permanently parked orders rotate to the back and cannot starve the rest. Covers lost events, rows parked before MQ-04 (a wallet
+   * shortfall no longer parks anything), unknown credited points and
    * commissions credited after the refund. Retries only audit state changes.
    */
   @Cron('17 * * * *')
@@ -1083,37 +1083,29 @@ export class CommissionLedgerService {
     const reverseId = randomUUID();
     let debitTxId: string | null = null;
     if (delta > 0n && locked.walletTxId) {
-      try {
-        const tx = await this.walletLedger.debitAvailable(
-          {
-            userId: locked.beneficiaryUserId,
-            amount: fromCents(delta),
-            reason: this.walletReasonFor(locked.type),
-            refType: 'commission_ledger_reverse',
-            refId: reverseId,
-            meta: {
-              originalLedgerId: locked.id,
-              sourceOrderId: target.orderId,
-              reversal: true,
-              currency: 'PTS',
-              points: Number(delta) / 100,
-              refundedCents: Number(refunded),
-              totalCents: Number(total),
-              ...(target.rmaId ? { rmaId: target.rmaId } : {}),
-            },
+      const tx = await this.walletLedger.debitAvailable(
+        {
+          userId: locked.beneficiaryUserId,
+          amount: fromCents(delta),
+          // MQ-04: the whole clawback is taken now; the wallet may go below zero and new points cover it first
+          allowNegative: true,
+          reason: this.walletReasonFor(locked.type),
+          refType: 'commission_ledger_reverse',
+          refId: reverseId,
+          meta: {
+            originalLedgerId: locked.id,
+            sourceOrderId: target.orderId,
+            reversal: true,
+            currency: 'PTS',
+            points: Number(delta) / 100,
+            refundedCents: Number(refunded),
+            totalCents: Number(total),
+            ...(target.rmaId ? { rmaId: target.rmaId } : {}),
           },
-          em,
-        );
-        debitTxId = tx.id;
-      } catch (err) {
-        if (!(err instanceof WalletInsufficientBalanceException)) throw err;
-        return this.markReversalPending(
-          repo,
-          locked,
-          'insufficient_available_balance',
-          Number(delta) / 100,
-        );
-      }
+        },
+        em,
+      );
+      debitTxId = tx.id;
     }
 
     locked.meta = writeMeta(

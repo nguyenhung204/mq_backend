@@ -266,9 +266,9 @@ const URL = process.env.TEST_DB_URL;
   });
 
   // ===========================================================================================
-  // 2. one order hit by REFERRAL + TEAM + GLOBAL, several partials then the rest, one beneficiary short, one row held
+  // 2. one order hit by REFERRAL + TEAM + GLOBAL, several partials then the rest, one beneficiary short (goes negative), one row held
   // ===========================================================================================
-  it('M1 mixed order: REFERRAL + TEAM + GLOBAL, a broke beneficiary and a held row, through 4 stages: every stage equals the oracle', async () => {
+  it('M1 mixed order: REFERRAL + TEAM + GLOBAL, a beneficiary who spent everything and a held row, through 4 stages: every stage equals the oracle', async () => {
     await reset();
     const buyer = randomUUID();
     const [uRef, uTeam, uGlobal, uBroke, uHeld] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
@@ -303,9 +303,10 @@ const URL = process.env.TEST_DB_URL;
       const cutTwd = clawCum(c100('200.00'), S, c100('20000.00'), c, T);
       expect(c100(h.payoutAmount)).toBe(c100('200.00') - cutTwd);
       expect(h.status).toBe(CommissionLedgerStatus.PENDING);
-      // the broke beneficiary: fails closed, nothing debited, wallet 0, not negative
-      expect(await debitedOf(glBroke.id)).toBe(0n);
-      expect(await balance(uBroke)).toBe(0n);
+      // the beneficiary who spent everything: clawed back like the others, wallet negative (MQ-04)
+      const owed = clawCum(100000n, S, c100('2000000.00'), c, T);
+      expect(await debitedOf(glBroke.id)).toBe(owed);
+      expect(await balance(uBroke)).toBe(-owed);
       await assertMoneyInvariants(ds);
     }
     // the rest -> REFUNDED
@@ -317,12 +318,6 @@ const URL = process.env.TEST_DB_URL;
     expect(await debitedOf(gl.id)).toBe(clawCum(33300n, S, c100('2000000.00'), T, T));
     expect((await row(ref.id)).status).toBe(CommissionLedgerStatus.VOID);
     expect((await row(held.id)).status).toBe(CommissionLedgerStatus.PENDING); // TEAM row of the whole month stays (other orders)
-    // the first stage owed the broke beneficiary 0 whole points (applied); from the second on they are parked: the sweep still owns it
-    expect(await applied(o.id)).toBe(c100('1000.00'));
-    // top up the broke one: the sweep catches up exactly once
-    await walletLedger.credit({ userId: uBroke, amount: '100.00', reason: WalletTxReason.ADJUST });
-    await svc.retryPendingReversals();
-    await svc.retryPendingReversals();
     expect(await debitedOf(glBroke.id)).toBe(clawCum(100000n, S, c100('2000000.00'), T, T));
     expect(await applied(o.id)).toBe(T);
     await assertMoneyInvariants(ds);
@@ -469,7 +464,7 @@ const URL = process.env.TEST_DB_URL;
         const g = await global(gu, gmv, 1234.56);
         globalRows.push({ id: g.id, user: gu, p, den: c100(gmv.toFixed(2)) });
       }
-      // two beneficiaries spend everything: their clawbacks fail closed until topped up
+      // two beneficiaries spend everything: their clawbacks push the wallets negative
       for (const u of broke) {
         const bal = await balance(u);
         await walletLedger.debitAvailable({ userId: u, amount: m100(bal), reason: WalletTxReason.ADJUST });
@@ -528,15 +523,13 @@ const URL = process.env.TEST_DB_URL;
         await svc.reconcileRefundForOrder(o.id);
         await svc.reconcileRefundForOrder(o.id); // replay
         eventCount += 1;
-        // the oracle after EVERY event, for every row; rows of a broke beneficiary stay parked
+        // the oracle after EVERY event, for every row (a beneficiary who spent everything included)
         const want = expectedRows();
         const got = await actualRows();
-        for (const [id, w] of want) {
-          if (isBroke(id)) expect(got.get(id) ?? 0n).toBe(0n);
-          else expect({ id, d: got.get(id) ?? 0n }).toEqual({ id, d: w });
-        }
+        for (const [id, w] of want) expect({ id, d: got.get(id) ?? 0n }).toEqual({ id, d: w });
       }
-      // top up the broke ones, the hourly sweep finishes exactly once
+      // MQ-04: they are in debt now; after a top-up the hourly sweep has nothing left to take
+      for (const u of broke) expect(await balance(u)).toBeLessThan(0n);
       for (const u of broke) await walletLedger.credit({ userId: u, amount: '99999.00', reason: WalletTxReason.ADJUST });
       for (let i = 0; i < 8; i += 1) if ((await svc.retryPendingReversals(1000)).reversed === 0) break;
     });
@@ -547,11 +540,11 @@ const URL = process.env.TEST_DB_URL;
       expect(events.filter((e) => !e.full).length).toBeGreaterThan(40);
     });
 
-    it('after the sweep every row equals the cumulative oracle exactly, never above its credit, markers = refunded', async () => {
+    it('after every refund each row equals the cumulative oracle exactly, never above its credit, markers = refunded', async () => {
       const want = expectedRows();
       const got = await actualRows();
       for (const [id, w] of want) expect({ id, d: got.get(id) ?? 0n }).toEqual({ id, d: w });
-      // not vacuous: the broke beneficiaries really had clawbacks waiting, and they were paid by the sweep
+      // not vacuous: the beneficiaries who spent everything really had clawbacks
       expect([...want].filter(([id, w]) => isBroke(id) && w > 0n).length).toBeGreaterThan(5);
       for (const [id, d] of got) {
         const credited = BigInt((await ds.query(`SELECT ROUND((meta->>'points')::numeric * 100)::text AS p FROM commission_ledger WHERE id=$1`, [id]))[0].p);
@@ -565,7 +558,7 @@ const URL = process.env.TEST_DB_URL;
       }
     });
 
-    it('invariants: ledger net = wallet net per user, no negative wallet, no duplicate, every row has a source', async () => {
+    it('invariants: ledger net = wallet net per user, negative only by clawback, no duplicate, every row has a source', async () => {
       await assertMoneyInvariants(ds);
       // TEAM / GLOBAL rows also carry their period and branch
       expect(await ds.query(`SELECT id FROM commission_ledger WHERE type='TEAM' AND (branch_root_user_id IS NULL OR period_year_month IS NULL)`)).toEqual([]);

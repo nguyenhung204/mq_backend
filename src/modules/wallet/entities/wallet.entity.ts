@@ -9,11 +9,11 @@ import {
 } from 'typeorm';
 import { WALLET_CURRENCY_PTS } from '../../../common/constants/wallet.constants';
 
-/** M14: mirrors migration 1724500000000 (kept so dev `synchronize` does not drop it). */
-@Check(
-  'chk_wallets_balances_non_negative',
-  '"available_balance" >= 0 AND "frozen_balance" >= 0',
-)
+/**
+ * Mirrors migration 1724840000000 (kept so dev `synchronize` does not drop it). MQ-04: `available_balance` may be
+ * negative (commission clawback); `frozen_balance` never is.
+ */
+@Check('chk_wallets_frozen_non_negative', '"frozen_balance" >= 0')
 @Entity({ name: 'wallets' })
 export class Wallet {
   @PrimaryGeneratedColumn('uuid')

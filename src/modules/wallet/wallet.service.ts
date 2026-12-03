@@ -24,6 +24,7 @@ import {
   WalletRecipientNotFoundException,
   WalletRecipientUseEmailException,
   WalletTransferSelfException,
+  WalletNegativeBalanceException,
 } from '../../common/errors/domain.exceptions';
 import { PasswordService } from '../auth/password.service';
 import { OtpService } from '../auth/otp.service';
@@ -231,6 +232,9 @@ export class WalletService {
       pin: string;
     },
   ) {
+    // MQ-04: refused before the PIN check, so a blocked attempt does not spend PIN tries (the ledger guards the race)
+    const own = await this.ledger.ensureWallet(actor.id);
+    if (own?.availableBalance?.startsWith('-')) throw new WalletNegativeBalanceException();
     await this.assertPin(actor.id, input.pin);
     const recipient = await this.resolveRecipient(actor.id, input);
     if (recipient.id === actor.id) {

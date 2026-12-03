@@ -89,6 +89,9 @@ const URL = process.env.TEST_DB_URL;
       type: CommissionType.REFERRAL, beneficiaryUserId: user, beneficiaryRank: 3, payoutAmount: payout, baseAmount: 10000,
       ratePercent: 10, idempotencyKey: `REFERRAL:${orderId}`, sourceOrderId: orderId,
     });
+  /** park a row: the credited points of the CREDITED row cannot be determined */
+  const unknownPoints = (orderId: string) =>
+    ds.query(`UPDATE commission_ledger SET wallet_tx_id = NULL, meta = meta - 'points' WHERE source_order_id = $1`, [orderId]);
   const team = (user: string, buyer: string, pv: number, payout: number, meta: Record<string, unknown> = {}) =>
     svc.creditIdempotent({
       type: CommissionType.TEAM, beneficiaryUserId: user, beneficiaryRank: 3, payoutAmount: payout, baseAmount: pv,
@@ -105,7 +108,7 @@ const URL = process.env.TEST_DB_URL;
   const oraclePts = (p: bigint, num: bigint, den: bigint, c: bigint, total: bigint) =>
     num >= den && c >= total ? p : ((p * num * c) / (den * total * 100n)) * 100n;
 
-  it.each([['hook never ran'], ['hook parked on an empty wallet, topped up later']])(
+  it.each([['hook never ran'], ['hook ran on an empty wallet']])(
     'F1: a REFERRAL credited after a partial refund is reversed by the SWEEP alone (%s)',
     async (variant) => {
       const buyer = randomUUID();
@@ -118,8 +121,7 @@ const URL = process.env.TEST_DB_URL;
       const p = await credited(u);
       if (variant !== 'hook never ran') {
         await walletLedger.debitAvailable({ userId: u, amount: money(p), reason: WalletTxReason.ADJUST });
-        expect((await svc.reconcileRefundForOrder(o)).parked).toBe(1); // what the hook would have done
-        await walletLedger.credit({ userId: u, amount: money(p), reason: WalletTxReason.ADJUST });
+        expect((await svc.reconcileRefundForOrder(o)).parked).toBe(0); // what the hook would have done
       }
       await svc.retryPendingReversals();
       await svc.retryPendingReversals();
@@ -133,7 +135,7 @@ const URL = process.env.TEST_DB_URL;
       const u = randomUUID();
       const o = await mkOrder(randomUUID(), '1000.00');
       await referral(u, o, 100);
-      await walletLedger.debitAvailable({ userId: u, amount: money(await credited(u)), reason: WalletTxReason.ADJUST });
+      await unknownPoints(o);
       await complete(o, '1000.00');
       await markRefunded(o, new Date(Date.now() + HOUR));
       parked.push(o);
@@ -157,7 +159,7 @@ const URL = process.env.TEST_DB_URL;
     const [o1, o2] = [await mkOrder(randomUUID(), '1000.00'), await mkOrder(randomUUID(), '1000.00')];
     for (const [u, o] of [[u1, o1], [u2, o2]] as const) {
       await referral(u, o, 100);
-      await walletLedger.debitAvailable({ userId: u, amount: money(await credited(u)), reason: WalletTxReason.ADJUST });
+      await unknownPoints(o);
       await complete(o, '1000.00');
       await markRefunded(o, new Date(Date.now() + HOUR));
     }

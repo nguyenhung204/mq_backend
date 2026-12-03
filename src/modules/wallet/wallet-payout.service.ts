@@ -15,6 +15,7 @@ import {
   PayoutSentToBankCannotFailException,
   WalletAmountInvalidException,
   WalletAmountTooLargeException,
+  WalletNegativeBalanceException,
 } from '../../common/errors/domain.exceptions';
 import {
   centsBigIntToString,
@@ -82,8 +83,10 @@ export class WalletPayoutService {
     actor: AuthUser,
     input: { amount: number | string; bankInfo: PayoutBankInfo; pin: string },
   ) {
+    // MQ-04: refused before the PIN check, so a blocked attempt does not spend PIN tries (the ledger guards the race)
+    const own = await this.ledger.ensureWallet(actor.id);
+    if (own?.availableBalance?.startsWith('-')) throw new WalletNegativeBalanceException();
     await this.walletService.assertPin(actor.id, input.pin);
-    await this.ledger.ensureWallet(actor.id);
 
     const amountCents = parseDecimalToCentsBigInt(input.amount, 2);
     if (amountCents <= 0n) {

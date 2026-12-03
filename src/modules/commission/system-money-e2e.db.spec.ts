@@ -919,7 +919,7 @@ const URL = process.env.TEST_DB_URL;
       expect(o3Orig.status).toBe(CommissionLedgerStatus.VOID);
       expect(toCents(fullBenWallet.availableBalance)).toBe(0n);
 
-      // Shortfall test: benShortfall has spent part of wallet before full refund -> wallet stays >= 0
+      // Shortfall test (MQ-04): benShortfall has spent part of the wallet before the full refund -> the wallet goes negative
       const shortBen = await mkUser({
         email: 'short-ben@mq.test',
         rank: 3,
@@ -963,15 +963,15 @@ const URL = process.env.TEST_DB_URL;
       const shortWallet = await ds.getRepository(Wallet).findOneOrFail({
         where: { userId: shortBen },
       });
-      expect(Number(shortWallet.availableBalance)).toBeGreaterThanOrEqual(0);
+      expect(shortWallet.availableBalance).toBe('-2.00'); // exactly what had been spent
       reportRows.push({
-        scenario: 'S3: Hoàn toàn phần 100% + Không âm ví',
-        expected: `VOID, 0.00 PTS (claw ${fmtCents(expO3Pts)}), short >= 0`,
+        scenario: 'S3: Hoàn toàn phần 100% + Ví âm khi thiếu điểm',
+        expected: `VOID, 0.00 PTS (claw ${fmtCents(expO3Pts)}), short = -2.00`,
         actual: `${o3Orig.status}, ${fullBenWallet.availableBalance} PTS, short=${shortWallet.availableBalance}`,
         result:
           o3Orig.status === CommissionLedgerStatus.VOID &&
           toCents(fullBenWallet.availableBalance) === 0n &&
-          Number(shortWallet.availableBalance) >= 0
+          shortWallet.availableBalance === '-2.00'
             ? 'PASS'
             : 'FAIL',
       });
@@ -1121,9 +1121,9 @@ const URL = process.env.TEST_DB_URL;
       `);
       expect(balMismatches).toEqual([]);
 
-      // 2. No negative wallet balances
+      // 2. MQ-04: only a commission clawback may take a wallet below zero; frozen never is
       const negWallets = await ds.query(`
-        SELECT user_id FROM wallets WHERE available_balance < 0 OR frozen_balance < 0
+        SELECT id FROM wallet_transactions WHERE frozen_after < 0 OR (direction = 'OUT' AND available_after < 0 AND meta->>'reversal' IS DISTINCT FROM 'true')
       `);
       expect(negWallets).toEqual([]);
 

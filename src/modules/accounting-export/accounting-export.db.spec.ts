@@ -870,6 +870,17 @@ const URL = process.env.TEST_DB_URL;
       );
     }
 
+    it('a negative balance after a clawback is exported as a plain number (MQ-04)', async () => {
+      await ds.query(
+        `INSERT INTO wallet_transactions (wallet_id, user_id, direction, reason, amount, available_after, frozen_after, created_at) VALUES ($1,$2,'OUT','REFERRAL','120.00','-70.00','0.00','2026-09-05T03:00:00.000Z')`,
+        [U(96500), U(8870)],
+      );
+      const { rows } = await run(svc.walletTransactionsPlan(RANGE, { userId: U(8870) }));
+      const row = dataRows(rows)[0];
+      expect(row[rows[0].indexOf('amount_signed')]).toBe('-120.00');
+      expect(row[rows[0].indexOf('available_after')]).toBe('-70.00');
+    });
+
     it('signed points, per direction / reason totals, boundaries by Taipei day, keyset paging across more pages than rows per page', async () => {
       const rnd = prng(7);
       let net = 0n,

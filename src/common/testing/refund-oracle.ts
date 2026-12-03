@@ -83,7 +83,7 @@ export const COMMISSION_REASONS = `('REFERRAL','TEAM','GLOBAL','LOYALTY')`;
 /**
  * Invariants that must hold after EVERY refund scenario (money first):
  *  1 per user: net of the commission ledger (meta.points: credits minus reverse rows) = net of the commission wallet transactions
- *  2 every wallet balance = sum of its signed transactions, none negative
+ *  2 every wallet balance = sum of its signed transactions; only a clawback may drive it negative
  *  3 no duplicate idempotency key, no duplicate reverse step (original row, order, refundedCents)
  *  4 every row has a source: commission wallet tx -> ledger row, reverse row -> original row, REFERRAL -> an existing order
  */
@@ -111,7 +111,9 @@ export async function assertMoneyInvariants(ds: DataSource): Promise<void> {
         HAVING w.available_balance <> COALESCE(SUM(CASE WHEN t.direction = 'IN' THEN t.amount ELSE -t.amount END), 0)`,
     ),
   ).toEqual([]);
-  expect(await ds.query(`SELECT user_id FROM wallets WHERE available_balance < 0 OR frozen_balance < 0`)).toEqual([]);
+  // MQ-04: only a commission clawback may take a wallet (further) below zero; frozen never is
+  expect(await ds.query(`SELECT user_id FROM wallets WHERE frozen_balance < 0`)).toEqual([]);
+  expect(await ds.query(`SELECT id FROM wallet_transactions WHERE frozen_after < 0 OR (direction = 'OUT' AND available_after < 0 AND meta->>'reversal' IS DISTINCT FROM 'true')`)).toEqual([]);
 
   expect(await ds.query(`SELECT idempotency_key FROM commission_ledger GROUP BY 1 HAVING COUNT(*) > 1`)).toEqual([]);
   expect(

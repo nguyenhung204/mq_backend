@@ -903,6 +903,16 @@ export class WalletInsufficientBalanceException extends DomainException {
   }
 }
 
+export class WalletNegativeBalanceException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WALLET_NEGATIVE_BALANCE,
+      'Wallet balance is negative: withdrawals and transfers are blocked until new points cover it',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
 export class WalletTransferSelfException extends DomainException {
   constructor() {
     super(

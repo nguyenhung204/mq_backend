@@ -31,7 +31,7 @@ import {
  * Traceability (rule -> source -> test):
  *  B-INV-1  balance = sum of wallet transactions          wallet-ledger.service.ts (credit/debitAvailable/releaseFrozen/completeFrozen)  'mixed sequence'
  *  B-INV-2  no duplicate tx per source/idempotency key    wallet-transaction.entity.ts (C5 index), commission_ledger.idempotency_key     'mixed sequence', 'dividend duplicate'
- *  B-INV-3  no negative wallet                            wallet.entity.ts chk_wallets_balances_non_negative                              'mixed sequence'
+ *  B-INV-3  negative only by clawback; frozen never       wallet.entity.ts chk_wallets_frozen_non_negative                              'mixed sequence'
  *  B-INV-4  commission ledger rows have a source; net ledger = net wallet    commission-ledger.service.ts creditIdempotent, Dac_ta_logic 'Moi ket qua thuong phai truy nguoc' (line 276)   'mixed sequence'
  *  B-FX-1   withdraw TWD = points x pointUsdValue / usdPerTwd (2 dp half up)   Off_Platform_Points_Baseline line 173; wallet-payout.service.ts create    'withdraw conversion'
  *  B-FX-2   commission points = TWD x usdPerTwd / pointUsdValue     points-conversion.ts convertCommissionTwdToPoints    'mixed sequence'
@@ -378,20 +378,17 @@ const commissionInput = (userId: string, type: CommissionType, twd: string, key:
     expect(rows.map((r: { status: string }) => r.status)).toEqual(['VOID', 'VOID']);
   });
 
-  it('clawback when the member already spent the points: fails closed (wallet not changed, not negative, parked), then succeeds after funds return', async () => {
+  it('clawback when the member already spent the points: takes the full amount, wallet goes negative, new points cover it first (MQ-04)', async () => {
     const u = randomUUID();
     const input = commissionInput(u, CommissionType.REFERRAL, '3200.00', `CS-${randomUUID()}`);
     await env.commission.creditIdempotent(input);
     const pts = oraclePointsCents(oc('3200.00'), PEG, USD_PER_TWD); // 100.00
     await env.ledger.debitAvailable({ userId: u, amount: of(pts - 500n), reason: WalletTxReason.ADJUST, refType: 'admin_adjust', refId: randomUUID() });
-    const before = await balances(env, u); // 5.00 left
-    await env.commission.reverseBySourceOrderIdempotent(input.sourceOrderId as string).catch(() => undefined);
-    expect(await balances(env, u)).toEqual(before);
-    const parked = await env.ds.query(`SELECT status, meta->>'reversalPending' AS p FROM commission_ledger WHERE idempotency_key = $1`, [input.idempotencyKey]);
-    expect(parked[0].status).toBe('CREDITED');
-    expect(parked[0].p).toBe('true');
-    await env.adjust.adjust(adminActor(), { userId: u, amount: of(pts - 500n), note: 'funds back' });
     await env.commission.reverseBySourceOrderIdempotent(input.sourceOrderId as string);
+    expect((await balances(env, u)).avail).toBe(`-${of(pts - 500n)}`);
+    const row = await env.ds.query(`SELECT status, meta->>'reversalPending' AS p FROM commission_ledger WHERE idempotency_key = $1`, [input.idempotencyKey]);
+    expect(row).toEqual([{ status: 'VOID', p: null }]);
+    await env.adjust.adjust(adminActor(), { userId: u, amount: of(pts - 500n), note: 'funds back' });
     expect((await balances(env, u)).avail).toBe('0.00');
   });
 
