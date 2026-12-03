@@ -3,7 +3,7 @@
  * `chainRanks` = ranks from seller (index 0) up to root (last).
  * Returns payout for each node: volume * max(0, my% - max% already paid below).
  */
-import { mulHalfUpMoney } from './money-alloc';
+import { mulFloorMoney } from './money-alloc';
 
 /** Default hardcoded table (fallback when DB config not loaded). */
 const DEFAULT_TEAM_TABLE: Record<number, number> = {
@@ -112,7 +112,7 @@ export function calcDifferential(
       continue;
     }
     const differential = Math.max(0, rate - maxPaidBelow);
-    const pay = mulHalfUpMoney(volume, rate, maxPaidBelow);
+    const pay = mulFloorMoney(volume, rate, maxPaidBelow);
     results.push({ index: i, rank, rate, differential, pay });
     if (rate > maxPaidBelow) {
       maxPaidBelow = rate;
@@ -130,5 +130,5 @@ export function calcTwoNodeTeamPay(
 ): number {
   const meRate = teamPercentForRank(meRank, rateTable);
   const f1Rate = teamPercentForRank(f1Rank, rateTable);
-  return mulHalfUpMoney(volume, meRate, f1Rate);
+  return mulFloorMoney(volume, meRate, f1Rate);
 }

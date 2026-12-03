@@ -77,7 +77,7 @@ describe('Commission payout vs finance-config pointUsdValue', () => {
     );
   }
 
-  it('credits referral 180 TWD at default peg 0.99999 → 5.58 PTS', async () => {
+  it('credits referral 180 TWD at default peg 0.99999 → 5 PTS', async () => {
     process.env.COMMISSION_PAYOUT_HOLD = 'false';
     mockImmediateCredit();
 
@@ -95,11 +95,11 @@ describe('Commission payout vs finance-config pointUsdValue', () => {
     expect(financeConfig.getPointUsdValue).toHaveBeenCalled();
     expect(walletLedger.credit).toHaveBeenCalledWith(
       expect.objectContaining({
-        amount: '5.58',
+        amount: '5.00',
         meta: expect.objectContaining({
           currency: 'PTS',
           payoutAmountTwd: REFERRAL_TWD,
-          points: 5.58,
+          points: 5,
           fxRateTwdUsd: FX_USD,
           pointUsdValue: 0.99999,
         }),
@@ -108,7 +108,7 @@ describe('Commission payout vs finance-config pointUsdValue', () => {
     );
   });
 
-  it('credits same 180 TWD at Super Admin peg 0.5 → 11.16 PTS', async () => {
+  it('credits same 180 TWD at Super Admin peg 0.5 → 11 PTS', async () => {
     process.env.COMMISSION_PAYOUT_HOLD = 'false';
     financeConfig.getPointUsdValue.mockResolvedValue(0.5);
     mockImmediateCredit();
@@ -126,9 +126,9 @@ describe('Commission payout vs finance-config pointUsdValue', () => {
 
     expect(walletLedger.credit).toHaveBeenCalledWith(
       expect.objectContaining({
-        amount: '11.16',
+        amount: '11.00',
         meta: expect.objectContaining({
-          points: 11.16,
+          points: 11,
           pointUsdValue: 0.5,
         }),
       }),
@@ -167,8 +167,8 @@ describe('Commission payout vs finance-config pointUsdValue', () => {
     });
     expect(walletLedger.credit).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        amount: '868.01',
-        meta: expect.objectContaining({ pointUsdValue: 0.99999, points: 868.01 }),
+        amount: '868.00',
+        meta: expect.objectContaining({ pointUsdValue: 0.99999, points: 868 }),
       }),
       expect.anything(),
     );
@@ -194,7 +194,7 @@ describe('Commission payout vs finance-config pointUsdValue', () => {
     expect(row.meta).toEqual(
       expect.objectContaining({
         pointUsdValue: 0.5,
-        points: 11.16,
+        points: 11,
         fxRateTwdUsd: FX_USD,
         payoutAmountTwd: REFERRAL_TWD,
         currency: 'PTS',
@@ -224,7 +224,7 @@ describe('Commission payout vs finance-config pointUsdValue', () => {
           meta: {
             fxRateTwdUsd: FX_USD,
             pointUsdValue: 0.5,
-            points: 11.16,
+            points: 11,
             payoutAmountTwd: REFERRAL_TWD,
             currency: 'PTS',
           },
@@ -246,7 +246,7 @@ describe('Commission payout vs finance-config pointUsdValue', () => {
               meta: {
                 fxRateTwdUsd: FX_USD,
                 pointUsdValue: 0.5,
-                points: 11.16,
+                points: 11,
                 payoutAmountTwd: REFERRAL_TWD,
                 currency: 'PTS',
               },
@@ -263,10 +263,10 @@ describe('Commission payout vs finance-config pointUsdValue', () => {
     expect(result.flushed).toBe(1);
     expect(walletLedger.credit).toHaveBeenCalledWith(
       expect.objectContaining({
-        amount: '11.16',
+        amount: '11.00',
         meta: expect.objectContaining({
           flush: true,
-          points: 11.16,
+          points: 11,
           pointUsdValue: 0.5,
         }),
       }),

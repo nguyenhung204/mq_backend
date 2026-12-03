@@ -124,7 +124,7 @@ describe('Order money integrity (totals → settle → fee → commission PTS)',
       expect(rate).toBe(0.09);
       const payoutTwd = subtotal * rate;
       expect(payoutTwd).toBe(180);
-      expect(convertCommissionTwdToPoints(payoutTwd, FX)).toBe(5.58);
+      expect(convertCommissionTwdToPoints(payoutTwd, FX)).toBe(5);
     });
 
     it('per-user referral override is ignored (rate from rank only)', () => {
@@ -143,7 +143,7 @@ describe('Order money integrity (totals → settle → fee → commission PTS)',
       expect(leaf.pay).toBe(0); // includeSelf=false for buyer leaf path typically
       // upline gets max(0, 6%-2%) = 4% of volume when leaf rank3 has 2%
       expect(upline.pay).toBe(400);
-      expect(convertCommissionTwdToPoints(upline.pay, FX)).toBe(12.4);
+      expect(convertCommissionTwdToPoints(upline.pay, FX)).toBe(12);
     });
 
     it('global fund shares sum to pool (stats accuracy)', () => {
@@ -154,15 +154,14 @@ describe('Order money integrity (totals → settle → fee → commission PTS)',
         (a, s) => a + convertCommissionTwdToPoints(s, FX),
         0,
       );
-      // rounding per share can drift slightly vs converting whole pool
-      expect(ptsTotal).toBeCloseTo(
-        convertCommissionTwdToPoints(pool, FX),
-        0,
-      );
+      // MQ-03: each share is cut to whole points, so the sum loses less than one point per share and never gains
+      const whole = convertCommissionTwdToPoints(pool, FX);
+      expect(ptsTotal).toBeLessThanOrEqual(whole);
+      expect(whole - ptsTotal).toBeLessThan(shares.length);
     });
 
     it('a 28000 TWD commission converts to PTS for wallet credit', () => {
-      expect(convertCommissionTwdToPoints(28000, FX)).toBe(868.01);
+      expect(convertCommissionTwdToPoints(28000, FX)).toBe(868);
     });
   });
 
@@ -187,7 +186,7 @@ describe('Order money integrity (totals → settle → fee → commission PTS)',
       const referralTwd =
         Number(settlementGmv) * resolveReferralRate(5, null); // 9%
       expect(referralTwd).toBe(180);
-      expect(convertCommissionTwdToPoints(referralTwd, fx)).toBe(5.58);
+      expect(convertCommissionTwdToPoints(referralTwd, fx)).toBe(5);
 
       // Invariants for reporting
       expect(Number(total)).toBe(Number(subtotal) + Number(shipping));

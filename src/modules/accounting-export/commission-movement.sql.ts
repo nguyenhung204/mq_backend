@@ -39,3 +39,11 @@ export const walletTwdSql = () => `CASE (${movementSql('cl')})
       WHEN 'REVERSAL' THEN -(round(cl.payout_amount * 100)::bigint
         - CASE WHEN orig.id IS NOT NULL AND round(cl.payout_amount * 100)::bigint = ${grossSql('orig')} THEN ${heldCutSql('orig')} ELSE 0::bigint END)
       ELSE 0::bigint END`;
+
+/**
+ * Rows whose MQ-03 rounding difference counts: bonuses that are paid or held, and bonuses below one point (unless their
+ * order was refunded). A refunded bonus takes its difference with it. `o` is the alias of the source order.
+ */
+export const roundingAppliesSql = (a = 'cl', o = 'o') =>
+  `(${a}.meta->'rounding' IS NOT NULL AND (${a}.status IN ('CREDITED', 'PENDING')
+      OR (${a}.meta->>'voidReason' = 'below_one_point' AND ${o}.status IS DISTINCT FROM 'REFUNDED')))`;

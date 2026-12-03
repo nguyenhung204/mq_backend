@@ -338,8 +338,8 @@ const URL = process.env.TEST_DB_URL;
     const admin = await mkUser('admin', [UserRole.ADMIN]);
     const o = await mkOrder(buyer, shop, '9990.00');
     const T = c100(o.total);
-    const ref = await referral(upline, buyer, o.id, 499.5, 9990); // 499.50 points
-    const C = c100('499.50');
+    const ref = await referral(upline, buyer, o.id, 499.5, 9990); // MQ-03: 499.50 is credited as 499 points
+    const C = c100('499.00');
 
     // ---- partial #1, approved before MQ-02
     const rma1 = (await createRma(buyer, o.id)).data;

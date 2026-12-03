@@ -18,21 +18,21 @@ export interface SnapshotItem {
   userId: string;
   slots: number;
   amountTwdCents: bigint;
-  /** 2 decimals, exactly what the wallet transaction will carry */
+  /** whole points (written with 2 decimals), exactly what the wallet transaction will carry */
   points: string;
   status: SettlementItemStatus;
 }
 
-/** points for an amount of TWD cents, rounded to 2 decimals by the commission rule (float only here, never summed) */
+/** points for an amount of TWD cents, truncated to whole points by the commission rule (MQ-03) */
 export function pointsForCents(cents: bigint, fxRateTwdUsd: number, pointUsdValue: number): string {
   if (cents < 0n) throw new RangeError('amount must not be negative');
-  const points = convertCommissionTwdToPoints(Number(cents) / 100, fxRateTwdUsd, 2, pointUsdValue);
+  const points = convertCommissionTwdToPoints(Number(cents) / 100, fxRateTwdUsd, 0, pointUsdValue);
   if (!Number.isFinite(points) || points < 0) throw new RangeError('points must be finite and not negative');
   return points.toFixed(2);
 }
 
 /**
- * Items of a snapshot, sorted by user id. An account whose share is 0 TWD, or whose points round to 0.00, is
+ * Items of a snapshot, sorted by user id. An account whose share is 0 TWD, or whose share is worth less than one point, is
  * SKIPPED_ZERO from the start (it gets a line, never a credit); everything else is PENDING.
  */
 export function buildSnapshotItems(accounts: SnapshotAccount[], fxRateTwdUsd: number, pointUsdValue: number): SnapshotItem[] {

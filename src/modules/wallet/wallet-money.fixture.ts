@@ -68,15 +68,13 @@ export function oracleFiatTwdCents(
   return (num * 2n + den) / (2n * den); // half up (positive values only)
 }
 
-/** Commission TWD -> points, half up: twd * usdPerTwd / peg. */
+/** Commission TWD -> points (in 1/100), truncated to whole points (MQ-03): twd * usdPerTwd / peg. */
 export function oraclePointsCents(
   twdCents: bigint,
   peg: [bigint, bigint],
   usdPerTwd: [bigint, bigint],
 ): bigint {
-  const num = twdCents * usdPerTwd[0] * peg[1];
-  const den = usdPerTwd[1] * peg[0];
-  return (num * 2n + den) / (2n * den);
+  return ((twdCents * usdPerTwd[0] * peg[1]) / (usdPerTwd[1] * peg[0] * 100n)) * 100n;
 }
 
 // ---------------------------------------------------------------- actors / stubs

@@ -95,7 +95,9 @@ const URL = process.env.TEST_DB_URL;
     (await ds.getRepository(WalletTransaction).find({ where: { userId: u } }))
       .filter((t) => (t.meta as any)?.reversal === true)
       .reduce((a, t) => a + cents(t.amount), 0n);
-  const oraclePts = (p: bigint, num: bigint, den: bigint, c: bigint, total: bigint) => (p * num * c) / (den * total);
+  // MQ-03: whole units only; a full refund of a row serving just this order takes everything
+  const oraclePts = (p: bigint, num: bigint, den: bigint, c: bigint, total: bigint) =>
+    num >= den && c >= total ? p : ((p * num * c) / (den * total * 100n)) * 100n;
 
   const run = async (orders: Array<{ id: string; subtotal: string }>) => {
     const id = await recordBaseOrders(ds.manager, 'MONTH', MONTH, orders);
@@ -162,7 +164,7 @@ const URL = process.env.TEST_DB_URL;
     const u = randomUUID();
     const o1 = await mkOrder(buyer, '1000.00');
     const runId = await run([{ id: o1, subtotal: '600.00' }]); // the job counted 600 of it
-    await rowWith(u, buyer, 2000, 30, runId);
+    await rowWith(u, buyer, 2000, 3000, runId);
     await complete(o1, '1000.00');
     await markRefunded(o1, new Date());
     await svc.reconcileRefundForOrder(o1);
@@ -181,14 +183,14 @@ const URL = process.env.TEST_DB_URL;
       const g = randomUUID();
       recipients.push(g);
       await svc.creditIdempotent({
-        type: CommissionType.GLOBAL, beneficiaryUserId: g, beneficiaryRank: 6, payoutAmount: 50, baseAmount: 20000, ratePercent: 2,
+        type: CommissionType.GLOBAL, beneficiaryUserId: g, beneficiaryRank: 6, payoutAmount: 5000, baseAmount: 20000, ratePercent: 2,
         idempotencyKey: `GLOBAL:X:${g}`, periodYearMonth: periodKeyForInstant(ELIGIBLE),
         meta: { gmv: 2000, baseRunId: X },
       });
     }
     const gy = randomUUID();
     await svc.creditIdempotent({
-      type: CommissionType.GLOBAL, beneficiaryUserId: gy, beneficiaryRank: 6, payoutAmount: 50, baseAmount: 20000, ratePercent: 2,
+      type: CommissionType.GLOBAL, beneficiaryUserId: gy, beneficiaryRank: 6, payoutAmount: 5000, baseAmount: 20000, ratePercent: 2,
       idempotencyKey: `GLOBAL:Y:${gy}`, periodYearMonth: periodKeyForInstant(ELIGIBLE), meta: { gmv: 2000, baseRunId: Y },
     });
     for (const o of [...orders, stranger]) await complete(o, '100.00');

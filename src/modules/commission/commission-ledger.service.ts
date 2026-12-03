@@ -49,7 +49,22 @@ export interface CreateCommissionInput {
   branchRootUserId?: string | null;
   periodYearMonth?: string | null;
   meta?: Record<string, unknown> | null;
+  /** Whole TWD to pay when it is not floor(payoutAmount) (GLOBAL: everybody gets the same floor(pool / n)). */
+  payableTwd?: number;
 }
+
+/**
+ * MQ-03: what was cut off a bonus and stays with the company. TWD: payoutAmount (formula) = paid + diffTwdCents.
+ * Points: the part of a point lost when the paid TWD is converted (hundredths of a point).
+ */
+export interface RoundingMeta {
+  formulaTwdCents: number;
+  diffTwdCents: number;
+  diffPointsCents: number;
+}
+
+/** meta.voidReason of a bonus that is worth less than one point: nothing is paid, all of it is a rounding difference. */
+export const BELOW_ONE_POINT = 'below_one_point';
 
 /** Error text without ids/numbers, so variable data cannot defeat the dedupe. */
 function normalizeErrorText(err: unknown): string {
@@ -114,6 +129,8 @@ interface OrderRefundState {
   rac: number;
   /** points (hundredths) debited from the wallet for this order */
   debitedPts: number;
+  /** the order's part of the row's base (cents), set once the order is refunded in full */
+  sn?: number;
 }
 
 interface RefundMeta {
@@ -163,7 +180,8 @@ export class CommissionLedgerService {
     if (existing) {
       if (
         existing.status === CommissionLedgerStatus.CREDITED ||
-        existing.status === CommissionLedgerStatus.PENDING
+        existing.status === CommissionLedgerStatus.PENDING ||
+        existing.meta?.voidReason === BELOW_ONE_POINT
       ) {
         // a crash (or a failed best-effort UPDATE) between the first commit and its re-queue is repaired
         // when the job runs again: the re-queue is idempotent
@@ -173,8 +191,8 @@ export class CommissionLedgerService {
       throw new CommissionAlreadyCreditedException();
     }
 
-    const amountTwd = Number(input.payoutAmount);
-    if (!(amountTwd > 0)) {
+    const formulaTwd = Number(input.payoutAmount);
+    if (!(formulaTwd > 0)) {
       const row = this.ledger.create({
         type: input.type,
         beneficiaryUserId: input.beneficiaryUserId,
@@ -195,14 +213,49 @@ export class CommissionLedgerService {
       return this.ledger.save(row);
     }
 
+    // MQ-03: truncate to whole TWD, then to whole points; both cut-off parts are recorded on the row.
+    const formulaCents = Number(toCents(formulaTwd));
+    const wholeTwd = input.payableTwd ?? Math.floor(formulaCents / 100);
     // a caller may pin the conversion rate in meta.fxRateTwdUsd (GLOBAL: the rate locked for the quarter); otherwise the latest rate
-    const pointsMeta = await this.buildPointsMeta(amountTwd, input.meta ?? null);
+    const pointsMeta = await this.buildPointsMeta(wholeTwd, input.meta ?? null);
+    const nothingToPay = pointsMeta.points === 0;
+    const amountTwd = nothingToPay ? 0 : wholeTwd;
+    const rounding: RoundingMeta = {
+      formulaTwdCents: formulaCents,
+      diffTwdCents: formulaCents - amountTwd * 100,
+      diffPointsCents: nothingToPay ? 0 : this.pointsCutCents(pointsMeta),
+    };
     const hold = isCommissionPayoutHeld();
     const meta = {
       ...(input.meta ?? {}),
       ...pointsMeta,
+      payoutAmountTwd: amountTwd,
+      rounding,
       payoutHold: hold,
     };
+
+    if (nothingToPay) {
+      // the wallet cannot hold part of a point: keep the line (idempotency and the difference report) but move no money
+      return this.ledger.save(
+        this.ledger.create({
+          type: input.type,
+          beneficiaryUserId: input.beneficiaryUserId,
+          beneficiaryRank: input.beneficiaryRank,
+          sourceOrderId: input.sourceOrderId ?? null,
+          sourceBuyerId: input.sourceBuyerId ?? null,
+          branchRootUserId: input.branchRootUserId ?? null,
+          periodYearMonth: input.periodYearMonth ?? null,
+          baseAmount: Number(input.baseAmount).toFixed(2),
+          ratePercent: Number(input.ratePercent).toFixed(4),
+          payoutAmount: '0.00',
+          status: CommissionLedgerStatus.VOID,
+          walletTxId: null,
+          idempotencyKey: input.idempotencyKey,
+          meta: { ...meta, payoutHold: false, voidReason: BELOW_ONE_POINT },
+          creditedAt: null,
+        }),
+      );
+    }
 
     if (hold) {
       const pending = await this.ledger.save(
@@ -433,11 +486,35 @@ export class CommissionLedgerService {
             return;
           }
           const reason = this.walletReasonFor(locked.type);
-          const amountTwd = Number(locked.payoutAmount);
+          // MQ-03: a row held before whole-unit payouts may still carry decimals
+          const heldCents = Number(toCents(locked.payoutAmount));
+          const amountTwd = Math.floor(heldCents / 100);
           const pointsMeta = await this.buildPointsMeta(
             amountTwd,
             locked.meta,
           );
+          const before = (locked.meta?.rounding ?? null) as RoundingMeta | null;
+          const rounding: RoundingMeta = {
+            formulaTwdCents: before?.formulaTwdCents ?? heldCents,
+            diffTwdCents: (before?.diffTwdCents ?? 0) + heldCents - amountTwd * 100,
+            diffPointsCents: this.pointsCutCents(pointsMeta),
+          };
+          if (pointsMeta.points === 0) {
+            locked.status = CommissionLedgerStatus.VOID;
+            locked.payoutAmount = '0.00';
+            locked.meta = {
+              ...(locked.meta ?? {}),
+              ...pointsMeta,
+              payoutAmountTwd: 0,
+              rounding: { ...rounding, diffTwdCents: rounding.diffTwdCents + amountTwd * 100, diffPointsCents: 0 },
+              payoutHold: false,
+              voidReason: BELOW_ONE_POINT,
+            };
+            await em.getRepository(CommissionLedger).save(locked);
+            skipped += 1;
+            return;
+          }
+          locked.payoutAmount = amountTwd.toFixed(2);
           const tx = await this.walletLedger.credit(
             {
               userId: locked.beneficiaryUserId,
@@ -464,6 +541,7 @@ export class CommissionLedgerService {
           locked.meta = {
             ...(locked.meta ?? {}),
             ...pointsMeta,
+            rounding,
             payoutHold: false,
             flushedAt: new Date().toISOString(),
           };
@@ -926,11 +1004,21 @@ export class CommissionLedgerService {
     const sumDebited = Object.values(rm.byOrder).reduce((a, o) => a + BigInt(o.debitedPts), 0n);
     const numr = target.shareNum * refunded; // f = numr / den
     const den = target.shareDen * total;
-    const tTarget = fullShare && refunded >= total ? gross : (gross * numr) / den;
+    // MQ-03: a clawback moves whole units only (cumulative floor per order).
+    const tTarget = fullShare && refunded >= total ? gross : ((gross * numr) / (den * 100n)) * 100n;
     const oldReduced = BigInt(st.reducedTwd);
-    const newReduced = tTarget > oldReduced ? tTarget : oldReduced;
+    let newReduced = tTarget > oldReduced ? tTarget : oldReduced;
+    // A TEAM / GLOBAL row serves many orders: once the fully refunded orders make up its whole base, the row is gone and
+    // the units left over by the per-order floors are taken too.
+    const orderShare = refunded >= total ? Number(target.shareNum) : st.sn;
+    const refundedShare = Object.entries(rm.byOrder).reduce(
+      (a, [id, o]) => a + (id === target.orderId ? 0n : BigInt(o.sn ?? 0)),
+      BigInt(orderShare ?? 0),
+    );
+    const voided =
+      full || sumReduced - oldReduced + newReduced >= gross || (!fullShare && refundedShare >= target.shareDen);
+    if (voided) newReduced = gross - (sumReduced - oldReduced);
     const sumReducedAfter = sumReduced - oldReduced + newReduced;
-    const voided = full || sumReducedAfter >= gross;
 
     const writeMeta = (
       next: OrderRefundState,
@@ -955,7 +1043,7 @@ export class CommissionLedgerService {
     if (locked.status === CommissionLedgerStatus.PENDING) {
       // Held row: nothing in the wallet yet, so cancel / reduce the TWD amount;
       // a later flush credits the reduced amount.
-      locked.meta = writeMeta({ ...st, applied: Number(refunded), reducedTwd: Number(newReduced) });
+      locked.meta = writeMeta({ ...st, applied: Number(refunded), reducedTwd: Number(newReduced), sn: orderShare });
       locked.payoutAmount = fromCents(voided ? gross : gross - sumReducedAfter);
       if (voided) locked.status = CommissionLedgerStatus.VOID;
       const saved = await repo.save(locked);
@@ -983,8 +1071,10 @@ export class CommissionLedgerService {
     let pTarget = 0n;
     if (basis > 0n) {
       const numer = gross * numr - rac * den;
-      pTarget = numer <= 0n ? 0n : (pCents * numer) / (basis * den);
+      pTarget = numer <= 0n ? 0n : ((pCents * numer) / (basis * den * 100n)) * 100n;
     }
+    // the row is gone: take back everything that was credited and is still in it
+    if (voided) pTarget = pCents - sumDebited + BigInt(st.debitedPts);
     if (pTarget > pCents) pTarget = pCents;
     let delta = pTarget > BigInt(st.debitedPts) ? pTarget - BigInt(st.debitedPts) : 0n;
     if (delta > pCents - sumDebited) delta = pCents - sumDebited; // never above what was credited
@@ -1032,6 +1122,7 @@ export class CommissionLedgerService {
         reducedTwd: Number(newReduced),
         rac: Number(rac),
         debitedPts: Number(BigInt(st.debitedPts) + delta),
+        sn: orderShare,
       },
       { credited: true, racTotal: Number(racTotal) },
     );
@@ -1041,10 +1132,13 @@ export class CommissionLedgerService {
     await repo.save(locked);
 
     let reverseRow: CommissionLedger | null = null;
-    // Partial steps with nothing to debit leave no reverse row (nothing moved).
-    if (voided || delta > 0n) {
+    // A step that moves neither TWD nor points leaves no reverse row. MQ-03: a step may cut TWD while the whole-point
+    // floor debits nothing; it still needs its row, or the export would keep reporting the cut TWD as paid.
+    if (voided || delta > 0n || newReduced > oldReduced) {
+      // the base key carries the whole gross: only when nothing was cut since the credit
+      const firstCut = sumReduced === racTotal;
       const key =
-        voided && sumDebited === 0n
+        voided && firstCut
           ? `REVERSE:${baseKey}`
           : `REVERSE:S:${createHash('sha1').update(`${baseKey}|${target.orderId}|${refunded}`).digest('hex')}`;
       reverseRow = await repo.save(
@@ -1059,7 +1153,7 @@ export class CommissionLedgerService {
           periodYearMonth: locked.periodYearMonth,
           baseAmount: locked.baseAmount,
           ratePercent: locked.ratePercent,
-          payoutAmount: fromCents(voided && sumDebited === 0n ? gross : newReduced - oldReduced),
+          payoutAmount: fromCents(voided && firstCut ? gross : newReduced - oldReduced),
           status: CommissionLedgerStatus.VOID,
           walletTxId: debitTxId,
           idempotencyKey: key,
@@ -1280,7 +1374,7 @@ export class CommissionLedgerService {
     const points = convertCommissionTwdToPoints(
       amountTwd,
       rate,
-      2,
+      0,
       pointUsdValue,
     );
     return {
@@ -1290,6 +1384,12 @@ export class CommissionLedgerService {
       pointUsdValue,
       currency: 'PTS',
     };
+  }
+
+  /** The part of a point lost by truncating, in hundredths of a point. */
+  private pointsCutCents(m: { payoutAmountTwd: number; points: number; fxRateTwdUsd: number; pointUsdValue: number }): number {
+    const exact = convertCommissionTwdToPoints(m.payoutAmountTwd, m.fxRateTwdUsd, 2, m.pointUsdValue);
+    return Math.round(exact * 100) - m.points * 100;
   }
 
   private notificationTypeFor(type: CommissionType): NotificationType {
@@ -1312,7 +1412,9 @@ export class CommissionLedgerService {
   ) {
     const qb = this.ledger
       .createQueryBuilder('c')
-      .where('c.beneficiary_user_id = :userId', { userId });
+      .where('c.beneficiary_user_id = :userId', { userId })
+      // MQ-03: a clawback step that moved no points is bookkeeping for the export, not a line for the member
+      .andWhere(`NOT (COALESCE(c.meta->>'reversal', '') = 'true' AND COALESCE(c.meta->>'points', '') = '0')`);
     if (opts.type) {
       qb.andWhere('c.type = :type', { type: opts.type });
     }

@@ -131,7 +131,7 @@ const URL = process.env.TEST_DB_URL;
     expect(await balance(u)).toBeCloseTo(0, 2);
     const row = await rowOf(o);
     expect(row.status).toBe(CommissionLedgerStatus.VOID);
-    expect(row.payoutAmount).toBe('1234.56');
+    expect(row.payoutAmount).toBe('1234.00'); // 1234.56 cut to whole units
     const rev = await ds.getRepository(CommissionLedger).find({ where: { idempotencyKey: `REVERSE:REFERRAL:${o}` } });
     expect(rev).toHaveLength(1);
   });
@@ -145,9 +145,9 @@ const URL = process.env.TEST_DB_URL;
     await svc.reconcileRefundForOrder(o);
     const row1 = await rowOf(o);
     expect(row1.status).toBe(CommissionLedgerStatus.CREDITED);
-    // reduced TWD: floor(77777 * 33333 / 99900) cents
-    const reduced = (77777n * 33333n) / 99900n;
-    expect(row1.payoutAmount).toBe(`${(77777n - reduced) / 100n}.${String((77777n - reduced) % 100n).padStart(2, '0')}`);
+    // 777.77 is credited as 777; reduced TWD: floor(777 * 33333 / 99900) whole units
+    const reduced = (777n * 33333n) / 99900n;
+    expect(row1.payoutAmount).toBe(`${777n - reduced}.00`);
     await complete(o, '111.11');
     await svc.reconcileRefundForOrder(o);
     await complete(o, '554.56'); // brings the total to 999.00
@@ -173,8 +173,8 @@ const URL = process.env.TEST_DB_URL;
       await svc.reconcileRefundForOrder(o);
       const sum = (await debitsOf(u)).reduce((a, b) => a + b, 0);
       expect(sum).toBeLessThanOrEqual(pts + 1e-9);
-      // floor(pts * running / 100000) in hundredths
-      expect(Math.round(sum * 100)).toBe(Math.floor((Math.round(pts * 100) * running) / 100000));
+      // MQ-03: whole points, floor(pts * running / 100000)
+      expect(Math.round(sum * 100)).toBe(Math.floor((pts * running) / 100000) * 100);
     }
   });
 
@@ -209,13 +209,13 @@ const URL = process.env.TEST_DB_URL;
     process.env.COMMISSION_PAYOUT_HOLD = 'false';
     await svc.flushPendingCredits();
     const flushedPts = await creditedPts(u);
-    expect(flushedPts).toBeCloseTo(15.5, 1); // 500 TWD at 0.031
+    expect(flushedPts).toBe(15); // 500 TWD at 0.031 = 15.5, cut
     await complete(o, '250.00'); // total refunded 750 of 1000
     await svc.reconcileRefundForOrder(o);
     // gross 1000, reduced at credit 500, target reduced 750 -> extra 250 of basis 500 = half of the credited points
     const debits = await debitsOf(u);
     expect(debits).toHaveLength(1);
-    expect(Math.round(debits[0] * 100)).toBe(Math.floor((Math.round(flushedPts * 100) * 25000) / 50000));
+    expect(debits[0]).toBe(Math.floor((flushedPts * 25000) / 50000));
     const row = await rowOf(o);
     expect(row.status).toBe(CommissionLedgerStatus.CREDITED);
     expect(row.payoutAmount).toBe('250.00');
@@ -287,7 +287,7 @@ const URL = process.env.TEST_DB_URL;
     await Promise.all([1, 2, 3, 4].map(() => svc.reconcileRefundForOrder(o)));
     const debits = await debitsOf(u);
     expect(debits).toHaveLength(1);
-    expect(Math.round(debits[0] * 100)).toBe(Math.floor((Math.round(pts * 100) * 40000) / 100000));
+    expect(Math.round(debits[0] * 100)).toBe(Math.floor((pts * 40000) / 100000) * 100);
   });
 
   it('out-of-order triggers (later RMA first) never over-reverse and end exact', async () => {
@@ -301,7 +301,7 @@ const URL = process.env.TEST_DB_URL;
     const id = (await rowOf(o)).id;
     await ds.transaction((em) => (svc as any).reconcileLocked(em, id, { orderId: o, refundedCents: 10000n, totalCents: 100000n, shareNum: 1n, shareDen: 1n }));
     const sum = (await debitsOf(u)).reduce((a, b) => a + b, 0);
-    expect(Math.round(sum * 100)).toBe(Math.floor((Math.round(pts * 100) * 60000) / 100000));
+    expect(Math.round(sum * 100)).toBe(Math.floor((pts * 60000) / 100000) * 100);
   });
 
   it('a commission credited AFTER a partial refund is reduced by the reconcile hook', async () => {
@@ -312,7 +312,7 @@ const URL = process.env.TEST_DB_URL;
     const pts = await creditedPts(u);
     await svc.reconcileRefundForOrder(o); // what the referral listener does right after the credit
     const sum = (await debitsOf(u)).reduce((a, b) => a + b, 0);
-    expect(Math.round(sum * 100)).toBe(Math.floor((Math.round(pts * 100) * 40000) / 100000));
+    expect(Math.round(sum * 100)).toBe(Math.floor((pts * 40000) / 100000) * 100);
     // and the sweep has nothing left to do for it
     const sweep = await svc.retryPendingReversals();
     expect(sweep.retried).toBe(0);

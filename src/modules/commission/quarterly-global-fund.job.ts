@@ -36,7 +36,7 @@ import type {
   GlobalFundOverview,
   GlobalFundTierBreakdown,
 } from './monthly-commission.job';
-import { allocateEvenlyMoney, mulHalfUpMoney } from './money-alloc';
+import { allocateEvenlyMoney, evenWholeShare, mulFloorMoney } from './money-alloc';
 import {
   endOfSettlementDay,
   fxLockDateSettlement,
@@ -265,7 +265,7 @@ export class QuarterlyGlobalFundJob {
         suggestedAction = 'RE_RUN_IDEMPOTENT';
       }
 
-      const poolPerTier = mulHalfUpMoney(gmv, globalFundPercent);
+      const poolPerTier = mulFloorMoney(gmv, globalFundPercent);
       const periodSnaps = snapsByKey.get(periodKey) ?? [];
       const snapUsers = this.usersFromSnapshots(periodSnaps, userById);
       const quarterEnd = quarterCutoffAt(periodKey);
@@ -701,7 +701,7 @@ export class QuarterlyGlobalFundJob {
     if (gmv <= 0) return false;
 
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
-    const fundAmount = mulHalfUpMoney(gmv, globalFundPercent);
+    const fundAmount = mulFloorMoney(gmv, globalFundPercent);
     const lock = fxLock ?? (await this.ensureFxLock(periodKey));
 
     const globalFundTiers =
@@ -745,18 +745,20 @@ export class QuarterlyGlobalFundJob {
         continue;
       }
 
+      // formula shares sum to the pool; everybody is PAID the same whole amount and the rest is the rounding difference
       const shares = allocateEvenlyMoney(fundAmount, eligible.length);
+      const payableTwd = evenWholeShare(fundAmount, eligible.length);
       let paidTotal = 0;
       for (let i = 0; i < eligible.length; i++) {
         const snap = eligible[i];
         const share = shares[i];
         if (share <= 0) continue;
-        paidTotal += share;
-        await this.commissions.creditIdempotent({
+        const row = await this.commissions.creditIdempotent({
           type: CommissionType.GLOBAL,
           beneficiaryUserId: snap.userId,
           beneficiaryRank: snap.mlmRank,
           payoutAmount: share,
+          payableTwd,
           baseAmount: fundAmount,
           ratePercent: globalFundPercent * 100,
           idempotencyKey: `GLOBAL:${periodKey}:${tier}:${snap.userId}`,
@@ -775,6 +777,7 @@ export class QuarterlyGlobalFundJob {
             ...(baseRunId ? { baseRunId } : {}),
           },
         });
+        paidTotal += Number(row.payoutAmount);
       }
 
       await this.globalSettlements.save(
@@ -930,20 +933,20 @@ export class QuarterlyGlobalFundJob {
         };
       }
 
-      // same largest-remainder split as the payout, so the preview sums to the pool
-      const shares = allocateEvenlyMoney(pool, currentEligible.length);
+      // the same whole share as the payout
+      const share = evenWholeShare(pool, currentEligible.length);
       return {
         tier,
         status: 'PENDING' as const,
         eligibleCount: currentEligible.length,
         paidTotal: '0.00',
         companyKept: '0.00',
-        beneficiaries: currentEligible.map((u, i) => ({
+        beneficiaries: currentEligible.map((u) => ({
           userId: u.id,
           email: u.email,
           fullName: u.fullName,
           mlmRank: u.mlmRank,
-          payoutAmount: (shares[i] ?? 0).toFixed(2),
+          payoutAmount: share.toFixed(2),
           accountStatus: u.status ?? null,
         })),
       };

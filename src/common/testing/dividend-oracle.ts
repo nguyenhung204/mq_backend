@@ -149,13 +149,11 @@ function dec(s: string): [bigint, bigint] {
   return [BigInt(i + f), 10n ** BigInt(f.length)];
 }
 
-/** points (in 1/100) of a whole-NTD amount: round half up of ntd x fx / peg x 100, exact rationals */
+/** points (in 1/100) of a whole-NTD amount: MQ-03 truncates ntd x fx / peg to WHOLE points, exact rationals */
 export function oraclePointsCents(ntd: bigint, fx: string, peg: string): bigint {
   const [fn, fd] = dec(fx);
   const [pn, pd] = dec(peg);
-  const num = ntd * 100n * fn * pd;
-  const den = fd * pn;
-  return (2n * num + den) / (2n * den);
+  return ((ntd * fn * pd) / (fd * pn)) * 100n;
 }
 
 /** "12.34" (any scale, extra digits must be zero) -> 1234n */

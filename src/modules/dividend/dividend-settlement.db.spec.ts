@@ -13,7 +13,7 @@ const URL = process.env.TEST_DB_URL;
 (URL ? describe : describe.skip)('dividend auto credit on real Postgres (C5)', () => {
   jest.setTimeout(180000);
   let kit: DividendSettlementKit;
-  const pointsOracle = (twd: number) => (Math.round(((twd * KIT_FX) / KIT_PEG) * 100) / 100).toFixed(2);
+  const pointsOracle = (twd: number) => Math.floor((twd * KIT_FX) / KIT_PEG).toFixed(2); // MQ-03: whole points, cut
 
   beforeAll(async () => {
     kit = await openDividendSettlementDb('t_c5');
@@ -350,11 +350,13 @@ const URL = process.env.TEST_DB_URL;
       const rows = await items();
       // floor(10000 x slots / 700) whole TWD: 14, 28, 57 TWD -> 99 TWD = 9900 cents, remainder 100 cents
       expect(rows.map((x) => x.cents)).toEqual(['1400', '2800', '5700']);
-      expect(s).toMatchObject({ pool: '10000', rem: '100', paid: '9900' });
+      // 14 and 28 TWD are under one point at this rate: SKIPPED_ZERO, kept by the company with the remainder
+      expect(rows.map((x) => x.status)).toEqual(['SKIPPED_ZERO', 'SKIPPED_ZERO', 'CREDITED']);
+      expect(s).toMatchObject({ pool: '10000', rem: '100', paid: '5700' });
       expect(rows.reduce((a, x) => a + BigInt(x.cents), 0n) + BigInt(s.rem)).toBe(BigInt(s.pool));
       const view = await kit.queries.detail(Q3, { page: 1, pageSize: 10 });
       expect(view.settlement.remainder).toEqual({ cents: '100', amount: '1.00' });
-      expect(view.settlement.companyRetained).toEqual({ cents: '100', amount: '1.00' });
+      expect(view.settlement.companyRetained).toEqual({ cents: '4300', amount: '43.00' });
     });
 
     it('INV-D5/D8: points follow the stored fx rate and peg (a later rate change does not matter), wallets never negative, items CREDITED = DIVIDEND wallet transactions in TWD and points', async () => {
@@ -655,7 +657,7 @@ const URL = process.env.TEST_DB_URL;
     });
 
     it('a share of 0 TWD is SKIPPED_ZERO from the start (a line, no credit); sum + remainder = pool still holds', async () => {
-      await kit.mkOrder('100.00'); // pool = 10 TWD = 1000 cents
+      await kit.mkOrder('1000.00'); // pool = 100 TWD = 10000 cents
       await kit.addSlots(await kit.mkUser(10), 1);
       await kit.addSlots(await kit.mkUser(11), 1000);
       await kit.setSwitch(true);
@@ -663,10 +665,10 @@ const URL = process.env.TEST_DB_URL;
       const rows = await items();
       expect(rows.map((x) => [x.slots, x.cents, x.status])).toEqual([
         [1, '0', 'SKIPPED_ZERO'],
-        [1000, '900', 'CREDITED'],
+        [1000, '9900', 'CREDITED'],
       ]);
       const s = await settlement();
-      expect(s).toMatchObject({ pool: '1000', rem: '100' });
+      expect(s).toMatchObject({ pool: '10000', rem: '100' });
       expect(await dividendTxs()).toHaveLength(1);
     });
 

@@ -38,14 +38,14 @@ const URL = process.env.TEST_DB_URL;
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   const notify = { toUser: jest.fn(), toPayoutStaff: jest.fn() };
   const fxStub = {
-    getLatestRates: async () => ({ rates: { TWD: 1, USD: 0.0312 }, asOf: '2026-11-22T00:00:00.000Z' }),
+    getLatestRates: async () => ({ rates: { TWD: 1, USD: 1 }, asOf: '2026-11-22T00:00:00.000Z' }),
     resolveRatesAsOf: async (asOf: Date) => ({
-      rates: { TWD: 1, USD: 0.0312, MYR: 0.14, SGD: 0.042, VND: 780 },
+      rates: { TWD: 1, USD: 1, MYR: 0.14, SGD: 0.042, VND: 780 },
       source: 'stub',
       asOf: asOf.toISOString(),
     }),
   };
-  const financeStub = { getPointUsdValue: async () => 0.99999, getGlobalFundPercent: async () => 0.02 };
+  const financeStub = { getPointUsdValue: async () => 1, getGlobalFundPercent: async () => 0.02 };
   const rankConfigStub = { getRateTable: async () => new Map(), getGlobalFundTiers: async () => TIERS };
   const actor = { id: randomUUID(), email: 'acc@mq.test' };
 

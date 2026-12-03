@@ -188,12 +188,11 @@ const URL = process.env.TEST_DB_URL;
     expect((await get('/admin/accounting-export/wallet-transactions')).status).toBe(200);
   });
 
-  it('the new self_dealing column is reachable over HTTP: last column, true only on the marked row, 40 credits in all', async () => {
+  it('the new self_dealing column is reachable over HTTP: true only on the marked row, 40 credits in all', async () => {
     const res = await get('/admin/accounting-export/commission-ledger');
     const lines = (res.body as Buffer).subarray(3).toString('utf8').trimEnd().split('\r\n');
     const h = lines[0].split(',');
-    expect(h[h.length - 1]).toBe('self_dealing');
-    expect(h[h.length - 2]).toBe('region');
+    expect(h.slice(h.indexOf('region'))).toEqual(['region', 'self_dealing', 'formula_twd', 'diff_twd', 'diff_points']);
     const rows = lines.slice(1).filter((l) => !l.startsWith('TOTAL') && !l.startsWith('"TOTAL')).map((l) => l.split(','));
     const col = (r: string[], n: string) => r[h.indexOf(n)];
     const credits = rows.filter((r) => col(r, 'movement') === 'CREDIT');

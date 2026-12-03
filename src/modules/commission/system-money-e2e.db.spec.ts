@@ -117,17 +117,15 @@ const fmtCents = (c: bigint): string => {
   return `${neg ? '-' : ''}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`;
 };
 
-/** Round half-up: floor((twdCents * FX * PEG_DEN * 2 + FX_DEN * PEG_NUM) / (2 * FX_DEN * PEG_NUM)) */
+/** MQ-03: truncated to WHOLE points (returned in 1/100) */
 const oraclePointsCents = (twdCents: bigint): bigint => {
   if (twdCents <= 0n) return 0n;
-  const num = twdCents * FX_NUM * PEG_DEN;
-  const den = FX_DEN * PEG_NUM;
-  return (num * 2n + den) / (2n * den);
+  return ((twdCents * FX_NUM * PEG_DEN) / (FX_DEN * PEG_NUM * 100n)) * 100n;
 };
 
-/** Referral: floor(subtotalCents * rateBps / 10000) */
+/** Referral: floor(subtotalCents * rateBps / 10000), then whole TWD (MQ-03) */
 const oracleReferralTwdCents = (subtotalCents: bigint, rateBps: bigint): bigint =>
-  (subtotalCents * rateBps) / 10000n;
+  ((subtotalCents * rateBps) / 1_000_000n) * 100n;
 
 /** Cumulative floor clawback: floor(commCents * min(R_cum, T) / T) */
 const oracleCumulativeClawbackCents = (
@@ -136,7 +134,8 @@ const oracleCumulativeClawbackCents = (
   orderTotalCents: bigint,
 ): bigint => {
   const r = cumRefundCents > orderTotalCents ? orderTotalCents : cumRefundCents;
-  return (commCents * r) / orderTotalCents;
+  // MQ-03: a partial clawback takes whole units only; a full one takes everything
+  return r >= orderTotalCents ? commCents : ((commCents * r) / (orderTotalCents * 100n)) * 100n;
 };
 
 /** Tax-inclusive net base: floor(baseCents * 10000 / (10000 + taxBps)) */

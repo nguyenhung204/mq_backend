@@ -141,14 +141,14 @@ const PASSWORD = 'Test@1234';
       { email: 'b@mq.com', cents: '86600', status: 'CREDITED' },
       { email: 'c@mq.com', cents: '57700', status: 'CREDITED' },
     ]);
-    // points = TWD x 0.0312 / 0.99999, to 2 decimals: 1444 -> 45.05 | 866 -> 27.02 | 577 -> 18.00
+    // points = TWD x 0.0312 / 0.99999, cut to whole points: 1444 -> 45 | 866 -> 27 | 577 -> 18
     const after = new Map<string, number>(
       (await ds.query(`SELECT u.email, w.available_balance FROM wallets w JOIN users u ON u.id = w.user_id WHERE u.email IN ('a@mq.com','b@mq.com','c@mq.com')`)).map(
         (x: { email: string; available_balance: string }) => [x.email, Number(x.available_balance)],
       ),
     );
     const gain = (e: string) => Math.round(((after.get(e) ?? 0) - (before.get(e) ?? 0)) * 100) / 100;
-    expect([gain('a@mq.com'), gain('b@mq.com'), gain('c@mq.com')]).toEqual([45.05, 27.02, 18.0]);
+    expect([gain('a@mq.com'), gain('b@mq.com'), gain('c@mq.com')]).toEqual([45, 27, 18]);
     // running it again pays nobody twice
     expect((await stack.service.runQuarter('2026Q3')).outcome).toBe('ALREADY_COMPLETED');
   });

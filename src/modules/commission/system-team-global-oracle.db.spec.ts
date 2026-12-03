@@ -71,10 +71,12 @@ const cents = (s: string): bigint => {
   return neg ? -v : v;
 };
 const fmt = (c: bigint): string => `${c / 100n}.${String(c % 100n).padStart(2, '0')}`;
-/** round half up of num/den (num >= 0, den > 0) */
-const rhu = (num: bigint, den: bigint): bigint => (2n * num + den) / (2n * den);
-/** points (cents) of a TWD amount (cents) */
-const pts = (twd: bigint): bigint => rhu(twd * FX_NUM * PEG_DEN, FX_DEN * PEG_NUM);
+/** MQ-03: whole TWD of a formula amount, in cents */
+const whole = (c: bigint): bigint => (c / 100n) * 100n;
+/** points (in 1/100, truncated to whole points) of a TWD amount (cents) */
+const pts = (twd: bigint): bigint => ((twd * FX_NUM * PEG_DEN) / (FX_DEN * PEG_NUM * 100n)) * 100n;
+/** what is really paid for a whole-TWD amount: nothing when it is worth less than one point */
+const paidTwd = (twd: bigint): bigint => (pts(twd) === 0n ? 0n : twd);
 
 /** team % per rank in basis points (test configuration: rank table is Admin-configurable) */
 const TEAM_BPS: Record<number, bigint> = {
@@ -122,8 +124,9 @@ function oracleTeam(users: MUser[], orders: MOrder[], month: string): ExpRow[] {
       seen.add(cur.id);
       const r = teamBps(cur.rank);
       if (r > paidBelow) {
-        const twd = rhu(vol * (r - paidBelow), 10000n);
-        if (twd > 0n) {
+        const formula = (vol * (r - paidBelow)) / 10000n; // cents, truncated
+        if (formula > 0n) {
+          const twd = paidTwd(whole(formula));
           rows.push({
             type: 'TEAM', key: `${month}|${cur.id}|${leaf.id}`, ben: cur.id, twd, base: vol, rank: cur.rank,
             period: month, leaf: leaf.id,
@@ -141,7 +144,7 @@ interface ExpTier { tier: number; status: 'PAID' | 'COMPANY_KEPT'; eligible: num
 function oracleGlobal(snap: MUser[], orders: MOrder[], quarter: string) {
   let gmv = 0n;
   for (const o of orders) if (counted(o) && quarterOf(o.at!) === quarter) gmv += o.subCents;
-  const pool = rhu(gmv * GLOBAL_BPS, 10000n);
+  const pool = (gmv * GLOBAL_BPS) / 10000n;
   const rows: ExpRow[] = [];
   const tiers: ExpTier[] = [];
   for (const tier of GLOBAL_TIERS) {
@@ -154,8 +157,8 @@ function oracleGlobal(snap: MUser[], orders: MOrder[], quarter: string) {
     const rem = Number(pool % n);
     let paid = 0n;
     elig.forEach((u, i) => {
-      const twd = base + (i < rem ? 1n : 0n);
-      if (twd <= 0n) return;
+      if (base + (i < rem ? 1n : 0n) <= 0n) return;
+      const twd = paidTwd(whole(base)); // everybody the same whole amount
       paid += twd;
       rows.push({
         type: 'GLOBAL', key: `${quarter}|${tier}|${u.id}`, ben: u.id, twd, base: pool, rank: u.rank,
@@ -318,6 +321,11 @@ const URL = process.env.TEST_DB_URL;
       if (cents(r.payoutAmount) !== e.twd) problems.push(`${e.key} payout ${r.payoutAmount} != oracle ${fmt(e.twd)}`);
       if (cents(r.baseAmount) !== e.base) problems.push(`${e.key} base ${r.baseAmount} != oracle ${fmt(e.base)}`);
       if (r.beneficiaryRank !== e.rank) problems.push(`${e.key} rank ${r.beneficiaryRank} != oracle ${e.rank}`);
+      if (e.twd === 0n) {
+        // below one point (MQ-03): the row is kept as VOID, nothing reaches the wallet
+        if ((r.status as string) !== 'VOID' || r.walletTxId) problems.push(`${e.key} below one point but ${r.status}`);
+        continue;
+      }
       if ((r.status as string) !== 'CREDITED') problems.push(`${e.key} status ${r.status}`);
       const tx = r.walletTxId ? txById.get(r.walletTxId) : undefined;
       if (!tx) { problems.push(`${e.key} has no wallet tx`); continue; }
@@ -329,7 +337,8 @@ const URL = process.env.TEST_DB_URL;
       sumPts += p;
     }
     // ledger net == wallet movement
-    if (txs.length !== exp.length) problems.push(`wallet tx count ${txs.length} != oracle rows ${exp.length}`);
+    const paidRows = exp.filter((e) => e.twd > 0n).length;
+    if (txs.length !== paidRows) problems.push(`wallet tx count ${txs.length} != oracle paid rows ${paidRows}`);
     const txSum = txs.reduce((a, t) => a + cents(t.amount), 0n);
     if (txSum !== sumPts) problems.push(`sum wallet tx ${fmt(txSum)} != oracle points ${fmt(sumPts)}`);
     const ledgerSum = ledger.reduce((a, r) => a + cents(r.payoutAmount), 0n);
@@ -402,12 +411,13 @@ const URL = process.env.TEST_DB_URL;
     //        G 10000.00 (r6 8%): C (6% < 8%) 0 | B 2%=200.00 A 3%=300.00
     //        H  1000.00 (r2): D 20.00 C 40.00 B 40.00 A 30.00
     //        F 10000.00 (r9 12%): A 1%=100.00
-    //   => A 1030.00 B 1040.00 C 840.00 D 420.00 (15 rows)
-    //  Aug   E 4444.00: D 88.88 C 177.76 B 177.76 A 133.32 ; Sep S 2556.00: D 51.12 C 102.24 B 102.24 A 76.68
+    //  MQ-03: each line is cut to whole TWD, and a line under one point (about 32.05 TWD) pays nothing: D 20 and A 30 (from H)
+    //   => A 1000.00 B 1040.00 C 840.00 D 400.00 (15 rows)
+    //  Aug   E 4444.00: D 88 C 177 B 177 A 133 ; Sep S 2556.00: D 51 C 102 B 102 A 76
     const hand: Record<string, Record<string, string>> = {
-      '2026-07': { [A]: '1030.00', [B]: '1040.00', [C]: '840.00', [D]: '420.00' },
-      '2026-08': { [A]: '133.32', [B]: '177.76', [C]: '177.76', [D]: '88.88' },
-      '2026-09': { [A]: '76.68', [B]: '102.24', [C]: '102.24', [D]: '51.12' },
+      '2026-07': { [A]: '1000.00', [B]: '1040.00', [C]: '840.00', [D]: '400.00' },
+      '2026-08': { [A]: '133.00', [B]: '177.00', [C]: '177.00', [D]: '88.00' },
+      '2026-09': { [A]: '76.00', [B]: '102.00', [C]: '102.00', [D]: '51.00' },
     };
     const exp: ExpRow[] = [];
     for (const m of ['2026-07', '2026-08', '2026-09']) {
@@ -464,26 +474,26 @@ const URL = process.env.TEST_DB_URL;
     }
   });
 
-  it('GLOBAL leftover cents: 1000.00 pool over 3 and 7 members, odd cents go to the first ids; empty fund is COMPANY_KEPT', async () => {
+  it('GLOBAL leftover: 1000.00 pool over 3 and 7 members, everyone the same whole share, the rest is not paid; empty fund is COMPANY_KEPT', async () => {
     // 7 members ids ...a1..a7; ranks 5,5,5,5,6,6,9 ; GMV 50000.00 -> every fund 1000.00
     const ids = [1, 2, 3, 4, 5, 6, 7].map((i) => fixedId(0xa0 + i));
     const ranks = [5, 5, 5, 5, 6, 6, 9];
     const users: MUser[] = ids.map((id, i) => ({ id, rank: ranks[i], status: 'ACTIVE', ref: null, sub: false }));
     const orders = [mkOrder(1, ids[0], '50000.00', '0.00', '2026-08-10T02:00:00.000Z')];
     await insertWorld(users, orders);
-    // HAND CALC: tier5 n=7: 1000.00/7 = 142.857..: base 142.85 x7 = 999.95, leftover 5 cents -> first 5 ids get 142.86, last 2 get 142.85
-    //  tier6 n=3 (a5,a6,a7): 333.33 each, leftover 1 cent -> a5 gets 333.34
+    // HAND CALC: tier5 n=7: 1000.00/7 = 142.857..: everyone 142, 994 paid, 6 stays with the company
+    //  tier6 n=3 (a5,a6,a7): 333 each, 999 paid, 1 stays with the company (ticket MQ-03 example)
     //  tier7,8,9 n=1 (a7): 1000.00 each ; tier10 n=0 -> COMPANY_KEPT, 0 paid
     const g = oracleGlobal(users, orders, '2026Q3');
     const t5 = g.rows.filter((r) => r.tier === 5).map((r) => fmt(r.twd));
-    expect(t5).toEqual(['142.86', '142.86', '142.86', '142.86', '142.86', '142.85', '142.85']);
-    expect(g.rows.filter((r) => r.tier === 6).map((r) => fmt(r.twd))).toEqual(['333.34', '333.33', '333.33']);
+    expect(t5).toEqual(Array(7).fill('142.00'));
+    expect(g.rows.filter((r) => r.tier === 6).map((r) => fmt(r.twd))).toEqual(['333.00', '333.00', '333.00']);
     expect(g.tiers[5]).toEqual({ tier: 10, status: 'COMPANY_KEPT', eligible: 0, paid: 0n });
     await runQuarter('2026Q3');
     await verifyAgainst(g.rows, 'leftover GLOBAL');
     await verifySettlements('2026Q3', g);
-    // every fund pays out exactly its pool (no cent lost / invented) except the empty one
-    for (const t of g.tiers) expect(t.paid).toBe(t.status === 'PAID' ? g.pool : 0n);
+    // paid per fund: eligible x floor(pool / eligible); never above the pool
+    expect(g.tiers.map((t) => t.paid)).toEqual([99400n, 99900n, 100000n, 100000n, 100000n, 0n]);
     const kept = await ds.getRepository(GlobalFundSettlement).findOneOrFail({ where: { periodYearMonth: '2026Q3', tier: 10 } });
     expect(kept.status).toBe('COMPANY_KEPT');
     expect(kept.poolAmount).toBe('1000.00');
@@ -580,10 +590,8 @@ const URL = process.env.TEST_DB_URL;
     expect(await snapshotRows()).toEqual(before);
   });
 
-  // Half-cent ties. The written rules give no rounding rule for a TEAM line ([SPEC 13.6] is an open item: "lam tron tung phan
-  // thuong hay chi tong cuoi"), so the oracle uses the ordinary half-up. [SPEC 10] forbids ordinary floating point for money.
-  // Production (mulHalfUpMoney) rounds half-up once on integer cents: the default rule until the customer answers 13.6.
-  // The old binary-float toFixed rounded an exact half cent DOWN in about one case of three; the two ties below pin the fix.
+  // Former half-cent ties. MQ-03: every bonus is cut to whole units, never rounded up ([SPEC 10] still forbids floating
+  // point for money: the cut is done once, on integers).
   const tieWorld = async (rankLeaf: number, rankUp: number, sub: string, sub2?: string) => {
     const X = fixedId(0xb1), Y = fixedId(0xb2);
     const users: MUser[] = [
@@ -596,26 +604,26 @@ const URL = process.env.TEST_DB_URL;
     return { users, orders };
   };
 
-  it('TEAM tie that the float code happens to round up: 1234.50 x 13% = 160.485 -> 160.49', async () => {
+  it('TEAM 1234.50 x 13% = 160.485 -> 160', async () => {
     const { users, orders } = await tieWorld(1, 10, '1234.50');
     const team = oracleTeam(users, orders, '2026-07');
-    expect(team.map((r) => fmt(r.twd))).toEqual(['160.49']);
+    expect(team.map((r) => fmt(r.twd))).toEqual(['160.00']);
     await monthly.runForMonth('2026-07');
     await verifyAgainst(team, 'tie up');
   });
 
-  it('TEAM tie (SPEC AMBIGUOUS, default half-up): 1234.50 x 11% = 135.795 -> 135.80', async () => {
+  it('TEAM 1234.50 x 11% = 135.795 -> 135', async () => {
     const { users, orders } = await tieWorld(1, 8, '1234.50');
     const team = oracleTeam(users, orders, '2026-07');
-    expect(team.map((r) => fmt(r.twd))).toEqual(['135.80']);
+    expect(team.map((r) => fmt(r.twd))).toEqual(['135.00']);
     await monthly.runForMonth('2026-07');
     await verifyAgainst(team, 'tie down');
   });
 
-  it('GLOBAL fund tie (SPEC AMBIGUOUS, default half-up): GMV 1235.75 x 2% = 24.715 -> 24.72', async () => {
+  it('GLOBAL fund GMV 1235.75 x 2% = 24.715 -> 24.71, a share under one point pays nothing', async () => {
     const { users, orders } = await tieWorld(1, 10, '1234.50', '1.25');
     const g = oracleGlobal(users, orders, '2026Q3');
-    expect(fmt(g.pool)).toBe('24.72');
+    expect(fmt(g.pool)).toBe('24.71');
     await runQuarter('2026Q3');
     await verifyAgainst(g.rows, 'tie fund');
   });
@@ -707,7 +715,7 @@ const URL = process.env.TEST_DB_URL;
     const res = await verifyAgainst(exp, 'large');
     await verifySettlements('2026Q3', g);
     expect(res.ledger).toBe(exp.length);
-    expect(res.txs).toBe(exp.length);
+    expect(res.txs).toBe(exp.filter((e) => e.twd > 0n).length);
 
     // no money outside the oracle: every wallet that is not an oracle beneficiary is 0
     const bens = new Set(exp.map((e) => e.ben));

@@ -59,9 +59,9 @@ describe('dividend settlement money (BigInt oracle, INV-D3)', () => {
     expect(isBalanced(0n, 0n, [])).toBe(true);
   });
 
-  it('points are the commission rule: round(twd x fx / peg, 2); never negative; 2 decimals as text', () => {
+  it('points are the commission rule: floor(twd x fx / peg) whole points; never negative; 2 decimals as text', () => {
     expect(pointsForCents(500000n, 0.0312, 0.99999)).toBe('156.00');
-    expect(pointsForCents(9500000n, 0.0312, 0.99999)).toBe('2964.03');
+    expect(pointsForCents(9500000n, 0.0312, 0.99999)).toBe('2964.00');
     expect(pointsForCents(0n, 0.0312, 0.99999)).toBe('0.00');
     expect(pointsForCents(100n, 1, 1)).toBe('1.00');
     expect(pointsForCents(100n, 0.0312, 0)).toBe(pointsForCents(100n, 0.0312, 0.99999)); // peg 0 falls back to the default (existing rule)

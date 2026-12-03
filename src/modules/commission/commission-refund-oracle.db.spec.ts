@@ -126,12 +126,14 @@ const URL = process.env.TEST_DB_URL;
   const oraclePts = (p: bigint, subtotal: bigint, den: bigint, c: bigint, total: bigint) => {
     const num = subtotal < den ? subtotal : den;
     const cc = c > total ? total : c;
-    return (p * num * cc) / (den * total);
+    // MQ-03: whole units only
+    return num >= den && cc >= total ? p : ((p * num * cc) / (den * total * 100n)) * 100n;
   };
   const oracleTwd = (gross: bigint, subtotal: bigint, den: bigint, c: bigint, total: bigint) => {
     const num = subtotal < den ? subtotal : den;
     const cc = c > total ? total : c;
-    return (gross * num * cc) / (den * total);
+    // MQ-03: whole units only
+    return num >= den && cc >= total ? gross : ((gross * num * cc) / (den * total * 100n)) * 100n;
   };
 
   // ---- TEAM -------------------------------------------------------------------------------
@@ -172,7 +174,8 @@ const URL = process.env.TEST_DB_URL;
       expect(await debited(u)).toBe(oraclePts(p, 99900n, 299700n, c, 100000n));
       expect(await debited(u)).toBeLessThanOrEqual(p);
       const row = await rowOf(u, CommissionType.TEAM);
-      expect(cents(row.payoutAmount)).toBe(12345n - oracleTwd(12345n, 99900n, 299700n, c, 100000n));
+      // MQ-03: 123.45 is cut to 123 whole units when credited
+      expect(cents(row.payoutAmount)).toBe(12300n - oracleTwd(12300n, 99900n, 299700n, c, 100000n));
     }
     expect(c).toBe(100000n);
   });
@@ -189,13 +192,10 @@ const URL = process.env.TEST_DB_URL;
     await markRefunded(o1, new Date(Date.now() + HOUR));
     await markRefunded(o2, new Date(Date.now() + HOUR));
     await Promise.all([svc.reconcileRefundForOrder(o1), svc.reconcileRefundForOrder(o2), svc.reconcileRefundForOrder(o1)]);
-    const want = oraclePts(p, 100000n, 300000n, 100000n, 100000n) + oraclePts(p, 200000n, 300000n, 200000n, 200000n);
-    expect(await debited(u)).toBe(want);
-    expect(want).toBeLessThanOrEqual(p);
+    // both orders of the row's base are refunded in full: the units left by the per-order floors are taken too (MQ-03)
+    expect(await debited(u)).toBe(p);
     const row = await rowOf(u, CommissionType.TEAM);
-    expect(cents(row.payoutAmount)).toBeGreaterThanOrEqual(0n);
-    // the row is exhausted only by the sum of both shares
-    expect(row.status === CommissionLedgerStatus.VOID || cents(row.payoutAmount) === 0n || cents(row.payoutAmount) < 100n).toBe(true);
+    expect(row.status).toBe(CommissionLedgerStatus.VOID);
   });
 
   it('inconsistent data (orders of the buyer add up to more than the row base) still never claws back more than was credited', async () => {

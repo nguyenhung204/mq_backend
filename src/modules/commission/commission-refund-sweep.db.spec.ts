@@ -101,7 +101,9 @@ const URL = process.env.TEST_DB_URL;
     (await ds.getRepository(WalletTransaction).find({ where: { userId: u } }))
       .filter((t) => (t.meta as any)?.reversal === true)
       .reduce((a, t) => a + cents(t.amount), 0n);
-  const oraclePts = (p: bigint, num: bigint, den: bigint, c: bigint, total: bigint) => (p * num * c) / (den * total);
+  // MQ-03: whole units only; a full refund of a row serving just this order takes everything
+  const oraclePts = (p: bigint, num: bigint, den: bigint, c: bigint, total: bigint) =>
+    num >= den && c >= total ? p : ((p * num * c) / (den * total * 100n)) * 100n;
 
   it.each([['hook never ran'], ['hook parked on an empty wallet, topped up later']])(
     'F1: a REFERRAL credited after a partial refund is reversed by the SWEEP alone (%s)',

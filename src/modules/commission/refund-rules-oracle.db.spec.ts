@@ -171,7 +171,7 @@ const URL = process.env.TEST_DB_URL;
     await assertMoneyInvariants(ds);
   });
 
-  it('H2 hand calc: three partials 100 / 300 / 600 of a 1000 order = 31.00, 93.00 (cum 124.00), 186.00 (cum 310.00); 333.35 floors 103.3385 to 103.33', async () => {
+  it('H2 hand calc: three partials 100 / 300 / 600 of a 1000 order = 31.00, 93.00 (cum 124.00), 186.00 (cum 310.00); 333.35 floors 103.3385 to 103', async () => {
     await reset();
     const [u, buyer] = [randomUUID(), randomUUID()];
     const o = await mkOrder(buyer, '1000.00');
@@ -187,12 +187,12 @@ const URL = process.env.TEST_DB_URL;
     const r2 = await referral(u2, buyer2, o2.id, 310, 1000);
     await completeRma(o2.id, '333.35');
     await svc.reconcileRefundForOrder(o2.id);
-    // by hand: 31000 x 33335 / 100000 = 10333.85 -> FLOOR 10333 (a rounding implementation would give 10334)
-    expect(await debitedOf(r2.id)).toBe(10333n);
+    // by hand: 310 x 33335 / 100000 = 103.3385 -> MQ-03: FLOOR to 103 whole points
+    expect(await debitedOf(r2.id)).toBe(10300n);
     await assertMoneyInvariants(ds);
   });
 
-  it('H3 SPEC AMBIGUOUS (known note): shipping 5 on a 100,000 order: refund 40,000 claws back 123.99 (total-based), the subtotal reading gives 124.00; the rest brings the total to exactly 310.00', async () => {
+  it('H3 SPEC AMBIGUOUS (known note): shipping 5 on a 100,000 order: refund 40,000 claws back 123 (total-based), the subtotal reading gives 124.00; the rest brings the total to exactly 310.00', async () => {
     await reset();
     // fixture of .forge/E2E-REPORT.md line 89: order 100,000 + shipping 5 = total 100,005, commission 310.00 points
     const [u, buyer] = [randomUUID(), randomUUID()];
@@ -203,10 +203,10 @@ const URL = process.env.TEST_DB_URL;
     await svc.reconcileRefundForOrder(o.id);
     const wantTotalBased = clawCum(31000n, 1n, 1n, c100('40000.00'), c100('100005.00'));
     const wantSubtotalBased = clawCum(31000n, 1n, 1n, c100('40000.00'), c100('100000.00'));
-    expect(wantTotalBased).toBe(12399n);
+    expect(wantTotalBased).toBe(12300n); // 123.99 cut
     expect(wantSubtotalBased).toBe(12400n);
     expect(await debitedOf(r.id)).toBe(wantTotalBased); // current behaviour = the assumption written in TEST-GUIDE
-    expect(wantSubtotalBased - wantTotalBased).toBe(1n); // the difference a literal reading would show: 0.01 point
+    expect(wantSubtotalBased - wantTotalBased).toBe(100n); // the difference a literal reading would show: 1 point
     await completeRma(o.id, '60005.00');
     await svc.reconcileRefundForOrder(o.id);
     expect(await debitedOf(r.id)).toBe(31000n);
@@ -278,14 +278,14 @@ const URL = process.env.TEST_DB_URL;
     const ref = await referral(uRef, buyer, o.id, 250, 5000);
     const tm = await team(uTeam, buyer, 20000, 400); // TEAM base 20,000 PV
     const gl = await global(uGlobal, 2_000_000, 333.33);
-    const glBroke = await global(uBroke, 2_000_000, 100);
-    await walletLedger.debitAvailable({ userId: uBroke, amount: '100.00', reason: WalletTxReason.ADJUST }); // spent every point
+    const glBroke = await global(uBroke, 2_000_000, 1000);
+    await walletLedger.debitAvailable({ userId: uBroke, amount: '1000.00', reason: WalletTxReason.ADJUST }); // spent every point
     process.env.COMMISSION_PAYOUT_HOLD = 'true';
     const held = await team(uHeld, buyer, 20000, 200); // still PENDING (held 7 days)
     process.env.COMMISSION_PAYOUT_HOLD = 'false';
     expect(held.status).toBe(CommissionLedgerStatus.PENDING);
 
-    const credited = new Map<string, bigint>([[ref.id, 25000n], [tm.id, 40000n], [gl.id, 33333n], [glBroke.id, 10000n]]);
+    const credited = new Map<string, bigint>([[ref.id, 25000n], [tm.id, 40000n], [gl.id, 33300n], [glBroke.id, 100000n]]);
     const shares: Array<[string, bigint, bigint]> = [
       [ref.id, 1n, 1n],
       [tm.id, S, c100('20000.00')],
@@ -314,15 +314,16 @@ const URL = process.env.TEST_DB_URL;
     await svc.reconcileRefundForOrder(o.id);
     expect(await debitedOf(ref.id)).toBe(25000n); // REFERRAL: everything
     expect(await debitedOf(tm.id)).toBe(clawCum(40000n, S, c100('20000.00'), T, T));
-    expect(await debitedOf(gl.id)).toBe(clawCum(33333n, S, c100('2000000.00'), T, T));
+    expect(await debitedOf(gl.id)).toBe(clawCum(33300n, S, c100('2000000.00'), T, T));
     expect((await row(ref.id)).status).toBe(CommissionLedgerStatus.VOID);
     expect((await row(held.id)).status).toBe(CommissionLedgerStatus.PENDING); // TEAM row of the whole month stays (other orders)
-    expect(await applied(o.id)).toBe(0n); // the broke beneficiary parked the order: the sweep still owns it
+    // the first stage owed the broke beneficiary 0 whole points (applied); from the second on they are parked: the sweep still owns it
+    expect(await applied(o.id)).toBe(c100('1000.00'));
     // top up the broke one: the sweep catches up exactly once
     await walletLedger.credit({ userId: uBroke, amount: '100.00', reason: WalletTxReason.ADJUST });
     await svc.retryPendingReversals();
     await svc.retryPendingReversals();
-    expect(await debitedOf(glBroke.id)).toBe(clawCum(10000n, S, c100('2000000.00'), T, T));
+    expect(await debitedOf(glBroke.id)).toBe(clawCum(100000n, S, c100('2000000.00'), T, T));
     expect(await applied(o.id)).toBe(T);
     await assertMoneyInvariants(ds);
   });
@@ -361,14 +362,14 @@ const URL = process.env.TEST_DB_URL;
     const o = await mkOrder(buyer, '999.99', '10.01'); // total 1010.00
     const r = await referral(u, buyer, o.id, '123.45', 999.99);
     expect(r.status).toBe(CommissionLedgerStatus.PENDING);
-    const G = c100('123.45');
+    const G = c100('123.00'); // MQ-03: held as whole units
     const T = c100('1010.00');
     let c = 0n;
     for (const part of ['101.01', '333.33', '0.01']) {
       await completeRma(o.id, part);
       c += c100(part);
       await svc.reconcileRefundForOrder(o.id);
-      expect(c100((await row(r.id)).payoutAmount)).toBe(G - (G * c) / T);
+      expect(c100((await row(r.id)).payoutAmount)).toBe(G - ((G * c) / (T * 100n)) * 100n);
     }
     await completeRma(o.id, m100(T - c));
     await svc.reconcileRefundForOrder(o.id);
@@ -448,7 +449,7 @@ const URL = process.env.TEST_DB_URL;
           const ship = [0n, 500n, 6000n][pick(3)];
           const o = await mkOrder(users.buyers[b], m100(sub), m100(ship));
           const refUser = users.ref[pick(users.ref.length)];
-          const p = (sub * 5n) / 100n; // 5% of the subtotal, in points (1 TWD = 1 pt)
+          const p = ((sub * 5n) / 10000n) * 100n; // 5% of the subtotal, whole units (1 TWD = 1 pt)
           const rr = await referral(refUser, users.buyers[b], o.id, m100(p), m100(sub));
           refRows.set(o.id, { user: refUser, p });
           orders.push({ id: o.id, buyer: b, sub, total: sub + ship, refId: rr.id, r: 0n, queue: [], full: false });
@@ -457,14 +458,14 @@ const URL = process.env.TEST_DB_URL;
         }
         // TEAM rows of the buyer's branch: base = the month's volume of the buyer (>= every order)
         for (const tu of users.team) {
-          const p = (sum * 3n) / 100n;
+          const p = ((sum * 3n) / 10000n) * 100n;
           const t = await team(tu, users.buyers[b], Number(sum) / 100, Number(p) / 100);
           teamRows.push({ id: t.id, buyer: b, user: tu, p, den: sum });
         }
       }
       const gmv = 5_000_000;
       for (const gu of users.glob) {
-        const p = c100('1234.56');
+        const p = c100('1234.00'); // 1234.56 is cut when credited
         const g = await global(gu, gmv, 1234.56);
         globalRows.push({ id: g.id, user: gu, p, den: c100(gmv.toFixed(2)) });
       }

@@ -8,8 +8,7 @@ describe('convertCommissionTwdToPoints', () => {
   it('converts using rateTwdToUsd / POINT_USD_VALUE', () => {
     const commissionTwd = 1000;
     const rate = 0.031;
-    const expected =
-      Math.round(((commissionTwd * rate) / POINT_USD_VALUE) * 100) / 100;
+    const expected = Math.floor((commissionTwd * rate) / POINT_USD_VALUE); // MQ-03: whole points, cut
     expect(convertCommissionTwdToPoints(commissionTwd, rate)).toBe(expected);
   });
 
@@ -25,36 +24,31 @@ describe('convertCommissionTwdToPoints', () => {
   it('respects decimalPlaces', () => {
     const points = convertCommissionTwdToPoints(100, 0.031, 4);
     const raw = (100 * 0.031) / POINT_USD_VALUE;
-    expect(points).toBe(Math.round(raw * 10000) / 10000);
+    expect(points).toBe(Math.floor(raw * 10000) / 10000);
   });
 
-  it('matches seed FX example: 180 TWD @ 0.031 → 5.58 PTS', () => {
-    // seed-demo referral: 180 TWD → round((180*0.031)/0.99999, 2) = 5.58
-    expect(convertCommissionTwdToPoints(180, 0.031)).toBe(5.58);
+  it('matches seed FX example: 180 TWD @ 0.031 → 5.58 → 5 PTS', () => {
+    // seed-demo referral: 180 TWD → floor((180*0.031)/0.99999) = 5
+    expect(convertCommissionTwdToPoints(180, 0.031)).toBe(5);
   });
 
   it('handles tiny commissions without going negative', () => {
     const pts = convertCommissionTwdToPoints(0.01, 0.031);
     expect(pts).toBeGreaterThanOrEqual(0);
-    expect(pts).toBe(
-      Math.round(((0.01 * 0.031) / POINT_USD_VALUE) * 100) / 100,
-    );
+    expect(pts).toBe(0);
   });
 
   it('handles large commissions without precision blow-up', () => {
     const twd = 1_000_000;
     const rate = 0.031;
     const pts = convertCommissionTwdToPoints(twd, rate);
-    expect(pts).toBe(
-      Math.round(((twd * rate) / POINT_USD_VALUE) * 100) / 100,
-    );
+    expect(pts).toBe(Math.floor((twd * rate) / POINT_USD_VALUE));
   });
 
-  it('is ~1:1 with USD when rate implies 1 TWD→USD mapping via peg', () => {
+  it('one point needs a little over 32.25 TWD at rate 0.031', () => {
     // 1 PTS ≈ 0.99999 USD; at rate 0.031, 1 USD ≈ 32.258 TWD
-    const oneUsdInTwd = POINT_USD_VALUE / 0.031;
-    const pts = convertCommissionTwdToPoints(oneUsdInTwd, 0.031);
-    expect(pts).toBeCloseTo(1, 2);
+    expect(convertCommissionTwdToPoints(32.25, 0.031)).toBe(0);
+    expect(convertCommissionTwdToPoints(32.26, 0.031)).toBe(1);
   });
 });
 
@@ -85,20 +79,22 @@ describe('convertPointsToTwd', () => {
 describe('points ↔ TWD round-trip', () => {
   const rates = [0.02, 0.031, 0.05, 0.1];
 
-  it.each(rates)('round-trips at rate %p within 1 TWD', (rate) => {
+  it.each(rates)('round-trip at rate %p loses less than one point and never gains', (rate) => {
     for (const twd of [1, 10, 100, 180, 2000, 28000]) {
       const pts = convertCommissionTwdToPoints(twd, rate);
       const back = convertPointsToTwd(pts, rate);
-      expect(back).toBeCloseTo(twd, 0);
+      expect(back).toBeLessThanOrEqual(twd + 0.005);
+      expect(twd - back).toBeLessThan(convertPointsToTwd(1, rate) + 0.01);
     }
   });
 
   it('round-trips points → TWD → points for withdraw snapshot', () => {
-    for (const pts of [0.01, 1, 5.58, 100, 874.21]) {
+    for (const pts of [1, 5, 100, 874]) {
       const twd = convertPointsToTwd(pts, 0.031);
       const back = convertCommissionTwdToPoints(twd, 0.031);
-      // 2dp rounding on both hops can drift by a cent of PTS
-      expect(Math.abs(back - pts)).toBeLessThanOrEqual(0.02);
+      // the TWD hop rounds to cents; cutting to whole points can then lose at most one point, never gain
+      expect(pts - back).toBeGreaterThanOrEqual(0);
+      expect(pts - back).toBeLessThanOrEqual(1);
     }
   });
 

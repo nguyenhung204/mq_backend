@@ -18,8 +18,7 @@ import {
   movementAtSql,
   movementSql,
   ORIGINAL_JOIN,
-  walletTwdSql,
-} from './commission-movement.sql';
+  walletTwdSql, roundingAppliesSql } from './commission-movement.sql';
 import { ExportLimiter, leaseSeconds } from './export-limiter';
 import { CellKind, CSV_BOM, csvRow, taipeiIso, utcIso } from './csv';
 
@@ -314,6 +313,9 @@ export class AccountingExportService {
   private static readonly WALLET_TWD = walletTwdSql();
   private static readonly WALLET_PTS = `CASE (${AccountingExportService.MOVEMENT}) WHEN 'CREDIT' THEN ${AccountingExportService.PTS} WHEN 'REVERSAL' THEN -(${AccountingExportService.PTS}) ELSE 0::bigint END`;
   private static readonly GROSS_TWD = `CASE WHEN (${AccountingExportService.MOVEMENT}) = 'REVERSAL' THEN 0::bigint ELSE ${AccountingExportService.GROSS} END`;
+  /** MQ-03: the rounding difference of the row, 0 on rows where it does not count */
+  private static readonly DIFF = (key: 'formulaTwdCents' | 'diffTwdCents' | 'diffPointsCents') =>
+    `CASE WHEN ${roundingAppliesSql('cl', 'o')} THEN (cl.meta->'rounding'->>'${key}')::bigint ELSE 0::bigint END`;
   private static readonly HELD_TWD = `CASE WHEN (${AccountingExportService.MOVEMENT}) = 'PENDING' THEN round(cl.payout_amount * 100)::bigint ELSE 0::bigint END`;
 
   commissionLedgerPlan(
@@ -371,8 +373,14 @@ export class AccountingExportService {
       'void_reason',
       'region',
       'self_dealing',
+      'formula_twd',
+      'diff_twd',
+      'diff_points',
     ];
     const numeric = new Set([
+      'formula_twd',
+      'diff_twd',
+      'diff_points',
       'rate_percent',
       'base_twd',
       'gross_twd',
@@ -410,6 +418,11 @@ export class AccountingExportService {
            ${FROM} ${w.sql} GROUP BY 1 ORDER BY 1`,
           w.params,
         );
+        const [diff] = await q(
+          `SELECT COALESCE(SUM(${X.DIFF('diffTwdCents')}), 0)::text AS twd, COALESCE(SUM(${X.DIFF('diffPointsCents')}), 0)::text AS points
+           ${FROM} ${w.sql}`,
+          w.params,
+        );
         const by = Object.fromEntries(
           rows.map((r) => [
             String(r.movement),
@@ -425,6 +438,8 @@ export class AccountingExportService {
         return {
           rowCount: rows.reduce((a, r) => a + Number(r.n), 0),
           byMovement: by,
+          /** "khoản thu từ tính toán chênh lệch": cut off by truncation, kept by the company */
+          roundingDifference: { twd: cents(diff.twd), points: cents(diff.points) },
           dateAxis:
             'CREDIT rows by credited_at (the wallet transaction instant), all other rows by created_at',
           /** the wallet_twd / wallet_points columns add up to this (PENDING / VOID rows are 0 there) */
@@ -455,7 +470,9 @@ export class AccountingExportService {
                   (${X.HELD_TWD})::text AS held_cents,
                   round(cl.payout_amount * 100)::bigint::text AS current_cents, cl.wallet_tx_id, cl.meta->>'originalLedgerId' AS original_id, cl.meta->>'voidReason' AS void_reason,
                   o.region_code AS region,
-                  COALESCE(cl.meta->>'selfDealing', orig.meta->>'selfDealing') AS self_dealing
+                  COALESCE(cl.meta->>'selfDealing', orig.meta->>'selfDealing') AS self_dealing,
+                  (${X.DIFF('formulaTwdCents')})::text AS formula_cents, (${X.DIFF('diffTwdCents')})::text AS diff_cents,
+                  (${X.DIFF('diffPointsCents')})::text AS diff_pts_cents
            ${FROM} ${sql} ORDER BY (${X.MV_AT}), cl.id LIMIT $${params.length}`,
           params,
         );
@@ -488,6 +505,9 @@ export class AccountingExportService {
         str(r.void_reason),
         str(r.region),
         str(r.self_dealing),
+        cents(r.formula_cents),
+        cents(r.diff_cents),
+        cents(r.diff_pts_cents),
       ],
       totalsLines: (t) => {
         const by = t.byMovement as Record<
@@ -513,6 +533,12 @@ export class AccountingExportService {
           movement_id: `TOTAL WALLET NET rows=${text(t.rowCount)}`,
           wallet_twd: net.twd,
           wallet_points: net.points,
+        });
+        const diff = t.roundingDifference as { twd: string; points: string };
+        lines.push({
+          movement_id: 'TOTAL ROUNDING DIFFERENCE (khoản thu từ tính toán chênh lệch)',
+          diff_twd: diff.twd,
+          diff_points: diff.points,
         });
         return lines;
       },
@@ -725,6 +751,14 @@ export class AccountingExportService {
              FROM dividend_settlements s ${sw}`,
           opts.quarter ? [opts.quarter] : [],
         );
+        // MQ-03: parts of a point cut off when each share was converted (only whole-point items, i.e. made under this rule).
+        // A share under one point (SKIPPED_ZERO) is cut entirely, so it counts too.
+        const [cut] = await q(
+          `SELECT COALESCE(SUM(trunc((x.amount_twd_cents::numeric / 100) * s.fx_rate::text::numeric / s.point_usd_value::text::numeric, 2) - x.points)
+                    FILTER (WHERE x.points = trunc(x.points)), 0)::text AS points
+             FROM dividend_settlement_items x JOIN dividend_settlements s ON s.quarter = x.quarter ${sw}`,
+          opts.quarter ? [opts.quarter] : [],
+        );
         const sumCents = groups.reduce((a, r) => a + BigInt(String(r.cents)), 0n);
         return {
           rowCount: groups.reduce((a, r) => a + Number(r.n), 0),
@@ -734,6 +768,7 @@ export class AccountingExportService {
           settlements: Number(pool.n),
           poolTwd: cents(pool.pool),
           remainderTwd: cents(pool.remainder),
+          pointsCut: text(cut.points),
         };
       },
       page: async (q, cursor, size) => {
@@ -778,6 +813,7 @@ export class AccountingExportService {
         lines.push({ quarter: `TOTAL ITEMS rows=${text(t.rowCount)}`, amount_twd: String(t.itemsTotalTwd) });
         lines.push({ quarter: `TOTAL POOL settlements=${text(t.settlements)}`, amount_twd: String(t.poolTwd) });
         lines.push({ quarter: `TOTAL REMAINDER settlements=${text(t.settlements)}`, amount_twd: String(t.remainderTwd) });
+        lines.push({ quarter: 'TOTAL POINTS CUT (khoản thu từ tính toán chênh lệch)', points: String(t.pointsCut) });
         return lines;
       },
     };

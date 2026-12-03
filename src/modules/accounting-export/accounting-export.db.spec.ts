@@ -817,7 +817,7 @@ const URL = process.env.TEST_DB_URL;
       const { rows } = await run(
         svc.commissionLedgerPlan(RANGE, { beneficiaryId: BUYER }),
       );
-      expect(rows).toHaveLength(2); // header + empty TOTAL lines
+      expect(rows).toHaveLength(3); // header + empty TOTAL lines (wallet net, MQ-03 rounding difference)
       await ledger({
         status: 'CREDITED',
         payout: '1.00',

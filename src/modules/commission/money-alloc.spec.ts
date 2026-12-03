@@ -1,7 +1,8 @@
 import {
   allocateEvenlyMoney,
   allocateEvenlyMinor,
-  mulHalfUpMoney,
+  evenWholeShare,
+  mulFloorMoney,
   previousYearMonthUtc,
 } from './money-alloc';
 
@@ -137,80 +138,47 @@ describe('money-alloc input guards (garbage in -> [] out)', () => {
   });
 });
 
-describe('mulHalfUpMoney (half-up on integer cents, default rule pending spec 13.6)', () => {
-  it('rounds exact half cents UP, including the cases binary floats get wrong', () => {
-    expect(mulHalfUpMoney(1234.5, 0.11)).toBe(135.8); // 135.795
-    expect(mulHalfUpMoney(1235.75, 0.02)).toBe(24.72); // 24.715
-    expect(mulHalfUpMoney(1234.5, 0.13)).toBe(160.49); // 160.485
-    expect(mulHalfUpMoney(0.5, 0.01)).toBe(0.01); // 0.005
-    expect(mulHalfUpMoney(1.15, 0.1)).toBe(0.12); // 0.115
-    expect(mulHalfUpMoney(0.25, 0.02)).toBe(0.01); // 0.005
-  });
-
-  it('rounds non-ties to the nearest cent', () => {
-    expect(mulHalfUpMoney(100, 0.0133)).toBe(1.33);
-    expect(mulHalfUpMoney(100, 0.01334)).toBe(1.33);
-    expect(mulHalfUpMoney(100, 0.01336)).toBe(1.34);
-    expect(mulHalfUpMoney(0.01, 0.04)).toBe(0);
+describe('mulFloorMoney (MQ-03: truncated to cents, never rounded up)', () => {
+  it('drops everything past the cent, including cases binary floats get wrong', () => {
+    expect(mulFloorMoney(1999, 0.05)).toBe(99.95); // ticket example: formula value 99.95
+    expect(mulFloorMoney(1999.99, 0.05)).toBe(99.99); // 99.9995 is not 100.00
+    expect(mulFloorMoney(1234.5, 0.11)).toBe(135.79); // 135.795
+    expect(mulFloorMoney(0.5, 0.01)).toBe(0); // 0.005
+    expect(mulFloorMoney(100, 0.29)).toBe(29); // float: 28.999999999999996
   });
 
   it('subtracts deduct exactly (0.13 - 0.1 is 0.03, not 0.030000000000000013)', () => {
-    expect(mulHalfUpMoney(1000, 0.13, 0.1)).toBe(30);
-    expect(mulHalfUpMoney(33.5, 0.13, 0.1)).toBe(1.01); // 1.005
+    expect(mulFloorMoney(1000, 0.13, 0.1)).toBe(30);
+    expect(mulFloorMoney(33.5, 0.13, 0.1)).toBe(1); // 1.005
   });
 
   it('handles 0, large and exponent-form numbers', () => {
-    expect(mulHalfUpMoney(0, 0.1)).toBe(0);
-    expect(mulHalfUpMoney(1000, 0)).toBe(0);
-    expect(mulHalfUpMoney(1_000_000_000_000, 0.13)).toBe(130_000_000_000);
-    expect(mulHalfUpMoney(123456789012.34, 0.02)).toBe(2469135780.25); // 2469135780.2468
-    expect(mulHalfUpMoney(1e21, 0.1)).toBe(1e20);
-    expect(mulHalfUpMoney(1e-7, 0.1)).toBe(0);
+    expect(mulFloorMoney(0, 0.1)).toBe(0);
+    expect(mulFloorMoney(1000, 0)).toBe(0);
+    expect(mulFloorMoney(1_000_000_000_000, 0.13)).toBe(130_000_000_000);
+    expect(mulFloorMoney(123456789012.34, 0.02)).toBe(2469135780.24);
+    expect(mulFloorMoney(1e21, 0.1)).toBe(1e20);
+    expect(mulFloorMoney(1e-7, 0.1)).toBe(0);
   });
 
   it('blocks the same inputs as before: rate not above deduct pays 0, negative keeps sign, NaN/Infinity pass through', () => {
-    expect(mulHalfUpMoney(1000, 0.1, 0.13)).toBe(0);
-    expect(mulHalfUpMoney(1000, 0.1, 0.1)).toBe(0);
-    expect(mulHalfUpMoney(-1234.5, 0.11)).toBe(-135.8);
-    expect(mulHalfUpMoney(NaN, 0.1)).toBeNaN();
-    expect(mulHalfUpMoney(Infinity, 0.1)).toBe(Infinity);
-    expect(mulHalfUpMoney(100, NaN)).toBeNaN();
+    expect(mulFloorMoney(1000, 0.1, 0.13)).toBe(0);
+    expect(mulFloorMoney(1000, 0.1, 0.1)).toBe(0);
+    expect(mulFloorMoney(-1234.5, 0.11)).toBe(-135.79);
+    expect(mulFloorMoney(NaN, 0.1)).toBeNaN();
+    expect(mulFloorMoney(Infinity, 0.1)).toBe(Infinity);
+    expect(mulFloorMoney(100, NaN)).toBeNaN();
   });
+});
 
-  it('matches the old toFixed formula on every non-tie across a large grid', () => {
-    const rates = [0.02, 0.04, 0.06, 0.08, 0.1, 0.11, 0.12, 0.13, 0.025, 0.0125];
-    let compared = 0;
-    for (let cents = 0; cents <= 200000; cents += 7) {
-      const amount = cents / 100;
-      for (const rate of rates) {
-        // exact product in millionths of a cent (all rates have <= 6 decimals): skip true ties, decided by the new rule on purpose
-        const exactMicro = BigInt(cents) * BigInt(Math.round(rate * 1e6));
-        const isTie = exactMicro % 1000000n === 500000n;
-        if (isTie) continue;
-        expect(mulHalfUpMoney(amount, rate)).toBe(Number((amount * rate).toFixed(2)));
-        compared++;
-      }
-    }
-    expect(compared).toBeGreaterThan(200000);
+describe('evenWholeShare (GLOBAL: same whole amount for everybody)', () => {
+  it('ticket example 1000 / 3 -> 333 each, difference 1', () => {
+    expect(evenWholeShare(1000, 3)).toBe(333);
+    expect(1000 - 3 * evenWholeShare(1000, 3)).toBe(1);
   });
-
-  it('TEAM calls with a deduct: every rank pair of the default table matches the old formula on non-ties', () => {
-    const table = [0, 0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.11, 0.12, 0.13];
-    let compared = 0;
-    for (let cents = 1; cents <= 300000; cents += 11) {
-      const amount = cents / 100;
-      for (const rate of table) {
-        for (const deduct of table) {
-          const net = Math.max(0, Math.round(rate * 100) - Math.round(deduct * 100)); // whole percent points
-          // amount * net / 100 in cents = cents * net / 100: a tie when the remainder is exactly 50
-          if ((cents * net) % 100 === 50) continue;
-          expect(mulHalfUpMoney(amount, rate, deduct)).toBe(
-            Number((amount * Math.max(0, rate - deduct)).toFixed(2)),
-          );
-          compared++;
-        }
-      }
-    }
-    expect(compared).toBeGreaterThan(100000);
+  it('is never above any formula share, also when the pool has cents', () => {
+    expect(evenWholeShare(5.99, 6)).toBe(0);
+    expect(evenWholeShare(2000.01, 2)).toBe(1000);
+    expect(evenWholeShare(100, 0)).toBe(0);
   });
 });

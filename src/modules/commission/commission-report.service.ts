@@ -1,3 +1,5 @@
+import { roundingAppliesSql } from '../accounting-export/commission-movement.sql';
+import { fromCents } from './refund-reversal-math';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -12,7 +14,7 @@ import { MlmRankConfigService, DEFAULT_RANK_CONFIGS } from '../mlm/mlm-rank-conf
 import { Order } from '../orders/entities/order.entity';
 import { User } from '../users/entities/user.entity';
 import { CommissionLedger } from './entities/commission-ledger.entity';
-import { mulHalfUpMoney } from './money-alloc';
+import { mulFloorMoney } from './money-alloc';
 import { QuarterlyFxLock } from './entities/quarterly-fx-lock.entity';
 import { GlobalFundSettlement } from './entities/settlement-batch.entity';
 import {
@@ -140,6 +142,18 @@ export class CommissionReportService {
       ...pendingGlobal,
     ]);
 
+    // MQ-03: what truncation left with the company in this period (TWD of the bonuses, and parts of a point)
+    const [diff]: Array<{ twd: string; points: string }> = await this.ledger.query(
+      `SELECT COALESCE(SUM((cl.meta->'rounding'->>'diffTwdCents')::bigint), 0)::text AS twd,
+              COALESCE(SUM((cl.meta->'rounding'->>'diffPointsCents')::bigint), 0)::text AS points
+         FROM commission_ledger cl LEFT JOIN orders o ON o.id = cl.source_order_id
+        WHERE ${roundingAppliesSql('cl', 'o')}
+          AND ((cl.type = $1 AND o.sales_eligible_at >= $3 AND o.sales_eligible_at < $4)
+            OR (cl.type NOT IN ($1, $2) AND cl.period_year_month = $5)
+            OR (cl.type = $2 AND cl.period_year_month IN ($5, $6)))`,
+      [CommissionType.REFERRAL, CommissionType.GLOBAL, start, end, yearMonth, globalPeriodKey],
+    );
+
     const monthlyWithoutGlobal = monthlyRows.filter(
       (r) => r.type !== CommissionType.GLOBAL,
     );
@@ -165,7 +179,7 @@ export class CommissionReportService {
 
     // ── Global fund config ────────────────────────────────────────────────────
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
-    const globalPoolPerTier = mulHalfUpMoney(globalGmv, globalFundPercent);
+    const globalPoolPerTier = mulFloorMoney(globalGmv, globalFundPercent);
     const globalFundTiers = await this.rankConfig.getGlobalFundTiers();
 
     // ── Group by type ─────────────────────────────────────────────────────────
@@ -281,6 +295,10 @@ export class CommissionReportService {
       globalFundPercent: globalFundPercent * 100,
       globalPoolPerTier: globalPoolPerTier.toFixed(2),
       grandTotalPayout: grandTotal.toFixed(2),
+      roundingDifference: {
+        twd: fromCents(BigInt(diff?.twd ?? 0)),
+        points: fromCents(BigInt(diff?.points ?? 0)),
+      },
       pendingAmount: pendingSummary.pendingAmount,
       pending: pendingSummary.pending,
       kpi,

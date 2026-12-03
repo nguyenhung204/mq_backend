@@ -266,7 +266,7 @@ describe('commission reversal (M1, R1)', () => {
       expect(stored.meta.reversalPendingReason).toBe('credited_points_unknown');
     });
 
-    it('zero-point credit reverses without a wallet debit', async () => {
+    it('a bonus below one point is never credited and has nothing to reverse (MQ-03)', async () => {
       process.env.COMMISSION_PAYOUT_HOLD = 'false';
       const h = makeHarness({ available: 0 });
       await h.svc.creditIdempotent({
@@ -280,8 +280,10 @@ describe('commission reversal (M1, R1)', () => {
         sourceOrderId: 'ord-1',
       });
       const rev = await h.svc.reverseBySourceOrderIdempotent('ord-1');
+      expect(h.walletLedger.credit).not.toHaveBeenCalled();
       expect(h.walletLedger.debitAvailable).not.toHaveBeenCalled();
-      expect(rev?.status).toBe(CommissionLedgerStatus.VOID);
+      expect(rev).toBeNull();
+      expect(h.ledgerRows[0]).toMatchObject({ status: CommissionLedgerStatus.VOID, payoutAmount: '0.00', meta: { voidReason: 'below_one_point' } });
     });
   });
 

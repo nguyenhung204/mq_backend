@@ -395,11 +395,12 @@ const commissionInput = (userId: string, type: CommissionType, twd: string, key:
     expect((await balances(env, u)).avail).toBe('0.00');
   });
 
-  it('commission credit with a payout that converts to 0.00 points is kept (VOID/zero-safe) and keeps the invariant', async () => {
-    // twd 0.01 -> 0.0003 points -> 0.00 : credit of 0.00 is legal at the ledger (comment in ledgerAmountCents)
+  it('commission below one point is kept as a VOID row with no wallet movement (MQ-03)', async () => {
+    // twd 0.01 -> under one whole point: all of it is rounding difference
     const u = randomUUID();
     await env.commission.creditIdempotent(commissionInput(u, CommissionType.REFERRAL, '0.01', `Z-${randomUUID()}`));
-    expect((await balances(env, u)).avail).toBe('0.00');
+    expect(await env.ds.getRepository(WalletTransaction).countBy({ userId: u })).toBe(0);
+    expect(await env.ds.query(`SELECT status, payout_amount::text AS p FROM commission_ledger WHERE beneficiary_user_id = $1`, [u])).toEqual([{ status: 'VOID', p: '0.00' }]);
   });
 });
 

@@ -1,4 +1,4 @@
-import { mulHalfUpMoney } from './money-alloc';
+import { mulFloorMoney } from './money-alloc';
 
 // independent oracle (does not import any production rounding helper): expand shortest decimal string into a BigInt with a fixed 400-digit fraction
 const P = 400;
@@ -14,14 +14,14 @@ function oracle(a: number, r: number, d = 0): number {
   if (net <= 0n || fx(a) === 0n) return 0;
   const prod = fx(a) * net; // scale 10^80
   const unit = 10n ** BigInt(2 * P - 2);
-  const cents = (prod + unit / 2n) / unit;
+  const cents = prod / unit; // MQ-03: truncated, never rounded up
   const out = Number(`${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`);
   return a < 0 ? -out : out;
 }
 let seed = 12345;
 const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
 
-describe('mulHalfUpMoney vs an independent BigInt oracle (deterministic grid and seeded pseudo-random values)', () => {
+describe('mulFloorMoney vs an independent BigInt oracle (deterministic grid and seeded pseudo-random values)', () => {
   it('grid: cents x configurable rates incl ties', () => {
     const rates = [0.1, 0.07, 0.005, 0.02, 0.025, 0.0125, 0.13, 0.11, 0.0001, 0.333333, 0.1234567, 0.5, 1, 1.5];
     let n = 0;
@@ -29,7 +29,7 @@ describe('mulHalfUpMoney vs an independent BigInt oracle (deterministic grid and
     for (let c = 0; c <= 400000; c += 37) {
       const a = c / 100;
       for (const r of rates) for (const d of [0, 0.02, 0.1, 0.07]) {
-        const g = mulHalfUpMoney(a, r, d), e = oracle(a, r, d);
+        const g = mulFloorMoney(a, r, d), e = oracle(a, r, d);
         if (g !== e && bad.length < 10) bad.push(`${a} ${r} ${d} got ${g} exp ${e}`);
         n++;
       }
@@ -44,7 +44,7 @@ describe('mulHalfUpMoney vs an independent BigInt oracle (deterministic grid and
     for (let i = 0; i < 3000; i++) vals.push(Math.round(rnd() * 1e9) / 10 ** Math.floor(rnd() * 8), rnd() * 10 ** Math.floor(rnd() * 12));
     for (const a of vals) for (const r of [0.1, 0.07, 0.13, 1e-9, 0.123456789, 5, 0.0049999, 0.005]) for (const d of [0, 0.07, 1e-9]) {
       let g: number, e: number;
-      try { g = mulHalfUpMoney(a, r, d); e = oracle(a, r, d); } catch (err) { bad.push(`THROW ${a} ${r} ${d} ${err}`); continue; }
+      try { g = mulFloorMoney(a, r, d); e = oracle(a, r, d); } catch (err) { bad.push(`THROW ${a} ${r} ${d} ${err}`); continue; }
       if (Object.is(g, e) || g === e) continue;
       if (bad.length < 15) bad.push(`${a} ${r} ${d} got ${g} exp ${e}`);
     }

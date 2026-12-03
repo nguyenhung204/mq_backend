@@ -194,8 +194,8 @@ const URL = process.env.TEST_DB_URL;
       await ds.query('TRUNCATE commission_base_orders, commission_ledger, orders, order_status_history, rma_requests, wallets, wallet_transactions CASCADE');
       const { orderRegion } = await seedWorld(seed);
       const full = await run(plans.commission());
-      expect(full.h.indexOf('region')).toBe(full.h.length - 2); // appended after the earlier columns, which keep their position (C4 appends self_dealing after it)
-      expect(full.h[full.h.length - 1]).toBe('self_dealing');
+      // appended after the earlier columns, which keep their position (C4 appends self_dealing after it, MQ-03 the differences)
+      expect(full.h.slice(full.h.indexOf('region'))).toEqual(['region', 'self_dealing', 'formula_twd', 'diff_twd', 'diff_points']);
       const ids = (r: Awaited<ReturnType<typeof run>>) => r.data.map((x) => r.col(x, 'movement_id'));
       const seen = new Set<string>();
       let rowSum = 0;

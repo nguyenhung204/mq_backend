@@ -20,10 +20,12 @@ export const m100 = (c: bigint): string => {
   return `${neg ? '-' : ''}${a / 100n}.${String(a % 100n).padStart(2, '0')}`;
 };
 
-/** SPEC (TEST-GUIDE C1-b, flows-audit C1-1): cumulative clawback of one order from one row = floor(P x share x R_cum / T). */
+/** SPEC (TEST-GUIDE C1-b, flows-audit C1-1): cumulative clawback of one order from one row = floor(P x share x R_cum / T),
+ * truncated to whole units (MQ-03); a full refund of a row that serves only this order takes everything. P and the result are in 1/100. */
 export const clawCum = (p: bigint, shareNum: bigint, shareDen: bigint, rCum: bigint, total: bigint): bigint => {
   const r = rCum > total ? total : rCum;
-  const raw = (p * shareNum * r) / (shareDen * total);
+  if (r >= total && shareNum >= shareDen) return p;
+  const raw = ((p * shareNum * r) / (shareDen * total * 100n)) * 100n;
   return raw > p ? p : raw;
 };
 
