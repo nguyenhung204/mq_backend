@@ -441,38 +441,31 @@ const URL = process.env.TEST_DB_URL;
       expect(await ds.query(`SELECT count(*)::int AS n FROM dividend_slot_entries WHERE kind <> 'SET'`)).toEqual([{ n: 0 }]);
     });
 
-    it('transfer of expiring slots: they keep their expiry; the receiver must be empty or share it; the source keeps its expiry for the rest', async () => {
-      for (const n of [1, 2, 3, 4]) await user(n);
+    it('expiring slots cannot be transferred, and slots cannot be moved into an expiring holding: nothing is written', async () => {
+      for (const n of [1, 2, 3]) await user(n);
       const E = new Date('2027-06-01T00:00:00Z');
-      const F = new Date('2027-09-01T00:00:00Z');
       await slots.setSlots(ADMIN, { userId: U(1), slots: 5, expiresAt: E, reason: 'expiring' });
-      await slots.setSlots(ADMIN, { userId: U(3), slots: 2, expiresAt: F, reason: 'other expiry' });
-      await slots.setSlots(ADMIN, { userId: U(4), slots: 1, reason: 'no expiry' });
-      const held = async () =>
-        Object.fromEntries((await slots.holdings('2026Q4')).items.map((i) => [i.userId, [i.slots, i.expiresAt]]));
-      const t = (to: number, n: number, from = 1) => slots.transfer(ADMIN, { fromUserId: U(from), toUserId: U(to), slots: n, reason: 'x' });
+      await slots.setSlots(ADMIN, { userId: U(2), slots: 2, reason: 'no expiry' });
+      const t = (from: number, to: number, n: number) => slots.transfer(ADMIN, { fromUserId: U(from), toUserId: U(to), slots: n, reason: 'x' });
       const rows = async () => (await ds.query(`SELECT count(*)::int AS n FROM dividend_slot_entries`))[0].n;
       const before = await rows();
+      const refused = (field: string) => ({ response: { error: { code: 'DIVIDEND_INPUT_INVALID', details: { field } } } });
 
-      // another expiry, or none: one holding has one expiry -> refused, nothing written
-      await expect(t(3, 1)).rejects.toMatchObject({ response: { error: { code: 'DIVIDEND_INPUT_INVALID' } } });
-      await expect(t(4, 1)).rejects.toMatchObject({ response: { error: { code: 'DIVIDEND_INPUT_INVALID' } } });
-      // moved slots without expiry into a receiver whose slots expire: they would silently start expiring -> refused
-      await expect(t(1, 1, 4)).rejects.toMatchObject({ response: { error: { code: 'DIVIDEND_INPUT_INVALID' } } });
+      // from an expiring holding: to an empty account, to a non-expiring one, part or all of it
+      await expect(t(1, 3, 1)).rejects.toMatchObject(refused('fromUserId'));
+      await expect(t(1, 2, 5)).rejects.toMatchObject(refused('fromUserId'));
+      // non-expiring slots into an expiring holding
+      await expect(t(2, 1, 1)).rejects.toMatchObject(refused('toUserId'));
       expect(await rows()).toBe(before);
 
-      // empty receiver: it gets the moved slots WITH their expiry, the source keeps its expiry for the rest
-      await t(2, 2);
-      expect(await held()).toMatchObject({ [U(1)]: [3, E.toISOString()], [U(2)]: [2, E.toISOString()] });
-      // receiver with the same expiry
-      await t(2, 1);
-      expect(await held()).toMatchObject({ [U(1)]: [2, E.toISOString()], [U(2)]: [3, E.toISOString()] });
-      // the whole balance: the source ends with 0 slots and no expiry; slots are conserved (5 + 2 + 1 = 8)
-      await t(2, 2);
-      const h = await held();
-      expect(h[U(2)]).toEqual([5, E.toISOString()]);
-      expect(h[U(1)]).toBeUndefined();
-      expect((await slots.holdings('2026Q4')).totalSlots).toBe(8);
+      // non-expiring to an empty account still works
+      await t(2, 3, 2);
+      expect((await slots.holdings('2026Q4')).totalSlots).toBe(7);
+
+      // once an admin sets the same number again without an expiry, those slots can move
+      await slots.setSlots(ADMIN, { userId: U(1), slots: 5, reason: 'drop the expiry' });
+      await t(1, 3, 1);
+      expect((await slots.holdings('2026Q4')).totalSlots).toBe(7);
     });
 
     it('concurrency: 8 parallel allocations against maxTotalSlots = 10 -> exactly 5 succeed, total never above the cap', async () => {
