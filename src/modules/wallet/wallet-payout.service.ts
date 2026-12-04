@@ -214,7 +214,7 @@ export class WalletPayoutService {
         );
     }
     const { skip, take } = getSkipTake(filter);
-    qb.orderBy('p.created_at', 'DESC').skip(skip).take(take);
+    qb.orderBy('p.createdAt', 'DESC').skip(skip).take(take);
     const [items, total] = await qb.getManyAndCount();
     return {
       items: items.map((i) => this.toDto(i)),
