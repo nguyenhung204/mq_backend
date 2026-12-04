@@ -294,7 +294,7 @@ describe('leaks through lists, filters, search, exports and mass assignment (ARE
     });
 
     it('N1: refund-case CSV export (and its summary): an accountant attached to shop B gets only shop B cases, a shopId for shop A in the query is overwritten; a platform accountant and a super admin still get both shops', async () => {
-      const day = new Date().toISOString().slice(0, 10);
+      const day = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10); // the export takes Taipei dates (UTC+8)
       const from = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10); // the range is capped at 366 days
       const query = (extra: object = {}) => ({ from, to: day, ...extra });
       const csvOf = async (who: Actor, extra: object = {}) => {
