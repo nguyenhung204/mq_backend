@@ -42,6 +42,7 @@ import { WalletLedgerService } from './wallet-ledger.service';
 import { WalletNotifyService } from './wallet-notify.service';
 import { WalletPayoutGatewayStub } from './wallet-payout-gateway.stub';
 import { WalletService } from './wallet.service';
+import { WithdrawPolicy } from './withdraw-policy';
 import { wholeText } from '../../common/money/money.util';
 
 type ProcessResult =
@@ -78,6 +79,7 @@ export class WalletPayoutService {
     private readonly gateway: WalletPayoutGatewayStub,
     private readonly fx: FxService,
     private readonly financeConfig: FinanceConfigService,
+    private readonly policy: WithdrawPolicy,
   ) {}
 
   async create(
@@ -87,12 +89,14 @@ export class WalletPayoutService {
     // MQ-04: refused before the PIN check, so a blocked attempt does not spend PIN tries (the ledger guards the race)
     const own = await this.ledger.ensureWallet(actor.id);
     if (own?.availableBalance?.startsWith('-')) throw new WalletNegativeBalanceException();
-    await this.walletService.assertPin(actor.id, input.pin);
-
+    // MQ-05: the amount and frequency rules, before the PIN check for the same reason
     const amountCents = parseDecimalToCentsBigInt(input.amount, 2);
     if (amountCents <= 0n) {
       throw new WalletAmountInvalidException();
     }
+    await this.policy.assertAllowed(actor.id, amountCents);
+    await this.walletService.assertPin(actor.id, input.pin);
+
     const amountStr = centsBigIntToString(amountCents, 2);
     const rates = await this.fx.getLatestRates();
     const fxUsd = Number(rates.rates.USD);
@@ -105,6 +109,7 @@ export class WalletPayoutService {
     }
 
     return this.payouts.manager.transaction(async (em) => {
+      await this.policy.lockAndAssertFrequency(actor.id, em);
       const request = em.getRepository(PayoutRequest).create({
         userId: actor.id,
         amount: amountStr,
@@ -177,6 +182,10 @@ export class WalletPayoutService {
         data: this.toDto(saved),
       };
     });
+  }
+
+  withdrawRules(userId: string) {
+    return this.policy.rules(userId);
   }
 
   async listMine(

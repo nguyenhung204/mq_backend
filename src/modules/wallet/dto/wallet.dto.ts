@@ -124,7 +124,7 @@ export class BankInfoDto {
 }
 
 export class WithdrawDto {
-  @ApiProperty({ example: '10.00' })
+  @ApiProperty({ example: '1000', description: 'Multiple of 1000, at least the admin minimum' })
   @IsMoneyString({
     allowZero: false,
     allowNegative: false,

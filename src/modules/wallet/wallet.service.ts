@@ -6,6 +6,7 @@ import { NotificationType } from '../../common/constants/notification-type';
 import {
   MLM_NETWORK_MAX_DEPTH,
   MLM_NETWORK_MAX_NODES,
+  WALLET_STEP_POINTS,
 } from '../../common/constants/wallet.constants';
 import { UserStatus } from '../../common/constants/user-status';
 import {
@@ -41,8 +42,6 @@ import { WalletLedgerService } from './wallet-ledger.service';
 import { WalletNotifyService } from './wallet-notify.service';
 import { Wallet } from './entities/wallet.entity';
 import { wholeText } from '../../common/money/money.util';
-
-const TRANSFER_STEP_CENTS = 100_000n; // 1000 points
 
 @Injectable()
 export class WalletService {
@@ -244,7 +243,7 @@ export class WalletService {
     if (amountCents <= 0n) {
       throw new WalletAmountInvalidException();
     }
-    if (amountCents % TRANSFER_STEP_CENTS !== 0n) {
+    if (amountCents % BigInt(WALLET_STEP_POINTS * 100) !== 0n) {
       throw new WalletTransferNotMultipleException();
     }
     await this.assertPin(actor.id, input.pin);

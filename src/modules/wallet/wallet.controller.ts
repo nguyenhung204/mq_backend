@@ -139,6 +139,13 @@ export class WalletController {
     return this.payouts.create(user, dto);
   }
 
+  @Get('withdraw/rules')
+  @RequirePermissions(Permission.CREATE_PAYOUT)
+  @ApiOperation({ summary: 'MQ-05: own withdrawal limits and the next day a request is allowed' })
+  async withdrawRules(@CurrentUser() user: AuthUser) {
+    return { message: 'OK', data: await this.payouts.withdrawRules(user.id) };
+  }
+
   @Get('withdrawals')
   @RequirePermissions(Permission.VIEW_WALLET)
   @ApiOperation({ summary: 'List own wallet withdrawal requests' })

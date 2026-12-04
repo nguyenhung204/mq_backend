@@ -20,6 +20,9 @@ import { WalletPayoutGatewayStub } from './wallet-payout-gateway.stub';
 import { WalletPayoutService } from './wallet-payout.service';
 import { WalletController } from './wallet.controller';
 import { WalletService } from './wallet.service';
+import { WithdrawPolicy } from './withdraw-policy';
+import { RegionsModule } from '../regions/regions.module';
+import { SettingsModule } from '../settings/settings.module';
 
 @Module({
   imports: [
@@ -31,6 +34,8 @@ import { WalletService } from './wallet.service';
     NotificationsModule,
     RbacModule,
     FxModule,
+    RegionsModule,
+    SettingsModule,
     forwardRef(() => FinanceModule),
   ],
   controllers: [
@@ -42,6 +47,7 @@ import { WalletService } from './wallet.service';
     WalletLedgerService,
     WalletService,
     WalletPayoutService,
+    WithdrawPolicy,
     WalletNotifyService,
     WalletPayoutGatewayStub,
     WalletAdjustService,

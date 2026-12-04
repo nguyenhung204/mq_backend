@@ -69,7 +69,7 @@ describe('settings registry', () => {
 
   it('declares exactly the phase-A keys plus the C1-8 tax keys and the C4 sub-account keys', () => {
     expect([...SETTING_KEYS].sort()).toEqual(
-      ['dividendAutoCreditEnabled', 'dividendAutoCreditFromQuarter', 'dividendEditWindowDays', 'maxSlotsPerAccount', 'maxSubAccountDepth', 'maxSubAccountsPerAccount', 'maxTotalSlots', 'proofStaleAutoCancelDays', 'refundOverdueDays', 'shippingFeeTwd', 'subAccountCreationsPerHour', 'taxEnabled', 'taxRatePercent'],
+      ['dividendAutoCreditEnabled', 'dividendAutoCreditFromQuarter', 'dividendEditWindowDays', 'maxSlotsPerAccount', 'maxSubAccountDepth', 'maxSubAccountsPerAccount', 'maxTotalSlots', 'proofStaleAutoCancelDays', 'refundOverdueDays', 'shippingFeeTwd', 'subAccountCreationsPerHour', 'taxEnabled', 'taxRatePercent', 'withdrawMaxPerMonth', 'withdrawMinGapDays', 'withdrawMinPoints'],
     );
     expect(isSettingKey('toString')).toBe(false);
     expect(isSettingKey('__proto__')).toBe(false);
@@ -86,6 +86,9 @@ describe('settings registry', () => {
     ['dividendEditWindowDays', Infinity, 'integer'],
     ['dividendEditWindowDays', undefined, 'integer'],
     ['dividendEditWindowDays', null, null],
+    ['withdrawMinPoints', 1500, 'multiple of 1000'],
+    ['withdrawMinPoints', 0, 'between'],
+    ['withdrawMinPoints', 5000, null],
     ['proofStaleAutoCancelDays', 0, 'between'],
     ['proofStaleAutoCancelDays', 1, null],
     ['proofStaleAutoCancelDays', 365, null],
@@ -161,6 +164,9 @@ describe('SettingsService', () => {
       ['subAccountCreationsPerHour', 30],
       ['taxEnabled', false],
       ['taxRatePercent', 0],
+      ['withdrawMaxPerMonth', 2],
+      ['withdrawMinGapDays', 14],
+      ['withdrawMinPoints', 1000],
     ]);
     expect(list.find((s) => s.key === 'proofStaleAutoCancelDays')?.nullMeaning).toMatch(/disabled/i);
   });

@@ -169,6 +169,8 @@ export function buildEnv(ds: DataSource, rates: MoneyRates = { usdPerTwd: 1 / 32
     gateway as never,
     fx as never,
     cfg as never,
+    // MQ-05 limits are not under test here (withdraw-policy.db.spec covers them)
+    { assertAllowed: async () => undefined, lockAndAssertFrequency: async () => undefined } as never,
   );
   const adjust = new WalletAdjustService(
     ledger,

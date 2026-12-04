@@ -26,6 +26,7 @@ describe('WalletPayoutService maker-checker (A2/A6)', () => {
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
   );
 
   const user = (id: string, role: UserRole): AuthUser => ({

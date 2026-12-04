@@ -35,6 +35,7 @@ const URL = process.env.TEST_DB_URL;
       {} as never,
       { getLatestRates: async () => ({ rates: { USD: usdPerTwd } }) } as never,
       { getPointUsdValue: async () => peg } as never,
+      { assertAllowed: async () => undefined, lockAndAssertFrequency: async () => undefined } as never,
     );
   const fund = (userId: string, amount: string) =>
     ledger.credit({ userId, amount, reason: WalletTxReason.ADJUST, refType: 'test', refId: randomUUID() } as never);

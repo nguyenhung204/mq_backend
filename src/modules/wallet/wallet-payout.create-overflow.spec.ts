@@ -44,6 +44,7 @@ describe('WalletPayoutService.create fiat overflow', () => {
       {} as never,
       { getLatestRates: jest.fn().mockResolvedValue({ rates: { USD: usdPerTwd } }) } as never,
       { getPointUsdValue: jest.fn().mockResolvedValue(1) } as never,
+      { assertAllowed: jest.fn(), lockAndAssertFrequency: jest.fn() } as never,
     );
     return { service, transaction, ledger, saved };
   }

@@ -923,6 +923,49 @@ export class WalletTransferNotMultipleException extends DomainException {
   }
 }
 
+export class WalletWithdrawNotMultipleException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WALLET_WITHDRAW_NOT_MULTIPLE,
+      'Withdrawal amount must be a multiple of 1000 points',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
+export class WalletWithdrawBelowMinException extends DomainException {
+  constructor(minPoints: number) {
+    super(
+      ErrorCode.WALLET_WITHDRAW_BELOW_MIN,
+      `Withdrawal amount must be at least ${minPoints} points`,
+      HttpStatus.BAD_REQUEST,
+      { minPoints },
+    );
+  }
+}
+
+export class WalletWithdrawMonthlyLimitException extends DomainException {
+  constructor(maxPerMonth: number, nextAllowedDate: string) {
+    super(
+      ErrorCode.WALLET_WITHDRAW_MONTHLY_LIMIT,
+      `At most ${maxPerMonth} withdrawal requests per month; next allowed ${nextAllowedDate}`,
+      HttpStatus.BAD_REQUEST,
+      { maxPerMonth, nextAllowedDate },
+    );
+  }
+}
+
+export class WalletWithdrawTooSoonException extends DomainException {
+  constructor(minGapDays: number, nextAllowedDate: string) {
+    super(
+      ErrorCode.WALLET_WITHDRAW_TOO_SOON,
+      `Withdrawal requests must be at least ${minGapDays} days apart; next allowed ${nextAllowedDate}`,
+      HttpStatus.BAD_REQUEST,
+      { minGapDays, nextAllowedDate },
+    );
+  }
+}
+
 export class WalletTransferSelfException extends DomainException {
   constructor() {
     super(

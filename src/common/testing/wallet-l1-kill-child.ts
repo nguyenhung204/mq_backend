@@ -41,6 +41,8 @@ import { MONEY_ENTITIES, adminActor } from '../../modules/wallet/wallet-money.fi
     gateway as never,
     { getLatestRates: async () => ({ rates: { USD: 1 / 32 } }) } as never,
     { getPointUsdValue: async () => 0.99999 } as never,
+    // MQ-05 limits are not under test here (withdraw-policy.db.spec covers them)
+    { assertAllowed: async () => undefined, lockAndAssertFrequency: async () => undefined } as never,
   );
   if (mode === 'K2') {
     const real = ledger.completeFrozen.bind(ledger);

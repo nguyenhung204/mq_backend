@@ -156,6 +156,33 @@ export const SETTING_DEFS = {
     description:
       'Shipping fee in whole TWD (0..1,000,000) charged on every checkout and recorded on the order (spec 11/11: "Set up các loại phí"). Orders already placed keep the fee they were created with. Default 5.',
   },
+  withdrawMinPoints: {
+    kind: 'int',
+    min: 1000,
+    max: 1_000_000_000,
+    nullable: false,
+    default: 1000,
+    description:
+      'MQ-05: the smallest withdrawal request, in points (a multiple of 1000). Default 1000. Requests already made are not affected.',
+  },
+  withdrawMaxPerMonth: {
+    kind: 'int',
+    min: 1,
+    max: 31,
+    nullable: false,
+    default: 2,
+    description:
+      'MQ-05: how many withdrawal requests one account may make per calendar month of its region. Rejected requests count. Default 2.',
+  },
+  withdrawMinGapDays: {
+    kind: 'int',
+    min: 0,
+    max: 365,
+    nullable: false,
+    default: 14,
+    description:
+      'MQ-05: days that must pass between two withdrawal requests of one account, counted on the calendar of its region (0 = no gap). Default 14.',
+  },
   taxRatePercent: {
     kind: 'decimal',
     min: 0,
@@ -203,6 +230,9 @@ export function validateSettingValue(key: SettingKey, value: unknown): string | 
   }
   if (value < def.min || value > def.max) {
     return `${key} must be between ${def.min} and ${def.max}`;
+  }
+  if (key === 'withdrawMinPoints' && value % 1000 !== 0) {
+    return `${key} must be a multiple of 1000`;
   }
   // C5: YYYYQ encoding, the last digit is the quarter
   if (key === 'dividendAutoCreditFromQuarter' && (value % 10 < 1 || value % 10 > 4)) {
