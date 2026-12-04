@@ -14,6 +14,10 @@ export class MonthlyVolumeSnapshot {
   @Column({ name: 'downline_pv', type: 'numeric', precision: 14, scale: 2 })
   downlinePv: string;
 
+  /** MQ-09: rank at the month's first settlement run; every re-run pays on it. NULL for months settled before MQ-09. */
+  @Column({ name: 'mlm_rank', type: 'smallint', nullable: true })
+  mlmRank: number | null;
+
   @Column({ name: 'computed_at', type: 'timestamptz' })
   computedAt: Date;
 }

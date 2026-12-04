@@ -14,6 +14,7 @@ import { Wallet } from '../wallet/entities/wallet.entity';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { CommissionLedgerService } from './commission-ledger.service';
 import { CommissionReportService } from './commission-report.service';
+import { MonthlyVolumeSnapshot } from './entities/monthly-volume-snapshot.entity';
 import { CommissionBaseOrder } from './entities/commission-base-order.entity';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { QuarterlyFxLock } from './entities/quarterly-fx-lock.entity';
@@ -35,7 +36,7 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
   beforeAll(async () => {
     process.env.COMMISSION_PAYOUT_HOLD = 'false';
     ds = await openScratchDb('t_mq03', {
-      entities: [CommissionBaseOrder, CommissionLedger, Order, OrderStatusHistory, RmaRequest, Wallet, WalletTransaction, User, GlobalFundSettlement, QuarterlyFxLock],
+      entities: [CommissionBaseOrder, CommissionLedger, MonthlyVolumeSnapshot, Order, OrderStatusHistory, RmaRequest, Wallet, WalletTransaction, User, GlobalFundSettlement, QuarterlyFxLock],
       synchronize: true,
     });
     svc = new CommissionLedgerService(

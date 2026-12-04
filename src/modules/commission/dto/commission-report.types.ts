@@ -21,6 +21,15 @@ export type ReferralCommissionEntry = {
   creditedAt: Date | null;
 };
 
+/** MQ-09: a member of the month's TEAM settlement and the rank it was calculated with. */
+export type SettlementRank = {
+  userId: string;
+  email: string;
+  fullName: string | null;
+  mlmRank: number;
+  rankName: string;
+};
+
 // ── Team entry — enriched with differential audit fields ─────────────────────
 export type TeamCommissionEntry = {
   ledgerId: string;
@@ -123,7 +132,7 @@ export type CommissionReport = {
   pending: Record<CommissionType, { count: number; amount: string }>;
   kpi: CommissionReportKpi;
   referral: CommissionTypeSummary<ReferralCommissionEntry>;
-  team: CommissionTypeSummary<TeamCommissionEntry>;
+  team: CommissionTypeSummary<TeamCommissionEntry> & { ranksUsed: SettlementRank[] };
   global: CommissionTypeSummary<GenericCommissionEntry> & { tiers: GlobalFundTierReport[] };
 };
 

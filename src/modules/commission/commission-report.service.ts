@@ -25,6 +25,7 @@ import {
   GenericCommissionEntry,
   GlobalFundTierReport,
   ReferralCommissionEntry,
+  SettlementRank,
   summarizePendingByType,
   TeamCommissionEntry,
 } from './dto/commission-report.types';
@@ -307,11 +308,14 @@ export class CommissionReportService {
         referralRows,
         this.buildReferralBreakdown(referralRows, userById, orderById),
       ),
-      team: this.buildTypeSummary(
-        CommissionType.TEAM,
-        teamRows,
-        this.buildTeamBreakdown(teamRows, userById),
-      ),
+      team: {
+        ...this.buildTypeSummary(
+          CommissionType.TEAM,
+          teamRows,
+          this.buildTeamBreakdown(teamRows, userById),
+        ),
+        ranksUsed: await this.settlementRanks(yearMonth),
+      },
       global: {
         ...this.buildTypeSummary(
           CommissionType.GLOBAL,
@@ -331,6 +335,19 @@ export class CommissionReportService {
     return (
       DEFAULT_RANK_CONFIGS.find((r) => r.rank === rank)?.name ?? `Rank ${rank}`
     );
+  }
+
+  /** Everyone whose own or downline purchases entered the month, with the stored rank (none before MQ-09). */
+  private async settlementRanks(yearMonth: string): Promise<SettlementRank[]> {
+    const rows: Array<{ userId: string; email: string; fullName: string | null; mlmRank: number }> =
+      await this.ledger.manager.query(
+        `SELECT s.user_id AS "userId", u.email, u.full_name AS "fullName", s.mlm_rank AS "mlmRank"
+           FROM monthly_volume_snapshots s JOIN users u ON u.id = s.user_id
+          WHERE s.year_month = $1 AND s.mlm_rank IS NOT NULL AND (s.personal_pv > 0 OR s.downline_pv > 0)
+          ORDER BY s.mlm_rank DESC, u.email`,
+        [yearMonth],
+      );
+    return rows.map((r) => ({ ...r, rankName: this.rankName(r.mlmRank) }));
   }
 
   private buildTypeSummary<E>(

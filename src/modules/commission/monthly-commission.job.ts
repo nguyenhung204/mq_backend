@@ -424,6 +424,8 @@ export class MonthlyCommissionJob {
       personal.set(o.buyerId, (personal.get(o.buyerId) ?? 0) + amt);
     }
 
+    // MQ-09: a rank stored by an earlier run of this month stays
+    const storedRanks = new Map((await this.snapshots.find({ where: { yearMonth } })).map((s) => [s.userId, s.mlmRank]));
     const allUsers = await this.users.find();
     for (const u of allUsers) {
       const personalPv = personal.get(u.id) ?? 0;
@@ -439,6 +441,7 @@ export class MonthlyCommissionJob {
           yearMonth,
           personalPv: personalPv.toFixed(2),
           downlinePv: downlinePv.toFixed(2),
+          mlmRank: storedRanks.get(u.id) ?? u.mlmRank,
           computedAt: now,
         }),
       );
@@ -472,7 +475,8 @@ export class MonthlyCommissionJob {
       }
       if (chain.length < 1) continue;
 
-      const ranks = chain.map((c) => c.mlmRank);
+      // MQ-09: the ranks of the month's settlement, not today's
+      const ranks = chain.map((c) => snapByUser.get(c.id)?.mlmRank ?? c.mlmRank);
       const results = calcDifferential(ranks, personalPv, {
         includeSelf: false, // A3: no Team on own purchases
         rateTable,
@@ -483,7 +487,7 @@ export class MonthlyCommissionJob {
         await this.commissions.creditIdempotent({
           type: CommissionType.TEAM,
           beneficiaryUserId: beneficiary.id,
-          beneficiaryRank: beneficiary.mlmRank,
+          beneficiaryRank: ranks[r.index],
           payoutAmount: r.pay,
           baseAmount: personalPv,
           ratePercent: r.differential * 100,
