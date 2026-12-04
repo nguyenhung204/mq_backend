@@ -172,7 +172,7 @@ export function buildRateIntervals(first: string, last: string, rates: RateRow[]
   return out;
 }
 
-/** Sums daily sales (keyed by reward date) into the interval that contains each day. */
+/** Sums daily sales (keyed by ORDER date) into the interval that contains each day. */
 export function assignSalesToIntervals(
   daily: Array<{ date: string; salesBaseCents: number; orderCount: number }>,
   intervals: RateInterval[],
@@ -186,4 +186,21 @@ export function assignSalesToIntervals(
     iv.orderCount += d.orderCount;
   }
   return out;
+}
+
+/**
+ * Logic sheet #6: each order takes the rate in force on ITS date, which can lie before the quarter it is rewarded in. The
+ * intervals therefore stretch over every order date; one that is wholly outside the quarter and holds no order is dropped.
+ */
+export function salesByOrderDateRate(
+  daily: Array<{ date: string; salesBaseCents: number; orderCount: number }>,
+  quarterFirstDay: string,
+  quarterLastDay: string,
+  rates: RateRow[],
+): Array<RateInterval & { salesBaseCents: number; orderCount: number }> {
+  const first = daily.reduce((a, d) => (d.date < a ? d.date : a), quarterFirstDay);
+  const last = daily.reduce((a, d) => (d.date > a ? d.date : a), quarterLastDay);
+  return assignSalesToIntervals(daily, buildRateIntervals(first, last, rates)).filter(
+    (iv) => iv.orderCount > 0 || (iv.to >= quarterFirstDay && iv.from <= quarterLastDay),
+  );
 }

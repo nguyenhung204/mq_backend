@@ -172,7 +172,7 @@ export async function openDividendSettlementDb(base: string) {
     );
   };
   /** an eligible DELIVERED order inside the quarter (2026Q3 by default): total whole TWD, no shipping */
-  const mkOrder = async (total: string, o: { shipping?: string; status?: string; eligibleAt?: string } = {}) => {
+  const mkOrder = async (total: string, o: { shipping?: string; status?: string; eligibleAt?: string; orderedAt?: string } = {}) => {
     const id = randomUUID();
     await ds.getRepository(Order).insert({
       regionCode: 'TW',
@@ -187,6 +187,7 @@ export async function openDividendSettlementDb(base: string) {
       paymentMethod: 'OFF_PLATFORM',
       shippingAddress: { fullName: 'a' },
       salesEligibleAt: new Date(o.eligibleAt ?? '2026-08-10T04:00:00.000Z'),
+      createdAt: new Date(o.orderedAt ?? o.eligibleAt ?? '2026-08-10T04:00:00.000Z'),
     } as never);
     return id;
   };

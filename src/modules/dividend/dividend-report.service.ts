@@ -4,7 +4,7 @@ import { DataSource } from 'typeorm';
 import { RMA_WINDOW_DAYS } from '../../common/constants/order.constants';
 import { ACTIVE_RMA_STATUSES } from '../../common/constants/rma-status';
 import { isQuarterPeriodKey, quarterRangeSettlement } from '../commission/settlement-time';
-import { assignSalesToIntervals, buildRateIntervals, calculateDividend, RateRow } from './dividend-calc';
+import { calculateDividend, RateRow, salesByOrderDateRate } from './dividend-calc';
 import { DividendLockService } from './dividend-lock.service';
 import { currentQuarter } from './dividend-quarter';
 import { holdingsAt } from './dividend-slots';
@@ -17,6 +17,12 @@ export const REMAINDER_LABEL = 'khoản thu từ tính toán chênh lệch';
 
 export const formatCents = (cents: number): string =>
   `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, '0')}`;
+
+/**
+ * Logic sheet #6: the day whose rate an order takes = the day it was placed; a manual order entered after its delivery date
+ * takes the delivery date (an order cannot start after it was delivered). Not paid_at: editing it must move nothing (#12).
+ */
+const ORDER_DAY_SQL = `to_char((LEAST(o.created_at, o.delivered_at) AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD')`;
 
 const num = (v: string | null | undefined): number => {
   const n = Number(v ?? 0);
@@ -32,7 +38,7 @@ const num = (v: string | null | undefined): number => {
  * Sales base per order (cents) = total - shipping - completed (partial) refunds,
  * never below 0; with setting taxEnabled (C1-8) the tax is taken out of it, assuming
  * tax-inclusive prices: floor(base x 10000 / (10000 + tax bps)) per order. Orders counted: status DELIVERED with sales_eligible_at inside
- * the quarter (reward date, Asia/Taipei). CANCELLED / REFUNDED never qualify;
+ * the quarter (reward date, Asia/Taipei); the RATE of each one is the rate of its order date (ORDER_DAY_SQL). CANCELLED / REFUNDED never qualify;
  * REFUND_APPROVED (refund pending) is left out and only counted in `excluded`.
  */
 @Injectable()
@@ -72,7 +78,7 @@ export class DividendReportService {
         )
       ).map(toRateRow);
       const daily: Array<{ d: string; orders: string; base_cents: string; gross_cents: string; late_cents: string; late_orders: string }> = await manager.query(
-        `SELECT to_char((o.sales_eligible_at AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS d,
+        `SELECT ${ORDER_DAY_SQL} AS d,
                 COUNT(*)::text AS orders,
                 SUM(CASE WHEN $4::int = 0 THEN GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0)
                          ELSE FLOOR(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0) * 100 / (10000 + $4::int)) * 100 END)::text AS base_cents,
@@ -103,7 +109,7 @@ export class DividendReportService {
       const provisional: Array<{ d: string; orders: string; base_cents: string }> = lock.locked
         ? []
         : await manager.query(
-            `SELECT to_char(((o.delivered_at + make_interval(hours => $4::int * 24)) AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS d,
+            `SELECT ${ORDER_DAY_SQL} AS d,
                     COUNT(*)::text AS orders,
                     SUM(CASE WHEN $3::int = 0 THEN GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0)
                              ELSE FLOOR(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0) * 100 / (10000 + $3::int)) * 100 END)::text AS base_cents
@@ -123,24 +129,19 @@ export class DividendReportService {
       return { rateRows, daily, provisional, pendingRefundOrders: num(pending[0]?.n), entries };
     });
 
-    const intervals = assignSalesToIntervals(
-      data.daily.map((r) => ({ date: r.d, salesBaseCents: num(r.base_cents), orderCount: num(r.orders) })),
-      buildRateIntervals(firstDay, lastDay, data.rateRows),
-    );
+    const rows = (d: Array<{ d: string; orders: string; base_cents: string }>) =>
+      d.map((r) => ({ date: r.d, salesBaseCents: num(r.base_cents), orderCount: num(r.orders) }));
+    const rated = (d: Array<{ d: string; orders: string; base_cents: string }>) => salesByOrderDateRate(rows(d), firstDay, lastDay, data.rateRows);
+    const intervals = rated(data.daily);
     const holdings = [...holdingsAt(data.entries, quarter).values()].filter((h) => h.slots > 0);
     const calc = calculateDividend({
       intervals: intervals.map((i) => ({ rateBps: i.rateBps, salesBaseCents: i.salesBaseCents })),
       accounts: holdings.map((h) => ({ userId: h.userId, slots: h.slots })),
     });
     // "Dự kiến": what the orders still inside the return window would add if they all qualify. Display only: never written anywhere.
-    const rows = (d: Array<{ d: string; orders: string; base_cents: string }>) =>
-      d.map((r) => ({ date: r.d, salesBaseCents: num(r.base_cents), orderCount: num(r.orders) }));
-    const provisionalIntervals = assignSalesToIntervals(rows(data.provisional), buildRateIntervals(firstDay, lastDay, data.rateRows));
+    const provisionalIntervals = rated(data.provisional);
     const withProvisional = calculateDividend({
-      intervals: assignSalesToIntervals(
-        [...rows(data.daily.map((r) => ({ d: r.d, orders: r.orders, base_cents: r.base_cents }))), ...rows(data.provisional)],
-        buildRateIntervals(firstDay, lastDay, data.rateRows),
-      ).map((i) => ({ rateBps: i.rateBps, salesBaseCents: i.salesBaseCents })),
+      intervals: rated([...data.daily, ...data.provisional]).map((i) => ({ rateBps: i.rateBps, salesBaseCents: i.salesBaseCents })),
       accounts: holdings.map((h) => ({ userId: h.userId, slots: h.slots })),
     });
     const provisionalBaseCents = provisionalIntervals.reduce((a, i) => a + i.salesBaseCents, 0);

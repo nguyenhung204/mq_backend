@@ -15,7 +15,7 @@
  *  [CODE] dividend-calc.ts / dividend-report.service.ts doc comments, where the doc is silent:
  *    - the sub-cent rounding is floor(), per RATE INTERVAL (a rate row), then summed;
  *    - tax is taken out per ORDER: base x 10000 / (10000 + taxBps), cut down to whole TWD (no tax: unchanged);
- *    - the day of an order is its Asia/Taipei calendar day; the rate in force on a day = latest effective date <= day,
+ *    - the rate day of an order is the Asia/Taipei calendar day it was placed (the quarter still follows eligibility); the rate in force on a day = latest effective date <= day,
  *      ties -> the later row (higher seq); default 10% when no row applies;
  *    - a LOCKED quarter subtracts only refunds completed up to its lock instant (end + XX days + 1 minute);
  *    - slots: latest entry with quarter <= Q (then highest seq); an entry whose expiry <= quarter end counts 0 and an older one is
@@ -29,6 +29,8 @@ export interface OOrder {
   status: string;
   /** ISO instant of sales_eligible_at, null = not eligible */
   eligibleAt: string | null;
+  /** ISO instant the order was placed (earlier of entry and delivery); omitted = eligibleAt */
+  orderedAt?: string;
   refunds: Array<{ cents: bigint; status: string; changedAt: string }>;
 }
 export interface ORate {
@@ -97,8 +99,8 @@ export function oracleDividend(inp: OInput): OResult {
     let gross = o.totalCents - o.shipCents - refunded;
     if (gross < 0n) gross = 0n;
     const base = inp.taxBps === 0n ? gross : ((gross * 100n) / (10_000n + inp.taxBps)) * 100n;
-    // rate row in force on the Taipei day of the order
-    const day = taipeiDay(t);
+    // rate row in force on the Taipei day the order was placed (logic sheet #6)
+    const day = taipeiDay(o.orderedAt ? Date.parse(o.orderedAt) : t);
     let best = -1;
     inp.rates.forEach((r, i) => {
       if (r.effective > day) return;

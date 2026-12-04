@@ -34,6 +34,7 @@ export async function seedOrders(kit: DividendSettlementKit, orders: SeedOrder[]
       paymentMethod: 'OFF_PLATFORM',
       shippingAddress: { fullName: 'a' },
       salesEligibleAt: o.eligibleAt ? new Date(o.eligibleAt) : null,
+      createdAt: new Date(o.orderedAt ?? o.eligibleAt ?? '2026-08-10T04:00:00.000Z'),
     });
     for (const r of o.refunds) {
       rmas.push({

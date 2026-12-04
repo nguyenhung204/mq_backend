@@ -496,13 +496,15 @@ const URL = process.env.TEST_DB_URL;
     const Q = '2099Q2'; // 2099-04-01 .. 2099-06-30 Taipei
     const REPORT_NOW = new Date('2099-07-05T00:00:00Z');
 
-    async function order(n: number, o: { total: string; shipping: string; status?: string; eligibleAt: string | null }) {
+    async function order(n: number, o: { total: string; shipping: string; status?: string; eligibleAt: string | null; orderedAt?: string; deliveredAt?: string }) {
       await ds.getRepository(Order).insert({
         regionCode: 'TW',
         id: U(1000 + n), code: `R${n}`, buyerId: U(1), shopId: U(2), status: o.status ?? 'DELIVERED',
         subtotal: o.total, shippingFee: o.shipping, total: o.total,
         paymentMethod: 'OFF_PLATFORM', shippingAddress: { fullName: 'a' },
         salesEligibleAt: o.eligibleAt ? new Date(o.eligibleAt) : null,
+        createdAt: new Date(o.orderedAt ?? o.eligibleAt ?? '2099-05-01T04:00:00Z'),
+        deliveredAt: o.deliveredAt ? new Date(o.deliveredAt) : null,
       } as never);
       return U(1000 + n);
     }
@@ -666,7 +668,7 @@ const URL = process.env.TEST_DB_URL;
       expect(r.refundsAfterLock).toMatchObject({ refundCents: 0, orderCount: 0 });
     });
 
-    it('rate change inside the quarter: orders before the effective date use 10%, from it 12% (reward date in Taipei)', async () => {
+    it('rate change inside the quarter: orders before the effective date use 10%, from it 12% (order date in Taipei)', async () => {
       await user(1);
       await slotRow(U(1), 1);
       await rates.create(ADMIN, { ratePercent: 12, effectiveDate: '2099-05-15', reason: 'client' });
@@ -679,6 +681,28 @@ const URL = process.env.TEST_DB_URL;
       ]);
       expect(r.totals.poolCents).toBe(10_800_000);
       expect(r.byAccount[0].shareNtd).toBe(108_000);
+    });
+
+    it('sheet #6 example: the rate follows the order date, also across quarters and for a manual order entered late', async () => {
+      await user(1);
+      await slotRow(U(1), 1);
+      await rates.create(ADMIN, { ratePercent: 12, effectiveDate: '2099-05-15', reason: 'client' });
+      const o = (n: number, total: string, orderedAt: string, eligibleAt: string, deliveredAt?: string) =>
+        order(n, { total, shipping: '0.00', orderedAt, eligibleAt, deliveredAt });
+      // placed 10/05 (10%) and only eligible 20/05, after the new rate
+      await o(1, '1000.00', '2099-05-10T04:00:00Z', '2099-05-20T04:00:00Z');
+      // placed 20/05: 12%
+      await o(2, '2000.00', '2099-05-20T04:00:00Z', '2099-05-30T04:00:00Z');
+      // placed in the previous quarter, rewarded in this one
+      await o(3, '4000.00', '2099-03-28T04:00:00Z', '2099-04-05T04:00:00Z');
+      // manual order: entered 20/05, delivered 10/05 -> the earlier day, 10%
+      await o(4, '8000.00', '2099-05-20T04:00:00Z', '2099-05-21T04:00:00Z', '2099-05-10T04:00:00Z');
+      const r = await report.report(Q);
+      expect(r.byRateInterval.map((i) => [i.from, i.to, i.ratePercent, i.salesBaseCents])).toEqual([
+        ['2099-03-28', '2099-05-14', 10, 1_300_000],
+        ['2099-05-15', '2099-06-30', 12, 200_000],
+      ]);
+      expect(r.totals.poolCents).toBe(154_000);
     });
 
     it('no slots -> fund 0; floor + remainder as its own line; slots 1 -> 3 uses 3; expired slots do not count', async () => {

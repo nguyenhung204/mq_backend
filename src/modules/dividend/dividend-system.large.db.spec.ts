@@ -66,7 +66,7 @@ function makeOrders(r: () => number): SeedOrder[] {
           });
         }
       }
-      out.push({ totalCents, shipCents, discountCents: BigInt(int(r, 0, 20_000)), status, eligibleAt: r() < 0.03 ? null : iso(t), refunds });
+      out.push({ totalCents, shipCents, discountCents: BigInt(int(r, 0, 20_000)), status, eligibleAt: r() < 0.03 ? null : iso(t), orderedAt: iso(t - int(r, 0, 30) * DAY), refunds });
     }
   }
   return out;
