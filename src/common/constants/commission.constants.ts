@@ -2,10 +2,7 @@ export enum CommissionType {
   REFERRAL = 'REFERRAL',
   TEAM = 'TEAM',
   GLOBAL = 'GLOBAL',
-  /**
-   * @deprecated 全勤獎 was removed (CR 11/11, R1). Kept only so historical ledger
-   * rows stay readable and typed; nothing creates LOYALTY rows any more.
-   */
+  /** 全勤獎, off unless the setting loyaltyBonusEnabled is on (MQ-08). */
   LOYALTY = 'LOYALTY',
 }
 
@@ -25,6 +22,9 @@ export function isCommissionPayoutHeld(): boolean {
   return raw !== 'false' && raw !== '0' && raw !== 'off';
 }
 
+export const LOYALTY_MONTHLY_THRESHOLD_TWD = 2000;
+export const LOYALTY_MONTHS_REQUIRED = 12;
+export const LOYALTY_BONUS_TWD = 28000;
 export const GLOBAL_FUND_PERCENT = 0.02;
 
 /** Referral bonus gate (PNG flow-01): order subtotal TWD, not enrollment SKU. */

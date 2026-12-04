@@ -46,6 +46,7 @@ describe('MonthlyCommissionJob', () => {
       rankConfig as never,
       audit as never,
       notify as never,
+      { get: async () => false } as never,
     );
   });
 
@@ -60,11 +61,7 @@ describe('MonthlyCommissionJob', () => {
     expect(commissions.creditIdempotent).not.toHaveBeenCalled();
   });
 
-  describe('R1: 全勤獎 (LOYALTY) removed', () => {
-    it('has no payLoyalty step any more', () => {
-      expect((job as unknown as Record<string, unknown>).payLoyalty).toBeUndefined();
-    });
-
+  describe('MQ-08: 全勤獎 (LOYALTY) switched off (default)', () => {
     it('a month with a 2,500 TWD single order completes and credits no LOYALTY and does not touch user streak columns', async () => {
       batches.findOne.mockResolvedValue(null);
       const qb = {

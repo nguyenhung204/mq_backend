@@ -11,7 +11,7 @@ describe('MlmCommissionsController.list (M2 points field)', () => {
     listForUser: jest.fn().mockResolvedValue({ items: rows, total: 4, page: 1, pageSize: 20 }),
   };
   const users = { findByIdOrFail: jest.fn().mockResolvedValue({ fullName: 'N', email: 'n@x.io' }) };
-  const controller = new MlmCommissionsController(commissions as never, users as never);
+  const controller = new MlmCommissionsController(commissions as never, users as never, { get: async () => false } as never);
 
   it('exposes credited points next to the TWD payoutAmount', async () => {
     const res = await controller.list({ id: 'u1' } as never, { page: 1, pageSize: 20 } as never);

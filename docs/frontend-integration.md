@@ -1178,7 +1178,7 @@ Row: `{ type, id, shopId, shopName, shopOwnerName, buyerId, buyerName, amount, c
 | Tree | Closure; chỉ downline (BR_02); Acc/Admin `?userId=` |
 | Withdraw | `payout_requests` ≠ seller `/admin/payouts` |
 | Referral | `sales_eligible_at` + `subtotal >= 2000` → F1 (không credit lúc DELIVERED) |
-| Team / Global | Cron tháng (team) / quý (global); Loyalty đã bỏ (R1) |
+| Team / Global | Cron tháng (team) / quý (global); Loyalty theo cron tháng, chỉ khi bật (MQ-08) |
 | Rank | Admin set tay `CONFIG_MLM` |
 | Idempotency | **P2P / withdraw / admin process** bắt buộc header `Idempotency-Key` (giống checkout). Commission: ledger key phía BE. |
 

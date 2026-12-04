@@ -147,6 +147,7 @@ const URL = process.env.TEST_DB_URL;
       { getRateTable: async () => new Map([[1, { team: 0, referral: 0 }], [3, { team: 0.05, referral: 0 }]]) } as never,
       audit as never,
       notify as never,
+      { get: async () => false } as never,
     );
   }
   function quarterly(g: string) {

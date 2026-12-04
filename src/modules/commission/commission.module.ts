@@ -14,6 +14,7 @@ import { User } from '../users/entities/user.entity';
 import { UsersModule } from '../users/users.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { FxModule } from '../fx/fx.module';
+import { SettingsModule } from '../settings/settings.module';
 import { CommissionLedgerService } from './commission-ledger.service';
 import { CommissionReportService } from './commission-report.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
@@ -36,6 +37,7 @@ import { OrderRefundCommissionListener } from './order-refund-commission.listene
 
 @Module({
   imports: [
+    SettingsModule,
     TypeOrmModule.forFeature([
       CommissionLedger,
       CommissionPeriodMark,

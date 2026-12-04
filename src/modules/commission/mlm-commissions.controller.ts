@@ -12,6 +12,7 @@ import { normalizePagination } from '../../common/pagination';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { UsersService } from '../users/users.service';
 import { CommissionLedgerService } from '../commission/commission-ledger.service';
+import { SettingsService } from '../settings/settings.service';
 
 class ListCommissionsQueryDto {
   @ApiPropertyOptional()
@@ -43,6 +44,7 @@ export class MlmCommissionsController {
   constructor(
     private readonly commissions: CommissionLedgerService,
     private readonly users: UsersService,
+    private readonly settings: SettingsService,
   ) {}
 
   @Get('commissions')
@@ -62,6 +64,8 @@ export class MlmCommissionsController {
       message: 'OK',
       data: {
         ...data,
+        // MQ-08: the member screens show the 12-month bonus only while it is on
+        loyaltyBonusEnabled: await this.settings.get<boolean>('loyaltyBonusEnabled'),
         items: data.items.map((i) => ({
           ...i,
           beneficiaryName: me.fullName,

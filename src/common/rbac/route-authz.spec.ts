@@ -366,6 +366,7 @@ describe('route authorization enumeration', () => {
     ['GET /admin/mlm/users/:userId/full-tree', T, T, T, F, F, F, F],
     ['GET /admin/mlm/commissions/report', T, T, T, F, F, F, F],
     ['GET /admin/mlm/commissions/monthly-overview', T, T, T, F, F, F, F],
+    ['GET /admin/mlm/commissions/loyalty-history/:userId', T, T, T, F, F, F, F], // MQ-08
     // approve seller / product / promo / DSAR
     ['POST /admin/shops/:shopId/approve', F, T, T, F, F, F, F],
     ['POST /admin/shops/:shopId/reject', F, T, T, F, F, F, F],

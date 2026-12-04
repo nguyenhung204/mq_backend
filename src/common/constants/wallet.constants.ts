@@ -11,7 +11,6 @@ export enum WalletTxReason {
   REFERRAL = 'REFERRAL',
   TEAM = 'TEAM',
   GLOBAL = 'GLOBAL',
-  /** @deprecated 全勤獎 removed (R1); kept so historical wallet rows stay readable. */
   LOYALTY = 'LOYALTY',
   ADJUST = 'ADJUST',
   SELLER_PAYOUT = 'SELLER_PAYOUT',

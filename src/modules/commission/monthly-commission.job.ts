@@ -5,6 +5,9 @@ import { Repository } from 'typeorm';
 import {
   CommissionLedgerStatus,
   CommissionType,
+  LOYALTY_BONUS_TWD,
+  LOYALTY_MONTHLY_THRESHOLD_TWD,
+  LOYALTY_MONTHS_REQUIRED,
 } from '../../common/constants/commission.constants';
 import { NotificationType } from '../../common/constants/notification-type';
 import { OrderStatus } from '../../common/constants/order-status';
@@ -13,12 +16,20 @@ import { AuditLogger } from '../../infra/logging/audit-logger';
 import { MlmClosure } from '../mlm/entities/mlm-closure.entity';
 import { MlmRankConfigService } from '../mlm/mlm-rank-config.service';
 import { Order } from '../orders/entities/order.entity';
+import { SettingsService } from '../settings/settings.service';
 import { User } from '../users/entities/user.entity';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { CommissionLedgerService } from './commission-ledger.service';
 import { calcDifferential } from './differential.engine';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { recordBaseOrders } from './base-orders';
+import {
+  loyaltyChain,
+  loyaltyQualifyingOrders,
+  loyaltyStartMonth,
+  nextYearMonth,
+  QualifyingOrder,
+} from './loyalty-bonus';
 import { MonthlyVolumeSnapshot } from './entities/monthly-volume-snapshot.entity';
 import { SettlementBatch } from './entities/settlement-batch.entity';
 import {
@@ -90,15 +101,19 @@ export type MonthlyCommissionOverviewRow = {
     /** Always 0 — GLOBAL is quarterly */
     globalCount: number;
     globalPayoutTotal: string;
+    loyaltyCount: number;
+    loyaltyPayoutTotal: string;
   };
   /**
-   * PENDING (held by COMMISSION_PAYOUT_HOLD) TEAM ledger rows of the
+   * PENDING (held by COMMISSION_PAYOUT_HOLD) TEAM + LOYALTY ledger rows of the
    * period, counted separately from `credited` (M4). Sum in TWD.
    */
   pendingAmount: string;
   pending: {
     teamCount: number;
     teamPayoutTotal: string;
+    loyaltyCount: number;
+    loyaltyPayoutTotal: string;
   };
   /** Hint for admin UI: which months are worth calling run-monthly. */
   suggestedAction: 'RUN' | 'RE_RUN_IDEMPOTENT' | 'NO_VOLUME';
@@ -141,6 +156,7 @@ export class MonthlyCommissionJob {
     private readonly rankConfig: MlmRankConfigService,
     private readonly audit: AuditLogger,
     private readonly notify: WalletNotifyService,
+    private readonly settings: SettingsService,
   ) {}
 
   // ── Cron ─────────────────────────────────────────────────────────────────────
@@ -183,10 +199,14 @@ export class MonthlyCommissionJob {
     type MonthTotals = {
       teamCount: number;
       teamPayout: number;
+      loyaltyCount: number;
+      loyaltyPayout: number;
     };
     const creditedByMonth = new Map<string, MonthTotals>();
     const pendingByMonth = new Map<string, MonthTotals>();
 
+    // MQ-08: while the bonus is off, rows of the old (removed) rule stay hidden
+    const loyaltyOn = await this.settings.get<boolean>('loyaltyBonusEnabled');
     if (yearMonths.length > 0) {
       const ledgerRows = await this.ledger
         .createQueryBuilder('c')
@@ -203,8 +223,9 @@ export class MonthlyCommissionJob {
           ],
         })
         .andWhere('c.type IN (:...types)', {
-          types: [CommissionType.TEAM],
+          types: [CommissionType.TEAM, CommissionType.LOYALTY],
         })
+        .andWhere(`(c.type <> 'LOYALTY' OR :loyaltyOn = true OR c.meta->'chainMonths' IS NOT NULL)`, { loyaltyOn })
         .groupBy('c.period_year_month')
         .addGroupBy('c.type')
         .addGroupBy('c.status')
@@ -224,12 +245,17 @@ export class MonthlyCommissionJob {
         const cur = target.get(row.yearMonth) ?? {
           teamCount: 0,
           teamPayout: 0,
+          loyaltyCount: 0,
+          loyaltyPayout: 0,
         };
         const cnt = Number(row.cnt);
         const payout = Number(row.payout);
         if (row.type === CommissionType.TEAM) {
           cur.teamCount = cnt;
           cur.teamPayout = payout;
+        } else if (row.type === CommissionType.LOYALTY) {
+          cur.loyaltyCount = cnt;
+          cur.loyaltyPayout = payout;
         }
         target.set(row.yearMonth, cur);
       }
@@ -242,8 +268,8 @@ export class MonthlyCommissionJob {
       const hasVolume = gmv > 0;
       // Held (PENDING) rows also prove the batch already ran for this month.
       const hasMonthlyCredits = Boolean(
-        (credited && credited.teamCount > 0) ||
-          (pending && pending.teamCount > 0),
+        (credited && (credited.teamCount > 0 || credited.loyaltyCount > 0)) ||
+          (pending && (pending.teamCount > 0 || pending.loyaltyCount > 0)),
       );
 
       let suggestedAction: MonthlyCommissionOverviewRow['suggestedAction'] =
@@ -263,11 +289,15 @@ export class MonthlyCommissionJob {
           teamPayoutTotal: (credited?.teamPayout ?? 0).toFixed(2),
           globalCount: 0,
           globalPayoutTotal: '0.00',
+          loyaltyCount: credited?.loyaltyCount ?? 0,
+          loyaltyPayoutTotal: (credited?.loyaltyPayout ?? 0).toFixed(2),
         },
-        pendingAmount: (pending?.teamPayout ?? 0).toFixed(2),
+        pendingAmount: ((pending?.teamPayout ?? 0) + (pending?.loyaltyPayout ?? 0)).toFixed(2),
         pending: {
           teamCount: pending?.teamCount ?? 0,
           teamPayoutTotal: (pending?.teamPayout ?? 0).toFixed(2),
+          loyaltyCount: pending?.loyaltyCount ?? 0,
+          loyaltyPayoutTotal: (pending?.loyaltyPayout ?? 0).toFixed(2),
         },
         suggestedAction,
       };
@@ -338,6 +368,7 @@ export class MonthlyCommissionJob {
     try {
       const baseRunId = await this.computeSnapshots(yearMonth);
       await this.payTeamBonuses(yearMonth, baseRunId);
+      await this.payLoyalty(yearMonth);
       batch.status = 'COMPLETED';
       batch.meta = {
         ...(batch.meta ?? {}),
@@ -505,6 +536,66 @@ export class MonthlyCommissionJob {
           },
         });
       }
+    }
+  }
+
+  /**
+   * MQ-08: 12 consecutive months with a single order >= 2,000 -> 28,000, again after every 12 months. Only while the
+   * switch is on, and only months from the one it was switched on.
+   */
+  async payLoyalty(yearMonth: string): Promise<void> {
+    const from = await loyaltyStartMonth(this.settings);
+    if (!from || yearMonth < from) return;
+
+    // buyer -> month -> the largest qualifying order of that month
+    const byBuyer = new Map<string, Map<string, QualifyingOrder>>();
+    for (const o of await loyaltyQualifyingOrders(this.orders.manager, from, yearMonth)) {
+      const months = byBuyer.get(o.buyerId) ?? new Map<string, QualifyingOrder>();
+      byBuyer.set(o.buyerId, months);
+      if (o.subtotal > (months.get(o.yearMonth)?.subtotal ?? 0)) months.set(o.yearMonth, o);
+    }
+    const rows = (await this.ledger.find({ where: { type: CommissionType.LOYALTY } })).filter(
+      (r) => (r.periodYearMonth ?? '') >= from,
+    );
+    const active = [CommissionLedgerStatus.CREDITED, CommissionLedgerStatus.PENDING];
+    const snaps = await this.snapshots.find({ where: { yearMonth } });
+    const rankByUser = new Map(snaps.map((s) => [s.userId, s.mlmRank]));
+
+    for (const [userId, months] of byBuyer) {
+      const own = rows.filter((r) => r.beneficiaryUserId === userId);
+      const key = `LOYALTY:${yearMonth}:${userId}`;
+      // this month already settled for the member and then clawed back, or a later month already paid
+      if (own.some((r) => r.idempotencyKey === key && !active.includes(r.status))) continue;
+      const paid = own.filter((r) => active.includes(r.status));
+      if (paid.some((r) => r.periodYearMonth! > yearMonth)) continue;
+      const lastPaid = paid
+        .map((r) => r.periodYearMonth!)
+        .filter((m) => m < yearMonth)
+        .sort()
+        .pop();
+      const chain = loyaltyChain(months, lastPaid ? nextYearMonth(lastPaid) : from, yearMonth);
+      if (chain.length < LOYALTY_MONTHS_REQUIRED) continue;
+
+      const best = months.get(yearMonth)!;
+      await this.commissions.creditIdempotent({
+        type: CommissionType.LOYALTY,
+        beneficiaryUserId: userId,
+        beneficiaryRank: rankByUser.get(userId) ?? 0,
+        payoutAmount: LOYALTY_BONUS_TWD,
+        baseAmount: best.subtotal,
+        ratePercent: 0,
+        idempotencyKey: key,
+        periodYearMonth: yearMonth,
+        meta: {
+          chainMonths: chain.slice(-LOYALTY_MONTHS_REQUIRED),
+          consecutiveMonths: LOYALTY_MONTHS_REQUIRED,
+          qualifyingOrderId: best.orderId,
+          maxOrderAmount: best.subtotal,
+          qualifyRule: 'MAX_SINGLE_ORDER',
+          thresholdTwd: LOYALTY_MONTHLY_THRESHOLD_TWD,
+          cycleNumber: paid.length + 1,
+        },
+      });
     }
   }
 }

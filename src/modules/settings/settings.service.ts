@@ -110,6 +110,17 @@ export class SettingsService {
     return value;
   }
 
+  /** Instant of the newest off -> on change of an on/off setting, from the history; null if never turned on. */
+  async lastEnabledAt(key: SettingKey): Promise<Date | null> {
+    const [row]: Array<{ at: Date }> = await this.dataSource.query(
+      `SELECT at FROM system_settings_history
+        WHERE key = $1 AND new_value = 'true'::jsonb AND old_value IS DISTINCT FROM 'true'::jsonb
+        ORDER BY at DESC LIMIT 1`,
+      [key],
+    );
+    return row ? new Date(row.at) : null;
+  }
+
   /**
    * C1-8: tax rate in basis points to take out of the dividend base; 0 while taxEnabled is off.
    * With `asOf` (a locked quarter: its lock instant) the settings are read as they were then, so a

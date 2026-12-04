@@ -67,10 +67,12 @@ const MONTH = '2026-10';
       ds.getRepository(Order), ds.getRepository(User), ds.getRepository(MlmClosure),
       ds.getRepository(MonthlyVolumeSnapshot), ds.getRepository(CommissionLedger), ds.getRepository(SettlementBatch),
       commissions, rankConfig as never, noop as never, noop as never,
+      { get: async () => false } as never,
     );
     report = new CommissionReportService(
       ds.getRepository(Order), ds.getRepository(User), ds.getRepository(CommissionLedger),
       ds.getRepository(GlobalFundSettlement), ds.getRepository(QuarterlyFxLock), finance as never, rankConfig as never,
+      { get: async () => false } as never,
     );
   }, 60000);
   afterAll(async () => {

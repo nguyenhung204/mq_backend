@@ -434,13 +434,13 @@ Every order view (`/orders*`, `/admin/orders*`) gains `payableAmount: number`, `
 
 ### Removed (R1)
 
-`GET /admin/mlm/commissions/loyalty-history/:userId` is removed. `GET /admin/mlm/commissions/report` no longer has the `loyalty` block; `GET /admin/mlm/commissions/monthly-overview` rows no longer have `credited.loyaltyCount`, `credited.loyaltyPayoutTotal`, `pending.loyaltyCount`, `pending.loyaltyPayoutTotal`. `pending` of the report still lists a `LOYALTY` key (0 unless a historical held row exists).
+MQ-08: `GET /admin/mlm/commissions/loyalty-history/:userId` (adds `enabled`, `countingFromMonth`); `GET /admin/mlm/commissions/report` has a `loyalty` block only while `loyaltyBonusEnabled` is on or the period has such bonuses; `GET /admin/mlm/commissions/monthly-overview` rows carry `credited.loyaltyCount`, `credited.loyaltyPayoutTotal`, `pending.loyaltyCount`, `pending.loyaltyPayoutTotal`. `GET /mlm/commissions` returns `loyaltyBonusEnabled`.
 
 ### Backups (R6)
 
 `GET /admin/backups` rows gain `scheduled: boolean` and `prunedAt: string | null`; scheduled rows have `createdBy = 00000000-0000-0000-0000-000000000000` (show as "system"). A pruned row has `storageKey: null` and cannot be downloaded.
 
-New error codes: `SETTING_INVALID` (400), `SETTING_NOT_FOUND` (404). New notification type: `ORDER_STALE_BILL_REMINDER` (seller). Removed: `COMMISSION_LOYALTY_CREDITED`.
+New error codes: `SETTING_INVALID` (400), `SETTING_NOT_FOUND` (404). New notification type: `ORDER_STALE_BILL_REMINDER` (seller). MQ-08 restored `COMMISSION_LOYALTY_CREDITED`.
 
 ### Dividend (加盟主分紅) — `/admin/dividend` (R2b-e, R8)
 

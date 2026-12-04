@@ -34,6 +34,7 @@ describe('M4 pending (held) commissions are counted separately', () => {
       {} as never, {} as never, {} as never,
       { createQueryBuilder: () => ledgerQb } as never,
       {} as never, {} as never, {} as never, {} as never, {} as never,
+      { get: async () => false } as never,
     );
     const [row] = await job.listMonthlyOverview(1);
     expect(row.credited.teamCount).toBe(0);
@@ -41,10 +42,12 @@ describe('M4 pending (held) commissions are counted separately', () => {
     expect(row.pending).toEqual({
       teamCount: 2,
       teamPayoutTotal: '1200.50',
+      loyaltyCount: 0,
+      loyaltyPayoutTotal: '0.00',
     });
     expect(row.pendingAmount).toBe('1200.50');
     expect(ledgerQb.andWhere).toHaveBeenCalledWith('c.type IN (:...types)', {
-      types: [CommissionType.TEAM],
+      types: [CommissionType.TEAM, CommissionType.LOYALTY],
     });
     expect(row.suggestedAction).toBe('RE_RUN_IDEMPOTENT');
     expect(ledgerQb.andWhere).toHaveBeenCalledWith('c.status IN (:...statuses)', {

@@ -60,6 +60,24 @@ export type GenericCommissionEntry = {
   creditedAt: Date | null;
 };
 
+/** LOYALTY payout row — max-order qualify + streak/cycle audit fields */
+export type LoyaltyCommissionEntry = {
+  ledgerId: string;
+  payoutAmount: string;
+  baseAmount: string;
+  /** Max single DELIVERED order amount used as qualify base */
+  maxOrderAmount: string;
+  qualifyingOrderId: string | null;
+  qualifyingOrderCode: string | null;
+  consecutiveMonths: number | null;
+  cycleNumber: number | null;
+  qualifyRule: 'MAX_SINGLE_ORDER';
+  /** MQ-08: the 12 months that earned the bonus (null on rows of the old rule) */
+  chainMonths: string[] | null;
+  meta: Record<string, unknown> | null;
+  creditedAt: Date | null;
+};
+
 // ── Per-user row (generic over entry type) ────────────────────────────────────
 export type CommissionUserRow<E = GenericCommissionEntry> = {
   userId: string;
@@ -134,6 +152,44 @@ export type CommissionReport = {
   referral: CommissionTypeSummary<ReferralCommissionEntry>;
   team: CommissionTypeSummary<TeamCommissionEntry> & { ranksUsed: SettlementRank[] };
   global: CommissionTypeSummary<GenericCommissionEntry> & { tiers: GlobalFundTierReport[] };
+  /** MQ-08: absent while the bonus is off and the period has none of it */
+  loyalty?: CommissionTypeSummary<LoyaltyCommissionEntry>;
+};
+
+// ── Loyalty history ───────────────────────────────────────────────────────────
+export type LoyaltyMonthRow = {
+  yearMonth: string;
+  /** Sum of DELIVERED subtotals (informational only — not used to qualify) */
+  personalPv: string;
+  /** Max single DELIVERED order — LOY-001 qualify basis */
+  maxOrderAmount: string;
+  qualifyingOrderId: string | null;
+  qualifyingOrderCode: string | null;
+  deliveredOrderCount: number;
+  qualified: boolean;
+  /** Running streak after this month (resets to 0 on miss) */
+  streakAfter: number;
+  status: 'QUALIFIED' | 'RESET' | 'NO_DATA';
+  resetReason: 'below_max_order_threshold' | 'no_delivered_orders' | null;
+};
+
+export type LoyaltyHistoryReport = {
+  /** MQ-08: the switch, and the first month that counts (null while off) */
+  enabled: boolean;
+  countingFromMonth: string | null;
+  userId: string;
+  email: string;
+  fullName: string | null;
+  mlmRank: number;
+  rankName: string;
+  currentStreak: number;
+  lastLoyaltyQualifiedMonth: string | null;
+  completedCycles: number;
+  qualifyRule: 'MAX_SINGLE_ORDER';
+  thresholdTwd: number;
+  months: LoyaltyMonthRow[];
+  /** All credited loyalty bonus entries for this user */
+  bonusEntries: LoyaltyCommissionEntry[];
 };
 
 /** M4: fold PENDING ledger rows into per-type counts/amounts (TWD). */

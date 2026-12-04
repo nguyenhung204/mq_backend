@@ -1,17 +1,19 @@
 import { roundingAppliesSql } from '../accounting-export/commission-movement.sql';
 import { fromCents } from './refund-reversal-math';
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import {
   CommissionLedgerStatus,
   CommissionType,
   COMMISSION_POLICY_VERSION,
+  LOYALTY_MONTHLY_THRESHOLD_TWD,
 } from '../../common/constants/commission.constants';
 import { OrderStatus } from '../../common/constants/order-status';
 import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { MlmRankConfigService, DEFAULT_RANK_CONFIGS } from '../mlm/mlm-rank-config.service';
 import { Order } from '../orders/entities/order.entity';
+import { SettingsService } from '../settings/settings.service';
 import { User } from '../users/entities/user.entity';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { mulFloorMoney } from './money-alloc';
@@ -24,13 +26,18 @@ import {
   CommissionUserRow,
   GenericCommissionEntry,
   GlobalFundTierReport,
+  LoyaltyCommissionEntry,
+  LoyaltyHistoryReport,
+  LoyaltyMonthRow,
   ReferralCommissionEntry,
   SettlementRank,
   summarizePendingByType,
   TeamCommissionEntry,
 } from './dto/commission-report.types';
 
+import { loyaltyStartMonth, nextYearMonth } from './loyalty-bonus';
 import {
+  listYearMonthsSettlement,
   monthRangeSettlement,
   periodKeyFromYearMonth,
   quarterRangeSettlement,
@@ -53,6 +60,7 @@ export class CommissionReportService {
     private readonly fxLocks: Repository<QuarterlyFxLock>,
     private readonly financeConfig: FinanceConfigService,
     private readonly rankConfig: MlmRankConfigService,
+    private readonly settings: SettingsService,
   ) {}
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -191,6 +199,19 @@ export class CommissionReportService {
       byType.set(row.type, list);
     }
 
+    // MQ-08: while the bonus is off only rows it paid under the current rule are shown
+    const loyaltyOn = await this.settings.get<boolean>('loyaltyBonusEnabled');
+    const loyaltyRows = (byType.get(CommissionType.LOYALTY) ?? []).filter(
+      (r) => loyaltyOn || Array.isArray(r.meta?.chainMonths),
+    );
+    const loyaltyOrderIds = loyaltyRows
+      .map((r) => r.meta?.qualifyingOrderId)
+      .filter((id): id is string => typeof id === 'string' && !orderById.has(id));
+    if (loyaltyOrderIds.length > 0) {
+      const fetched = await this.orders.findBy({ id: In(loyaltyOrderIds) });
+      for (const o of fetched) orderById.set(o.id, o);
+    }
+
     // ── Global tier breakdown (COMPANY_KEPT only from settlement records) ─────
     const globalRows = byType.get(CommissionType.GLOBAL) ?? [];
     const settlements = await this.globalSettlements.find({
@@ -267,7 +288,7 @@ export class CommissionReportService {
     );
     // Held (PENDING) rows also prove the batch ran (M4).
     const hasBatchRows = [...monthlyWithoutGlobal, ...pendingMonthly].some(
-      (r) => r.type === CommissionType.TEAM,
+      (r) => r.type === CommissionType.TEAM || r.type === CommissionType.LOYALTY,
     );
     const batchStatus: CommissionReportKpi['batchStatus'] =
       gmv <= 0 ? 'NO_VOLUME' : hasBatchRows ? 'COMPLETED' : 'NOT_RUN';
@@ -324,12 +345,107 @@ export class CommissionReportService {
         ),
         tiers: globalTierBreakdown,
       },
+      ...(loyaltyOn || loyaltyRows.length > 0
+        ? {
+            loyalty: this.buildTypeSummary(
+              CommissionType.LOYALTY,
+              loyaltyRows,
+              this.buildLoyaltyBreakdown(loyaltyRows, userById, orderById),
+            ),
+          }
+        : {}),
     };
   }
 
   // ─────────────────────────────────────────────────────────────────────────
   // Private helpers
   // ─────────────────────────────────────────────────────────────────────────
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Public: loyalty history drill-down for a single user
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /** MQ-08: the months since the bonus was switched on, as the monthly job counts them, plus every bonus paid. */
+  async getLoyaltyHistory(userId: string, monthsBack = 13): Promise<LoyaltyHistoryReport> {
+    const user = await this.users.findOne({ where: { id: userId } });
+    if (!user) throw new NotFoundException(`User ${userId} not found`);
+
+    const limit = Math.min(Math.max(Math.trunc(monthsBack) || 13, 1), 36);
+    const from = await loyaltyStartMonth(this.settings);
+    const loyaltyEntries = await this.ledger.find({
+      where: {
+        beneficiaryUserId: userId,
+        type: CommissionType.LOYALTY,
+        status: In([CommissionLedgerStatus.CREDITED, CommissionLedgerStatus.PENDING]),
+      },
+      order: { createdAt: 'DESC' },
+    });
+    const paidMonths = new Set(loyaltyEntries.map((l) => l.periodYearMonth));
+
+    const monthsOldest: LoyaltyMonthRow[] = [];
+    let streak = 0;
+    let lastQualified: string | null = null;
+    const current = listYearMonthsSettlement(1)[0];
+    if (from && from <= current) {
+      const { start } = monthRangeSettlement(from);
+      const orders = await this.orders
+        .createQueryBuilder('o')
+        .where('o.buyer_id = :buyerId', { buyerId: userId })
+        .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
+        .andWhere('o.sales_eligible_at >= :start', { start })
+        .getMany();
+      for (let yearMonth = from; yearMonth <= current; yearMonth = nextYearMonth(yearMonth)) {
+        const range = monthRangeSettlement(yearMonth);
+        const own = orders.filter((o) => o.salesEligibleAt! >= range.start && o.salesEligibleAt! < range.end);
+        const best = own.reduce<Order | null>((a, o) => (!a || Number(o.subtotal) > Number(a.subtotal) ? o : a), null);
+        const max = Number(best?.subtotal ?? 0);
+        const qualified = max >= LOYALTY_MONTHLY_THRESHOLD_TWD;
+        // the running month can still qualify, so it does not break the chain yet
+        if (qualified) streak += 1;
+        else if (yearMonth !== current) streak = 0;
+        if (qualified) lastQualified = yearMonth;
+        const streakAfter = streak;
+        if (paidMonths.has(yearMonth)) streak = 0;
+        monthsOldest.push({
+          yearMonth,
+          personalPv: own.reduce((a, o) => a + Number(o.subtotal), 0).toFixed(2),
+          maxOrderAmount: max.toFixed(2),
+          qualifyingOrderId: qualified ? best!.id : null,
+          qualifyingOrderCode: qualified ? (best!.code ?? null) : null,
+          deliveredOrderCount: own.length,
+          qualified,
+          streakAfter,
+          status: qualified ? 'QUALIFIED' : own.length === 0 ? 'NO_DATA' : 'RESET',
+          resetReason: qualified ? null : own.length === 0 ? 'no_delivered_orders' : 'below_max_order_threshold',
+        });
+      }
+    }
+
+    const orderIds = loyaltyEntries
+      .map((l) => l.meta?.qualifyingOrderId)
+      .filter((id): id is string => typeof id === 'string');
+    const orderById = new Map<string, Order>();
+    if (orderIds.length > 0) {
+      for (const o of await this.orders.findBy({ id: In(orderIds) })) orderById.set(o.id, o);
+    }
+
+    return {
+      enabled: from !== null,
+      countingFromMonth: from,
+      userId,
+      email: user.email,
+      fullName: user.fullName,
+      mlmRank: user.mlmRank,
+      rankName: this.rankName(user.mlmRank),
+      currentStreak: streak,
+      lastLoyaltyQualifiedMonth: lastQualified,
+      completedCycles: loyaltyEntries.filter((l) => l.status === CommissionLedgerStatus.CREDITED).length,
+      qualifyRule: 'MAX_SINGLE_ORDER',
+      thresholdTwd: LOYALTY_MONTHLY_THRESHOLD_TWD,
+      months: monthsOldest.slice(-limit).reverse(),
+      bonusEntries: loyaltyEntries.map((l) => this.mapLoyaltyEntry(l, orderById)),
+    };
+  }
 
   private rankName(rank: number): string {
     return (
@@ -524,6 +640,69 @@ export class CommissionReportService {
         };
       })
       .sort((a, b) => Number(b.totalPayout) - Number(a.totalPayout));
+  }
+
+  private buildLoyaltyBreakdown(
+    rows: CommissionLedger[],
+    userById: Map<string, User>,
+    orderById: Map<string, Order>,
+  ): CommissionUserRow<LoyaltyCommissionEntry>[] {
+    const byUser = this.groupByUser(rows);
+    return Array.from(byUser.entries())
+      .map(([userId, ledgers]) => {
+        const u = userById.get(userId);
+        const rank = ledgers[0]?.beneficiaryRank ?? u?.mlmRank ?? 0;
+        const totalPayout = ledgers.reduce(
+          (s, l) => s + Number(l.payoutAmount),
+          0,
+        );
+        return {
+          userId,
+          email: u?.email ?? '',
+          fullName: u?.fullName ?? null,
+          mlmRank: rank,
+          rankName: this.rankName(rank),
+          totalPayout: totalPayout.toFixed(2),
+          entries: ledgers.map((l) => this.mapLoyaltyEntry(l, orderById)),
+        };
+      })
+      .sort((a, b) => Number(b.totalPayout) - Number(a.totalPayout));
+  }
+
+  private mapLoyaltyEntry(
+    l: CommissionLedger,
+    orderById: Map<string, Order>,
+  ): LoyaltyCommissionEntry {
+    const meta = (l.meta ?? {}) as Record<string, unknown>;
+    const qualifyingOrderId =
+      typeof meta.qualifyingOrderId === 'string' ? meta.qualifyingOrderId : null;
+    const order = qualifyingOrderId ? orderById.get(qualifyingOrderId) : undefined;
+    const maxFromMeta =
+      typeof meta.maxOrderAmount === 'number'
+        ? meta.maxOrderAmount
+        : typeof meta.maxOrderAmount === 'string'
+          ? Number(meta.maxOrderAmount)
+          : Number(l.baseAmount);
+    return {
+      ledgerId: l.id,
+      payoutAmount: Number(l.payoutAmount).toFixed(2),
+      baseAmount: Number(l.baseAmount).toFixed(2),
+      maxOrderAmount: Number.isFinite(maxFromMeta)
+        ? maxFromMeta.toFixed(2)
+        : Number(l.baseAmount).toFixed(2),
+      qualifyingOrderId,
+      qualifyingOrderCode: order?.code ?? null,
+      consecutiveMonths:
+        typeof meta.consecutiveMonths === 'number'
+          ? meta.consecutiveMonths
+          : null,
+      cycleNumber:
+        typeof meta.cycleNumber === 'number' ? meta.cycleNumber : null,
+      qualifyRule: 'MAX_SINGLE_ORDER',
+      chainMonths: Array.isArray(meta.chainMonths) ? (meta.chainMonths as string[]) : null,
+      meta: l.meta,
+      creditedAt: l.creditedAt,
+    };
   }
 
   /** Group ledger rows by beneficiaryUserId. */

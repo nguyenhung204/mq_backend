@@ -492,6 +492,7 @@ const URL = process.env.TEST_DB_URL;
         rankConfigStub as never,
         audit,
         notify as never,
+        { get: async () => false } as never,
       );
       quarterlyJob = new QuarterlyGlobalFundJob(
         ds.getRepository(Order),

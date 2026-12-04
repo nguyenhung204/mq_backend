@@ -119,7 +119,7 @@ class RunMonthlyCommissionDto {
   @ApiPropertyOptional({
     example: '2026-06',
     description:
-      'GMT+8 (Asia/Taipei) calendar month `yyyy-mm` to settle (TEAM). Defaults to previous GMT+8 month. GLOBAL is a separate quarterly job.',
+      'GMT+8 (Asia/Taipei) calendar month `yyyy-mm` to settle (TEAM / LOYALTY). Defaults to previous GMT+8 month. GLOBAL is a separate quarterly job.',
   })
   @IsOptional()
   @IsString()
@@ -771,12 +771,30 @@ export class AdminMlmController {
     return { message: 'OK', data: { quarters: data } };
   }
 
+  @Get('commissions/loyalty-history/:userId')
+  @RequirePermissions(Permission.VIEW_MLM_COMSN)
+  @ApiOperation({
+    summary: 'Loyalty reward history for a user — max-order qualify + streak',
+    description:
+      'Returns up to 36 GMT+8 months of max-single-order qualification (LOY-001), ' +
+      'running streak / reset reasons (LOY-002), lastLoyaltyQualifiedMonth, completedCycles, ' +
+      'and credited/pending loyalty bonus entries with cycleNumber.',
+  })
+  async loyaltyHistory(
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Query('monthsBack') monthsBackRaw?: string,
+  ) {
+    const monthsBack = monthsBackRaw ? Math.min(Math.max(Number(monthsBackRaw), 1), 36) : 13;
+    const data = await this.commissionReport.getLoyaltyHistory(userId, monthsBack);
+    return { message: 'OK', data };
+  }
+
   @Get('commissions/report')
   @RequirePermissions(Permission.VIEW_MLM_COMSN)
   @ApiOperation({
-    summary: 'Full commission report for a given period — REFERRAL / TEAM / GLOBAL',
+    summary: 'Full commission report for a given period — REFERRAL / TEAM / GLOBAL / LOYALTY',
     description:
-      'Returns GMV, global fund pool (quarter containing yearMonth), and per-type breakdown (REFERRAL / TEAM / GLOBAL) ' +
+      'Returns GMV, global fund pool (quarter containing yearMonth), and per-type breakdown (REFERRAL / TEAM / GLOBAL, LOYALTY only when on or paid) ' +
       'with per-user detail rows. yearMonth defaults to the previous GMT+8 month. GLOBAL uses the calendar quarter of that month.',
   })
   async getCommissionReport(@Query() query: CommissionReportQueryDto) {
@@ -797,7 +815,7 @@ export class AdminMlmController {
   })
   @ApiOperation({
     summary:
-      'Manually run monthly TEAM settlement (demo + ops)',
+      'Manually run monthly TEAM / LOYALTY settlement (demo + ops)',
     description:
       'Same work as cron `0 2 1 * *` Asia/Taipei (GMT+8). Period boundaries are GMT+8 half-open [monthStart, nextMonthStart). ' +
       'GLOBAL is not included — use POST /admin/mlm/commissions/run-quarterly. ' +

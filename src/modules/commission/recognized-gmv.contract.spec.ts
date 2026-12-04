@@ -250,6 +250,7 @@ describe('Recognized GMV contract — dashboard = commission = settlement', () =
       unused(),
       unused(),
       unused(),
+      { get: async () => false } as never,
     );
 
     await job.computeSnapshots('2026-08');

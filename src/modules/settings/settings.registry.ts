@@ -183,6 +183,13 @@ export const SETTING_DEFS = {
     description:
       'MQ-05: days that must pass between two withdrawal requests of one account, counted on the calendar of its region (0 = no gap). Default 14.',
   },
+  loyaltyBonusEnabled: {
+    kind: 'bool',
+    nullable: false,
+    default: false,
+    description:
+      'MQ-08: the 12-month bonus (全勤獎). When on, a member with at least one single order of 2,000 TWD or more in each of 12 consecutive months earns 28,000 TWD, again after every 12 months. Counting starts at the month the switch was turned on (earlier orders never count). Off (default) = nothing is calculated; bonuses already paid stay and are still clawed back on a refund.',
+  },
   taxRatePercent: {
     kind: 'decimal',
     min: 0,

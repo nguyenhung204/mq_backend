@@ -243,6 +243,7 @@ const URL = process.env.TEST_DB_URL;
       ds.getRepository(Order), ds.getRepository(User), ds.getRepository(MlmClosure),
       ds.getRepository(MonthlyVolumeSnapshot), ds.getRepository(CommissionLedger), ds.getRepository(SettlementBatch),
       commissions, rankConfigStub as never, audit as never, notify as never,
+      { get: async () => false } as never,
     );
     quarterly = new QuarterlyGlobalFundJob(
       ds.getRepository(Order), ds.getRepository(User), ds.getRepository(CommissionLedger),

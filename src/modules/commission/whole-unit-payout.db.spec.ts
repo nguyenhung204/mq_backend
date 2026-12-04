@@ -55,6 +55,7 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
       ds.getRepository(QuarterlyFxLock),
       { getGlobalFundPercent: async () => 0.02 } as never,
       { getGlobalFundTiers: async () => [], getRateTable: async () => new Map() } as never,
+      { get: async () => false } as never,
     );
     exporter = new AccountingExportService(ds, noop as never, { get: async () => null } as never, new InMemoryExportLimiter());
   });

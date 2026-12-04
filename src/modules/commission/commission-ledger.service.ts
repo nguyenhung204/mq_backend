@@ -6,6 +6,7 @@ import { EntityManager, In, Repository } from 'typeorm';
 import {
   CommissionLedgerStatus,
   CommissionType,
+  LOYALTY_MONTHLY_THRESHOLD_TWD,
   isCommissionPayoutHeld,
 } from '../../common/constants/commission.constants';
 import { NotificationType } from '../../common/constants/notification-type';
@@ -23,7 +24,7 @@ import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
-import {
+import { monthRangeSettlement,
   isQuarterPeriodKey,
   periodKeyForInstant,
   quarterRangeSettlement,
@@ -392,6 +393,16 @@ export class CommissionLedgerService {
           [row.sourceOrderId],
         );
       }
+      if (row.type === CommissionType.LOYALTY && Array.isArray(row.meta?.chainMonths)) {
+        // MQ-08: the buyer's refunded orders of the 12 months
+        await q.query(
+          `UPDATE orders o SET commission_refund_applied_cents = 0, commission_refund_attempt_at = NULL
+            WHERE o.buyer_id = $1 AND o.commission_refund_applied_cents > 0
+              AND to_char(timezone('Asia/Taipei', COALESCE(o.sales_eligible_at, o.sales_eligible_before_refund_at)), 'YYYY-MM') = ANY($2)`,
+          [row.beneficiaryUserId, row.meta.chainMonths],
+        );
+        return;
+      }
       if (row.type !== CommissionType.TEAM && row.type !== CommissionType.GLOBAL) return;
       const runId = typeof row.meta?.baseRunId === 'string' ? row.meta.baseRunId : null;
       if (runId) {
@@ -752,10 +763,13 @@ export class CommissionLedgerService {
   private async candidateIds(ctx: RefundContext): Promise<string[]> {
     let month: string | null = null;
     let quarter: string | null = null;
+    let monthStart: Date | null = null;
+    let monthEnd: Date | null = null;
     if (ctx.attributionAt) {
       const { y, m } = wallClockSettlement(ctx.attributionAt);
       month = `${y}-${String(m).padStart(2, '0')}`;
       quarter = periodKeyForInstant(ctx.attributionAt);
+      ({ start: monthStart, end: monthEnd } = monthRangeSettlement(month));
     }
     const ids = (await this.ledger.manager.query(
       `SELECT c.id AS id FROM commission_ledger c
@@ -770,8 +784,16 @@ export class CommissionLedgerService {
             OR (c.type = 'GLOBAL' AND c.period_year_month = $4::text))
        UNION
        SELECT c.id AS id FROM commission_ledger c
-        WHERE c.status IN ('CREDITED', 'PENDING') AND c.source_order_id = $1::uuid`,
-      [ctx.orderId, ctx.buyerId, month, quarter],
+        WHERE c.status IN ('CREDITED', 'PENDING') AND c.source_order_id = $1::uuid
+       UNION
+       -- MQ-08: a 12-month bonus falls when a fully refunded qualifying order leaves one of its months without any
+       SELECT c.id AS id FROM commission_ledger c
+        WHERE c.status IN ('CREDITED', 'PENDING') AND c.type = 'LOYALTY' AND c.beneficiary_user_id = $2
+          AND c.meta->'chainMonths' ? $3::text
+          AND EXISTS (SELECT 1 FROM orders r WHERE r.id = $1::uuid AND r.status = 'REFUNDED' AND r.subtotal >= $7)
+          AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.buyer_id = $2 AND o.status <> 'REFUNDED' AND o.subtotal >= $7
+                             AND o.sales_eligible_at >= $5::timestamptz AND o.sales_eligible_at < $6::timestamptz)`,
+      [ctx.orderId, ctx.buyerId, month, quarter, monthStart, monthEnd, LOYALTY_MONTHLY_THRESHOLD_TWD],
     )) as Array<{ id?: string }>;
     return ids.map((r) => r.id).filter((id): id is string => typeof id === 'string');
   }
@@ -802,6 +824,10 @@ export class CommissionLedgerService {
     ctx: RefundContext,
   ): { shareNum: bigint; shareDen: bigint } | null {
     if (row.sourceOrderId === ctx.orderId) return { shareNum: 1n, shareDen: 1n };
+    // MQ-08: candidateIds returns a LOYALTY row only when this refund breaks it, and then all of it goes back
+    if (row.type === CommissionType.LOYALTY) {
+      return Array.isArray(row.meta?.chainMonths) ? { shareNum: 1n, shareDen: 1n } : null;
+    }
     if (row.type !== CommissionType.TEAM && row.type !== CommissionType.GLOBAL) return null;
     const runId = typeof row.meta?.baseRunId === 'string' ? row.meta.baseRunId : null;
     let counted: bigint | null = null; // subtotal cents the run counted for THIS order
@@ -1289,7 +1315,6 @@ export class CommissionLedgerService {
       case CommissionType.GLOBAL:
         return WalletTxReason.GLOBAL;
       case CommissionType.LOYALTY:
-        // Legacy (R1): only a historical PENDING row can reach here.
         return WalletTxReason.LOYALTY;
       default:
         return WalletTxReason.REFERRAL;
@@ -1304,6 +1329,8 @@ export class CommissionLedgerService {
         return 'Team Commission Earned';
       case CommissionType.GLOBAL:
         return 'Global Fund Bonus Earned';
+      case CommissionType.LOYALTY:
+        return 'Loyalty Bonus Earned';
       default:
         return 'Commission Credited';
     }
@@ -1328,6 +1355,8 @@ export class CommissionLedgerService {
         return `You earned ${display} in team commission for the ${saved.periodYearMonth ?? ''} period.`;
       case CommissionType.GLOBAL:
         return `You earned ${display} from the global profit-sharing fund for the ${saved.periodYearMonth ?? ''} period.`;
+      case CommissionType.LOYALTY:
+        return `Congratulations! You completed 12 consecutive qualifying months and earned a ${display} loyalty bonus.`;
       default:
         return `You earned ${display}.`;
     }
@@ -1393,8 +1422,7 @@ export class CommissionLedgerService {
       case CommissionType.GLOBAL:
         return NotificationType.COMMISSION_GLOBAL_CREDITED;
       case CommissionType.LOYALTY:
-        // Legacy (R1): the dedicated notification type was removed.
-        return NotificationType.COMMISSION_TEAM_CREDITED;
+        return NotificationType.COMMISSION_LOYALTY_CREDITED;
     }
   }
 

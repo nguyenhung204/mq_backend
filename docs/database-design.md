@@ -332,7 +332,7 @@ stateDiagram-v2
 | `wallet_id` | UUID | FK → wallets | Ví |
 | `direction` | VARCHAR(3) | NOT NULL | IN / OUT |
 | `amount` | DECIMAL(14,2) | NOT NULL | Số tiền |
-| `reason` | VARCHAR(30) | NOT NULL | P2P/REFERRAL/TEAM/GLOBAL/ADJUST/... (LOYALTY chỉ còn ở dòng lịch sử, đã bỏ ở R1) |
+| `reason` | VARCHAR(30) | NOT NULL | P2P/REFERRAL/TEAM/GLOBAL/ADJUST/.../LOYALTY (chỉ khi bật, MQ-08) |
 | `reference_id` | UUID | NULLABLE | ID tham chiếu (order, commission...) |
 | `note` | TEXT | NULLABLE | Ghi chú |
 | `created_at` | TIMESTAMPTZ | auto | |
@@ -387,7 +387,7 @@ stateDiagram-v2
 | `id` | UUID | PK | |
 | `user_id` | UUID | FK → users | Người nhận commission |
 | `order_id` | UUID | FK → orders, NULLABLE | Đơn hàng trigger |
-| `type` | VARCHAR(20) | NOT NULL | REFERRAL/TEAM/GLOBAL (LOYALTY chỉ còn ở dòng lịch sử, đã bỏ ở R1) |
+| `type` | VARCHAR(20) | NOT NULL | REFERRAL/TEAM/GLOBAL/LOYALTY (chỉ khi bật, MQ-08) |
 | `amount` | DECIMAL(14,2) | NOT NULL | Số tiền |
 | `status` | VARCHAR(20) | DEFAULT 'PENDING' | PENDING/CREDITED/VOID |
 | `month` | VARCHAR(7) | NULLABLE | YYYY-MM (cho monthly) |
@@ -511,7 +511,7 @@ stateDiagram-v2
 | `orders.stale_bill_reminded_on` | date NULL, last Asia/Taipei day the seller got the R5 reminder (atomic claim). |
 | `backups.scheduled` | boolean NOT NULL DEFAULT false, set by the daily job. |
 | `backups.pruned_at` | timestamptz NULL, the stored file of an old scheduled backup was deleted (the row stays; `storage_key` becomes NULL). |
-| Unchanged, deprecated | `users.consecutive_qualifying_months`, `users.last_loyalty_qualified_month` (R1: kept, no longer written); `commission_ledger.type = 'LOYALTY'` and `wallet_transactions.reason = 'LOYALTY'` rows stay readable. |
+| Unchanged, not used | `users.consecutive_qualifying_months`, `users.last_loyalty_qualified_month` (kept with their old data; MQ-08 works the chain out from the orders). |
 
 `deploy/initdb` is NOT updated by this job (outside the allowed scope): it needs the two tables, the trigger function/trigger, the 5 new columns and the index above to match (see deployment.md section 15).
 

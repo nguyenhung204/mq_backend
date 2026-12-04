@@ -757,6 +757,13 @@ export const NOTIFICATION_CATALOG: Record<
     'Global fund credited',
     'Global fund commission was credited to your wallet.',
   ),
+  [NotificationType.COMMISSION_LOYALTY_CREDITED]: sys(
+    'commission',
+    'commission',
+    [USER],
+    'Loyalty commission credited',
+    'Loyalty commission was credited to your wallet.',
+  ),
   [NotificationType.COMMISSION_REFERRAL_TRIGGERED]: sys(
     'commission',
     'commission',

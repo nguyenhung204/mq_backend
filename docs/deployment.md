@@ -204,7 +204,7 @@ Production deploy uses `mq-seed` container:
 
 | Job | Schedule | Module | Mô tả |
 |-----|----------|--------|--------|
-| Monthly Commission | 1st of month, 00:00 | CommissionModule | Tính team commission (全勤獎/loyalty đã bỏ, CR 11/11 R1) |
+| Monthly Commission | 1st of month, 00:00 | CommissionModule | Tính team commission; 全勤獎 khi được bật (MQ-08) |
 | Rank Reconcile | Daily 02:00 | MlmModule | Kiểm tra & cập nhật rank |
 | Expired Promotions | Daily 00:00 | MarketingModule | Chuyển promotion hết hạn → EXPIRED |
 
@@ -351,20 +351,8 @@ Since Phase 3 use `POST /admin/wallet/payouts/:payoutId/resolve` (SUPER_ADMIN on
 
 ## 15. CR 11/11 phase A deploy notes
 
-### R1: 全勤獎 (LOYALTY) removed
-Code, API (`GET /admin/mlm/commissions/loyalty-history/:userId` is gone; the `loyalty` block is gone from `GET /admin/mlm/commissions/report` and `credited.loyalty*` / `pending.loyalty*` from the monthly overview), notification type `COMMISSION_LOYALTY_CREDITED` and the monthly job step are removed. **No data was deleted and no column was dropped.** Historical `commission_ledger` rows with `type = 'LOYALTY'` and `wallet_transactions` rows with `reason = 'LOYALTY'` stay readable; a historical PENDING LOYALTY row can still be flushed when the payout hold is released (it is credited with reason `LOYALTY` and a generic commission notification).
-
-Optional cleanup SQL (NOT run by any migration; run by hand only after taking a backup, and only if the owner confirms the LOYALTY rows are test data):
-
-```sql
--- inspect first
-SELECT status, count(*), sum(payout_amount) FROM commission_ledger WHERE type = 'LOYALTY' GROUP BY status;
--- reset the unused streak columns (harmless, optional)
-UPDATE users SET consecutive_qualifying_months = 0, last_loyalty_qualified_month = NULL
- WHERE consecutive_qualifying_months <> 0 OR last_loyalty_qualified_month IS NOT NULL;
--- destructive (irreversible): only for test databases
--- DELETE FROM commission_ledger WHERE type = 'LOYALTY' AND status <> 'CREDITED';
-```
+### R1: 全勤獎 (LOYALTY), restored by MQ-08
+The feature is back and **off by default** (`loyaltyBonusEnabled`, Super Admin, reason required). Nothing to migrate. **Do not run the LOYALTY cleanup SQL that earlier versions of this file listed**: the client wants the data kept.
 
 ### R2a / R4 / R5 / R6 / R7 deploy notes
 
@@ -374,7 +362,6 @@ UPDATE users SET consecutive_qualifying_months = 0, last_loyalty_qualified_month
 - **Cron jobs added**: `stale-bill-orders` 09:00 Asia/Taipei (reminders always on; auto-cancel only if the setting is set), `backup-daily` 23:00 Asia/Taipei (only if `BACKUP_DAILY_ENABLED`). `order-proof-retention` (03:00) now purges payment bills 1 year after completion.
 - **Storage cost of daily backups**: up to 7 scheduled full backups plus all manual ones are stored in object storage (about 7 x the zipped dump size), and each run needs temp space of about dump + zip under `/tmp` (the worker also freezes writes with the maintenance flag while the dump runs, 23:00 Taipei is the low-traffic slot). Size `BACKUP_MAX_BYTES` and the bucket accordingly; manual backups are not pruned and must be cleaned by hand.
 - **Proof retention behaviour change**: payment bills of orders that are not DELIVERED are no longer deleted at all, and delivered orders keep them 1 year. Bills that the old 60-day rule already deleted are gone for good.
-- **LOYALTY cleanup SQL**: see section 15 above (not run).
 
 ### R2b-e / R3 (phase A2) deploy notes
 
