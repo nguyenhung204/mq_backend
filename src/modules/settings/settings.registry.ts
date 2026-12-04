@@ -147,15 +147,14 @@ export const SETTING_DEFS = {
     nullMeaning: 'Not set: the automatic credit settles nothing (the run route answers 409 DIVIDEND_AUTO_CREDIT_FROM_REQUIRED).',
   },
   shippingFeeTwd: {
-    kind: 'decimal',
+    kind: 'int',
     min: 0,
     max: 1_000_000,
-    decimals: 2,
     nullable: false,
     // Spec 11/11 s2.2: the shipping fee comes from the fee set-up. Default 5.00 = the former flat stub, so nothing changes until edited.
     default: 5,
     description:
-      'Shipping fee in TWD (0..1,000,000, 2 decimals) charged on every checkout and recorded on the order (spec 11/11: "Set up các loại phí"). Orders already placed keep the fee they were created with. Default 5.00.',
+      'Shipping fee in whole TWD (0..1,000,000) charged on every checkout and recorded on the order (spec 11/11: "Set up các loại phí"). Orders already placed keep the fee they were created with. Default 5.',
   },
   taxRatePercent: {
     kind: 'decimal',

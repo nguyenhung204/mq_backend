@@ -39,6 +39,7 @@ import { AttemptLimiterService } from '../../infra/redis/attempt-limiter.service
 import { WalletLedgerService } from './wallet-ledger.service';
 import { WalletNotifyService } from './wallet-notify.service';
 import { Wallet } from './entities/wallet.entity';
+import { wholeText } from '../../common/money/money.util';
 
 @Injectable()
 export class WalletService {
@@ -270,14 +271,14 @@ export class WalletService {
       this.notify.toUser(
         actor.id,
         'Transfer sent',
-        `You sent ${amount} points to ${recipient.email}.`,
+        `You sent ${wholeText(amount)} points to ${recipient.email}.`,
         NotificationType.WALLET_TRANSFER_SENT,
         { amount, counterpartUserId: recipient.id },
       ),
       this.notify.toUser(
         recipient.id,
         'Transfer received',
-        `You received ${amount} points from ${senderLabel}.`,
+        `You received ${wholeText(amount)} points from ${senderLabel}.`,
         NotificationType.WALLET_TRANSFER_RECEIVED,
         { amount, counterpartUserId: actor.id },
       ),

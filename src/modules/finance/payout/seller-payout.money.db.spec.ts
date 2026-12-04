@@ -100,8 +100,8 @@ const RUN = Boolean(process.env.TEST_DB_URL);
     feePercent = '2.5';
     const res = await service.create(superAdmin, { shopId: shop, periodStart: new Date(Date.now() - 86400000).toISOString(), periodEnd: new Date(Date.now() + 86400000).toISOString() } as never);
     const gross = oc('1000.00') + oc('2500.50') + oc('333.33'); // 383383 cents
-    // fee = gross x 2.5 / 100, half up on cents: 3833.83 x 0.025 = 95.84575 -> 95.85 (not a tie)
-    const fee = (gross * 25n * 2n + 1000n) / 2000n; // gross*25/1000 rounded half up
+    // fee = gross x 2.5 / 100 cut to whole TWD (MQ-07): 3833.83 x 0.025 = 95.84 -> 95
+    const fee = ((gross * 25n) / 100000n) * 100n; // cents x 25/1000, then whole units
     const ship = oc('60.00') + oc('25.25');
     const netC = gross - fee - ship;
     expect(res.data).toMatchObject({ grossRevenue: of(gross), platformFee: of(fee), shippingFee: of(ship), netAmount: of(netC < 0n ? 0n : netC), status: PayoutStatus.PENDING });

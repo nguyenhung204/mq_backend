@@ -1,5 +1,7 @@
 import { ORDER_CURRENCY_TWD } from '../../../common/constants/order.constants';
 import { Order } from '../entities/order.entity';
+import { wholeText } from '../../../common/money/money.util';
+import { truncWholeProduct } from '../../commission/money-alloc';
 
 export type PayableAmount = {
   /** Amount the buyer must actually pay, in `payableCurrency` (2 dp). */
@@ -36,10 +38,10 @@ export function resolvePayable(order: PayableSource): PayableAmount {
   };
 }
 
-/** "123.45 USD": text for notifications/emails shown to people paying or receiving the payment. */
+/** "123 USD": text for notifications/emails shown to people paying or receiving the payment. */
 export function formatPayable(order: PayableSource): string {
   const p = resolvePayable(order);
-  return `${p.payableAmount.toFixed(2)} ${p.payableCurrency}`;
+  return `${wholeText(p.payableAmount)} ${p.payableCurrency}`;
 }
 
 /**
@@ -47,7 +49,7 @@ export function formatPayable(order: PayableSource): string {
  * at the order's locked fx snapshot (never today's rate). The stored refund
  * (`rma_requests.refund_amount`) stays TWD. A refund equal to the whole order
  * total is the stored `displayTotal`, so a full refund shows exactly what the
- * buyer paid; a partial one is `refund TWD x locked fx_rate` rounded to 2 dp.
+ * buyer paid; a partial one is `refund TWD x locked fx_rate` cut to a whole number.
  * Without a snapshot (legacy order) the text falls back to TWD.
  */
 export function formatRefundAmount(
@@ -56,7 +58,7 @@ export function formatRefundAmount(
 ): string {
   const twd = refundTwd == null || refundTwd === '' ? order.total : refundTwd;
   const twdCurrency = order.currency || ORDER_CURRENCY_TWD;
-  const twdText = `${Number(twd).toFixed(2)} ${twdCurrency}`;
+  const twdText = `${wholeText(Number(twd))} ${twdCurrency}`;
   if (
     !order.displayCurrency ||
     order.displayTotal == null ||
@@ -70,6 +72,6 @@ export function formatRefundAmount(
   const shown =
     refundCents === totalCents
       ? Number(order.displayTotal)
-      : Math.round(Number(twd) * Number(order.fxRate) * 100) / 100;
-  return `${shown.toFixed(2)} ${order.displayCurrency}`;
+      : truncWholeProduct(Number(twd), Number(order.fxRate));
+  return `${wholeText(shown)} ${order.displayCurrency}`;
 }

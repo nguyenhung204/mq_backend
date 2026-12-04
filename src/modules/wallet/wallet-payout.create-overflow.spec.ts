@@ -66,7 +66,7 @@ describe('WalletPayoutService.create fiat overflow', () => {
     const { service, ledger, saved } = build(1);
     await service.create(actor, { amount: '999999999999.99', bankInfo, pin: '123456' });
     expect(saved).toHaveLength(1);
-    expect((saved[0] as { fiatAmount: string }).fiatAmount).toBe('999999999999.99');
+    expect((saved[0] as { fiatAmount: string }).fiatAmount).toBe('999999999999.00'); // cut to whole TWD (MQ-07)
     expect(ledger.debitAvailable).toHaveBeenCalledTimes(1);
   });
 });

@@ -6,6 +6,8 @@ export type MoneyErrorCode =
 
 export interface ParseStrictDecimalOptions {
   maxDecimals?: number;
+  /** MQ-07: money and points are whole numbers; "100.00" passes, "100.50" is refused. */
+  wholeOnly?: boolean;
   allowZero?: boolean;
   allowNegative?: boolean;
   maxValue?: string;
@@ -113,6 +115,14 @@ export function parseStrictDecimalString(
     };
   }
 
+  if (opts.wholeOnly && /[1-9]/.test(fracPart)) {
+    return {
+      ok: false,
+      code: 'AMOUNT_TOO_MANY_DECIMALS',
+      message: 'AMOUNT_TOO_MANY_DECIMALS: only whole numbers are allowed',
+    };
+  }
+
   const scaled = scaleDecimalParts(intPart, fracPart, isNegative, maxDecimals);
 
   if (isNegative && scaled === 0n) {
@@ -213,4 +223,15 @@ export function mulCentsInt(cents: bigint, qty: number | bigint): bigint {
     throw new Error('AMOUNT_INVALID: quantity must be a safe integer');
   }
   return cents * BigInt(qty);
+}
+
+/**
+ * MQ-07: an amount as people read it (notifications, mails, CSV): the fraction is cut toward zero, never rounded.
+ * "-70.00" -> "-70", "99.95" -> "99". Anything that is not a plain decimal is returned unchanged.
+ */
+export function wholeText(value: string | number | null | undefined): string {
+  const text = String(value ?? '');
+  const m = /^(-?\d+)(?:\.\d+)?$/.exec(text);
+  if (!m) return text;
+  return m[1] === '-0' ? '0' : m[1];
 }

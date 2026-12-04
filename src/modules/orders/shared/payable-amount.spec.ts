@@ -18,7 +18,7 @@ describe('R4 payable amount', () => {
       payableCurrency: 'VND',
       fxRateLocked: 814.09,
     });
-    expect(formatPayable(base)).toBe('1632090.50 VND');
+    expect(formatPayable(base)).toBe('1632090 VND');
   });
 
   it('a TWD display order is payable in TWD with rate 1', () => {
@@ -72,18 +72,18 @@ describe('R4 payable amount', () => {
 
 describe('C1-4 refund amount text (display currency at the locked rate)', () => {
   it('a full refund shows exactly what the buyer paid (stored displayTotal)', () => {
-    expect(formatRefundAmount(base, '2005.00')).toBe('1632090.50 VND');
-    expect(formatRefundAmount(base, null)).toBe('1632090.50 VND'); // no stored amount = whole total
+    expect(formatRefundAmount(base, '2005.00')).toBe('1632090 VND');
+    expect(formatRefundAmount(base, null)).toBe('1632090 VND'); // no stored amount = whole total
   });
 
-  it('a partial refund is TWD x the order locked rate, 2 dp, not today\'s rate', () => {
-    expect(formatRefundAmount(base, '1000.00')).toBe('814090.00 VND');
-    expect(formatRefundAmount(base, '0.01')).toBe('8.14 VND');
+  it('a partial refund is TWD x the order locked rate, cut to whole, not today\'s rate', () => {
+    expect(formatRefundAmount(base, '1000.00')).toBe('814090 VND');
+    expect(formatRefundAmount(base, '0.01')).toBe('8 VND');
   });
 
   it('a legacy order without a snapshot falls back to TWD', () => {
     const o = { ...base, displayCurrency: null, displayTotal: null, fxRate: null };
-    expect(formatRefundAmount(o, '1000.00')).toBe('1000.00 TWD');
-    expect(formatRefundAmount({ ...base, fxRate: null }, '1000.00')).toBe('1000.00 TWD');
+    expect(formatRefundAmount(o, '1000.00')).toBe('1000 TWD');
+    expect(formatRefundAmount({ ...base, fxRate: null }, '1000.00')).toBe('1000 TWD');
   });
 });

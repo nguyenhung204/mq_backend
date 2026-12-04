@@ -52,8 +52,7 @@ export function of(c: bigint): string {
 }
 
 /**
- * Withdraw points -> TWD, as exact rationals.  Spec: points * pointUsdValue / usdPerTwd, 2 dp, half up
- * (Off_Platform_Points_Baseline line 173: money_USD = points x 0.99999, then FX).
+ * Withdraw points -> TWD (in 1/100), as exact rationals: points * pointUsdValue / usdPerTwd, cut to whole TWD (MQ-07).
  * pegNum/pegDen and fxNum/fxDen are integers (peg = 99999/100000, usdPerTwd = 1/32 = 0.03125 is exact in binary
  * floating point, so production's float path has no representation drift against this oracle).
  */
@@ -62,10 +61,7 @@ export function oracleFiatTwdCents(
   peg: [bigint, bigint],
   usdPerTwd: [bigint, bigint],
 ): bigint {
-  // fiatCents = ptsCents * peg / fx  (both ptsCents and fiatCents are in 1/100)
-  const num = ptsCents * peg[0] * usdPerTwd[1];
-  const den = peg[1] * usdPerTwd[0];
-  return (num * 2n + den) / (2n * den); // half up (positive values only)
+  return ((ptsCents * peg[0] * usdPerTwd[1]) / (peg[1] * usdPerTwd[0] * 100n)) * 100n;
 }
 
 /** Commission TWD -> points (in 1/100), truncated to whole points (MQ-03): twd * usdPerTwd / peg. */

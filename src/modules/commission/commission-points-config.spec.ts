@@ -276,9 +276,9 @@ describe('Commission payout vs finance-config pointUsdValue', () => {
   });
 
   it('withdraw inverse: PTS → TWD uses the same peg as credit', () => {
-    expect(convertPointsToTwd(5.58, FX_USD, 2, 0.99999)).toBeCloseTo(180, 0);
-    expect(convertPointsToTwd(11.16, FX_USD, 2, 0.5)).toBeCloseTo(180, 0);
-    expect(convertPointsToTwd(868.01, FX_USD, 2, 0.99999)).toBeCloseTo(
+    expect(convertPointsToTwd(5.58, FX_USD, 0.99999)).toBe(179); // cut (MQ-07)
+    expect(convertPointsToTwd(11.16, FX_USD, 0.5)).toBeCloseTo(180, 0);
+    expect(convertPointsToTwd(868.01, FX_USD, 0.99999)).toBeCloseTo(
       BIG_TWD,
       0,
     );

@@ -70,19 +70,18 @@ const URL = process.env.TEST_DB_URL;
     await fund(user, '999999999999.99');
     await serviceWith(1).create(actorOf(user), { amount: '999999999999.99', bankInfo, pin: '123456' });
     const row = await ds.getRepository(PayoutRequest).findOneByOrFail({ userId: user });
-    expect(row.fiatAmount).toBe('999999999999.99');
+    expect(row.fiatAmount).toBe('999999999999.00'); // cut to whole TWD (MQ-07)
     const wallet = await ds.getRepository(Wallet).findOneByOrFail({ userId: user });
     expect(wallet.availableBalance).toBe('0.00');
     expect(wallet.frozenBalance).toBe('999999999999.99');
   });
-  // fiat = amount * peg / usdPerTwd, rounded to 2 dp; the column holds values below 1e12
+  // fiat = amount * peg / usdPerTwd, cut to whole TWD; the column holds values below 1e12
   it.each([
     ['500000000000.00', 0.5, 1, 'REJECT'], // fiat is exactly 1e12
     ['499999999999.99', 0.5, 1, 'ACCEPT'], // fiat 999999999999.98
     ['999999999999.99', 0.1, 1, 'REJECT'], // fiat ~1e13
     ['999999999999.99', 0.2, 1, 'REJECT'], // fiat between 1e12 and 1e13
-    ['999999999999.99', 0.99999999999999, 1, 'REJECT'], // fiat rounds to exactly 1e12
-    ['999999999999.99', 0.999999999999993, 1, 'REJECT'], // unrounded 999999999999.997 (< 1e12), rounds up to 1e12
+    ['999999999999.99', 0.99999999999999, 1, 'REJECT'], // fiat is just above 1e12
   ] as const)('amount %s rate %s peg %s: %s', async (amount, rate, peg, verdict) => {
     const user = randomUUID();
     await fund(user, verdict === 'ACCEPT' ? amount : '100.00');

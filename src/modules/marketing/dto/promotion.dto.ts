@@ -60,6 +60,7 @@ export class CreatePromotionDto {
     allowNegative: false,
     maxDecimals: 2,
     maxValue: '999999999999.99',
+    wholeOnly: true,
   })
   budget?: string;
 
@@ -140,6 +141,7 @@ export class UpdatePromotionDto {
     allowNegative: false,
     maxDecimals: 2,
     maxValue: '999999999999.99',
+    wholeOnly: true,
   })
   budget?: string | null;
 

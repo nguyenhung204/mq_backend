@@ -1315,8 +1315,8 @@ export class CommissionLedgerService {
       (typeof saved.meta?.points === 'number' ? saved.meta.points : null);
     const display =
       pts != null
-        ? `${Number(pts).toLocaleString('en-US')} points`
-        : `${Number(saved.payoutAmount).toLocaleString('en-US')} TWD`;
+        ? `${Math.trunc(Number(pts)).toLocaleString('en-US')} points`
+        : `${Math.trunc(Number(saved.payoutAmount)).toLocaleString('en-US')} TWD`;
     switch (saved.type) {
       case CommissionType.REFERRAL: {
         const orderRef = saved.sourceOrderId

@@ -42,6 +42,7 @@ import { WalletLedgerService } from './wallet-ledger.service';
 import { WalletNotifyService } from './wallet-notify.service';
 import { WalletPayoutGatewayStub } from './wallet-payout-gateway.stub';
 import { WalletService } from './wallet.service';
+import { wholeText } from '../../common/money/money.util';
 
 type ProcessResult =
   | { kind: 'ok'; locked: PayoutRequest }
@@ -97,7 +98,7 @@ export class WalletPayoutService {
     const fxUsd = Number(rates.rates.USD);
     const points = Number(amountStr);
     const pointUsdValue = await this.financeConfig.getPointUsdValue();
-    const fiatTwd = convertPointsToTwd(points, fxUsd, 2, pointUsdValue);
+    const fiatTwd = convertPointsToTwd(points, fxUsd, pointUsdValue);
     // payout_requests.fiat_amount is numeric(14,2): reject before any write instead of a 500
     if (!Number.isFinite(fiatTwd) || fiatTwd >= MAX_FIAT_EXCLUSIVE) {
       throw new WalletAmountTooLargeException();
@@ -159,13 +160,13 @@ export class WalletPayoutService {
         this.notify.toUser(
           actor.id,
           'Withdrawal requested',
-          `Your withdrawal of ${saved.amount} points (≈ ${saved.fiatAmount} TWD) is pending review.`,
+          `Your withdrawal of ${wholeText(saved.amount)} points (≈ ${wholeText(saved.fiatAmount)} TWD) is pending review.`,
           NotificationType.WALLET_WITHDRAW_REQUESTED,
           { payoutId: saved.id, userId: actor.id },
         ),
         this.notify.toPayoutStaff(
           'New wallet withdrawal',
-          `User ${actor.email ?? actor.id} requested ${saved.amount} points ≈ ${saved.fiatAmount} TWD (id ${saved.id}).`,
+          `User ${actor.email ?? actor.id} requested ${wholeText(saved.amount)} points ≈ ${wholeText(saved.fiatAmount)} TWD (id ${saved.id}).`,
           NotificationType.WALLET_WITHDRAW_NEW,
           { payoutId: saved.id, userId: actor.id },
         ),
@@ -257,13 +258,13 @@ export class WalletPayoutService {
     await this.notify.toUser(
       saved.userId,
       'Withdrawal approved',
-      `Your withdrawal of ${saved.amount} points was approved and will be processed.`,
+      `Your withdrawal of ${wholeText(saved.amount)} points was approved and will be processed.`,
       NotificationType.WALLET_WITHDRAW_APPROVED,
       { payoutId: saved.id, userId: saved.userId },
     );
     await this.notify.toPayoutStaff(
       'Withdrawal approved',
-      `Payout ${saved.id} (${saved.amount} points ≈ ${saved.fiatAmount ?? '—'} TWD) approved by ${actor.email}.`,
+      `Payout ${saved.id} (${wholeText(saved.amount)} points ≈ ${wholeText(saved.fiatAmount ?? '—')} TWD) approved by ${actor.email}.`,
       NotificationType.WALLET_WITHDRAW_STAFF_APPROVED,
       { payoutId: saved.id, userId: saved.userId },
     );
@@ -313,13 +314,13 @@ export class WalletPayoutService {
       await this.notify.toUser(
         locked.userId,
         'Withdrawal rejected',
-        `Your withdrawal of ${locked.amount} points was rejected. Reason: ${reason}. Funds were returned to available balance.`,
+        `Your withdrawal of ${wholeText(locked.amount)} points was rejected. Reason: ${reason}. Funds were returned to available balance.`,
         NotificationType.WALLET_WITHDRAW_REJECTED,
         { payoutId: locked.id, userId: locked.userId },
       );
       await this.notify.toPayoutStaff(
         'Withdrawal rejected',
-        `Payout ${locked.id} (${locked.amount} points) rejected by ${actor.email}.`,
+        `Payout ${locked.id} (${wholeText(locked.amount)} points) rejected by ${actor.email}.`,
         NotificationType.WALLET_WITHDRAW_STAFF_REJECTED,
         { payoutId: locked.id, userId: locked.userId },
       );
@@ -624,7 +625,7 @@ export class WalletPayoutService {
           this.notify.toUser(
             locked.userId,
             'Withdrawal completed',
-            `Your withdrawal of ${locked.amount} points (≈ ${locked.fiatAmount ?? '—'} TWD) was paid out (ref ${locked.gatewayRef}).`,
+            `Your withdrawal of ${wholeText(locked.amount)} points (≈ ${wholeText(locked.fiatAmount ?? '—')} TWD) was paid out (ref ${locked.gatewayRef}).`,
             NotificationType.WALLET_WITHDRAW_COMPLETED,
             { payoutId: locked.id, userId: locked.userId },
           ),
@@ -640,7 +641,7 @@ export class WalletPayoutService {
           this.notify.toUser(
             locked.userId,
             'Withdrawal payment failed',
-            `Bank transfer failed for ${locked.amount} points. Funds were returned to available balance.`,
+            `Bank transfer failed for ${wholeText(locked.amount)} points. Funds were returned to available balance.`,
             NotificationType.WALLET_WITHDRAW_PAY_FAILED,
             { payoutId: locked.id, userId: locked.userId },
           ),
@@ -803,7 +804,7 @@ export class WalletPayoutService {
         notify.toUser(
           result.locked.userId,
           'Withdrawal payment failed',
-          `Bank transfer failed for ${result.locked.amount} points. Funds were returned to available balance.`,
+          `Bank transfer failed for ${wholeText(result.locked.amount)} points. Funds were returned to available balance.`,
           NotificationType.WALLET_WITHDRAW_PAY_FAILED,
           { payoutId: result.locked.id, userId: result.locked.userId },
         ),
@@ -837,7 +838,7 @@ export class WalletPayoutService {
       notify.toUser(
         result.locked.userId,
         'Withdrawal completed',
-        `Your withdrawal of ${result.locked.amount} points (≈ ${result.locked.fiatAmount ?? '—'} TWD) was paid out (ref ${result.locked.gatewayRef}).`,
+        `Your withdrawal of ${wholeText(result.locked.amount)} points (≈ ${wholeText(result.locked.fiatAmount ?? '—')} TWD) was paid out (ref ${result.locked.gatewayRef}).`,
         NotificationType.WALLET_WITHDRAW_COMPLETED,
         { payoutId: result.locked.id, userId: result.locked.userId },
       ),

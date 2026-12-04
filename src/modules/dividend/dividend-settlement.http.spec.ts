@@ -316,8 +316,8 @@ const URL = process.env.TEST_DB_URL;
       for (const d of db) {
         const r = byUser.get(d.user_id)!;
         expect(r[h.indexOf('slots')]).toBe(String(d.slots));
-        expect(r[h.indexOf('amount_twd')]).toBe(`${BigInt(d.c) / 100n}.${String(BigInt(d.c) % 100n).padStart(2, '0')}`);
-        expect(r[h.indexOf('points')]).toBe(d.p);
+        expect(r[h.indexOf('amount_twd')]).toBe(`${BigInt(d.c) / 100n}.${String(BigInt(d.c) % 100n).padStart(2, '0')}`.replace(/\.00$/, ''));
+        expect(r[h.indexOf('points')]).toBe(d.p.replace(/\.00$/, ''));
         expect(r[h.indexOf('wallet_tx_id')]).toBe(d.wallet_tx_id);
         expect(r[h.indexOf('status')]).toBe('CREDITED');
       }
@@ -332,10 +332,10 @@ const URL = process.env.TEST_DB_URL;
            FROM dividend_settlement_items i WHERE i.status = 'CREDITED' AND i.quarter = $1`,
         [Q3],
       );
-      expect(credited[h.indexOf('points')]).toBe(sums.p);
+      expect(credited[h.indexOf('points')]).toBe(sums.p.replace(/\.00$/, ''));
       expect(sums.p).toBe(sums.tx);
-      expect(credited[h.indexOf('amount_twd')]).toBe(`${BigInt(sums.c) / 100n}.${String(BigInt(sums.c) % 100n).padStart(2, '0')}`);
-      expect(totals.some((l) => l.startsWith('TOTAL POOL settlements=1') && l.includes('100000.00'))).toBe(true);
+      expect(credited[h.indexOf('amount_twd')]).toBe(`${BigInt(sums.c) / 100n}.${String(BigInt(sums.c) % 100n).padStart(2, '0')}`.replace(/\.00$/, ''));
+      expect(totals.some((l) => l.startsWith('TOTAL POOL settlements=1') && l.includes('100000'))).toBe(true);
       expect(totals.some((l) => l.startsWith('TOTAL REMAINDER settlements=1'))).toBe(true);
       await poll(() => limiter.size === 0);
       expect(limiter.size).toBe(0);

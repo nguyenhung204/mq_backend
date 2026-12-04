@@ -161,8 +161,11 @@ const URL = process.env.TEST_DB_URL;
     rows.slice(1).filter((r) => !r[0].startsWith('TOTAL'));
   const totalRows = (rows: string[][]) =>
     rows.slice(1).filter((r) => r[0].startsWith('TOTAL'));
-  const cents = (s: string) =>
-    BigInt(s.replace('.', '').replace(/^(-?)0+(\d)/, '$1$2') || '0');
+  const cents = (s: string): bigint => {
+    const [w, f = ''] = s.replace('-', '').split('.'); // MQ-07: whole values are written without ".00"
+    const c = BigInt(w || '0') * 100n + BigInt(f.padEnd(2, '0'));
+    return s.startsWith('-') ? -c : c;
+  };
 
   // ───────────────────────── refund cases ─────────────────────────
   describe('refund cases', () => {
@@ -536,23 +539,23 @@ const URL = process.env.TEST_DB_URL;
       expect(byMovement('VOID')).toHaveLength(1);
       const h = rows[0];
       const rev = byMovement('REVERSAL')[0];
-      expect(rev[h.indexOf('wallet_twd')]).toBe('-40.00');
+      expect(rev[h.indexOf('wallet_twd')]).toBe('-40');
       expect(rev[h.indexOf('wallet_points')]).toBe('-1.40');
       // the reduced original shows its GROSS (100.00), its current value (60.00) is informational
       const reduced = byMovement('CREDIT').find(
-        (r) => r[h.indexOf('current_twd')] === '60.00',
+        (r) => r[h.indexOf('current_twd')] === '60',
       )!;
-      expect(reduced[h.indexOf('gross_twd')]).toBe('100.00');
-      expect(reduced[h.indexOf('wallet_twd')]).toBe('100.00');
+      expect(reduced[h.indexOf('gross_twd')]).toBe('100');
+      expect(reduced[h.indexOf('wallet_twd')]).toBe('100');
       // the held (PENDING) row is informational: nothing in the wallet columns, its amount in held_twd
       const pend = byMovement('PENDING')[0];
       expect([
         pend[h.indexOf('wallet_twd')],
         pend[h.indexOf('wallet_points')],
         pend[h.indexOf('held_twd')],
-      ]).toEqual(['0.00', '0.00', '50.00']);
-      expect(byMovement('VOID')[0][h.indexOf('wallet_twd')]).toBe('0.00');
-      expect(byMovement('VOID')[0][h.indexOf('held_twd')]).toBe('0.00');
+      ]).toEqual(['0', '0', '50']);
+      expect(byMovement('VOID')[0][h.indexOf('wallet_twd')]).toBe('0');
+      expect(byMovement('VOID')[0][h.indexOf('held_twd')]).toBe('0');
       // wallet net = credits + reversals = 100 + 100 + 999 - 40
       const s = await svc.summary(plan);
       expect(
@@ -802,9 +805,9 @@ const URL = process.env.TEST_DB_URL;
           .sort(),
       ).toEqual(
         [
-          ['CREDIT', '100.00', '75.00'],
-          ['CREDIT', '100.00', '75.00'],
-          ['REVERSAL', '0.00', '-10.00'],
+          ['CREDIT', '100', '75'],
+          ['CREDIT', '100', '75'],
+          ['REVERSAL', '0', '-10'],
         ].sort(),
       );
       const s = (await svc.summary(plan)) as unknown as {
@@ -877,8 +880,8 @@ const URL = process.env.TEST_DB_URL;
       );
       const { rows } = await run(svc.walletTransactionsPlan(RANGE, { userId: U(8870) }));
       const row = dataRows(rows)[0];
-      expect(row[rows[0].indexOf('amount_signed')]).toBe('-120.00');
-      expect(row[rows[0].indexOf('available_after')]).toBe('-70.00');
+      expect(row[rows[0].indexOf('amount_signed')]).toBe('-120');
+      expect(row[rows[0].indexOf('available_after')]).toBe('-70');
     });
 
     it('signed points, per direction / reason totals, boundaries by Taipei day, keyset paging across more pages than rows per page', async () => {

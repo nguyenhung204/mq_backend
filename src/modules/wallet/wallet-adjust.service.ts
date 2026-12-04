@@ -7,6 +7,7 @@ import { WalletTxReason } from '../../common/constants/wallet.constants';
 import {
   centsBigIntToString,
   parseStrictDecimalString,
+  wholeText,
 } from '../../common/money/money.util';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
@@ -31,6 +32,7 @@ export class WalletAdjustService {
       allowZero: false,
       allowNegative: true,
       maxDecimals: 2,
+      wholeOnly: true,
       minValue: '-1000000',
       maxValue: '1000000',
     });
@@ -80,8 +82,8 @@ export class WalletAdjustService {
       input.userId,
       'Wallet balance adjusted',
       isCredit
-        ? `Admin credited +${abs} points to your wallet.${input.note ? ` Note: ${input.note}` : ''}`
-        : `Admin debited −${abs} points from your wallet.${input.note ? ` Note: ${input.note}` : ''}`,
+        ? `Admin credited +${wholeText(abs)} points to your wallet.${input.note ? ` Note: ${input.note}` : ''}`
+        : `Admin debited −${wholeText(abs)} points from your wallet.${input.note ? ` Note: ${input.note}` : ''}`,
       NotificationType.WALLET_ADJUSTED,
       { amount: signedStr, walletTransactionId: tx.id },
     );

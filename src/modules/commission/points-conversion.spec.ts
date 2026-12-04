@@ -60,19 +60,18 @@ describe('convertPointsToTwd', () => {
     expect(convertPointsToTwd(10, -0.031)).toBe(0);
   });
 
-  it('converts 1 PTS at seed FX to ≈ 32.26 TWD', () => {
-    // (1 * 0.99999) / 0.031 = 32.2577… → 32.26
-    expect(convertPointsToTwd(1, 0.031)).toBe(32.26);
+  it('converts 1 PTS at seed FX to 32 TWD (cut, MQ-07)', () => {
+    // (1 * 0.99999) / 0.031 = 32.2577… → 32
+    expect(convertPointsToTwd(1, 0.031)).toBe(32);
   });
 
   it('converts withdraw amount used in notifications', () => {
-    expect(convertPointsToTwd(5.58, 0.031)).toBeCloseTo(180, 0);
+    expect(convertPointsToTwd(5.58, 0.031)).toBe(179); // 179.998… is never rounded up
   });
 
-  it('respects decimalPlaces', () => {
-    const twd = convertPointsToTwd(1, 0.031, 4);
-    const raw = (1 * POINT_USD_VALUE) / 0.031;
-    expect(twd).toBe(Math.round(raw * 10000) / 10000);
+  it('cuts exactly: a float error never loses a unit', () => {
+    expect(convertPointsToTwd(29, 1, 1)).toBe(29);
+    expect(convertPointsToTwd(100, 0.29, 0.29)).toBe(100);
   });
 });
 
@@ -84,7 +83,7 @@ describe('points ↔ TWD round-trip', () => {
       const pts = convertCommissionTwdToPoints(twd, rate);
       const back = convertPointsToTwd(pts, rate);
       expect(back).toBeLessThanOrEqual(twd + 0.005);
-      expect(twd - back).toBeLessThan(convertPointsToTwd(1, rate) + 0.01);
+      expect(twd - back).toBeLessThan(convertPointsToTwd(1, rate) + 2); // one point + the cut TWD
     }
   });
 
@@ -92,7 +91,7 @@ describe('points ↔ TWD round-trip', () => {
     for (const pts of [1, 5, 100, 874]) {
       const twd = convertPointsToTwd(pts, 0.031);
       const back = convertCommissionTwdToPoints(twd, 0.031);
-      // the TWD hop rounds to cents; cutting to whole points can then lose at most one point, never gain
+      // the TWD hop cuts to whole units; cutting to whole points can then lose at most one point, never gain
       expect(pts - back).toBeGreaterThanOrEqual(0);
       expect(pts - back).toBeLessThanOrEqual(1);
     }
@@ -115,6 +114,6 @@ describe('points ↔ TWD round-trip', () => {
     const cheapPts = convertCommissionTwdToPoints(180, 0.031, 2, 0.5);
     expect(cheapPts).toBeGreaterThan(defaultPts);
     expect(cheapPts).toBe(Math.round(((180 * 0.031) / 0.5) * 100) / 100);
-    expect(convertPointsToTwd(cheapPts, 0.031, 2, 0.5)).toBeCloseTo(180, 0);
+    expect(convertPointsToTwd(cheapPts, 0.031, 0.5)).toBe(180);
   });
 });

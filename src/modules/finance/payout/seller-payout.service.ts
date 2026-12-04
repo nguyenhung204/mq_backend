@@ -30,6 +30,8 @@ import {
   ListPayoutsFilter,
   SellerPayoutRepository,
 } from './seller-payout.repository';
+import { wholeText } from '../../../common/money/money.util';
+import { truncWholeProduct } from '../../commission/money-alloc';
 
 @Injectable()
 export class SellerPayoutService {
@@ -85,7 +87,8 @@ export class SellerPayoutService {
       (sum, o) => sum + Number(o.shippingFee),
       0,
     );
-    const platformFee = (gross * feePct) / 100;
+    // MQ-07: the fee is whole TWD, cut down
+    const platformFee = truncWholeProduct(Math.round(gross * 100) / 100, feePct, 100);
     const net = Math.max(0, gross - platformFee - shipping);
 
     const payout = await this.payoutRepo.insertWithItems({
@@ -183,7 +186,7 @@ export class SellerPayoutService {
 
     await this.notifyShopOwner(saved, {
       title: 'Payout reconciliation recorded',
-      body: `Your payout of ${saved.netAmount} ${saved.currency} was recorded for reconciliation (no wallet credit).`,
+      body: `Your payout of ${wholeText(saved.netAmount)} ${saved.currency} was recorded for reconciliation (no wallet credit).`,
       type: NotificationType.SELLER_PAYOUT_COMPLETED,
       template: 'SELLER_PAYOUT_COMPLETED',
     });
@@ -221,7 +224,7 @@ export class SellerPayoutService {
     // Notify seller
     await this.notifyShopOwner(saved, {
       title: 'Payout rejected',
-      body: `Your payout of ${saved.netAmount} ${saved.currency} was rejected. Reason: ${saved.rejectionReason}`,
+      body: `Your payout of ${wholeText(saved.netAmount)} ${saved.currency} was rejected. Reason: ${saved.rejectionReason}`,
       type: NotificationType.SELLER_PAYOUT_REJECTED,
       template: 'SELLER_PAYOUT_REJECTED',
     });
@@ -347,7 +350,7 @@ export class SellerPayoutService {
         to: owner.email,
         variables: {
           shopName: shop.name,
-          amount: `${payout.netAmount} ${payout.currency}`,
+          amount: `${wholeText(payout.netAmount)} ${payout.currency}`,
           reason: payout.rejectionReason ?? '',
           payoutId: payout.id,
         },

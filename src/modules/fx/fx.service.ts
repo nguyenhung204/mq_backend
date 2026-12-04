@@ -10,6 +10,7 @@ import { AuditLogger } from '../../infra/logging/audit-logger';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { UpdateFxRatesDto } from './dto/update-fx-rates.dto';
 import { FxRateRepository } from './fx-rate.repository';
+import { truncWholeProduct } from '../commission/money-alloc';
 
 export type FxRatesMap = Record<string, number>;
 
@@ -213,7 +214,7 @@ export class FxService {
     const displayTotal =
       currency === FX_BASE_CURRENCY
         ? totalNum
-        : Math.round(totalNum * rate * 100) / 100;
+        : truncWholeProduct(totalNum, rate); // MQ-07: regional amounts are whole, cut
 
     return {
       displayCurrency: currency,

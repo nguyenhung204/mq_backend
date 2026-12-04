@@ -20,6 +20,7 @@ export class ShippingQuoteService {
 
   async quote(_input: ShippingQuoteInput): Promise<ShippingQuoteResult> {
     const fee = await this.settings.get<number>('shippingFeeTwd');
-    return { fee: fee.toFixed(2) };
+    // MQ-07: a fee saved with a fraction before the rule is charged as the whole number the screens show
+    return { fee: Math.trunc(fee).toFixed(2) };
   }
 }

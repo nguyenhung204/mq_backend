@@ -15,6 +15,7 @@ export class LandingCostItemDto {
     allowNegative: false,
     maxDecimals: 2,
     maxValue: '999999999999.99',
+    wholeOnly: true,
   })
   unitPrice: string;
 
@@ -29,6 +30,7 @@ export class LandingCostItemDto {
     allowNegative: false,
     maxDecimals: 2,
     maxValue: '999999999999.99',
+    wholeOnly: true,
   })
   discount?: string;
 }
@@ -48,6 +50,7 @@ export class LandingCostRequestDto {
     allowNegative: false,
     maxDecimals: 2,
     maxValue: '999999999999.99',
+    wholeOnly: true,
   })
   shippingFee?: string;
 
@@ -58,6 +61,7 @@ export class LandingCostRequestDto {
     allowNegative: false,
     maxDecimals: 2,
     maxValue: '999999999999.99',
+    wholeOnly: true,
   })
   vatAmount?: string;
 
@@ -68,6 +72,7 @@ export class LandingCostRequestDto {
     allowNegative: false,
     maxDecimals: 2,
     maxValue: '999999999999.99',
+    wholeOnly: true,
   })
   packagingFee?: string;
 
@@ -81,6 +86,7 @@ export class LandingCostRequestDto {
     allowNegative: false,
     maxDecimals: 2,
     maxValue: '999999999999.99',
+    wholeOnly: true,
   })
   promoDiscount?: string;
 }

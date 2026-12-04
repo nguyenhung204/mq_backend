@@ -21,6 +21,8 @@ export function csvCell(
   let s = typeof value === 'string' ? value : String(value);
   s = s.replace(/\0/g, '');
   if (kind === 'text' || !NUM.test(s)) s = neutraliseFormulaCell(s);
+  // MQ-07: whole money has no ".00"; a real fraction (rounding difference, older data) is kept so totals add up
+  else s = s.replace(/\.0+$/, '');
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

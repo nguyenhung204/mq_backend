@@ -10,6 +10,7 @@ export class UpdateProductVariantDto {
     allowNegative: false,
     maxDecimals: 2,
     maxValue: '9999999999.99',
+    wholeOnly: true,
   })
   sellingPrice?: string | number;
 

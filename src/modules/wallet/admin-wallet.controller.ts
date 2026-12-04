@@ -33,6 +33,7 @@ class AdjustWalletDto {
     maxDecimals: 2,
     minValue: '-1000000',
     maxValue: '1000000',
+    wholeOnly: true,
   })
   amount: string | number;
 

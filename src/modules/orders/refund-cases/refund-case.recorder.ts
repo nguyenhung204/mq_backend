@@ -22,6 +22,7 @@ import {
   decimalToCents,
   displayCentsFor,
 } from './refund-case-money';
+import { wholeText } from '../../../common/money/money.util';
 
 /** One committed-to-be state change of a case: what to audit and whom to notify once the transaction commits. */
 export interface RefundCaseChange {
@@ -456,7 +457,7 @@ export class RefundCaseRecorder {
       orderId: c.orderId,
       shopId: c.shopId,
     };
-    const amount = `${centsToDecimal(c.amountCents)} ${c.currency}`;
+    const amount = `${wholeText(centsToDecimal(c.amountCents))} ${c.currency}`;
     // the RMA workflow already notifies its own parties; only cancel cases get the owner / buyer notices
     if (
       c.to === S.OPEN &&

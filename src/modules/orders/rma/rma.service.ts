@@ -53,6 +53,7 @@ import { OrderProofKind } from '../entities/order-proof-file.entity';
 import { OrderProofFileRepository } from '../proof-retention/order-proof-file.repository';
 import { selfDealing } from '../refund-cases/refund-case.errors';
 import { RefundCaseChange, RefundCaseRecorder } from '../refund-cases/refund-case.recorder';
+import { wholeText } from '../../../common/money/money.util';
 
 const FORCE_COMPLETE_FROM: RmaStatus[] = [
   RmaStatus.REFUND_SENT,
@@ -2095,7 +2096,7 @@ export class RmaService {
       context: {
         skipUserId,
         title: 'RMA approved — external refund',
-        body: `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${maskAccountNumber(rma.bankInfo.accountNumber)} (amount ${rma.refundAmount ?? order.total} ${rma.refundCurrency ?? order.currency})`,
+        body: `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${maskAccountNumber(rma.bankInfo.accountNumber)} (amount ${wholeText(rma.refundAmount ?? order.total)} ${rma.refundCurrency ?? order.currency})`,
       },
     });
   }

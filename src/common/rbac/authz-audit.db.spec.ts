@@ -47,17 +47,17 @@ describe('audit trail of money and permission changes (AREA E-5)', () => {
   describe('wallet adjustment (SUPER_ADMIN)', () => {
     it('credit and debit: actor, wallet transaction, target user, signed amount and note are recorded, and match the ledger row', async () => {
       const A = await buildSide(t, 'A');
-      for (const [amount, note] of [['10.50', 'goodwill'], ['-3.25', 'correction']] as const) {
+      for (const [amount, note] of [['10', 'goodwill'], ['-3', 'correction']] as const) {
         const n = await count('admin.wallet.adjust');
         const res = await t.call(w.superAdmin, 'POST', '/admin/wallet/adjust', { body: { userId: A.buyer.id, amount, note } });
         expect(res.status).toBe(200);
         const row = await rowAfter('admin.wallet.adjust', n, res.body.data.txId);
         who(row, w.superAdmin);
         expect(row).toMatchObject({ resource_type: 'wallet_transaction', resource_id: res.body.data.txId });
-        expect(row.meta).toMatchObject({ userId: A.buyer.id, amount, note });
+        expect(row.meta).toMatchObject({ userId: A.buyer.id, amount: `${amount}.00`, note });
         // SQL: the ledger row the audit row points at agrees with it
         const tx = (await t.ds.query('SELECT user_id, direction, amount, reason FROM wallet_transactions WHERE id = $1', [res.body.data.txId]))[0];
-        expect({ u: tx.user_id, d: tx.direction, a: tx.amount, r: tx.reason }).toEqual({ u: A.buyer.id, d: amount.startsWith('-') ? 'OUT' : 'IN', a: amount.replace('-', ''), r: 'ADJUST' });
+        expect({ u: tx.user_id, d: tx.direction, a: tx.amount, r: tx.reason }).toEqual({ u: A.buyer.id, d: amount.startsWith('-') ? 'OUT' : 'IN', a: `${amount.replace('-', '')}.00`, r: 'ADJUST' });
       }
     });
 

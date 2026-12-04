@@ -1,5 +1,5 @@
 import { DEFAULT_POINT_USD_VALUE } from '../../common/constants/wallet.constants';
-import { toDecimalParts } from './money-alloc';
+import { toDecimalParts, truncWholeProduct } from './money-alloc';
 
 /**
  * Convert commission TWD payout to wallet POINTS.
@@ -42,20 +42,17 @@ export function convertCommissionTwdToPoints(
   return Number(units) / 10 ** decimalPlaces;
 }
 
-/** Inverse of convertCommissionTwdToPoints — withdraw points → fiat TWD. */
+/** Inverse of convertCommissionTwdToPoints — withdraw points → fiat TWD, cut to whole TWD (MQ-07). */
 export function convertPointsToTwd(
   points: number,
   rateTwdToUsd: number,
-  decimalPlaces = 2,
   pointUsdValue = DEFAULT_POINT_USD_VALUE,
 ): number {
   const peg = resolvePointUsdValue(pointUsdValue);
   if (!(points > 0) || !(rateTwdToUsd > 0) || !(peg > 0)) {
     return 0;
   }
-  const raw = (points * peg) / rateTwdToUsd;
-  const factor = 10 ** decimalPlaces;
-  return Math.round(raw * factor) / factor;
+  return truncWholeProduct(points, peg, rateTwdToUsd);
 }
 
 export type PointsConversionMeta = {

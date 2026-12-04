@@ -60,6 +60,14 @@ export function mulFloorMoney(amount: number, rate: number, deduct = 0): number 
   return amount < 0 ? -out : out;
 }
 
+/** MQ-07: trunc(a * b / divisor) in whole units, exact on the decimal strings. Inputs are not negative. */
+export function truncWholeProduct(a: number, b: number, divisor = 1): number {
+  const x = toDecimalParts(a);
+  const y = toDecimalParts(b);
+  const d = toDecimalParts(divisor);
+  return Number((x.digits * y.digits * 10n ** BigInt(d.scale)) / (d.digits * 10n ** BigInt(x.scale + y.scale)));
+}
+
 /** Whole money units each of `n` members is paid from a pool: floor(pool / n). The same for everybody. */
 export function evenWholeShare(pool: number, n: number): number {
   if (!Number.isFinite(pool) || pool <= 0 || !Number.isInteger(n) || n <= 0) return 0;

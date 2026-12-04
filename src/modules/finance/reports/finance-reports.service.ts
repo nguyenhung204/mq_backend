@@ -294,7 +294,7 @@ export class FinanceReportsService {
       r.shopOwnerName ?? '',
       r.buyerId ?? '',
       r.buyerName ?? '',
-      r.amount,
+      r.amount.replace(/\.0+$/, ''), // MQ-07: whole money has no ".00"; a legacy fraction is kept
       r.currency,
       r.status,
       r.occurredAt,

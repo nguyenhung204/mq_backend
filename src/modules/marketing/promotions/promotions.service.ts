@@ -467,6 +467,7 @@ export class PromotionsService {
         allowZero: false,
         allowNegative: false,
         maxDecimals: 2,
+        wholeOnly: true,
         maxValue: '9999999999.99',
       });
       if (!parsed.ok) {
@@ -483,6 +484,7 @@ export class PromotionsService {
       allowZero: false,
       allowNegative: false,
       maxDecimals: 2,
+      wholeOnly: input.type !== PromotionType.PERCENT,
       maxValue: input.type === PromotionType.PERCENT ? '100' : '9999999999.99',
     });
     if (!parsed.ok) {

@@ -341,7 +341,7 @@ const commissionInput = (userId: string, type: CommissionType, twd: string, key:
           code: ErrorCode.WALLET_ADJUST_INVALID,
         });
       }
-      expect(await code(env.adjust.adjust(adminActor(), { userId: u, amount: '-20.01' }))).toBe(ErrorCode.WALLET_INSUFFICIENT_BALANCE);
+      expect(await code(env.adjust.adjust(adminActor(), { userId: u, amount: '-21' }))).toBe(ErrorCode.WALLET_INSUFFICIENT_BALANCE);
       expect(await env.ds.getRepository(WalletTransaction).count()).toBe(before);
       // the bounds themselves are accepted
       await env.adjust.adjust(adminActor(), { userId: u, amount: '1000000.00' });
@@ -432,7 +432,7 @@ const commissionInput = (userId: string, type: CommissionType, twd: string, key:
       const id = await withdraw(env2, u, amt);
       const row = await env2.ds.getRepository(PayoutRequest).findOneByOrFail({ id });
       expect({ amt, fiat: row.fiatAmount }).toEqual({ amt, fiat: of(oracleFiatTwdCents(oc(amt), PEG2, FX2)) });
-      expect(row.fiatAmount).toBe(of(oc(amt) * 20n));
+      expect(row.fiatAmount).toBe(of(((oc(amt) * 20n) / 100n) * 100n)); // cut to whole TWD (MQ-07)
       const tx = await env2.ds.getRepository(WalletTransaction).findOneByOrFail({ refId: id, reason: WalletTxReason.WITHDRAW_FREEZE });
       expect(tx.meta).toMatchObject({ pointUsdValue: 1.25, fxRateTwdUsd: 0.0625 });
     }

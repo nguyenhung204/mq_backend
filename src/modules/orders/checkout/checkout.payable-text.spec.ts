@@ -80,16 +80,16 @@ describe('checkout texts use the payable amount (R4)', () => {
     });
 
     const buyerBody = m.orderNotify.toUser.mock.calls[0][2] as string;
-    expect(buyerBody).toContain('1632090.45 VND');
+    expect(buyerBody).toContain('1632090 VND');
     expect(buyerBody).not.toContain('2005');
     expect(buyerBody).not.toContain('TWD');
 
     const sellerBody = m.orderNotify.toShopOwner.mock.calls[0][2] as string;
-    expect(sellerBody).toContain('1632090.45 VND');
+    expect(sellerBody).toContain('1632090 VND');
     expect(sellerBody).not.toContain('2005');
 
     const mail = m.mailService.send.mock.calls[0][0] as { variables: Record<string, string> };
-    expect(mail.variables).toMatchObject({ total: '1632090.45', currency: 'VND' });
+    expect(mail.variables).toMatchObject({ total: '1632090', currency: 'VND' });
 
     // the internal ledger amount is untouched
     expect(m.orderRepo.insert).toHaveBeenCalledWith(

@@ -264,9 +264,9 @@ describe('OrderCancelService', () => {
     await service.cancelAsAdmin('admin-1', [UserRole.ADMIN], 'order-1', 'Admin cancel');
 
     const body = (orderNotify.dispatch.mock.calls[0][0] as { context: { body: string } }).context.body;
-    expect(body).toContain('refund of 1632090.45 VND');
+    expect(body).toContain('refund of 1632090 VND');
     expect(body).not.toContain('2005');
     const mail = mailService.send.mock.calls[0][0] as { variables: { message: string } };
-    expect(mail.variables.message).toContain('1632090.45 VND');
+    expect(mail.variables.message).toContain('1632090 VND');
   });
 });

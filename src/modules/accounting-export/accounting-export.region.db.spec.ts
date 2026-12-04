@@ -34,7 +34,11 @@ function prng(seed: number) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const cents = (s: string) => BigInt(s.replace('.', '').replace(/^(-?)0+(\d)/, '$1$2') || '0');
+const cents = (s: string): bigint => {
+  const [w, f = ''] = s.replace('-', '').split('.'); // MQ-07: whole values are written without ".00"
+  const c = BigInt(w || '0') * 100n + BigInt(f.padEnd(2, '0'));
+  return s.startsWith('-') ? -c : c;
+};
 const REGIONS = ['TW', 'VN', 'MY', 'SG'] as const;
 
 /**

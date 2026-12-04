@@ -90,6 +90,7 @@ export class TransferDto {
     allowNegative: false,
     maxDecimals: 2,
     maxValue: '999999999999.99',
+    wholeOnly: true,
   })
   amount: string | number;
 
@@ -129,6 +130,7 @@ export class WithdrawDto {
     allowNegative: false,
     maxDecimals: 2,
     maxValue: '999999999999.99',
+    wholeOnly: true,
   })
   amount: string | number;
 

@@ -25,6 +25,7 @@ import {
   dividendQuarterNotLocked,
   dividendSettlementFailed,
 } from './dividend.errors';
+import { wholeText } from '../../common/money/money.util';
 
 /** the one setting that arms the whole feature */
 export const AUTO_CREDIT_SETTING = 'dividendAutoCreditEnabled';
@@ -518,7 +519,7 @@ export class DividendSettlementService {
         await this.notify.toUser(
           item.user_id,
           'Dividend credited',
-          `Your ${item.quarter} dividend of ${centsToDecimal(item.amount)} TWD (${item.points} points) was credited to your wallet.`,
+          `Your ${item.quarter} dividend of ${wholeText(centsToDecimal(item.amount))} TWD (${wholeText(item.points)} points) was credited to your wallet.`,
           NotificationType.DIVIDEND_CREDITED,
           { quarter: item.quarter, amountTwd: centsToDecimal(item.amount), points: item.points, itemId: item.id },
         );

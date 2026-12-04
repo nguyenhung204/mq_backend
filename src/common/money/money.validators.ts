@@ -14,6 +14,7 @@ export interface IsMoneyStringOptions {
   allowZero?: boolean;
   allowNegative?: boolean;
   maxDecimals?: number;
+  wholeOnly?: boolean;
   maxValue?: string;
   minValue?: string;
 }
@@ -44,12 +45,13 @@ export function IsMoneyString(
   const resolved: Required<
     Pick<IsMoneyStringOptions, 'allowZero' | 'allowNegative' | 'maxDecimals' | 'maxValue'>
   > &
-    Pick<IsMoneyStringOptions, 'minValue'> = {
+    Pick<IsMoneyStringOptions, 'minValue' | 'wholeOnly'> = {
     allowZero: options.allowZero ?? false,
     allowNegative: options.allowNegative ?? false,
     maxDecimals: options.maxDecimals ?? 2,
     maxValue: options.maxValue ?? DEFAULT_MAX_MONEY,
     minValue: options.minValue,
+    wholeOnly: options.wholeOnly,
   };
 
   const validatorDecorator: PropertyDecorator = (

@@ -122,14 +122,14 @@ describe('WalletService — P2P Transfer', () => {
     expect(notify.toUser).toHaveBeenCalledWith(
       'user-A',
       'Transfer sent',
-      expect.stringContaining('50.00'),
+      expect.stringContaining('50 points'),
       expect.any(String),
       expect.objectContaining({ counterpartUserId: 'user-B' }),
     );
     expect(notify.toUser).toHaveBeenCalledWith(
       'user-B',
       'Transfer received',
-      expect.stringContaining('50.00'),
+      expect.stringContaining('50 points'),
       expect.any(String),
       expect.objectContaining({ counterpartUserId: 'user-A' }),
     );

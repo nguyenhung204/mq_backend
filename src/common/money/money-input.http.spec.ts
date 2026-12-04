@@ -218,9 +218,15 @@ describe('Money & quantity input hardening over HTTP (ValidationPipe)', () => {
 
     const ok = await request(baseUrl)
       .post('/finance/landing-cost')
-      .send({ items: [{ unitPrice: '19.99', quantity: 100 }] });
+      .send({ items: [{ unitPrice: '19', quantity: 100 }] });
     expect(ok.status).toBe(201);
-    expect(ok.body.data.finalAmount).toBe('1999.00');
+    expect(ok.body.data.finalAmount).toBe('1900.00');
+
+    // MQ-07: whole money only
+    const fraction = await request(baseUrl)
+      .post('/finance/landing-cost')
+      .send({ items: [{ unitPrice: '2350.5', quantity: 1 }] });
+    expect400WithCode(fraction, 'AMOUNT_TOO_MANY_DECIMALS');
   });
 
   it('POST /admin/finance/configs rejects >2dp percent and >8dp pointUsdValue', async () => {

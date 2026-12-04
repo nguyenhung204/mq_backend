@@ -26,7 +26,11 @@ function prng(seed: number) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const cents = (s: string) => BigInt(s.replace('.', ''));
+const cents = (s: string): bigint => {
+  const [w, f = ''] = s.replace('-', '').split('.'); // MQ-07: whole values are written without ".00"
+  const c = BigInt(w || '0') * 100n + BigInt(f.padEnd(2, '0'));
+  return s.startsWith('-') ? -c : c;
+};
 
 /** Review round 2: M1 (TWD ties for held / refunded / credited / refunded rows), L3 (credit instant), perf index. */
 const URL = process.env.TEST_DB_URL;

@@ -170,23 +170,29 @@ describeDb('Wallet money hardening E2E (real PG16 + Redis 7)', () => {
     expect(afterWallets.find((w) => w.userId === USER_B)?.availableBalance).toBe('0.00');
   });
 
-  it('avoids float drift on 0.10 + 0.20 transfers', async () => {
+  it('two transfers add up exactly; a fractional amount is refused (MQ-07)', async () => {
     const r1 = await request(baseUrl)
       .post('/wallet/transfer')
       .set('Idempotency-Key', `drift-1-${Date.now()}`)
-      .send({ email: 'b@example.com', amount: '0.10', pin: '123456' });
+      .send({ email: 'b@example.com', amount: '10', pin: '123456' });
     expect(r1.status).toBe(200);
 
     const r2 = await request(baseUrl)
       .post('/wallet/transfer')
       .set('Idempotency-Key', `drift-2-${Date.now()}`)
-      .send({ email: 'b@example.com', amount: '0.20', pin: '123456' });
+      .send({ email: 'b@example.com', amount: '20', pin: '123456' });
     expect(r2.status).toBe(200);
+
+    const bad = await request(baseUrl)
+      .post('/wallet/transfer')
+      .set('Idempotency-Key', `drift-3-${Date.now()}`)
+      .send({ email: 'b@example.com', amount: '0.10', pin: '123456' });
+    expect(bad.status).toBe(400);
 
     const wA = await ledger.getWalletOrFail(USER_A);
     const wB = await ledger.getWalletOrFail(USER_B);
-    expect(wA.availableBalance).toBe('99.70');
-    expect(wB.availableBalance).toBe('0.30');
+    expect(wA.availableBalance).toBe('70.00');
+    expect(wB.availableBalance).toBe('30.00');
     expect(wB.currency).toBe(WALLET_CURRENCY_PTS);
   });
 

@@ -137,7 +137,7 @@ describe('M9: who can cancel in which status', () => {
         expect.objectContaining({
           context: expect.objectContaining({
             buyerId: 'buyer',
-            body: expect.stringContaining('1234.50 TWD'),
+            body: expect.stringContaining('1234 TWD'),
           }),
         }),
       );

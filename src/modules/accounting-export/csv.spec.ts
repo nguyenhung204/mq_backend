@@ -25,7 +25,9 @@ describe('accounting CSV (INV-R6 formula injection, RFC 4180)', () => {
     expect(csvCell('', 'text')).toBe('');
     expect(csvCell(null, 'text')).toBe('');
     expect(csvCell('-12.50', 'num')).toBe('-12.50'); // an amount: Excel must still sum it
-    expect(csvCell('1050.00', 'num')).toBe('1050.00');
+    expect(csvCell('1050.00', 'num')).toBe('1050'); // MQ-07: no ".00" on whole values
+    expect(csvCell('-70.00', 'num')).toBe('-70');
+    expect(csvCell('0.95', 'num')).toBe('0.95'); // a real fraction (rounding difference) is kept
     expect(csvCell(0n, 'num')).toBe('0');
   });
 
@@ -46,7 +48,7 @@ describe('accounting CSV (INV-R6 formula injection, RFC 4180)', () => {
     expect(csvCell('line1\nline2', 'text')).toBe('"line1\nline2"');
     expect(csvCell('x\ry', 'text')).toBe('"x\ry"');
     expect(csvRow(['a', '1.00', null], ['text', 'num', 'text'])).toBe(
-      'a,1.00,\r\n',
+      'a,1,\r\n',
     );
   });
 

@@ -50,6 +50,7 @@ import {
 } from '../shared/order.util';
 import { ShippingQuoteService } from './shipping-quote.service';
 import { FxService } from '../../fx/fx.service';
+import { wholeText } from '../../../common/money/money.util';
 
 export interface CheckoutInput {
   items: Array<{ variantId: string; quantity: number }>;
@@ -391,7 +392,7 @@ export class CheckoutService {
           message: needsPayment
             ? 'Please open the app to review this order and complete payment.'
             : 'Your order is already marked paid in the system. Open the app to track shipping.',
-          total: String(resolvePayable(order).payableAmount.toFixed(2)),
+          total: wholeText(resolvePayable(order).payableAmount),
           currency: resolvePayable(order).payableCurrency,
           status: order.status,
         },

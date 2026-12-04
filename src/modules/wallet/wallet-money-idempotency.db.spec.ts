@@ -256,19 +256,19 @@ const RUN = Boolean(process.env.TEST_DB_URL && process.env.TEST_REDIS_URL);
     await env.ledger.ensureWallet(u);
     const who = { ...asUser(adm), 'x-test-admin': '1' };
     const k = key();
-    const r1 = await post('/admin/wallet/adjust', who, k, { userId: u, amount: '12.50', note: 'once' });
-    const r2 = await post('/admin/wallet/adjust', who, k, { userId: u, amount: '12.50', note: 'once' });
+    const r1 = await post('/admin/wallet/adjust', who, k, { userId: u, amount: '12', note: 'once' });
+    const r2 = await post('/admin/wallet/adjust', who, k, { userId: u, amount: '12', note: 'once' });
     expect([r1.status, r2.status]).toEqual([200, 200]);
     expect(r2.body).toEqual(r1.body);
-    expect((await balances(env, u)).avail).toBe('12.50');
+    expect((await balances(env, u)).avail).toBe('12.00');
     expect((await post('/admin/wallet/adjust', who, null, { userId: u, amount: '1.00' })).status).toBe(400);
     expect((await post('/admin/wallet/adjust', who, key(), { userId: u, amount: '1.00' })).status).toBe(200);
-    expect((await balances(env, u)).avail).toBe('13.50');
+    expect((await balances(env, u)).avail).toBe('13.00');
     // concurrent same key
     const k2 = key();
     const res = await Promise.all(Array.from({ length: 5 }, () => post('/admin/wallet/adjust', who, k2, { userId: u, amount: '2.00' })));
     for (const r of res) expect([200, 409]).toContain(r.status);
-    expect(oc((await balances(env, u)).avail)).toBe(1550n);
+    expect(oc((await balances(env, u)).avail)).toBe(1500n);
   });
 
   it('process over HTTP: same key twice and 4 different keys in parallel -> the bank is called once', async () => {

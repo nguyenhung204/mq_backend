@@ -203,7 +203,7 @@ describe('RmaService refund amount (MQ-02)', () => {
       expect(orderNotify.toUser).toHaveBeenCalledWith(
         'buyer-1',
         'Refund completed',
-        'Order ORD-1 partial refund of 7.75 USD is complete.',
+        'Order ORD-1 partial refund of 7 USD is complete.',
         expect.anything(),
         expect.anything(),
       );

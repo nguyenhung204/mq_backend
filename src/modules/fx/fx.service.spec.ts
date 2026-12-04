@@ -88,7 +88,7 @@ describe('FxService', () => {
     );
     expect(snap.displayCurrency).toBe('MYR');
     expect(snap.fxRate).toBe('0.1269');
-    expect(snap.displayTotal).toBe('12.69');
+    expect(snap.displayTotal).toBe('12');
   });
 
   it('resolveSnapshot for MYR rejects stale fxAsOf', async () => {
