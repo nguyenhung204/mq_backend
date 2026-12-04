@@ -111,7 +111,9 @@ export class OrderStatusService {
       order.status = nextStatus;
 
       if (nextStatus === OrderStatus.DELIVERED) {
-        order.deliveredAt = new Date();
+        // MQ-01: a manual order was delivered on the date the admin typed (it may be past or future)
+        order.deliveredAt = order.manualCompletedAt ?? new Date();
+        if (order.manualCompletedAt) order.manualRecordedAt = new Date();
         const items = await this.itemRepo.findByOrderId(order.id);
         await this.stock.consumeReserved(
           items.map((i) => ({

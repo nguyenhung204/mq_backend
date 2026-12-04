@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  UploadedFiles,
   UseGuards,
 } from '@nestjs/common';
 import { ApiCookieAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -21,6 +22,9 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { normalizePagination } from '../../common/pagination';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { CheckoutService } from './checkout/checkout.service';
+import { ManualOrderService } from './checkout/manual-order.service';
+import { ManualOrderBuyerQueryDto, ManualOrderDateDto, ManualOrderDto } from './dto/manual-order.dto';
+import { PaymentProofUpload } from './payment/payment-proof-upload.decorator';
 import {
   AdminCheckoutDto,
   AdminShippingQuoteDto,
@@ -48,7 +52,46 @@ export class AdminOrdersController {
     private readonly offPlatformPayment: OffPlatformPaymentService,
     private readonly fulfillmentComplaints: OrderFulfillmentComplaintsService,
     private readonly refundObligations: OrderRefundObligationsService,
+    private readonly manualOrders: ManualOrderService,
   ) {}
+
+  @Get('manual/buyer')
+  @RequirePermissions(Permission.CREATE_ORDER)
+  @ApiOperation({ summary: 'Manual order: find the buyer by account ID or email (Admin / Super Admin)' })
+  findManualOrderBuyer(@CurrentUser() user: AuthUser, @Query() query: ManualOrderBuyerQueryDto) {
+    return this.manualOrders.findBuyer(user.roles, query.q);
+  }
+
+  @Post('manual/check-date')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.CREATE_ORDER)
+  @ApiOperation({ summary: 'Manual order: is the completion date in the future or in a closed / locked period' })
+  checkManualOrderDate(@CurrentUser() user: AuthUser, @Body() dto: ManualOrderDateDto) {
+    return this.manualOrders.checkDate(user.roles, dto.completionDate);
+  }
+
+  @Post('manual')
+  @HttpCode(HttpStatus.CREATED)
+  @Idempotent()
+  @RequirePermissions(Permission.CREATE_ORDER)
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiOperation({ summary: 'Create a manual order for a buyer (Admin / Super Admin); starts PENDING' })
+  createManualOrder(@CurrentUser() user: AuthUser, @Body() dto: ManualOrderDto) {
+    return this.checkoutService.createManualOrder(user.id, user.roles, dto);
+  }
+
+  @Post(':orderId/payment-proof')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.FORCE_ORDER_PAYMENT)
+  @PaymentProofUpload()
+  @ApiOperation({ summary: 'Attach an optional payment proof to a manual order' })
+  uploadManualOrderProof(
+    @CurrentUser() user: AuthUser,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @UploadedFiles() files: Express.Multer.File[],
+  ) {
+    return this.offPlatformPayment.adminUploadPaymentProof(user, orderId, files?.[0]);
+  }
 
   @Get()
   @RequirePermissions(Permission.VIEW_ORDER)
@@ -61,6 +104,7 @@ export class AdminOrdersController {
       status: query.status,
       shopId: query.shopId,
       paymentEscalated: query.paymentEscalated,
+      manual: query.manual,
       ...pagination,
     });
   }
@@ -180,7 +224,7 @@ export class AdminOrdersController {
   @RequirePermissions(Permission.FORCE_ORDER_PAYMENT)
   @ApiOperation({
     summary:
-      'Admin force-confirm off-platform payment (requires proof) → PAID',
+      'Admin force-confirm off-platform payment (requires proof, except on a manual order) → PAID',
   })
   forcePaid(
     @CurrentUser() user: AuthUser,

@@ -38,6 +38,8 @@ export interface InsertOrderData {
   shippingAddress: OrderShippingAddress;
   note?: string | null;
   paidAt?: Date | null;
+  /** MQ-01: set together for an order typed in by an admin. */
+  manual?: { completedAt: Date; reason: string; createdBy: string };
 }
 
 export interface ListOrdersFilter extends PaginationInput {
@@ -45,6 +47,8 @@ export interface ListOrdersFilter extends PaginationInput {
   shopId?: string;
   status?: OrderStatus;
   paymentEscalated?: boolean;
+  /** MQ-01: true = manual orders only, false = all the others. */
+  manual?: boolean;
 }
 
 @Injectable()
@@ -95,6 +99,10 @@ export class OrderRepository {
       paymentEscalatedAt: null,
       fulfillmentEscalatedAt: null,
       deliveredAt: null,
+      manualCompletedAt: data.manual?.completedAt ?? null,
+      manualRecordedAt: null,
+      manualReason: data.manual?.reason ?? null,
+      manualCreatedBy: data.manual?.createdBy ?? null,
     });
     return repo.save(order);
   }
@@ -117,6 +125,10 @@ export class OrderRepository {
     }
     if (filter.paymentEscalated === true) {
       qb.andWhere('o.paymentEscalatedAt IS NOT NULL');
+    }
+
+    if (filter.manual !== undefined) {
+      qb.andWhere(`o.manualCompletedAt IS ${filter.manual ? 'NOT NULL' : 'NULL'}`);
     }
 
     const { skip, take } = getSkipTake(filter);
@@ -152,6 +164,8 @@ export class OrderRepository {
         paymentProofUrl: IsNull(),
         paymentFirstProofAt: IsNull(),
         paymentProofPurgedAt: IsNull(),
+        // MQ-01: a manual order needs no bill, so it never expires
+        manualCompletedAt: IsNull(),
         createdAt: LessThanOrEqual(before),
       },
       order: { createdAt: 'ASC' },
@@ -176,7 +190,8 @@ export class OrderRepository {
       .andWhere(`${STALE_BILL_SINCE_SQL} IS NOT NULL`)
       .andWhere(`${STALE_BILL_SINCE_SQL} <= :before`, { before: opts.firstProofBefore })
       .andWhere('o.paymentProofPurgedAt IS NULL')
-      .andWhere('o.paymentRejectedReason IS NULL');
+      .andWhere('o.paymentRejectedReason IS NULL')
+      .andWhere('o.manualCompletedAt IS NULL');
     if (opts.afterId) qb.andWhere('o.id > :afterId', { afterId: opts.afterId });
     return qb.orderBy('o.id', 'ASC').take(opts.limit ?? 100).getMany();
   }
@@ -225,6 +240,7 @@ export class OrderRepository {
         paymentProofUrl: Not(IsNull()),
         paymentFirstProofAt: LessThan(uploadedBefore),
         paymentEscalatedAt: IsNull(),
+        manualCompletedAt: IsNull(),
       },
       order: { paymentFirstProofAt: 'ASC' },
       take: limit,

@@ -92,6 +92,9 @@ export function toOrderView(
     cancelReason: order.cancelReason,
     paidAt: order.paidAt,
     deliveredAt: order.deliveredAt,
+    /** MQ-01: typed in by an admin ("Nhập tay"). */
+    manual: Boolean(order.manualCompletedAt),
+    manualCompletedAt: order.manualCompletedAt ?? null,
     salesEligibleAt: order.salesEligibleAt,
     items: items.map(toOrderItemView),
     history: history?.map((h) => ({

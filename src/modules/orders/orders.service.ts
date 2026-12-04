@@ -70,6 +70,7 @@ export class OrdersService {
       status?: OrderStatus;
       shopId?: string;
       paymentEscalated?: boolean;
+      manual?: boolean;
     },
   ) {
     this.access.requireAllScope(actorRoles, Permission.VIEW_ORDER);
@@ -80,6 +81,7 @@ export class OrdersService {
       shopId: boundShopId ?? input.shopId,
       status: input.status,
       paymentEscalated: input.paymentEscalated,
+      manual: input.manual,
       page: input.page,
       pageSize: input.pageSize,
     });

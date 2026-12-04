@@ -17,6 +17,7 @@ import { SettingsService } from '../settings/settings.service';
 import { User } from '../users/entities/user.entity';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { mulFloorMoney } from './money-alloc';
+import { QUARTERLY_GLOBAL_POLICY_KEY } from './quarterly-global-fund.job';
 import { QuarterlyFxLock } from './entities/quarterly-fx-lock.entity';
 import { GlobalFundSettlement } from './entities/settlement-batch.entity';
 import {
@@ -44,6 +45,17 @@ import {
 } from './settlement-time';
 
 const FALLBACK_GLOBAL_FUND_TIERS = [5, 6, 7, 8, 9, 10];
+
+/** Keep in sync with MonthlyCommissionJob (SETTLEMENT_POLICY_KEY is module-private). */
+const MONTHLY_POLICY_KEY = 'monthly-commission-v1';
+
+/**
+ * MQ-01: the volume of a period whose batch is COMPLETED does not take a manual order that was recorded (delivered)
+ * afterwards. `period` names the pair of query parameters (:month/:monthPolicy or :quarter/:quarterPolicy).
+ */
+const notBackDatedAfterClose = (period: 'month' | 'quarter') =>
+  `(o.manual_recorded_at IS NULL OR NOT EXISTS (SELECT 1 FROM settlement_batches b WHERE b.status = 'COMPLETED'
+      AND b.period_year_month = :${period} AND b.policy_key = :${period}Policy AND b.updated_at < o.manual_recorded_at))`;
 
 @Injectable()
 export class CommissionReportService {
@@ -81,6 +93,7 @@ export class CommissionReportService {
       .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
       .andWhere('o.sales_eligible_at >= :start', { start })
       .andWhere('o.sales_eligible_at < :end', { end })
+      .andWhere(notBackDatedAfterClose('month'), { month: yearMonth, monthPolicy: MONTHLY_POLICY_KEY })
       .getRawOne<{ gmv: string; orderCount: string }>();
 
     const gmv = Number(gmvRow?.gmv ?? 0);
@@ -94,6 +107,10 @@ export class CommissionReportService {
       .andWhere('o.status != :refunded', { refunded: OrderStatus.REFUNDED })
       .andWhere('o.sales_eligible_at >= :start', { start: quarterRange.start })
       .andWhere('o.sales_eligible_at < :end', { end: quarterRange.end })
+      .andWhere(notBackDatedAfterClose('quarter'), {
+        quarter: globalPeriodKey,
+        quarterPolicy: QUARTERLY_GLOBAL_POLICY_KEY,
+      })
       .getRawOne<{ gmv: string; orderCount: string }>();
     const globalGmv = Number(globalGmvRow?.gmv ?? 0);
     const globalOrderCount = Number(globalGmvRow?.orderCount ?? 0);

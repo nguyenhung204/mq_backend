@@ -19,11 +19,13 @@ export function isAwaitingUnpaidProof(order: {
   paymentProofUrl?: string | null;
   paymentFirstProofAt?: Date | string | null;
   paymentProofPurgedAt?: Date | string | null;
+  manualCompletedAt?: Date | string | null;
 }): boolean {
   return (
     order.status === (OrderStatus.PENDING as string) &&
     !order.paymentProofUrl &&
     !order.paymentFirstProofAt &&
-    !order.paymentProofPurgedAt
+    !order.paymentProofPurgedAt &&
+    !order.manualCompletedAt
   );
 }

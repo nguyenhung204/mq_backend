@@ -49,6 +49,7 @@ import {
   toMoneyString,
 } from '../shared/order.util';
 import { ShippingQuoteService } from './shipping-quote.service';
+import { manualCompletionInstant } from './manual-completion-date';
 import { FxService } from '../../fx/fx.service';
 import { wholeText } from '../../../common/money/money.util';
 
@@ -66,6 +67,16 @@ export interface CheckoutInput {
 export interface ShippingQuoteRequest {
   items: Array<{ variantId: string; quantity: number }>;
   shippingAddress: OrderShippingAddress;
+}
+
+export interface ManualOrderInput {
+  buyerId: string;
+  items: Array<{ variantId: string; quantity: number }>;
+  shippingAddress: OrderShippingAddress;
+  completionDate: string;
+  reason: string;
+  /** Whole TWD; absent = the Settings fee. */
+  shippingFee?: number;
 }
 
 @Injectable()
@@ -145,6 +156,35 @@ export class CheckoutService {
     });
   }
 
+  /**
+   * MQ-01: an order typed in by an admin. Same stock, price, shop and region rules as any checkout; it starts PENDING,
+   * needs neither a bill nor the shop's bank details, and carries the completion date used as its delivery date.
+   */
+  async createManualOrder(
+    actorId: string,
+    actorRoles: UserRole[],
+    input: ManualOrderInput,
+  ) {
+    this.requireCreateOnBehalf(actorRoles);
+    await this.assertActiveBuyer(input.buyerId);
+    return this.placeOrder({
+      actorId,
+      buyerId: input.buyerId,
+      input: {
+        items: input.items,
+        shippingAddress: input.shippingAddress,
+        paymentMethod: PaymentMethod.OFF_PLATFORM,
+      },
+      onBehalf: true,
+      manual: {
+        completedAt: manualCompletionInstant(input.completionDate),
+        completionDate: input.completionDate,
+        reason: input.reason,
+        shippingFee: input.shippingFee,
+      },
+    });
+  }
+
   private async quoteShippingForBuyer(
     buyerId: string,
     input: ShippingQuoteRequest,
@@ -179,8 +219,9 @@ export class CheckoutService {
     buyerId: string;
     input: CheckoutInput;
     onBehalf: boolean;
+    manual?: { completedAt: Date; completionDate: string; reason: string; shippingFee?: number };
   }) {
-    const { actorId, buyerId, input, onBehalf } = opts;
+    const { actorId, buyerId, input, onBehalf, manual } = opts;
 
     this.assertMockPaymentAllowed(input.paymentMethod);
 
@@ -192,7 +233,9 @@ export class CheckoutService {
       input.items,
     );
 
-    await this.assertShopBankInfoForPayment(shopId, input.paymentMethod);
+    if (!manual) {
+      await this.assertShopBankInfoForPayment(shopId, input.paymentMethod);
+    }
 
     const variantById = new Map(variants.map((v) => [v.id, v]));
     const productIds = [...new Set(variants.map((v) => v.productId))];
@@ -247,11 +290,10 @@ export class CheckoutService {
       country: input.shippingAddress.country ?? 'VN',
     };
     const subtotal = moneyAdd(...lineRows.map((r) => r.lineTotal));
-    const { fee: shippingFee } = await this.shippingQuote.quote({
-      shopId,
-      itemCount,
-      shippingAddress,
-    });
+    const shippingFee =
+      manual?.shippingFee !== undefined
+        ? toMoneyString(manual.shippingFee)
+        : (await this.shippingQuote.quote({ shopId, itemCount, shippingAddress })).fee;
     const total = moneyAdd(subtotal, shippingFee);
     const paymentResult = this.payment.resolveInitialStatus(input.paymentMethod);
     const fxSnapshot = await this.fxService.resolveSnapshot(
@@ -291,6 +333,11 @@ export class CheckoutService {
           shippingAddress,
           note: input.note ?? null,
           paidAt: paymentResult.paidAt,
+          manual: manual && {
+            completedAt: manual.completedAt,
+            reason: manual.reason,
+            createdBy: actorId,
+          },
         },
         manager,
       );
@@ -306,7 +353,12 @@ export class CheckoutService {
           fromStatus: null,
           toStatus: created.status,
           actorId,
-          note: onBehalf ? 'Order placed by admin on behalf of buyer' : 'Order placed',
+          // the reason is internal (order.manualReason + audit): the buyer reads this history
+          note: manual
+            ? 'Order entered manually by admin'
+            : onBehalf
+              ? 'Order placed by admin on behalf of buyer'
+              : 'Order placed',
         },
         manager,
       );
@@ -322,7 +374,7 @@ export class CheckoutService {
     await this.notifySellerNewOrder(order);
 
     this.audit.info({
-      action: onBehalf ? 'admin.order.checkout' : 'order.checkout',
+      action: manual ? 'admin.order.manual_create' : onBehalf ? 'admin.order.checkout' : 'order.checkout',
       outcome: 'success',
       actorId,
       resourceType: 'order',
@@ -335,6 +387,12 @@ export class CheckoutService {
         status: order.status,
         total: order.total,
         itemCount: items.length,
+        ...(manual && {
+          reason: manual.reason,
+          completionDate: manual.completionDate,
+          shippingFee: order.shippingFee,
+          createdAt: order.createdAt,
+        }),
       },
     });
 
@@ -363,7 +421,8 @@ export class CheckoutService {
   }
 
   private async notifyBuyerOrderPlacedByAdmin(order: Order): Promise<void> {
-    const needsPayment = order.status === OrderStatus.PENDING;
+    // MQ-01: a manual order is already arranged with the admin, never ask the buyer to pay in the app
+    const needsPayment = order.status === OrderStatus.PENDING && !order.manualCompletedAt;
     const title = needsPayment
       ? 'Order created — payment needed'
       : 'Order created for you';
@@ -391,7 +450,9 @@ export class CheckoutService {
           orderCode: order.code,
           message: needsPayment
             ? 'Please open the app to review this order and complete payment.'
-            : 'Your order is already marked paid in the system. Open the app to track shipping.',
+            : order.manualCompletedAt
+              ? 'An administrator entered this order for you. Open the app to see it.'
+              : 'Your order is already marked paid in the system. Open the app to track shipping.',
           total: wholeText(resolvePayable(order).payableAmount),
           currency: resolvePayable(order).payableCurrency,
           status: order.status,

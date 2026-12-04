@@ -11,6 +11,7 @@ import { AdminOrdersController } from './admin-orders.controller';
 import { AdminRmaController } from './rma/admin-rma.controller';
 import { AdminSettlementsController } from './settlements/admin-settlements.controller';
 import { CheckoutService } from './checkout/checkout.service';
+import { ManualOrderService } from './checkout/manual-order.service';
 import { OrderFulfillmentComplaint } from './entities/order-fulfillment-complaint.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderStatusHistory } from './entities/order-status-history.entity';
@@ -119,6 +120,7 @@ import { RefundCasesService } from './refund-cases/refund-cases.service';
     OrderSalesEligibilityService,
     OrderSalesEligibilityJob,
     CheckoutService,
+    ManualOrderService,
     OrdersService,
     OrderStatusService,
     OrderCancelService,

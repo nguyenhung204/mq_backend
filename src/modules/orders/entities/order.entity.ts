@@ -181,6 +181,21 @@ export class Order {
   @Column({ type: 'varchar', length: 500, nullable: true })
   note: string | null;
 
+  /** MQ-01: completion date typed by the admin (00:00 Asia/Taipei). NULL = not a manual order. */
+  @Column({ name: 'manual_completed_at', type: 'timestamptz', nullable: true })
+  manualCompletedAt: Date | null;
+
+  /** MQ-01: when a manual order was actually marked DELIVERED (closed figures older than this do not take it). */
+  @Column({ name: 'manual_recorded_at', type: 'timestamptz', nullable: true })
+  manualRecordedAt: Date | null;
+
+  /** MQ-01: internal, never sent to the buyer. */
+  @Column({ name: 'manual_reason', type: 'varchar', length: 500, nullable: true })
+  manualReason: string | null;
+
+  @Column({ name: 'manual_created_by', type: 'uuid', nullable: true })
+  manualCreatedBy: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

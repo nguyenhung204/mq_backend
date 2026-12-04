@@ -51,8 +51,28 @@ export class OffPlatformPaymentService {
     orderId: string,
     file: Express.Multer.File | undefined,
   ) {
+    return this.storePaymentProof(buyerId, orderId, file, (order) => order.buyerId === buyerId, 'Buyer');
+  }
+
+  /** MQ-01: staff may attach a bill to an order they typed in (a bill is optional there). */
+  async adminUploadPaymentProof(
+    actor: AuthUser,
+    orderId: string,
+    file: Express.Multer.File | undefined,
+  ) {
+    this.access.requireAllScope(actor.roles, Permission.FORCE_ORDER_PAYMENT);
+    return this.storePaymentProof(actor.id, orderId, file, (order) => Boolean(order.manualCompletedAt), 'Admin');
+  }
+
+  private async storePaymentProof(
+    actorId: string,
+    orderId: string,
+    file: Express.Multer.File | undefined,
+    allowed: (order: Order) => boolean,
+    uploader: 'Buyer' | 'Admin',
+  ) {
     const order = await this.requirePendingOffPlatform(orderId);
-    if (order.buyerId !== buyerId) {
+    if (!allowed(order)) {
       throw new ForbiddenActionException();
     }
 
@@ -65,7 +85,7 @@ export class OffPlatformPaymentService {
       // M10: re-read under lock; the entity read above is stale by now (the
       // 72h cron may have cancelled it, or staff confirmed/rejected).
       result = await this.withLockedPending(orderId, async (locked, manager) => {
-        if (locked.buyerId !== buyerId) {
+        if (!allowed(locked)) {
           throw new ForbiddenActionException();
         }
         const previousUrl = locked.paymentProofUrl;
@@ -110,7 +130,7 @@ export class OffPlatformPaymentService {
     this.audit.info({
       action: 'order.payment_proof.upload',
       outcome: 'success',
-      actorId: buyerId,
+      actorId,
       resourceType: 'order',
       resourceId: saved.id,
       meta: { shopId: saved.shopId },
@@ -119,7 +139,7 @@ export class OffPlatformPaymentService {
     await this.orderNotify.toShopOwner(
       saved.shopId,
       'Payment proof uploaded',
-      `Buyer uploaded payment proof for order ${saved.code}. Please review and confirm.`,
+      `${uploader} uploaded payment proof for order ${saved.code}. Please review and confirm.`,
       NotificationType.ORDER_PAYMENT_PROOF_UPLOADED,
       { orderId: saved.id, shopId: saved.shopId },
     );
@@ -139,9 +159,7 @@ export class OffPlatformPaymentService {
       permission: Permission.CONFIRM_ORDER_PAYMENT,
       shopId: order.shopId,
     });
-    if (!order.paymentProofUrl) {
-      throw new OrderPaymentProofRequiredException();
-    }
+    this.assertProofOrManual(order);
 
     const saved = await this.markPaid(order, actor.id, 'Seller confirmed off-platform payment');
 
@@ -275,9 +293,7 @@ export class OffPlatformPaymentService {
   async adminForcePaid(actor: AuthUser, orderId: string, note?: string) {
     this.access.requireAllScope(actor.roles, Permission.FORCE_ORDER_PAYMENT);
     const order = await this.requirePendingOffPlatform(orderId);
-    if (!order.paymentProofUrl) {
-      throw new OrderPaymentProofRequiredException();
-    }
+    this.assertProofOrManual(order);
 
     const historyNote = note?.trim()
       ? `Admin force-paid: ${note.trim()}`
@@ -325,7 +341,8 @@ export class OffPlatformPaymentService {
       if (
         !locked ||
         locked.status !== OrderStatus.PENDING ||
-        locked.paymentEscalatedAt
+        locked.paymentEscalatedAt ||
+        locked.manualCompletedAt
       ) {
         return { order: locked ?? order, escalated: false };
       }
@@ -452,6 +469,13 @@ export class OffPlatformPaymentService {
     });
   }
 
+  /** A bill is required to confirm payment, except on a manual order (MQ-01). */
+  private assertProofOrManual(order: Order): void {
+    if (!order.paymentProofUrl && !order.manualCompletedAt) {
+      throw new OrderPaymentProofRequiredException();
+    }
+  }
+
   private async markPaid(
     order: Order,
     actorId: string,
@@ -466,9 +490,7 @@ export class OffPlatformPaymentService {
       if (locked.status !== OrderStatus.PENDING) {
         throw new OrderPaymentNotPendingException();
       }
-      if (!locked.paymentProofUrl) {
-        throw new OrderPaymentProofRequiredException();
-      }
+      this.assertProofOrManual(locked);
 
       const fromStatus = locked.status;
       locked.status = OrderStatus.PAID;

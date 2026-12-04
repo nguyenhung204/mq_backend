@@ -395,6 +395,11 @@ describe('route authorization enumeration', () => {
     ['GET /admin/rma', F, T, T, T, T, T, F],
     ['POST /admin/orders/checkout', F, T, T, F, F, F, F], // admin-on-behalf checkout: staff only
     ['POST /admin/orders/shipping-quote', F, T, T, F, F, F, F],
+    // MQ-01 manual orders: Admin / Super Admin only
+    ['GET /admin/orders/manual/buyer', F, T, T, F, F, F, F],
+    ['POST /admin/orders/manual/check-date', F, T, T, F, F, F, F],
+    ['POST /admin/orders/manual', F, T, T, F, F, F, F],
+    ['POST /admin/orders/:orderId/payment-proof', F, T, T, F, F, F, F],
     ['GET /admin/orders', T, T, T, T, T, T, F],
     // C2 refund cases: buyer / seller own routes (RESPOND_REFUND_CASE = BUYER self, SELLER shop; the service then requires being a party)
     ['GET /refund-cases/as-buyer', F, F, F, F, F, T, T],

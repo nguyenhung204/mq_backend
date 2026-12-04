@@ -91,7 +91,8 @@ export class OrderCancelService {
       if (
         order.paymentProofUrl ||
         order.paymentFirstProofAt ||
-        order.paymentProofPurgedAt
+        order.paymentProofPurgedAt ||
+        order.manualCompletedAt
       ) {
         return null;
       }
@@ -240,7 +241,8 @@ export class OrderCancelService {
         !staleBillSince(order) ||
         staleBillSince(order)!.getTime() > firstProofBefore.getTime() ||
         order.paymentProofPurgedAt ||
-        order.paymentRejectedReason
+        order.paymentRejectedReason ||
+        order.manualCompletedAt
       ) {
         return null;
       }

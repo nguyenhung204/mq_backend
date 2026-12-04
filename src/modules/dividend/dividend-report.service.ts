@@ -86,6 +86,8 @@ export class DividendReportService {
               WHERE x.order_id = o.id AND x.status = 'COMPLETED'
            ) r ON TRUE
           WHERE o.sales_eligible_at >= $1 AND o.sales_eligible_at < $2 AND o.status = 'DELIVERED'
+            -- MQ-01: a manual order back-dated into a quarter that was already locked does not move its figures
+            AND ($3::timestamptz IS NULL OR o.manual_recorded_at IS NULL OR o.manual_recorded_at <= $3::timestamptz)
           GROUP BY 1 ORDER BY 1`,
         [start, end, cutoff, taxBps],
       );

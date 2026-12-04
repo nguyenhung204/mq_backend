@@ -104,6 +104,24 @@ describe('OffPlatformPaymentService', () => {
     itemRepo.findByOrderId.mockResolvedValue([]);
   });
 
+  it('MQ-01: a manual order is confirmed without a bill, by the seller and by staff', async () => {
+    const manual = { ...pendingOrder, paymentProofUrl: null, manualCompletedAt: new Date('2026-08-03T00:00:00.000Z') };
+    orderRepo.findById.mockResolvedValue(manual);
+    expect((await service.sellerConfirmPaid(seller, 'order-1')).data.status).toBe(OrderStatus.PAID);
+    expect((await service.adminForcePaid(seller, 'order-1')).data.status).toBe(OrderStatus.PAID);
+  });
+
+  it('MQ-01: staff may attach a bill to a manual order only', async () => {
+    orderRepo.findById.mockResolvedValue({ ...pendingOrder, paymentProofUrl: null, manualCompletedAt: null });
+    await expect(service.adminUploadPaymentProof(seller, 'order-1', undefined)).rejects.toBeInstanceOf(ForbiddenActionException);
+    expect(proofImages.upload).not.toHaveBeenCalled();
+    orderRepo.findById.mockResolvedValue({ ...pendingOrder, paymentProofUrl: null, manualCompletedAt: new Date() });
+    proofImages.upload.mockResolvedValue('https://cdn.example.com/new.jpg');
+    const res = await service.adminUploadPaymentProof(seller, 'order-1', {} as never);
+    expect(res.data.paymentProofUrl).toBe('https://cdn.example.com/new.jpg');
+    expect(access.requireAllScope).toHaveBeenCalledWith(seller.roles, 'FORCE_ORDER_PAYMENT');
+  });
+
   it('sellerConfirmPaid rejects when proof missing', async () => {
     orderRepo.findById.mockResolvedValue({
       ...pendingOrder,

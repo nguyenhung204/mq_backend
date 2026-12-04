@@ -185,6 +185,26 @@ describe('OrderStatusService', () => {
     expect(result.data.status).toBe(OrderStatus.DELIVERED);
   });
 
+  it('MQ-01: a manual order takes the typed completion date as its delivery date, a normal one the current time', async () => {
+    const run = async (extra: Record<string, unknown>) => {
+      const shipped = { ...baseOrder, status: OrderStatus.SHIPPED, ...extra };
+      orderRepo.findById.mockResolvedValue(shipped);
+      dataSource.transaction.mockImplementation(async (fn: (m: { findOne: jest.Mock }) => Promise<unknown>) =>
+        fn({ findOne: jest.fn().mockResolvedValue({ ...shipped }) }),
+      );
+      orderRepo.save.mockClear();
+      await service.updateStatus('seller-1', [UserRole.SELLER], 'order-1', OrderStatus.DELIVERED);
+      return orderRepo.save.mock.calls[0][0] as { deliveredAt: Date; manualRecordedAt?: Date };
+    };
+    const typed = new Date('2027-01-05T16:00:00.000Z'); // a future date is kept as typed
+    const manual = await run({ manualCompletedAt: typed });
+    expect(manual.deliveredAt).toEqual(typed);
+    expect(Date.now() - manual.manualRecordedAt!.getTime()).toBeLessThan(5000);
+    const normal = await run({ manualCompletedAt: null });
+    expect(Date.now() - normal.deliveredAt.getTime()).toBeLessThan(5000);
+    expect(normal.manualRecordedAt).toBeUndefined();
+  });
+
   // A5: WAREHOUSE/CS (UPDATE_ORDER=ALL) must not confirm/deliver orders because
   // DELIVERED starts the commission-eligibility clock. Real RBAC matrix here.
   describe('role gate on commission-relevant transitions (A5)', () => {

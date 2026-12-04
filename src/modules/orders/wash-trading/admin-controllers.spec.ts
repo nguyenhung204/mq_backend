@@ -14,7 +14,7 @@ describe('read controllers pass the authenticated user to the service', () => {
 
   it('refund-obligation list and detail', () => {
     const refund = { list: jest.fn().mockReturnValue('l'), getById: jest.fn().mockReturnValue('d') };
-    const c = new AdminOrdersController({} as never, {} as never, {} as never, {} as never, {} as never, refund as never);
+    const c = new AdminOrdersController({} as never, {} as never, {} as never, {} as never, {} as never, refund as never, {} as never);
     expect(c.listRefundObligations(user as never, { page: 1, pageSize: 10, status: 'OPEN' } as never)).toBe('l');
     expect(refund.list).toHaveBeenCalledWith(user, expect.objectContaining({ status: 'OPEN' }));
     expect(c.getRefundObligation(user as never, 'id-1')).toBe('d');

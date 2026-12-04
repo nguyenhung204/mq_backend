@@ -30,4 +30,10 @@ export class AdminListOrdersQueryDto extends PaginationQueryDto {
   @Transform(({ value }) => toOptionalBoolean(value))
   @IsBoolean()
   paymentEscalated?: boolean;
+
+  @ApiPropertyOptional({ description: 'true = manual orders only, false = all the others' })
+  @IsOptional()
+  @Transform(({ value }) => toOptionalBoolean(value))
+  @IsBoolean()
+  manual?: boolean;
 }
