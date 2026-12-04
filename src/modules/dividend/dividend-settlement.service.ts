@@ -697,18 +697,6 @@ export class DividendSettlementService {
     return out;
   }
 
-  private async auditManualRefusal(quarter: string, actor: ActorLike, code: string, extra: Record<string, unknown> = {}): Promise<void> {
-    this.audit.warn({
-      action: 'admin.dividend.settlement.run',
-      outcome: 'denied',
-      ...actorOf(actor),
-      resourceType: 'dividend_settlement',
-      resourceId: quarter,
-      reason: code,
-      meta: { quarter, trigger: 'manual', ...extra },
-    });
-  }
-
   private refuseGate(g: Gate | SettlementOutcome, quarter: string, state: { fromQuarter: string | null }): void {
     if (g === 'DISABLED') throw dividendAutoCreditDisabled();
     if (g === 'FROM_REQUIRED') throw dividendAutoCreditFromRequired();
@@ -717,8 +705,8 @@ export class DividendSettlementService {
 
   /**
    * The run route: the same run, but every refusal is an HTTP error (409 switch off / first quarter missing / quarter before it / not
-   * locked / fx unusable / settlement FAILED). A refused or no-op manual run leaves an audit row, except while the switch is OFF
-   * (INV-D1: nothing at all is persisted then; only an ordinary log line).
+   * locked / fx unusable / settlement FAILED). A refused manual run leaves NO audit row (logic sheet #43), apart from the once-a-day fx_refused alert row; a no-op rerun of a
+   * COMPLETED quarter does. While the switch is OFF there is only an ordinary log line (INV-D1).
    */
   async runQuarterStrict(quarter: string, actor: Pick<AuthUser, 'id' | 'email'>): Promise<SettlementRunResult> {
     if (!isQuarterPeriodKey(quarter)) throw dividendInvalid('quarter must look like 2026Q4', { field: 'quarter' });
@@ -727,14 +715,11 @@ export class DividendSettlementService {
       const state = await this.autoCreditState();
       if (g === 'DISABLED') {
         this.audit.warn({ action: 'dividend.settlement.run_refused', outcome: 'denied', ...actorOf(actor), resourceId: quarter, reason: 'DISABLED' });
-      } else {
-        await this.auditManualRefusal(quarter, actor, g === 'FROM_REQUIRED' ? 'DIVIDEND_AUTO_CREDIT_FROM_REQUIRED' : 'DIVIDEND_QUARTER_BEFORE_START', { fromQuarter: state.fromQuarter });
       }
       this.refuseGate(g, quarter, state);
     }
     const lock = await this.locks.state(quarter, this.now());
     if (!lock.locked) {
-      await this.auditManualRefusal(quarter, actor, 'DIVIDEND_QUARTER_NOT_LOCKED', { lockAt: lock.lockAt.toISOString() });
       throw dividendQuarterNotLocked(quarter, lock.lockAt);
     }
     const result = await this.runQuarter(quarter, actor);
@@ -742,15 +727,12 @@ export class DividendSettlementService {
       this.audit.info({ action: 'admin.dividend.settlement.run', outcome: 'success', ...actorOf(actor), resourceType: 'dividend_settlement', resourceId: result.settlementId ?? quarter, meta: { trigger: 'manual', ...result } });
     }
     if (result.outcome === 'FX_REFUSED') {
-      await this.auditManualRefusal(quarter, actor, 'DIVIDEND_FX_RATE_UNUSABLE');
       throw dividendFxRateUnusable();
     }
     if (result.outcome === 'DISABLED' || result.outcome === 'FROM_REQUIRED' || result.outcome === 'BEFORE_START') {
-      await this.auditManualRefusal(quarter, actor, `GATE_${result.outcome}`);
       this.refuseGate(result.outcome, quarter, await this.autoCreditState());
     }
     if (result.outcome === 'FAILED') {
-      await this.auditManualRefusal(quarter, actor, 'DIVIDEND_SETTLEMENT_FAILED');
       throw dividendSettlementFailed(quarter);
     }
     return result;

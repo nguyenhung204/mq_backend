@@ -199,7 +199,7 @@ const URL = process.env.TEST_DB_URL;
       }
     });
 
-    it('every refused or no-op manual run leaves an audit row (switch OFF excepted: INV-D1)', async () => {
+    it('a refused manual run leaves no audit row (logic sheet #43); a completed run and its no-op rerun do', async () => {
       await world([1, 2]);
       const runs = async () => (await auditOf('admin.dividend.settlement.run')).map((r: { outcome: string; reason: string | null }) => `${r.outcome}:${r.reason ?? ''}`);
       await expect(kit.service.runQuarterStrict('2026Q4', admin)).rejects.toMatchObject({ response: { error: { code: 'DIVIDEND_QUARTER_NOT_LOCKED' } } });
@@ -210,16 +210,13 @@ const URL = process.env.TEST_DB_URL;
       await kit.setFrom(20261);
       await kit.service.runQuarterStrict(Q3, admin); // COMPLETED: its own row
       await kit.service.runQuarterStrict(Q3, admin); // ALREADY_COMPLETED: a no-op, still a row
-      await kit.auditRows('admin.dividend.settlement.run', 5);
+      await kit.auditRows('admin.dividend.settlement.run', 2);
       expect((await runs()).sort()).toEqual([
-        'denied:DIVIDEND_AUTO_CREDIT_FROM_REQUIRED',
-        'denied:DIVIDEND_QUARTER_BEFORE_START',
-        'denied:DIVIDEND_QUARTER_NOT_LOCKED',
         'success:',
         'success:',
       ]);
       for (const r of await auditOf('admin.dividend.settlement.run')) expect(r.actor_id).toBe(admin.id);
-      // FAILED: refused with a row
+      // FAILED: refused, no row
       await kit.cleanSlate();
       await world([5, 95]);
       const real = await kit.report.report(Q3);
@@ -228,7 +225,8 @@ const URL = process.env.TEST_DB_URL;
       jest.restoreAllMocks();
       await kit.ds.query(`DELETE FROM audit_logs WHERE action = 'admin.dividend.settlement.run'`);
       await expect(kit.service.runQuarterStrict(Q3, admin)).rejects.toMatchObject({ response: { error: { code: 'DIVIDEND_SETTLEMENT_FAILED' } } });
-      expect(await kit.auditRows('admin.dividend.settlement.run')).toBe(1);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(await auditOf('admin.dividend.settlement.run')).toEqual([]);
       // OFF: nothing persisted
       await kit.setSwitch(false);
       await kit.ds.query(`DELETE FROM audit_logs`);

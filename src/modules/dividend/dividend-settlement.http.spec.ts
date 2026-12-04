@@ -140,7 +140,7 @@ const URL = process.env.TEST_DB_URL;
       const again = await http().post(`/admin/dividend/settlements/${Q3}/run`).send();
       expect(again.body.data).toMatchObject({ outcome: 'ALREADY_COMPLETED', credited: 0 });
       expect(await kit.count('wallet_transactions')).toBe(2);
-      expect(await kit.auditRows('admin.dividend.settlement.run', 3)).toBe(3); // the refused not-locked run, the run, and the no-op rerun of a COMPLETED quarter
+      expect(await kit.auditRows('admin.dividend.settlement.run', 2)).toBe(2); // the run and the no-op rerun of a COMPLETED quarter; the refused one is not written
       const [a] = await kit.ds.query(`SELECT actor_id, actor_email FROM audit_logs WHERE action = 'admin.dividend.settlement.run' ORDER BY ts LIMIT 1`);
       expect(a).toEqual({ actor_id: ADMIN.id, actor_email: ADMIN.email });
     });

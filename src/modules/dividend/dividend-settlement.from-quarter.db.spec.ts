@@ -43,9 +43,8 @@ const URL = process.env.TEST_DB_URL;
     expect(await kit.count('dividend_settlements')).toBe(0);
     expect(await kit.count('dividend_settlement_items')).toBe(0);
     expect(await kit.count('wallet_transactions')).toBe(before.tx);
-    // the only persisted row is the refused manual run itself (switch ON: a refusal is audited, nothing else is)
-    expect(await kit.count('audit_logs')).toBe(before.audit + 1);
-    expect((await kit.ds.query(`SELECT action, outcome, reason FROM audit_logs ORDER BY ts DESC LIMIT 1`))[0]).toEqual({ action: 'admin.dividend.settlement.run', outcome: 'denied', reason: 'DIVIDEND_AUTO_CREDIT_FROM_REQUIRED' });
+    // a refused manual run is not written to the audit log either (logic sheet #43)
+    expect(await kit.count('audit_logs')).toBe(before.audit);
     expect(kit.ctx.fx.calls).toBe(0);
     expect(kit.ctx.notify.toUser).not.toHaveBeenCalled();
     expect(kit.ctx.notify.toPayoutStaff).not.toHaveBeenCalled();

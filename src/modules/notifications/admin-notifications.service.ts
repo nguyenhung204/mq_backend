@@ -127,26 +127,10 @@ export class AdminNotificationsService {
   ) {
     const entry = NOTIFICATION_CATALOG[input.type];
     if (!entry || entry.mode !== 'broadcast') {
-      this.audit.info({
-        action: 'admin.notification.create',
-        outcome: 'denied',
-        actorId: actor.id,
-        actorEmail: actor.email,
-        resourceType: 'notification',
-        meta: { type: input.type },
-      });
       throw new NotificationBroadcastForbiddenException();
     }
     const targets = normalizeAdminTargets(input.targets);
     if (targets.length === 0) {
-      this.audit.info({
-        action: 'admin.notification.create',
-        outcome: 'denied',
-        actorId: actor.id,
-        actorEmail: actor.email,
-        resourceType: 'notification',
-        meta: { type: input.type, reason: 'no_targets' },
-      });
       throw new NotificationInvalidTargetsException();
     }
 

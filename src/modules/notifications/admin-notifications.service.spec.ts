@@ -38,7 +38,7 @@ describe('AdminNotificationsService', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
-  it('denies composing a system type and writes audit denied', async () => {
+  it('denies composing a system type and writes no audit row', async () => {
     await expect(
       service.create(admin, {
         type: NotificationType.COMMISSION_JOB_FAILED,
@@ -48,12 +48,7 @@ describe('AdminNotificationsService', () => {
       }),
     ).rejects.toBeInstanceOf(NotificationBroadcastForbiddenException);
     expect(center.send).not.toHaveBeenCalled();
-    expect(audit.info).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: 'admin.notification.create',
-        outcome: 'denied',
-      }),
-    );
+    expect(audit.info).not.toHaveBeenCalled(); // refusals are not audited (logic sheet #43)
   });
 
   it('rejects empty targets', async () => {

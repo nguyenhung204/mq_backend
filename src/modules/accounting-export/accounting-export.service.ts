@@ -921,14 +921,6 @@ export class AccountingExportService {
       const q: Q = (sql, params) => qr.query(sql, params) as Promise<Row[]>;
       const count = await plan.count(q);
       if (count > max) {
-        this.audit.warn({
-          action: `admin.export.${plan.kind}`,
-          outcome: 'denied',
-          actorId: actor.id,
-          resourceType: 'accounting_export',
-          reason: 'too many rows',
-          meta: { filters: plan.filters, rows: count, max },
-        });
         throw tooMany(count, max);
       }
       const totals = await plan.totals(q);

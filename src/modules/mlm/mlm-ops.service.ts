@@ -125,20 +125,11 @@ export class MlmOpsService {
   }
 
   async setReferralRateOverride(
-    actor: AuthUser,
+    _actor: AuthUser,
     userId: string,
     _ratePercent: number | null,
   ) {
     await this.users.findByIdOrFail(userId);
-    this.audit.info({
-      action: 'admin.mlm.referral_rate.set',
-      outcome: 'denied',
-      actorId: actor.id,
-      actorEmail: actor.email,
-      resourceType: 'user',
-      resourceId: userId,
-      meta: { reason: 'REF-002_override_disabled' },
-    });
     throw new MlmReferralRateOverrideDisabledException();
   }
 }

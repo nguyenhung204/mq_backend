@@ -408,13 +408,9 @@ const URL = process.env.TEST_DB_URL;
         parseRefundCaseFilter({ buyerId: mine }),
       );
       await expect(svc.open(plan, ACC)).rejects.toMatchObject({ status: 422 });
-      expect(audit.warn).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: 'admin.export.refund_cases',
-          outcome: 'denied',
-          actorId: ACC.id,
-        }),
-      );
+      // a refused export is not written to the audit log (logic sheet #43)
+      expect(audit.warn).not.toHaveBeenCalled();
+      expect(audit.info).not.toHaveBeenCalled();
       delete process.env.ACCOUNTING_EXPORT_MAX_ROWS;
       jest.clearAllMocks();
       const { rows } = await run(plan);
