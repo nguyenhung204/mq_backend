@@ -9,9 +9,8 @@ import { DividendSlotsService } from './dividend-slots.service';
  * The signed-in owner's view of the dividend: HIS slots at the end of a quarter and what they are worth. The account comes from the
  * token; nothing about another account, the pool or the total number of slots is returned.
  *
- *  - currentNtd          share with the orders that are ALREADY eligible (what the report of the quarter shows today)
- *  - withProvisionalNtd  share if the delivered orders still inside the return window all qualify as well (an upper estimate;
- *                        null once the quarter is locked: nothing moves any more)
+ *  - currentNtd          share with the orders that are ALREADY eligible (what the report of the quarter shows today).
+ *    What the orders still inside the return window would add is NOT returned to the owner (client sheet "Logic đã chốt" STT 11)
  *  - settlement          the credited line, once the quarter was settled
  * It is an ESTIMATE until the quarter is locked: admin can still change slots, and orders can still be returned.
  */
@@ -34,15 +33,6 @@ export class DividendMyEstimateService {
 
     const share = rep.byAccount.find((a) => a.userId === userId);
     const currentNtd = share?.shareNtd ?? 0;
-    // the same arithmetic as calculateDividend: floor(pool_cents x slots / (total slots x 100))
-    const total = rep.totals.totalSlots;
-    const withProvisionalNtd =
-      rep.locked || slots <= 0 || total <= 0
-        ? rep.locked
-          ? null
-          : 0
-        : Number((BigInt(rep.provisional.poolWithProvisionalCents) * BigInt(slots)) / (BigInt(total) * 100n));
-
     const [item]: Array<{ amount_twd_cents: string; points: string; status: string; credited_at: Date | null }> = await this.dataSource.query(
       `SELECT amount_twd_cents::text AS amount_twd_cents, points::text AS points, status, credited_at
          FROM dividend_settlement_items WHERE user_id = $1 AND quarter = $2`,
@@ -59,7 +49,7 @@ export class DividendMyEstimateService {
       expiresAt,
       /** slots are 0 at the end of this quarter only because they expire before it */
       expiredBeforeQuarterEnd: slots === 0 && expiresAt !== null,
-      estimate: { currentNtd, withProvisionalNtd },
+      estimate: { currentNtd },
       settlement: item
         ? { status: item.status, amountTwdCents: Number(item.amount_twd_cents), points: item.points, creditedAt: item.credited_at ? new Date(item.credited_at).toISOString() : null }
         : null,

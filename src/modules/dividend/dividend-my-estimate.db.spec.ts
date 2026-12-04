@@ -36,7 +36,7 @@ const Q4 = '2026Q4';
     await kit.ds.query(`UPDATE orders SET sales_eligible_at = NULL, delivered_at = $2::timestamptz, paid_at = $2::timestamptz - interval '2 days' WHERE id = $1`, [id, deliveredAt]);
   };
 
-  it('current quarter: my slots, my share now, my share if the orders inside the 7 days qualify; nothing about anybody else', async () => {
+  it('current quarter: my slots, my share from eligible orders only, orders inside the 7 days are not shown; nothing about anybody else', async () => {
     const [u10, u11, u12] = [await kit.mkUser(10), await kit.mkUser(11), await kit.mkUser(12)];
     await kit.addSlots(u10, 3, Q4);
     await kit.addSlots(u11, 1, Q4);
@@ -45,13 +45,13 @@ const Q4 = '2026Q4';
 
     const a = await svc.mine(u10, Q4);
     expect(a).toMatchObject({ quarter: Q4, locked: false, slots: 3, expiresAt: null, expiredBeforeQuarterEnd: false, settlement: null });
-    expect(a.estimate).toEqual({ currentNtd: 75, withProvisionalNtd: 217 });
+    expect(a.estimate).toEqual({ currentNtd: 75 });
     const b = await svc.mine(u11, Q4);
-    expect(b.estimate).toEqual({ currentNtd: 25, withProvisionalNtd: 72 });
+    expect(b.estimate).toEqual({ currentNtd: 25 });
     // an account without slots: zeros, not an error
     const c = await svc.mine(u12, Q4);
     expect(c).toMatchObject({ slots: 0, expiresAt: null, expiredBeforeQuarterEnd: false });
-    expect(c.estimate).toEqual({ currentNtd: 0, withProvisionalNtd: 0 });
+    expect(c.estimate).toEqual({ currentNtd: 0 });
     // no other account, no pool, no total of slots in what an owner gets
     const text = JSON.stringify(a);
     for (const other of [u11, u12, 'example.com', 'pool', 'totalSlots', 'byAccount']) expect(text).not.toContain(other);
@@ -66,16 +66,16 @@ const Q4 = '2026Q4';
     const r = await svc.mine(u10);
     expect(r.quarter).toBe(Q4);
     expect(r).toMatchObject({ slots: 0, expiresAt: '2026-11-29T04:00:00.000Z', expiredBeforeQuarterEnd: true });
-    expect(r.estimate).toEqual({ currentNtd: 0, withProvisionalNtd: 0 });
+    expect(r.estimate).toEqual({ currentNtd: 0 });
   });
 
-  it('locked and settled quarter: final share, no provisional figure, and the credited line', async () => {
+  it('locked and settled quarter: final share and the credited line', async () => {
     const u10 = await kit.mkUser(10);
     await kit.addSlots(u10, 2, Q3);
     await kit.mkOrder('4000.00'); // eligible 2026-08-10, inside Q3: 10% = 400.00, the only holder takes all of it
     const before = await svc.mine(u10, Q3);
     expect(before).toMatchObject({ locked: true, slots: 2, settlement: null });
-    expect(before.estimate).toEqual({ currentNtd: 400, withProvisionalNtd: null });
+    expect(before.estimate).toEqual({ currentNtd: 400 });
 
     await kit.setSwitch(true);
     await kit.setFrom(20263);
