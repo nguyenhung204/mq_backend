@@ -299,7 +299,13 @@ describe('RmaService (seller-first)', () => {
                 accountName: 'A',
               },
             })
-            .mockResolvedValueOnce({ ...deliveredOrder }),
+            .mockResolvedValueOnce({
+              ...deliveredOrder,
+              currency: 'TWD',
+              displayCurrency: 'VND',
+              displayTotal: '80000.00',
+              fxRate: '800.00000000',
+            }),
         }),
     );
     await service.approve('seller-1', [UserRole.SELLER], 'rma-1');
@@ -309,6 +315,8 @@ describe('RmaService (seller-first)', () => {
     const bank = bodies.find((b) => b.includes('refund via bank'))!;
     expect(bank).toContain('****1234');
     expect(bank).not.toContain('9704123412341234');
+    // the amount is in the order's currency at its locked rate, not the TWD ledger
+    expect(bank).toContain('(amount 80000 VND)');
   });
 
   it('S3: approve records the order total as refundAmount without touching a wallet', async () => {

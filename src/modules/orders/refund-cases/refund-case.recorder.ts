@@ -40,6 +40,9 @@ export interface RefundCaseChange {
   onBehalfOf: RefundCaseOnBehalfOf | null;
   amountCents: string;
   currency: string;
+  /** The same refund in the order's currency at its locked rate (both null without a snapshot). */
+  displayCurrency: string | null;
+  displayAmountCents: string | null;
   note: string | null;
   reference: string | null;
   orderCode?: string;
@@ -214,6 +217,8 @@ export class RefundCaseRecorder {
         onBehalfOf: null,
         amountCents: cents.toString(),
         currency: order.currency,
+        displayCurrency: display == null ? null : order.displayCurrency,
+        displayAmountCents: display == null ? null : display.toString(),
         note,
         reference: null,
         orderCode: order.code,
@@ -285,6 +290,8 @@ export class RefundCaseRecorder {
         onBehalfOf: next.onBehalfOf ?? null,
         amountCents: current.amountCents,
         currency: current.currency,
+        displayCurrency: current.displayCurrency,
+        displayAmountCents: current.displayAmountCents,
         note: next.note ?? null,
         reference: next.reference ?? null,
       });
@@ -457,7 +464,11 @@ export class RefundCaseRecorder {
       orderId: c.orderId,
       shopId: c.shopId,
     };
-    const amount = `${wholeText(centsToDecimal(c.amountCents))} ${c.currency}`;
+    // notices speak the order's currency, from the stored figures the case screen shows
+    const amount =
+      c.displayCurrency && c.displayAmountCents != null
+        ? `${wholeText(centsToDecimal(c.displayAmountCents))} ${c.displayCurrency}`
+        : `${wholeText(centsToDecimal(c.amountCents))} ${c.currency}`;
     // the RMA workflow already notifies its own parties; only cancel cases get the owner / buyer notices
     if (
       c.to === S.OPEN &&

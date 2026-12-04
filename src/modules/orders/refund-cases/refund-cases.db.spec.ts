@@ -211,6 +211,20 @@ const URL = process.env.TEST_DB_URL;
       expect(auditActions()).toEqual(['order.refund_case.open']);
       expect(notify.toShopOwner).toHaveBeenCalledTimes(1);
       expect(notify.toShopOwner.mock.calls[0][0]).toBe(SHOP);
+      // the notice speaks the order's currency (3.51 USD at the locked rate, whole units), not the TWD ledger
+      expect(notify.toShopOwner.mock.calls[0][2]).toContain('refund of 3 USD to the buyer');
+      expect(notify.toShopOwner.mock.calls[0][2]).not.toContain('TWD');
+    });
+
+    it('the later notices keep the order currency; an order without a locked rate stays in TWD', async () => {
+      const { caseId } = await cancelCase();
+      await svc.markPaid(seller, caseId!, { note: 'sent' });
+      await svc.dispute(buyer, caseId!, { note: 'nothing arrived' });
+      expect(notify.dispatch.mock.calls[0][0].context.body).toContain('refund of 3 USD marked as transferred');
+
+      jest.clearAllMocks();
+      await cancelCase({ displayCurrency: null, fxRate: null, displayTotal: null });
+      expect(notify.toShopOwner.mock.calls[0][2]).toContain('refund of 105 TWD to the buyer');
     });
 
     it('is idempotent on the source and creates nothing for a MOCK order', async () => {
@@ -268,6 +282,7 @@ const URL = process.env.TEST_DB_URL;
       expect(paid.data.status).toBe(S.SELLER_MARKED_PAID);
       expect(paid.data.sellerReference).toBe('TXN-1');
       expect(notify.toUser).toHaveBeenCalledTimes(1); // buyer told
+      expect(notify.toUser.mock.calls[0][2]).toContain('refund of 3 USD as transferred');
       await svc.markPaid(seller, caseId!, { note: 'again' }); // repeat: no-op
       const done = await svc.confirm(buyer, caseId!, {});
       expect(done.data.status).toBe(S.CLOSED);
