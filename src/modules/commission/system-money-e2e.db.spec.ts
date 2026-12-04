@@ -138,9 +138,9 @@ const oracleCumulativeClawbackCents = (
   return r >= orderTotalCents ? commCents : ((commCents * r) / (orderTotalCents * 100n)) * 100n;
 };
 
-/** Tax-inclusive net base: floor(baseCents * 10000 / (10000 + taxBps)) */
+/** Tax-inclusive net base: baseCents * 10000 / (10000 + taxBps), cut down to whole TWD (no tax: unchanged) */
 const oracleAfterTaxCents = (baseCents: bigint, taxBps: bigint): bigint =>
-  (baseCents * 10000n) / (10000n + taxBps);
+  taxBps === 0n ? baseCents : ((baseCents * 100n) / (10000n + taxBps)) * 100n;
 
 /** Dividend pool + per-account NTD floor + remainder */
 function oracleDividendSplit(

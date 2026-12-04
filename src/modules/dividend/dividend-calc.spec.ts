@@ -216,10 +216,10 @@ describe('excludeTaxCents (C1-8, tax-inclusive prices)', () => {
     for (const v of [0, 1, 99, 123_456_789]) expect(excludeTaxCents(v, 0)).toBe(v);
   });
 
-  it('5%: 1050.00 -> 1000.00; floors to the cent (10 cents -> 9)', () => {
+  it('5%: 1050.00 -> 1000.00; the fraction is dropped to whole TWD (1000.00 -> 952.00, not 952.38)', () => {
     expect(excludeTaxCents(105_000, 500)).toBe(100_000);
-    expect(excludeTaxCents(10, 500)).toBe(9);
-    expect(excludeTaxCents(1, 500)).toBe(0);
+    expect(excludeTaxCents(100_000, 500)).toBe(95_200);
+    expect(excludeTaxCents(10, 500)).toBe(0);
   });
 
   it('never above the input, monotone in the base, decreasing in the rate', () => {
@@ -234,7 +234,7 @@ describe('excludeTaxCents (C1-8, tax-inclusive prices)', () => {
   });
 
   it('exact beyond 2^53 intermediate products (BigInt)', () => {
-    expect(excludeTaxCents(9_000_000_000_000_000, 1)).toBe(Number((9_000_000_000_000_000n * 10000n) / 10001n));
+    expect(excludeTaxCents(9_000_000_000_000_000, 1)).toBe(Number(((9_000_000_000_000_000n * 100n) / 10001n) * 100n));
   });
 
   it('rejects non integers, negatives and a rate above 100%', () => {

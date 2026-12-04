@@ -421,11 +421,11 @@ const URL = process.env.TEST_DB_URL;
       expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'COMPLETED' });
       const s = await settlement();
       expect(s.tax_bps).toBe(500);
-      // base = floor(100,000,000 x 10000 / 10500) = 95,238,095 cents; pool = floor(base x 1000 / 10000) = 9,523,809
-      expect(s.pool).toBe('9523809');
+      // base = 1,000,000 TWD / 1.05 = 952,380.95 -> 952,380 TWD; pool = 10% = 95,238 TWD
+      expect(s.pool).toBe('9523800');
       const rows = await items();
-      expect(rows[0].cents).toBe('9523800'); // floor to whole TWD
-      expect(s.rem).toBe('9');
+      expect(rows[0].cents).toBe('9523800');
+      expect(s.rem).toBe('0');
     });
   });
 

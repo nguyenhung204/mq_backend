@@ -587,18 +587,19 @@ const URL = process.env.TEST_DB_URL;
         expect(r.tax).toEqual({ applied: false, rateBps: 0, ratePercent: 0 });
       });
 
-      it('on at 5%: base = floor(base x 10000 / 10500) per order, after shipping and partial refunds', async () => {
+      it('on at 5%: base = base / 1.05 cut to whole TWD per order, after shipping and partial refunds', async () => {
         taxBps = taxBpsAtLock = 500;
         await user(1);
         await slotRow(U(1), 1);
         await order(1, { total: '1050.00', shipping: '0.00', eligibleAt: '2099-04-10T00:00:00Z' }); // 1000.00 exactly
-        const o2 = await order(2, { total: '100.00', shipping: '5.00', eligibleAt: '2099-04-10T00:00:00Z' }); // 95.00 - 0.03 refund = 94.97
+        const o2 = await order(2, { total: '100.00', shipping: '5.00', eligibleAt: '2099-04-10T00:00:00Z' }); // 95.00 - 0.03 refund = 94.97 -> 90.44 -> 90
         await rma(o2, 'COMPLETED', '0.03');
-        await order(3, { total: '0.10', shipping: '0.00', eligibleAt: '2099-04-11T00:00:00Z' }); // 10 cents -> floor(10 x 10000 / 10500) = 9
+        await order(3, { total: '0.10', shipping: '0.00', eligibleAt: '2099-04-11T00:00:00Z' }); // under 1 TWD -> 0
         const r = await report.report(Q);
         const expected = excludeTaxCents(105_000, 500) + excludeTaxCents(9_497, 500) + excludeTaxCents(10, 500);
         expect(excludeTaxCents(105_000, 500)).toBe(100_000);
-        expect(excludeTaxCents(10, 500)).toBe(9);
+        expect(excludeTaxCents(9_497, 500)).toBe(9_000);
+        expect(excludeTaxCents(10, 500)).toBe(0);
         expect(r.totals.salesBaseCents).toBe(expected);
         expect(r.totals.salesBaseBeforeTaxCents).toBe(105_000 + 9_497 + 10);
         expect(r.totals.taxExcludedCents).toBe(105_000 + 9_497 + 10 - expected);

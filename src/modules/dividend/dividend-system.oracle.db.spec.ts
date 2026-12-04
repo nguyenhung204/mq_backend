@@ -214,21 +214,21 @@ const order = (totalCents: bigint, eligibleAt: string | null, o: Partial<SeedOrd
       await settleAndCompare(Q3, want);
     });
 
-    it('tax OFF: nothing is taken out; tax ON before the lock: floor(base x 10000 / 10500) PER ORDER (109,053 not 109,054) frozen into the snapshot', async () => {
+    it('tax OFF: nothing is taken out; tax ON before the lock: base / 1.05 cut to whole TWD PER ORDER (109,800 not 109,900) frozen into the snapshot', async () => {
       await seedTaxOn(kit, 5, '2026-01-01T00:00:00.000Z');
       const orders: SeedOrder[] = [
         order(TWD(1050), '2026-08-10T04:00:00.000Z'), // 105,000 -> exactly 100,000
-        order(10_000n, '2026-08-10T04:00:00.000Z', { shipCents: 500n, refunds: [{ cents: 3n, status: 'COMPLETED', changedAt: '2026-08-12T04:00:00.000Z' }] }), // 9,497 -> floor(94,970,000/10,500) = 9,044
-        order(10n, '2026-08-11T04:00:00.000Z'), // 10 -> floor(100,000/10,500) = 9
+        order(10_000n, '2026-08-10T04:00:00.000Z', { shipCents: 500n, refunds: [{ cents: 3n, status: 'COMPLETED', changedAt: '2026-08-12T04:00:00.000Z' }] }), // 94.97 / 1.05 = 90.44 -> 9,000
+        order(900n, '2026-08-11T04:00:00.000Z'), // 9.00 / 1.05 = 8.57 -> 800
       ];
       await seedOrders(kit, orders);
       const entries = await seedEntries(kit, [{ n: 10, quarter: Q3, slots: 1, expiresAt: null }]);
       await kit.mkUser(10);
       const want = oracleDividend(input(Q3, orders, [], entries, 500n));
-      expect(want.salesBaseCents).toBe(109_053n); // per order; floor of the sum would be 109,054
-      expect(want.poolCents).toBe(10_905n); // 10%, floor
+      expect(want.salesBaseCents).toBe(109_800n); // per order; cutting the sum would give 109,900
+      expect(want.poolCents).toBe(10_980n); // 10%, floor
       expect([...want.shareNtd.values()]).toEqual([109n]);
-      expect(want.remainderCents).toBe(5n);
+      expect(want.remainderCents).toBe(80n);
       await expectReport(Q3, want);
       await settleAndCompare(Q3, want);
       const [s] = await kit.ds.query(`SELECT tax_bps FROM dividend_settlements WHERE quarter = $1`, [Q3]);
@@ -268,7 +268,7 @@ const order = (totalCents: bigint, eligibleAt: string | null, o: Partial<SeedOrd
       const entries = await seedEntries(kit, [{ n: 10, quarter: Q4, slots: 1, expiresAt: null }]);
       await kit.mkUser(10);
       const want = oracleDividend(input(Q4, orders, [], entries, 500n, null));
-      expect(want.salesBaseCents).toBe(109_044n); // hand: 100,000 + 9,044
+      expect(want.salesBaseCents).toBe(109_000n); // hand: 100,000 + 9,000
       const r = await expectReport(Q4, want);
       expect(r.locked).toBe(false);
       // a quarter that is not locked is never settled

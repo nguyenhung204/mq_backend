@@ -14,7 +14,7 @@
  *    5    SIT table: slots 1 -> 3 uses 3; rate change mid-quarter uses both rates; cancel/refund before the lock lowers sales.
  *  [CODE] dividend-calc.ts / dividend-report.service.ts doc comments, where the doc is silent:
  *    - the sub-cent rounding is floor(), per RATE INTERVAL (a rate row), then summed;
- *    - tax is taken out per ORDER: floor(base x 10000 / (10000 + taxBps));
+ *    - tax is taken out per ORDER: base x 10000 / (10000 + taxBps), cut down to whole TWD (no tax: unchanged);
  *    - the day of an order is its Asia/Taipei calendar day; the rate in force on a day = latest effective date <= day,
  *      ties -> the later row (higher seq); default 10% when no row applies;
  *    - a LOCKED quarter subtracts only refunds completed up to its lock instant (end + XX days + 1 minute);
@@ -96,7 +96,7 @@ export function oracleDividend(inp: OInput): OResult {
     }
     let gross = o.totalCents - o.shipCents - refunded;
     if (gross < 0n) gross = 0n;
-    const base = (gross * 10_000n) / (10_000n + inp.taxBps);
+    const base = inp.taxBps === 0n ? gross : ((gross * 100n) / (10_000n + inp.taxBps)) * 100n;
     // rate row in force on the Taipei day of the order
     const day = taipeiDay(t);
     let best = -1;

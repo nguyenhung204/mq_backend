@@ -74,7 +74,8 @@ export class DividendReportService {
       const daily: Array<{ d: string; orders: string; base_cents: string; gross_cents: string; late_cents: string; late_orders: string }> = await manager.query(
         `SELECT to_char((o.sales_eligible_at AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS d,
                 COUNT(*)::text AS orders,
-                SUM(FLOOR(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0) * 10000 / (10000 + $4::int)))::text AS base_cents,
+                SUM(CASE WHEN $4::int = 0 THEN GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0)
+                         ELSE FLOOR(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0) * 100 / (10000 + $4::int)) * 100 END)::text AS base_cents,
                 SUM(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0))::text AS gross_cents,
                 SUM(COALESCE(r.late, 0))::text AS late_cents,
                 COUNT(*) FILTER (WHERE COALESCE(r.late, 0) > 0)::text AS late_orders
@@ -104,7 +105,8 @@ export class DividendReportService {
         : await manager.query(
             `SELECT to_char(((o.delivered_at + make_interval(hours => $4::int * 24)) AT TIME ZONE 'Asia/Taipei')::date, 'YYYY-MM-DD') AS d,
                     COUNT(*)::text AS orders,
-                    SUM(FLOOR(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0) * 10000 / (10000 + $3::int)))::text AS base_cents
+                    SUM(CASE WHEN $3::int = 0 THEN GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0)
+                             ELSE FLOOR(GREATEST(ROUND(o.total * 100) - ROUND(o.shipping_fee * 100) - COALESCE(r.cents, 0), 0) * 100 / (10000 + $3::int)) * 100 END)::text AS base_cents
                FROM orders o
                LEFT JOIN LATERAL (
                  SELECT SUM(ROUND(x.refund_amount * 100)) AS cents FROM rma_requests x WHERE x.order_id = o.id AND x.status = 'COMPLETED'
