@@ -48,7 +48,7 @@ Matrix (GUEST…SUPER_ADMIN): xem `role-permission.matrix.ts`.
 | `PAYOUT_SELLER` | Accountant/Admin tạo + duyệt payout | Accountant=`ALL`, Admin=`APPROVE`, Seller=`SHOP` |
 | `VIEW_TRANSACT` | List TX + admin settlements | Buyer=`SELF`, Seller=`SHOP`, Acc/Admin/SA=`ALL` |
 | `EXPORT_REPORT` | Export CSV/XLSX | Seller=`SHOP`, Acc/Admin/SA=`ALL` |
-| `CALC_LAND_COST` | Calculator landing cost | Buyer=`SELF`, Seller=`SHOP`, CS+staff=`ALL` |
+| `CALC_LAND_COST` | Calculator landing cost | Buyer=`SELF`, Seller=`SHOP`, Accountant+Admin=`ALL`, CS=`NONE` |
 
 ### UI gate gợi ý
 

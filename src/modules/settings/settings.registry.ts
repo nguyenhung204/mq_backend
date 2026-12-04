@@ -134,7 +134,7 @@ export const SETTING_DEFS = {
     nullable: false,
     default: false,
     description:
-      'C5: when on, a locked dividend quarter is settled automatically (hourly job, or the run route): the pool is frozen once into dividend_settlements / items and each account is credited to its wallet in its own transaction. Off (default) = nothing is written and nothing is credited. WARNING: do NOT turn on in a real environment before the client confirms Q1 (parallel with or replacing the GLOBAL fund) and C3b (per-region dividend); turning it on settles every locked quarter that has slots and is not settled yet.',
+      'C5: when on, a locked dividend quarter is settled automatically (hourly job, or the run route): the pool is frozen once into dividend_settlements / items and each account is credited to its wallet in its own transaction. Off (default) = nothing is written and nothing is credited. WARNING: turn on only after the client has decided the first quarter (set dividendAutoCreditFromQuarter first); turning it on settles every locked quarter that has slots and is not settled yet.',
   },
   dividendAutoCreditFromQuarter: {
     kind: 'int',

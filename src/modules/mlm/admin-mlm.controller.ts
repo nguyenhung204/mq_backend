@@ -882,6 +882,14 @@ export class AdminMlmController {
     };
   }
 
+  @Get('commissions/pending-summary')
+  @RequirePermissions(Permission.APPROVE_MLM)
+  @ApiOperation({ summary: 'Held commission rows waiting to be released: hold switch, row count, TWD total' })
+  async pendingSummary() {
+    const data = await this.commissionLedger.pendingPayoutSummary();
+    return { message: 'OK', data };
+  }
+
   @Post('commissions/flush-pending')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.APPROVE_MLM)

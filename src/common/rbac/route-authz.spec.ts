@@ -312,7 +312,7 @@ describe('route authorization enumeration', () => {
     // payout-resolve: direct SUPER_ADMIN action (PROCESS_PAYOUT), no approval marker
     ['POST /admin/wallet/payouts/:payoutId/resolve', F, F, T, F, F, F, F],
     // wash-trading flags: audit-viewers only
-    ['GET /admin/wash-trading-flags', T, T, T, F, F, F, F],
+    ['GET /admin/wash-trading-flags', F, T, T, F, F, F, F],
     // refund obligations: finance staff read only (ACCOUNTANT/ADMIN view, SUPER_ADMIN)
     ['GET /admin/orders/refund-obligations', T, T, T, F, F, F, F],
     ['GET /admin/orders/refund-obligations/:id', T, T, T, F, F, F, F],
@@ -333,6 +333,7 @@ describe('route authorization enumeration', () => {
     ['POST /admin/mlm/commissions/run-monthly', F, F, T, F, F, F, F],
     ['POST /admin/mlm/commissions/run-quarterly', F, F, T, F, F, F, F],
     ['POST /admin/mlm/commissions/flush-pending', F, F, T, F, F, F, F],
+    ['GET /admin/mlm/commissions/pending-summary', T, F, T, F, F, F, F], // read only; the release itself stays SUPER_ADMIN
     // R2a settings store: ADMIN (CONFIG_SYS = APPROVE scope) may read, only SUPER_ADMIN writes
     ['GET /admin/settings', F, T, T, F, F, F, F],
     ['GET /admin/settings/:key/history', F, T, T, F, F, F, F],

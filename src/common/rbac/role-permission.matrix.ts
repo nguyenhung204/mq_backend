@@ -103,7 +103,7 @@ export const ROLE_PERMISSION_MATRIX: Record<Permission, RoleScopeMap> = {
   [Permission.CONFIG_FEE]: row(N, N, N, N, N, P, N, A),
   [Permission.CONFIG_PAYMENT]: row(N, N, N, N, N, P, N, A),
   [Permission.EXPORT_REPORT]: row(N, N, H, N, N, A, A, A),
-  [Permission.CALC_LAND_COST]: row(N, S, H, N, A, A, A, A),
+  [Permission.CALC_LAND_COST]: row(N, S, H, N, N, A, A, A), // logic sheet #37: not offered to CS
   [Permission.GET_REF_LINK]: row(N, S, S, N, N, N, N, A),
   [Permission.VIEW_MLM_TREE]: row(N, S, S, N, N, A, A, A),
   [Permission.VIEW_MLM_COMSN]: row(N, S, S, N, N, A, A, A),
@@ -125,7 +125,7 @@ export const ROLE_PERMISSION_MATRIX: Record<Permission, RoleScopeMap> = {
   [Permission.VIEW_USERS]: row(N, N, N, N, N, A, A, A),
   [Permission.MANAGE_STAFF]: row(N, N, N, N, N, N, A, A),
   [Permission.ASSIGN_ROLES]: row(N, N, N, N, N, N, P, A),
-  [Permission.VIEW_AUDIT_LOG]: row(N, N, N, N, N, A, A, A),
+  [Permission.VIEW_AUDIT_LOG]: row(N, N, N, N, N, N, A, A), // logic sheet #37: not offered to ACCOUNTANT
   [Permission.CONFIG_SYS]: row(N, N, N, N, N, N, P, A),
   [Permission.BACKUP_RESTORE]: row(N, N, N, N, N, N, P, A),
   [Permission.CONFIG_SECURE]: row(N, N, N, N, N, N, N, A),

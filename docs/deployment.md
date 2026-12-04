@@ -430,7 +430,7 @@ The feature is back and **off by default** (`loyaltyBonusEnabled`, Super Admin, 
 
 - Migration `1724830000000-DividendSettlements`: two new tables with guard triggers (additive, idempotent, has down). With `TYPEORM_SYNC=true` the sync guard re-applies it after the entity sync.
 - New hourly job (`dividend-auto-credit`, minute 11, `SETTLEMENT_IANA_TZ`). It is a no-op until BOTH settings are set.
-- **WARNING: do not turn `dividendAutoCreditEnabled` on in a real environment until the client has answered Q1 (dividend in parallel with or replacing the GLOBAL fund) and C3b (per-region dividend).** The dividend is one global pool across regions today. Set `dividendAutoCreditFromQuarter` FIRST (the first quarter that has NOT been paid by hand), check `GET /admin/dividend/settlements` (`meta.autoCredit.armed`), and only then switch on. With the first quarter empty nothing is settled even if the switch is on.
+- **WARNING: turn `dividendAutoCreditEnabled` on only after the client has decided which quarter to start from** (turning it on credits real wallets and cannot be undone). The dividend is one global pool across regions today. Set `dividendAutoCreditFromQuarter` FIRST (the first quarter that has NOT been paid by hand), check `GET /admin/dividend/settlements` (`meta.autoCredit.armed`), and only then switch on. With the first quarter empty nothing is settled even if the switch is on.
 - Settlements cannot be undone from the application (no delete, no clawback); a wrong first quarter can be raised again to stop further settlement, which leaves a running settlement RUNNING until it is lowered back.
 
 ### C5 operations notes (fix round 2)

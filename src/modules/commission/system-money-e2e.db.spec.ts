@@ -699,9 +699,15 @@ const URL = process.env.TEST_DB_URL;
       });
       expect(o1Pending.status).toBe(CommissionLedgerStatus.PENDING);
 
+      const held = await commissionLedger.pendingPayoutSummary();
+      expect(held.held).toBe(true);
+      expect(held.count).toBeGreaterThanOrEqual(1);
+      expect(held.totalTwd).toBeGreaterThanOrEqual(Math.floor(Number(o1Pending.payoutAmount)));
+
       process.env.COMMISSION_PAYOUT_HOLD = 'false';
       const released = await commissionLedger.flushPendingCredits();
       expect(released.flushed).toBeGreaterThanOrEqual(1);
+      expect(await commissionLedger.pendingPayoutSummary()).toEqual({ held: false, count: 0, totalTwd: 0 });
 
       expect(await salesEligibility.markEligibleIfReady(o1b)).toBe(true);
       await new Promise((r) => setTimeout(r, 50));

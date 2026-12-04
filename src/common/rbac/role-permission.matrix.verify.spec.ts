@@ -165,12 +165,12 @@ describe('RBAC Matrix — CS (CSKH)', () => {
     [Permission.PROCESS_RMA, A],
     [Permission.VIEW_CUST_DATA, A],
     [Permission.VIEW_MKT_MAT, A],
-    [Permission.CALC_LAND_COST, A],
     // Approve (requires confirmation)
     [Permission.CANCEL_ORDER, P],
     // Self
     [Permission.VIEW_PROFILE, S],
     // Cannot
+    [Permission.CALC_LAND_COST, N], // logic sheet #37
     [Permission.CREATE_PRODUCT, N],
     [Permission.VIEW_INVENTORY, N],
     [Permission.CREATE_ORDER, N],
@@ -193,7 +193,6 @@ describe('RBAC Matrix — ACCOUNTANT', () => {
     [Permission.PAYOUT_SELLER, P],
     [Permission.EXPORT_REPORT, A],
     [Permission.VIEW_USERS, A],
-    [Permission.VIEW_AUDIT_LOG, A],
     [Permission.VIEW_MLM_TREE, A],
     [Permission.VIEW_MLM_COMSN, A],
     [Permission.VIEW_WALLET, A],
@@ -210,6 +209,7 @@ describe('RBAC Matrix — ACCOUNTANT', () => {
     [Permission.VIEW_PROFILE, S],
     [Permission.EDIT_PROFILE, S],
     // Cannot mutate funds, payouts, RMA, or run settlement jobs
+    [Permission.VIEW_AUDIT_LOG, N], // logic sheet #37
     [Permission.PROCESS_PAYOUT, N],
     [Permission.PROCESS_RMA, N],
     [Permission.ADJUST_POINTS, N],

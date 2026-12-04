@@ -1083,7 +1083,7 @@ FE có thể hiển thị cờ quốc gia bên cạnh tên kho và group theo ty
 | Approve/reject config | `ACCOUNTANT` | `CONFIG_FEE` APPROVE |
 | Create/list payouts | Accountant (+ Admin) | `PAYOUT_SELLER` |
 | Approve/reject payout | Accountant / Admin | `PAYOUT_SELLER` APPROVE+ |
-| Landing cost | Seller / Acc / Admin / CS | `CALC_LAND_COST` |
+| Landing cost | Seller / Acc / Admin | `CALC_LAND_COST` |
 | Transactions / export | Seller shop · Acc/Admin all | `VIEW_TRANSACT` / `EXPORT_REPORT` |
 
 > **Admin không có `CONFIG_FEE`** — đừng gắn màn config vào role Admin.

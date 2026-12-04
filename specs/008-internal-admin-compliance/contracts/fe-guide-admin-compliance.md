@@ -31,7 +31,7 @@ PENDING accounts cannot login (`ACCOUNT_PENDING`).
 
 ## 2. Audit logs — `GET /admin/audit-logs`
 
-Permission: `VIEW_AUDIT_LOG` (ACCOUNTANT / ADMIN / SUPER_ADMIN).
+Permission: `VIEW_AUDIT_LOG` (ADMIN / SUPER_ADMIN).
 
 Query: `from`, `to`, `actorId`, `actorEmail`, `ip`, `action`, `outcome`, `resourceType`, pagination.
 

@@ -443,6 +443,19 @@ export class CommissionLedgerService {
     }
   }
 
+  /** What flushPendingCredits would release: the same rows, with the whole-TWD amount each one pays. */
+  async pendingPayoutSummary(): Promise<{ held: boolean; count: number; totalTwd: number }> {
+    const raw = await this.ledger
+      .createQueryBuilder('c')
+      .select('COUNT(*)', 'count')
+      .addSelect('COALESCE(SUM(FLOOR(c.payout_amount)), 0)', 'total')
+      .where('c.status = :status', { status: CommissionLedgerStatus.PENDING })
+      .andWhere('c.wallet_tx_id IS NULL')
+      .andWhere('c.payout_amount > 0')
+      .getRawOne<{ count: string; total: string }>();
+    return { held: isCommissionPayoutHeld(), count: Number(raw?.count ?? 0), totalTwd: Number(raw?.total ?? 0) };
+  }
+
   /**
    * Release held PENDING rows to CREDITED + wallet when COMMISSION_PAYOUT_HOLD is off.
    * Idempotent per ledger id (skips rows that already have walletTxId / CREDITED).

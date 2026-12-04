@@ -385,7 +385,7 @@ describe('WashTradingFlagService (N3, flags only)', () => {
     const page = { page: 1, pageSize: 10 };
 
     it.each([
-      [UserRole.ACCOUNTANT, true],
+      [UserRole.ACCOUNTANT, false], // logic sheet #37: no audit data
       [UserRole.ADMIN, true],
       [UserRole.SUPER_ADMIN, true],
       [UserRole.SELLER, false],
