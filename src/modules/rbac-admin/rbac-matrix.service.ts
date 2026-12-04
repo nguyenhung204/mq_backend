@@ -176,6 +176,11 @@ export class RbacMatrixService implements OnModuleInit {
       meta: {
         upserted: toUpsert.length,
         cleared: toClear.length,
+        // logic sheet #43: record the new value of every changed cell (a cleared cell goes back to its default)
+        cells: [
+          ...toUpsert,
+          ...toClear.map((c) => ({ ...c, scope: getDefaultRolePermissionScope(c.role, c.permission) })),
+        ],
       },
     });
 

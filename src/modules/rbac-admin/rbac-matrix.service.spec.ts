@@ -148,7 +148,12 @@ describe('RbacMatrixService', () => {
     expect(dataSource.transaction).toHaveBeenCalled();
     expect(result.data.upserted).toBe(1);
     expect(audit.info).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'admin.rbac.matrix.update' }),
+      expect.objectContaining({
+        action: 'admin.rbac.matrix.update',
+        meta: expect.objectContaining({
+          cells: [{ role: UserRole.ADMIN, permission: Permission.CONFIG_SECURE, scope: PermissionScope.APPROVE }],
+        }),
+      }),
     );
     expect(
       getRolePermissionScope(UserRole.ADMIN, Permission.CONFIG_SECURE),

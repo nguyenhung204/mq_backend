@@ -158,8 +158,8 @@ describe('audit trail of money and permission changes (AREA E-5)', () => {
       expect((await t.call(w.platform.cs, 'GET', '/cs/customers')).status).toBe(403); // the change is live
     });
 
-    // E-5b repro: PUT /admin/rbac/matrix/overrides {cells:[{role:'CS',permission:'VIEW_CUST_DATA',scope:'NONE'}]} -> audit meta = {upserted:1, cleared:0}.
-    it.failing('names WHICH role / permission / scope was changed (a permission change that cannot be read back from the log)', async () => {
+    // E-5b repro: PUT /admin/rbac/matrix/overrides {cells:[{role:'CS',permission:'VIEW_CUST_DATA',scope:'NONE'}]} -> audit meta = {upserted:1, cleared:0}; fixed: the new scope of every changed cell is recorded (logic sheet #43).
+    it('names WHICH role / permission / scope was changed (a permission change that cannot be read back from the log)', async () => {
       const n = await count('admin.rbac.matrix.update');
       await t.call(w.superAdmin, 'PUT', '/admin/rbac/matrix/overrides', { body: { cells: [{ role: 'CS', permission: 'VIEW_CUST_DATA', scope: 'NONE' }] } });
       const row = await rowAfter('admin.rbac.matrix.update', n);
