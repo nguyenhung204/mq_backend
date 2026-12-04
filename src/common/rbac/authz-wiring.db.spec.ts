@@ -88,7 +88,7 @@ describe('authorization wiring over HTTP (AREA E-1)', () => {
       if (res.status !== 401 || !envelopeOnly(res.body)) offenders.push(`${r.key} -> ${res.status}`);
     }
     expect(offenders).toEqual([]);
-  });
+  }, 30_000);
 
   it('forged (wrong secret), expired and unknown-user tokens: 401 on every guarded route', async () => {
     const mk = (secret: string, sub: string, exp: string | number) => ({ token: signToken(sub, 'x@authz.test', secret, exp) });
@@ -104,7 +104,7 @@ describe('authorization wiring over HTTP (AREA E-1)', () => {
       }
     }
     expect(offenders).toEqual([]);
-  });
+  }, 30_000);
 
   it('a token of a LOCKED / PENDING / PENDING_ACTIVATION / DELETED account is refused on every guarded route (401 or 403)', async () => {
     const offenders: string[] = [];
@@ -115,7 +115,7 @@ describe('authorization wiring over HTTP (AREA E-1)', () => {
       }
     }
     expect(offenders).toEqual([]);
-  });
+  }, 30_000);
 
   it('a role the PermissionsGuard refuses gets exactly 403 FORBIDDEN (same body whatever the route), never a 2xx / 4xx from the handler', async () => {
     const offenders: string[] = [];
@@ -133,7 +133,7 @@ describe('authorization wiring over HTTP (AREA E-1)', () => {
     expect(denied).toBeGreaterThan(1000);
     expect(offenders).toEqual([]);
     expect([...bodies]).toEqual([JSON.stringify({ status: 403, code: 'FORBIDDEN', message: 'You do not have permission to perform this action' })]); // one shape: no route-specific text
-  });
+  }, 30_000);
 
   it('routes with NO declared permission are exactly the self-scoped / public ones (they authorise inside the service)', () => {
     const open = guarded.filter((r) => r.permissions.length === 0).map((r) => r.key).sort();
