@@ -205,7 +205,7 @@ describe('RmaService refund amount (MQ-02)', () => {
         'Refund completed',
         'Order ORD-1 partial refund of 7 USD is complete.',
         expect.anything(),
-        expect.anything(),
+        expect.objectContaining({ refundAmount: '7 USD' }),
       );
     });
 

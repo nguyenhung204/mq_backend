@@ -459,16 +459,18 @@ export class RefundCaseRecorder {
   }
 
   private async notifyOne(c: RefundCaseChange): Promise<void> {
-    const meta = {
-      refundCaseId: c.caseId,
-      orderId: c.orderId,
-      shopId: c.shopId,
-    };
     // notices speak the order's currency, from the stored figures the case screen shows
     const amount =
       c.displayCurrency && c.displayAmountCents != null
         ? `${wholeText(centsToDecimal(c.displayAmountCents))} ${c.displayCurrency}`
         : `${wholeText(centsToDecimal(c.amountCents))} ${c.currency}`;
+    const meta = {
+      refundCaseId: c.caseId,
+      orderId: c.orderId,
+      shopId: c.shopId,
+      // the web renders its own translated text: it needs the figure from here
+      refundAmount: amount,
+    };
     // the RMA workflow already notifies its own parties; only cancel cases get the owner / buyer notices
     if (
       c.to === S.OPEN &&

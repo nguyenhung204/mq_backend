@@ -315,8 +315,12 @@ describe('RmaService (seller-first)', () => {
     const bank = bodies.find((b) => b.includes('refund via bank'))!;
     expect(bank).toContain('****1234');
     expect(bank).not.toContain('9704123412341234');
-    // the amount is in the order's currency at its locked rate, not the TWD ledger
-    expect(bank).toContain('(amount 80000 VND)');
+    // the order's currency at its locked rate, plus the TWD figure for the accountant who transfers
+    expect(bank).toMatch(/\(amount 80000 VND = \d+ TWD\)/);
+    const notice = orderNotify.dispatch.mock.calls
+      .map((c) => c[0])
+      .find((n) => n.type === 'RMA_APPROVED_EXTERNAL_REFUND')!;
+    expect(notice.meta.refundAmount).toMatch(/^80000 VND = \d+ TWD$/);
   });
 
   it('S3: approve records the order total as refundAmount without touching a wallet', async () => {

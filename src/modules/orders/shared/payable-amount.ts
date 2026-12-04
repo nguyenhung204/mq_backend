@@ -75,3 +75,14 @@ export function formatRefundAmount(
       : truncWholeProduct(Number(twd), Number(order.fxRate));
   return `${wholeText(shown)} ${order.displayCurrency}`;
 }
+
+/** For staff who transfer the money: the order-currency figure plus the stored TWD one ("3 USD = 105 TWD") when they differ. */
+export function formatRefundAmountWithTwd(
+  order: PayableSource,
+  refundTwd: string | number | null | undefined,
+): string {
+  const twd = refundTwd == null || refundTwd === '' ? order.total : refundTwd;
+  const twdText = `${wholeText(Number(twd))} ${order.currency || ORDER_CURRENCY_TWD}`;
+  const shown = formatRefundAmount(order, refundTwd);
+  return shown === twdText ? shown : `${shown} = ${twdText}`;
+}

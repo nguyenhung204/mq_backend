@@ -1,6 +1,6 @@
 import { OrderStatus } from '../../../common/constants/order-status';
 import { Order } from '../entities/order.entity';
-import { formatPayable, formatRefundAmount, resolvePayable } from './payable-amount';
+import { formatPayable, formatRefundAmount, formatRefundAmountWithTwd, resolvePayable } from './payable-amount';
 import { toOrderView } from './order.mapper';
 
 const base = {
@@ -79,6 +79,11 @@ describe('C1-4 refund amount text (display currency at the locked rate)', () => 
   it('a partial refund is TWD x the order locked rate, cut to whole, not today\'s rate', () => {
     expect(formatRefundAmount(base, '1000.00')).toBe('814090 VND');
     expect(formatRefundAmount(base, '0.01')).toBe('8 VND');
+  });
+
+  it('for the staff who transfers: the TWD figure follows the order currency one, once when both are TWD', () => {
+    expect(formatRefundAmountWithTwd(base, '1000.00')).toBe('814090 VND = 1000 TWD');
+    expect(formatRefundAmountWithTwd({ ...base, fxRate: null }, '1000.00')).toBe('1000 TWD');
   });
 
   it('a legacy order without a snapshot falls back to TWD', () => {

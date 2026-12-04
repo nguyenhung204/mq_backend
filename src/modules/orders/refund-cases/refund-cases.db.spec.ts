@@ -214,6 +214,8 @@ const URL = process.env.TEST_DB_URL;
       // the notice speaks the order's currency (3.51 USD at the locked rate, whole units), not the TWD ledger
       expect(notify.toShopOwner.mock.calls[0][2]).toContain('refund of 3 USD to the buyer');
       expect(notify.toShopOwner.mock.calls[0][2]).not.toContain('TWD');
+      // the web renders its own text, so the figure also travels in meta
+      expect(notify.toShopOwner.mock.calls[0][4]).toMatchObject({ refundAmount: '3 USD' });
     });
 
     it('the later notices keep the order currency; an order without a locked rate stays in TWD', async () => {
@@ -221,6 +223,7 @@ const URL = process.env.TEST_DB_URL;
       await svc.markPaid(seller, caseId!, { note: 'sent' });
       await svc.dispute(buyer, caseId!, { note: 'nothing arrived' });
       expect(notify.dispatch.mock.calls[0][0].context.body).toContain('refund of 3 USD marked as transferred');
+      expect(notify.dispatch.mock.calls[0][0].meta).toMatchObject({ refundAmount: '3 USD' });
 
       jest.clearAllMocks();
       await cancelCase({ displayCurrency: null, fxRate: null, displayTotal: null });
@@ -283,6 +286,7 @@ const URL = process.env.TEST_DB_URL;
       expect(paid.data.sellerReference).toBe('TXN-1');
       expect(notify.toUser).toHaveBeenCalledTimes(1); // buyer told
       expect(notify.toUser.mock.calls[0][2]).toContain('refund of 3 USD as transferred');
+      expect(notify.toUser.mock.calls[0][4]).toMatchObject({ refundAmount: '3 USD' });
       await svc.markPaid(seller, caseId!, { note: 'again' }); // repeat: no-op
       const done = await svc.confirm(buyer, caseId!, {});
       expect(done.data.status).toBe(S.CLOSED);

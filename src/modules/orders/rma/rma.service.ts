@@ -44,7 +44,7 @@ import { OrderNotifyService } from '../shared/order-notify.service';
 import { OrderSalesEligibilityService } from '../shared/order-sales-eligibility.service';
 import { OrderStatusHistoryRepository } from '../shared/order-status-history.repository';
 import { OrderRepository } from '../shared/order.repository';
-import { formatRefundAmount } from '../shared/payable-amount';
+import { formatRefundAmount, formatRefundAmountWithTwd } from '../shared/payable-amount';
 import { RmaEvidenceImageService } from './rma-evidence-image.service';
 import { centsToMoney, decideRefundCents, isFullRefund, moneyToCents } from './refund-amount';
 import { toRmaView } from './rma.mapper';
@@ -1858,7 +1858,12 @@ export class RmaService {
             ? `Order ${order.code} partial refund of ${formatRefundAmount(order, rma.refundAmount)} is complete.`
             : `Order ${order.code} refund of ${formatRefundAmount(order, rma.refundAmount)} is complete.`,
           NotificationType.RMA_REFUND_COMPLETED,
-          { orderId: order.id, shopId: order.shopId, rmaId: savedRma.id },
+          {
+            orderId: order.id,
+            shopId: order.shopId,
+            rmaId: savedRma.id,
+            refundAmount: formatRefundAmount(order, rma.refundAmount),
+          },
         );
       }
 
@@ -2089,13 +2094,14 @@ export class RmaService {
     rma: RmaRequest,
     skipUserId?: string | null,
   ): Promise<void> {
+    const amount = formatRefundAmountWithTwd(order, rma.refundAmount);
     await this.orderNotify.dispatch({
       type: NotificationType.RMA_APPROVED_EXTERNAL_REFUND,
-      meta: { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+      meta: { orderId: order.id, shopId: order.shopId, rmaId: rma.id, refundAmount: amount },
       context: {
         skipUserId,
         title: 'RMA approved — external refund',
-        body: `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${maskAccountNumber(rma.bankInfo.accountNumber)} (amount ${formatRefundAmount(order, rma.refundAmount)})`,
+        body: `Order ${order.code}: refund via bank ${rma.bankInfo.bankName} / ${maskAccountNumber(rma.bankInfo.accountNumber)} (amount ${amount})`,
       },
     });
   }
@@ -2108,9 +2114,17 @@ export class RmaService {
     body: string,
     skipUserId?: string | null,
   ): Promise<void> {
+    const isRefundNotice =
+      type === NotificationType.RMA_REFUND_PENDING || type === NotificationType.RMA_REFUND_SENT;
     await this.orderNotify.dispatch({
       type,
-      meta: { orderId: order.id, shopId: order.shopId, rmaId: rma.id },
+      meta: {
+        orderId: order.id,
+        shopId: order.shopId,
+        rmaId: rma.id,
+        // the web renders its own translated text: it needs the figure from here
+        ...(isRefundNotice ? { refundAmount: formatRefundAmount(order, rma.refundAmount) } : {}),
+      },
       context: {
         shopId: order.shopId,
         buyerId: rma.buyerId,
