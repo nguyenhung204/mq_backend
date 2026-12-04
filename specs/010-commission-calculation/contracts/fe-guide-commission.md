@@ -288,7 +288,7 @@ Response run-monthly: `{ yearMonth }` sau khi job xong (đồng bộ). Idempoten
 1. `pnpm seed:demo` (có đơn DELIVERED tháng trước từ USER_CASE).
 2. Login Super Admin → **Monthly overview** → chọn tháng `suggestedAction=RUN` (hoặc có `gmv > 0`).
 3. **Run monthly commission** với `yearMonth` đó.
-4. Login `ucase-b01-me@example.com` / `tuanhungvip12@gmail.com` / `tuanhung12.work@gmail.com` → filter `TEAM` \| `GLOBAL` \| `LOYALTY` + Wallet.
+4. Login `ucase-b01-me@example.com` / `ucase-referrer@example.com` / `ucase-f1@example.com` → filter `TEAM` \| `GLOBAL` \| `LOYALTY` + Wallet.
 
 ---
 

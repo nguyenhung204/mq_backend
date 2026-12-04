@@ -6,8 +6,8 @@
  * for acceptance cases — compute via engine helpers (TEST-EDGE-01).
  *
  * Primary actors:
- * - tuanhungvip12@gmail.com  (upline / referrer)
- * - tuanhung12.work@gmail.com (F1 buyer)
+ * - ucase-referrer@example.com (upline / referrer)
+ * - ucase-f1@example.com       (F1 buyer)
  */
 import { DataSource, Repository } from 'typeorm';
 import {
@@ -54,9 +54,9 @@ const SEED_NOTE = '[SEED-UCASE]';
 export const UCASE_VOLUME = 10_000;
 export const UCASE_SCALE = 100_000_000 / UCASE_VOLUME; // 10000
 
-export const UCASE_VIP12 = 'tuanhungvip12@gmail.com';
-export const UCASE_WORK = 'tuanhung12.work@gmail.com';
-export const UCASE_WORK_F2 = 'tuanhung12.f2@example.com';
+export const UCASE_REFERRER = 'ucase-referrer@example.com';
+export const UCASE_F1 = 'ucase-f1@example.com';
+export const UCASE_F2 = 'ucase-f2@example.com';
 
 function money(n: number): string {
   return Number(n).toFixed(2);
@@ -413,40 +413,40 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
   const creditDeps = { commissions, wallets, txs };
 
   // —— Core pair ——
-  const vip12 = await ensureBuyer(users, deps.hashPassword, deps.defaultPassword, {
-    email: UCASE_VIP12,
-    fullName: 'Tuan Hung VIP12 (UCASE referrer)',
+  const referrer = await ensureBuyer(users, deps.hashPassword, deps.defaultPassword, {
+    email: UCASE_REFERRER,
+    fullName: 'UCASE referrer',
     mlmRank: 5,
-    referralCode: 'VIP12REF',
+    referralCode: 'UCREF001',
     referrerId: null,
   });
-  const work = await ensureBuyer(users, deps.hashPassword, deps.defaultPassword, {
-    email: UCASE_WORK,
-    fullName: 'Tuan Hung Work (UCASE F1)',
+  const f1 = await ensureBuyer(users, deps.hashPassword, deps.defaultPassword, {
+    email: UCASE_F1,
+    fullName: 'UCASE F1',
     mlmRank: 7,
-    referralCode: 'WORKF1XX',
-    referrerId: vip12.id,
+    referralCode: 'UCF10001',
+    referrerId: referrer.id,
   });
-  const workF2 = await ensureBuyer(users, deps.hashPassword, deps.defaultPassword, {
-    email: UCASE_WORK_F2,
-    fullName: 'UCASE F2 under work',
+  const f2 = await ensureBuyer(users, deps.hashPassword, deps.defaultPassword, {
+    email: UCASE_F2,
+    fullName: 'UCASE F2',
     mlmRank: 1,
-    referralCode: 'WORKF2XX',
-    referrerId: work.id,
+    referralCode: 'UCF20001',
+    referrerId: f1.id,
   });
 
-  await rebuildClosureFor(closure, vip12.id, null);
-  await rebuildClosureFor(closure, work.id, vip12.id);
-  await rebuildClosureFor(closure, workF2.id, work.id);
-  await ensureWallet(wallets, vip12.id);
-  await ensureWallet(wallets, work.id);
-  await ensureWallet(wallets, workF2.id);
+  await rebuildClosureFor(closure, referrer.id, null);
+  await rebuildClosureFor(closure, f1.id, referrer.id);
+  await rebuildClosureFor(closure, f2.id, f1.id);
+  await ensureWallet(wallets, referrer.id);
+  await ensureWallet(wallets, f1.id);
+  await ensureWallet(wallets, f2.id);
 
-  // D29 — vip12 as rank1 on a dedicated order (historical credit @ 5%)
-  // Keep ledger even though current vip12 rank is 5 (D34 state).
+  // D29 — referrer as rank1 on a dedicated order (historical credit @ 5%)
+  // Keep ledger even though current referrer rank is 5 (D34 state).
   const ordD29 = await upsertDeliveredOrder(orders, items, deps.variant, deps.warehouseId, {
     code: 'ORD-UCASE-D29',
-    buyerId: work.id,
+    buyerId: f1.id,
     shopId: deps.shopId,
     subtotal: REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
     note: `${SEED_NOTE} D29 referral gate min 2000 — expect 5%→100 when referrer rank1`,
@@ -456,13 +456,13 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
   const rateD29 = resolveReferralRate(1, null);
   await creditCommissionIdempotent(creditDeps, {
     type: CommissionType.REFERRAL,
-    beneficiary: { ...vip12, mlmRank: 1 } as User,
+    beneficiary: { ...referrer, mlmRank: 1 } as User,
     payout: Number((REFERRAL_MIN_ORDER_SUBTOTAL_TWD * rateD29).toFixed(2)),
     base: REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
     ratePercent: rateD29 * 100,
     idempotencyKey: 'UCASE:D29:REFERRAL',
     sourceOrderId: ordD29.id,
-    sourceBuyerId: work.id,
+    sourceBuyerId: f1.id,
     meta: { excelCase: 29, note: 'rank1@5% on 2000' },
   });
 
@@ -470,48 +470,48 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
   const baseD34 = 10_000;
   const ordD34 = await upsertDeliveredOrder(orders, items, deps.variant, deps.warehouseId, {
     code: 'ORD-UCASE-D34',
-    buyerId: work.id,
+    buyerId: f1.id,
     shopId: deps.shopId,
     subtotal: baseD34,
-    note: `${SEED_NOTE} D34 vip12 rank5 vs work rank7 — referral still 9%`,
+    note: `${SEED_NOTE} D34 referrer rank5 vs F1 rank7 — referral still 9%`,
     deliveredAt,
   });
   const rateD34 = resolveReferralRate(5, null);
   await creditCommissionIdempotent(creditDeps, {
     type: CommissionType.REFERRAL,
-    beneficiary: vip12,
+    beneficiary: referrer,
     payout: Number((baseD34 * rateD34).toFixed(2)),
     base: baseD34,
     ratePercent: rateD34 * 100,
     idempotencyKey: 'UCASE:D34:REFERRAL',
     sourceOrderId: ordD34.id,
-    sourceBuyerId: work.id,
+    sourceBuyerId: f1.id,
     meta: { excelCase: 34, note: 'no rank compare with F1' },
   });
 
-  // D33 — F2 order → referral to work (direct), not vip12
+  // D33 — F2 order → referral to F1 (direct), not referrer
   const ordD33 = await upsertDeliveredOrder(orders, items, deps.variant, deps.warehouseId, {
     code: 'ORD-UCASE-D33',
-    buyerId: workF2.id,
+    buyerId: f2.id,
     shopId: deps.shopId,
     subtotal: REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
-    note: `${SEED_NOTE} D33 F2 order — referral only to direct F1 (work), vip12 gets 0 referral`,
+    note: `${SEED_NOTE} D33 F2 order — referral only to F1, referrer gets 0 referral`,
     deliveredAt,
   });
-  const rateD33 = resolveReferralRate(work.mlmRank, null); // rank7 → 10%
+  const rateD33 = resolveReferralRate(f1.mlmRank, null); // rank7 → 10%
   await creditCommissionIdempotent(creditDeps, {
     type: CommissionType.REFERRAL,
-    beneficiary: work,
+    beneficiary: f1,
     payout: Number((REFERRAL_MIN_ORDER_SUBTOTAL_TWD * rateD33).toFixed(2)),
     base: REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
     ratePercent: rateD33 * 100,
     idempotencyKey: 'UCASE:D33:REFERRAL',
     sourceOrderId: ordD33.id,
-    sourceBuyerId: workF2.id,
-    meta: { excelCase: 33, note: 'direct only; vip12 referral=0' },
+    sourceBuyerId: f2.id,
+    meta: { excelCase: 33, note: 'direct only; referrer referral=0' },
   });
 
-  // —— Team B cases (synthetic under vip12 for network visibility) ——
+  // —— Team B cases (synthetic under referrer for network visibility) ——
   const teamCases: Array<{
     id: number;
     meRank: number;
@@ -529,7 +529,7 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
       fullName: `UCASE B${tc.id} Me (rank ${tc.meRank})`,
       mlmRank: tc.meRank,
       referralCode: `UCB${tc.id}ME0`.slice(0, 8),
-      referrerId: vip12.id,
+      referrerId: referrer.id,
     });
     const f1 = await ensureBuyer(users, deps.hashPassword, deps.defaultPassword, {
       email: `ucase-b${String(tc.id).padStart(2, '0')}-f1@example.com`,
@@ -538,7 +538,7 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
       referralCode: `UCB${tc.id}F10`.slice(0, 8),
       referrerId: me.id,
     });
-    await rebuildClosureFor(closure, me.id, vip12.id);
+    await rebuildClosureFor(closure, me.id, referrer.id);
     await rebuildClosureFor(closure, f1.id, me.id);
 
     await upsertDeliveredOrder(orders, items, deps.variant, deps.warehouseId, {
@@ -576,7 +576,7 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
     fullName: 'UCASE C25 Me rank7',
     mlmRank: 7,
     referralCode: 'UCC25ME0',
-    referrerId: vip12.id,
+    referrerId: referrer.id,
   });
   const c25b = await ensureBuyer(users, deps.hashPassword, deps.defaultPassword, {
     email: 'ucase-c25-b@example.com',
@@ -592,7 +592,7 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
     referralCode: 'UCC25C00',
     referrerId: c25b.id,
   });
-  await rebuildClosureFor(closure, c25me.id, vip12.id);
+  await rebuildClosureFor(closure, c25me.id, referrer.id);
   await rebuildClosureFor(closure, c25b.id, c25me.id);
   await rebuildClosureFor(closure, c25c.id, c25b.id);
   await upsertDeliveredOrder(orders, items, deps.variant, deps.warehouseId, {
@@ -639,11 +639,11 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
     meta: { excelCase: 25, note: 'seller/C takes 6%' },
   });
 
-  // E35 scaled — vip12 shares director pool (illustrative single credit)
+  // E35 scaled — referrer shares director pool (illustrative single credit)
   const e35Each = 2_500_000 / UCASE_SCALE; // 250
   await creditCommissionIdempotent(creditDeps, {
     type: CommissionType.GLOBAL,
-    beneficiary: vip12,
+    beneficiary: referrer,
     payout: e35Each,
     base: 1_000_000_000 / UCASE_SCALE,
     ratePercent: 2,
@@ -658,8 +658,8 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
 
   // Clean stale ORD-UCASE duplicates pattern already handled by upsert
 
-  const vipWallet = await ensureWallet(wallets, vip12.id);
-  const workWallet = await ensureWallet(wallets, work.id);
+  const referrerWallet = await ensureWallet(wallets, referrer.id);
+  const f1Wallet = await ensureWallet(wallets, f1.id);
   const hold = isCommissionPayoutHeld();
   const pendingCount = await commissions.count({
     where: { status: CommissionLedgerStatus.PENDING },
@@ -670,21 +670,21 @@ export async function seedUcaseCommission(deps: UcaseSeedDeps): Promise<void> {
 
   console.log(`
 USER_CASE smoke (password ${deps.defaultPassword}, PIN 123456):
-  ${UCASE_VIP12}   rank ${vip12.mlmRank}  code VIP12REF  wallet≈${vipWallet.availableBalance}
-  ${UCASE_WORK}    rank ${work.mlmRank}  referrer=vip12  wallet≈${workWallet.availableBalance}
-  ${UCASE_WORK_F2} F2 under work
+  ${UCASE_REFERRER}   rank ${referrer.mlmRank}  code UCREF001  wallet≈${referrerWallet.availableBalance}
+  ${UCASE_F1}    rank ${f1.mlmRank}  upline=referrer  wallet≈${f1Wallet.availableBalance}
+  ${UCASE_F2} F2 under F1
   COMMISSION_PAYOUT_HOLD=${hold} → ledger PENDING=${pendingCount} CREDITED=${creditedCount}
 
 Excel → seeded (volume scale ÷${UCASE_SCALE}, UCASE_VOLUME=${UCASE_VOLUME}):
-  D29 ORD-UCASE-D29  referral→vip12  +100 (5% of 2000 @rank1 historical)
-  D34 ORD-UCASE-D34  referral→vip12  +900 (9% of 10000 @rank5; F1 rank7 ignored)
-  D33 ORD-UCASE-D33  referral→work   (not vip12) F2 direct-only
+  D29 ORD-UCASE-D29  referral→referrer  +100 (5% of 2000 @rank1 historical)
+  D34 ORD-UCASE-D34  referral→referrer  +900 (9% of 10000 @rank5; F1 rank7 ignored)
+  D33 ORD-UCASE-D33  referral→f1   (not referrer) F2 direct-only
   B1/B13/B16         TEAM on ucase-b**-me@example.com
   C25                TEAM compress me=4% / B=0 / C=6%
-  E35                GLOBAL scaled share → vip12
+  E35                GLOBAL scaled share → referrer
 
 Check:
-  GET /mlm/commissions  (login vip12 / work)
+  GET /mlm/commissions  (login referrer / F1)
   GET /wallet
   GET /mlm/network-tree
   POST /admin/mlm/commissions/flush-pending  (when HOLD=false)
