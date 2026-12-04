@@ -913,6 +913,16 @@ export class WalletNegativeBalanceException extends DomainException {
   }
 }
 
+export class WalletTransferNotMultipleException extends DomainException {
+  constructor() {
+    super(
+      ErrorCode.WALLET_TRANSFER_NOT_MULTIPLE,
+      'Transfer amount must be a multiple of 1000 points',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+}
+
 export class WalletTransferSelfException extends DomainException {
   constructor() {
     super(

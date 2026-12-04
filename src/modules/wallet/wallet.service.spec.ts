@@ -84,8 +84,8 @@ describe('WalletService — P2P Transfer', () => {
     users.findActiveByEmail.mockResolvedValue(recipient);
     closure.isDescendantOf.mockResolvedValue(true);
     ledger.transferP2P.mockResolvedValue({
-      outTx: { id: 'tx-out', direction: WalletTxDirection.OUT, amount: '100.00' },
-      inTx: { id: 'tx-in', direction: WalletTxDirection.IN, amount: '100.00' },
+      outTx: { id: 'tx-out', direction: WalletTxDirection.OUT, amount: '1000.00' },
+      inTx: { id: 'tx-in', direction: WalletTxDirection.IN, amount: '1000.00' },
     });
   });
 
@@ -94,7 +94,7 @@ describe('WalletService — P2P Transfer', () => {
   it('successful P2P transfer via email — debit sender, credit receiver', async () => {
     const result = await service.transfer(sender, {
       email: 'b@example.com',
-      amount: 100,
+      amount: 1000,
       pin: '123456',
     });
 
@@ -102,11 +102,11 @@ describe('WalletService — P2P Transfer', () => {
     expect(ledger.transferP2P).toHaveBeenCalledWith({
       fromUserId: 'user-A',
       toUserId: 'user-B',
-      amount: '100.00',
+      amount: '1000.00',
     });
     expect(result.data.outTxId).toBe('tx-out');
     expect(result.data.inTxId).toBe('tx-in');
-    expect(result.data.amount).toBe('100.00');
+    expect(result.data.amount).toBe('1000.00');
     expect(result.data.recipient.email).toBe('b@example.com');
     expect(result.message).toMatch(/successful/i);
   });
@@ -114,7 +114,7 @@ describe('WalletService — P2P Transfer', () => {
   it('notifies both sender and receiver after transfer', async () => {
     await service.transfer(sender, {
       email: 'b@example.com',
-      amount: 50,
+      amount: 5000,
       pin: '123456',
     });
 
@@ -122,16 +122,36 @@ describe('WalletService — P2P Transfer', () => {
     expect(notify.toUser).toHaveBeenCalledWith(
       'user-A',
       'Transfer sent',
-      expect.stringContaining('50 points'),
+      expect.stringContaining('5000 points'),
       expect.any(String),
       expect.objectContaining({ counterpartUserId: 'user-B' }),
     );
     expect(notify.toUser).toHaveBeenCalledWith(
       'user-B',
       'Transfer received',
-      expect.stringContaining('50 points'),
+      expect.stringContaining('5000 points'),
       expect.any(String),
       expect.objectContaining({ counterpartUserId: 'user-A' }),
+    );
+  });
+
+  // ─── MQ-06: STEPS OF 1000 ─────────────────────────────────────
+
+  it.each([1, 100, 999, 1500, 2500, '1001.00'])(
+    'refuses %s (not a multiple of 1000) before the PIN check',
+    async (amount) => {
+      await expect(
+        service.transfer(sender, { email: 'b@example.com', amount, pin: '123456' }),
+      ).rejects.toMatchObject({ response: { error: { code: 'WALLET_TRANSFER_NOT_MULTIPLE' } } });
+      expect(password.verify).not.toHaveBeenCalled();
+      expect(ledger.transferP2P).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([1000, 3000, 6000, 13000])('sends %s', async (amount) => {
+    await service.transfer(sender, { email: 'b@example.com', amount, pin: '123456' });
+    expect(ledger.transferP2P).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: `${amount}.00` }),
     );
   });
 
@@ -143,7 +163,7 @@ describe('WalletService — P2P Transfer', () => {
     await expect(
       service.transfer(sender, {
         email: 'b@example.com',
-        amount: 100,
+        amount: 1000,
         pin: 'wrong',
       }),
     ).rejects.toBeInstanceOf(WalletPinInvalidException);
@@ -160,7 +180,7 @@ describe('WalletService — P2P Transfer', () => {
     await expect(
       service.transfer(sender, {
         email: 'b@example.com',
-        amount: 100,
+        amount: 1000,
         pin: '123456',
       }),
     ).rejects.toBeInstanceOf(WalletPinRequiredException);
@@ -179,7 +199,7 @@ describe('WalletService — P2P Transfer', () => {
     await expect(
       service.transfer(sender, {
         email: 'a@example.com',
-        amount: 100,
+        amount: 1000,
         pin: '123456',
       }),
     ).rejects.toBeInstanceOf(WalletTransferSelfException);
@@ -193,7 +213,7 @@ describe('WalletService — P2P Transfer', () => {
     await expect(
       service.transfer(sender, {
         userId: 'user-A',
-        amount: 100,
+        amount: 1000,
         pin: '123456',
       }),
     ).rejects.toBeInstanceOf(WalletTransferSelfException);
@@ -207,7 +227,7 @@ describe('WalletService — P2P Transfer', () => {
     await expect(
       service.transfer(sender, {
         email: 'nonexist@example.com',
-        amount: 100,
+        amount: 1000,
         pin: '123456',
       }),
     ).rejects.toBeInstanceOf(WalletRecipientNotFoundException);
@@ -216,14 +236,14 @@ describe('WalletService — P2P Transfer', () => {
   it('C4: an unclaimed sub-account (PENDING_ACTIVATION) cannot receive points, by e-mail or by id', async () => {
     users.findActiveByEmail.mockResolvedValue(null); // the by-email lookup only finds ACTIVE accounts
     await expect(
-      service.transfer(sender, { email: 'pending@example.com', amount: 100, pin: '123456' }),
+      service.transfer(sender, { email: 'pending@example.com', amount: 1000, pin: '123456' }),
     ).rejects.toBeInstanceOf(WalletRecipientNotFoundException);
     users.findByIdOrFail
       .mockResolvedValueOnce({ ...sender, walletPinHash: 'hashed-pin' }) // assertPin
       .mockResolvedValueOnce({ ...recipient, status: UserStatus.PENDING_ACTIVATION }); // resolveRecipient
     closure.isDescendantOf.mockResolvedValue(true);
     await expect(
-      service.transfer(sender, { userId: 'user-B', amount: 100, pin: '123456' }),
+      service.transfer(sender, { userId: 'user-B', amount: 1000, pin: '123456' }),
     ).rejects.toBeInstanceOf(WalletRecipientNotFoundException);
   });
 
@@ -236,7 +256,7 @@ describe('WalletService — P2P Transfer', () => {
     await expect(
       service.transfer(sender, {
         userId: 'user-B',
-        amount: 100,
+        amount: 1000,
         pin: '123456',
       }),
     ).rejects.toBeInstanceOf(WalletRecipientUseEmailException);
@@ -250,7 +270,7 @@ describe('WalletService — P2P Transfer', () => {
 
     const result = await service.transfer(sender, {
       userId: 'user-B',
-      amount: 100,
+      amount: 1000,
       pin: '123456',
     });
 
@@ -260,7 +280,7 @@ describe('WalletService — P2P Transfer', () => {
   it('rejects when no email or userId provided', async () => {
     await expect(
       service.transfer(sender, {
-        amount: 100,
+        amount: 1000,
         pin: '123456',
       }),
     ).rejects.toBeInstanceOf(WalletRecipientNotFoundException);
@@ -324,7 +344,7 @@ describe('WalletService — P2P Transfer', () => {
   it('logs audit on successful transfer', async () => {
     await service.transfer(sender, {
       email: 'b@example.com',
-      amount: 250,
+      amount: 3000,
       pin: '123456',
     });
 
@@ -335,7 +355,7 @@ describe('WalletService — P2P Transfer', () => {
         actorId: 'user-A',
         meta: expect.objectContaining({
           toUserId: 'user-B',
-          amount: '250.00',
+          amount: '3000.00',
         }),
       }),
     );

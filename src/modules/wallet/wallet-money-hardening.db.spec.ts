@@ -143,7 +143,7 @@ describeDb('Wallet money hardening E2E (real PG16 + Redis 7)', () => {
     await ds.getRepository(Wallet).createQueryBuilder().delete().execute();
     await ledger.credit({
       userId: USER_A,
-      amount: '100.00',
+      amount: '10000.00',
       reason: WalletTxReason.ADJUST,
     });
     await ledger.ensureWallet(USER_B);
@@ -174,13 +174,13 @@ describeDb('Wallet money hardening E2E (real PG16 + Redis 7)', () => {
     const r1 = await request(baseUrl)
       .post('/wallet/transfer')
       .set('Idempotency-Key', `drift-1-${Date.now()}`)
-      .send({ email: 'b@example.com', amount: '10', pin: '123456' });
+      .send({ email: 'b@example.com', amount: '1000', pin: '123456' });
     expect(r1.status).toBe(200);
 
     const r2 = await request(baseUrl)
       .post('/wallet/transfer')
       .set('Idempotency-Key', `drift-2-${Date.now()}`)
-      .send({ email: 'b@example.com', amount: '20', pin: '123456' });
+      .send({ email: 'b@example.com', amount: '2000', pin: '123456' });
     expect(r2.status).toBe(200);
 
     const bad = await request(baseUrl)
@@ -189,16 +189,24 @@ describeDb('Wallet money hardening E2E (real PG16 + Redis 7)', () => {
       .send({ email: 'b@example.com', amount: '0.10', pin: '123456' });
     expect(bad.status).toBe(400);
 
+    // MQ-06: 2500 is not a multiple of 1000
+    const odd = await request(baseUrl)
+      .post('/wallet/transfer')
+      .set('Idempotency-Key', `drift-4-${Date.now()}`)
+      .send({ email: 'b@example.com', amount: '2500', pin: '123456' });
+    expect(odd.status).toBe(400);
+    expect(odd.body.error.code).toBe('WALLET_TRANSFER_NOT_MULTIPLE');
+
     const wA = await ledger.getWalletOrFail(USER_A);
     const wB = await ledger.getWalletOrFail(USER_B);
-    expect(wA.availableBalance).toBe('70.00');
-    expect(wB.availableBalance).toBe('30.00');
+    expect(wA.availableBalance).toBe('7000.00');
+    expect(wB.availableBalance).toBe('3000.00');
     expect(wB.currency).toBe(WALLET_CURRENCY_PTS);
   });
 
   it('concurrent duplicate transfer with same Idempotency-Key executes only once', async () => {
     const key = `concurrent-${Date.now()}`;
-    const payload = { email: 'b@example.com', amount: '15.00', pin: '123456' };
+    const payload = { email: 'b@example.com', amount: '2000.00', pin: '123456' };
 
     const [res1, res2] = await Promise.all([
       request(baseUrl).post('/wallet/transfer').set('Idempotency-Key', key).send(payload),
@@ -213,7 +221,7 @@ describeDb('Wallet money hardening E2E (real PG16 + Redis 7)', () => {
 
     const wA = await ledger.getWalletOrFail(USER_A);
     const wB = await ledger.getWalletOrFail(USER_B);
-    expect(wA.availableBalance).toBe('85.00');
-    expect(wB.availableBalance).toBe('15.00');
+    expect(wA.availableBalance).toBe('8000.00');
+    expect(wB.availableBalance).toBe('2000.00');
   });
 });

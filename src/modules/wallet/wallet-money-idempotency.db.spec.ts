@@ -142,15 +142,15 @@ const RUN = Boolean(process.env.TEST_DB_URL && process.env.TEST_REDIS_URL);
 
   it('transfer replay: same key + body twice -> same answer, money moved once', async () => {
     const [a, b] = [mkUser(), mkUser()];
-    await fund(env, a, '100.00');
+    await fund(env, a, '10000.00');
     await env.ledger.ensureWallet(b);
     const k = key();
-    const r1 = await post('/wallet/transfer', asUser(a), k, transferBody(b, '30.00'));
-    const r2 = await post('/wallet/transfer', asUser(a), k, transferBody(b, '30.00'));
+    const r1 = await post('/wallet/transfer', asUser(a), k, transferBody(b, '3000.00'));
+    const r2 = await post('/wallet/transfer', asUser(a), k, transferBody(b, '3000.00'));
     expect([r1.status, r2.status]).toEqual([200, 200]);
     expect(r2.body).toEqual(r1.body);
-    expect((await balances(env, a)).avail).toBe('70.00');
-    expect((await balances(env, b)).avail).toBe('30.00');
+    expect((await balances(env, a)).avail).toBe('7000.00');
+    expect((await balances(env, b)).avail).toBe('3000.00');
     expect(await env.ds.getRepository(WalletTransaction).countBy({ userId: a, reason: WalletTxReason.P2P })).toBe(1);
   });
 
@@ -184,24 +184,24 @@ const RUN = Boolean(process.env.TEST_DB_URL && process.env.TEST_REDIS_URL);
 
   it('other body: same key with a different amount -> 422, nothing executed', async () => {
     const [a, b] = [mkUser(), mkUser()];
-    await fund(env, a, '100.00');
+    await fund(env, a, '10000.00');
     await env.ledger.ensureWallet(b);
     const k = key();
-    expect((await post('/wallet/transfer', asUser(a), k, transferBody(b, '10.00'))).status).toBe(200);
-    const bad = await post('/wallet/transfer', asUser(a), k, transferBody(b, '90.00'));
+    expect((await post('/wallet/transfer', asUser(a), k, transferBody(b, '1000.00'))).status).toBe(200);
+    const bad = await post('/wallet/transfer', asUser(a), k, transferBody(b, '9000.00'));
     expect(bad.status).toBe(422);
-    expect((await balances(env, a)).avail).toBe('90.00');
+    expect((await balances(env, a)).avail).toBe('9000.00');
   });
 
   it('same key from another user is a different operation (key is scoped per user)', async () => {
     const [a, c, b] = [mkUser(), mkUser(), mkUser()];
-    await fund(env, a, '10.00');
-    await fund(env, c, '10.00');
+    await fund(env, a, '1000.00');
+    await fund(env, c, '1000.00');
     await env.ledger.ensureWallet(b);
     const k = key();
-    expect((await post('/wallet/transfer', asUser(a), k, transferBody(b, '5.00'))).status).toBe(200);
-    expect((await post('/wallet/transfer', asUser(c), k, transferBody(b, '5.00'))).status).toBe(200);
-    expect((await balances(env, b)).avail).toBe('10.00');
+    expect((await post('/wallet/transfer', asUser(a), k, transferBody(b, '1000.00'))).status).toBe(200);
+    expect((await post('/wallet/transfer', asUser(c), k, transferBody(b, '1000.00'))).status).toBe(200);
+    expect((await balances(env, b)).avail).toBe('2000.00');
   });
 
   it('failed request releases the key: after the top-up the same key + body runs', async () => {
@@ -219,13 +219,13 @@ const RUN = Boolean(process.env.TEST_DB_URL && process.env.TEST_REDIS_URL);
 
   it('key required: missing / bad characters / too long -> 400, nothing executed', async () => {
     const [a, b] = [mkUser(), mkUser()];
-    await fund(env, a, '10.00');
+    await fund(env, a, '10000.00');
     await env.ledger.ensureWallet(b);
     for (const k of [null, 'has space', 'bad/slash', 'x'.repeat(129)]) {
-      const r = await post('/wallet/transfer', asUser(a), k, transferBody(b, '1.00'));
+      const r = await post('/wallet/transfer', asUser(a), k, transferBody(b, '1000.00'));
       expect({ k: k && k.slice(0, 12), status: r.status }).toEqual({ k: k && k.slice(0, 12), status: 400 });
     }
-    expect((await balances(env, a)).avail).toBe('10.00');
+    expect((await balances(env, a)).avail).toBe('10000.00');
   });
 
   it('bad amounts at the edge: 400, nothing written (transfer, withdraw, adjust)', async () => {

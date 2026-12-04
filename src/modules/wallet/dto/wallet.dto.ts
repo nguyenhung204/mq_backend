@@ -84,7 +84,7 @@ export class TransferDto {
   @IsUUID()
   userId?: string;
 
-  @ApiProperty({ example: '10.00' })
+  @ApiProperty({ example: '1000', description: 'Multiple of 1000' })
   @IsMoneyString({
     allowZero: false,
     allowNegative: false,

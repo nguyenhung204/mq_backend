@@ -23,6 +23,7 @@ import {
   WalletPinRequiredException,
   WalletRecipientNotFoundException,
   WalletRecipientUseEmailException,
+  WalletTransferNotMultipleException,
   WalletTransferSelfException,
   WalletNegativeBalanceException,
 } from '../../common/errors/domain.exceptions';
@@ -40,6 +41,8 @@ import { WalletLedgerService } from './wallet-ledger.service';
 import { WalletNotifyService } from './wallet-notify.service';
 import { Wallet } from './entities/wallet.entity';
 import { wholeText } from '../../common/money/money.util';
+
+const TRANSFER_STEP_CENTS = 100_000n; // 1000 points
 
 @Injectable()
 export class WalletService {
@@ -236,14 +239,18 @@ export class WalletService {
     // MQ-04: refused before the PIN check, so a blocked attempt does not spend PIN tries (the ledger guards the race)
     const own = await this.ledger.ensureWallet(actor.id);
     if (own?.availableBalance?.startsWith('-')) throw new WalletNegativeBalanceException();
+    // MQ-06: points are sent in steps of 1000; checked before the PIN so a wrong amount does not spend PIN tries
+    const amountCents = parseDecimalToCentsBigInt(input.amount, 2);
+    if (amountCents <= 0n) {
+      throw new WalletAmountInvalidException();
+    }
+    if (amountCents % TRANSFER_STEP_CENTS !== 0n) {
+      throw new WalletTransferNotMultipleException();
+    }
     await this.assertPin(actor.id, input.pin);
     const recipient = await this.resolveRecipient(actor.id, input);
     if (recipient.id === actor.id) {
       throw new WalletTransferSelfException();
-    }
-    const amountCents = parseDecimalToCentsBigInt(input.amount, 2);
-    if (amountCents <= 0n) {
-      throw new WalletAmountInvalidException();
     }
     const amount = centsBigIntToString(amountCents, 2);
     const result = await this.ledger.transferP2P({
