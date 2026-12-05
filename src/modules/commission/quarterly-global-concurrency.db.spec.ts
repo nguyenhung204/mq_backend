@@ -195,12 +195,15 @@ const URL = process.env.TEST_DB_URL;
     expect(await lateOf()).toMatchObject({ by: actor.email });
     await expect(job.runForQuarter(Q)).rejects.toMatchObject({ code: 'GLOBAL_RANK_SNAPSHOT_MISSING' });
     expect(await count('commission_ledger')).toBe(0);
+    expect(notify.toPayoutStaff.mock.lastCall?.[3]).toEqual({ periodKey: Q, kind: 'SNAPSHOT_MISSING' });
   });
 
   it('R6c a late capture alerts the payout staff proactively', async () => {
     await job.runForQuarter(Q, { acceptCurrentRanks: true, actor });
     expect(notify.toPayoutStaff).toHaveBeenCalledTimes(1);
     expect(String(notify.toPayoutStaff.mock.calls[0][0]).toLowerCase()).toContain('late');
+    // the web picks its text from the meta
+    expect(notify.toPayoutStaff.mock.calls[0][3]).toEqual({ periodKey: Q, kind: 'CAPTURED_LATE' });
   });
 
   it('R6d a failing alert never blocks the late-capture payout', async () => {

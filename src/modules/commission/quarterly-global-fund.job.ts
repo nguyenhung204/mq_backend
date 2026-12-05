@@ -425,8 +425,9 @@ export class QuarterlyGlobalFundJob {
         // an alert failure must never mask the domain error
         await this.notifyStaffSafely(
           'Quarterly GLOBAL fund blocked: rank snapshot missing',
-          `Period ${periodKey}: ${reason}. Capture the snapshot, or re-run with acceptCurrentRanks=true.`,
+          `Period ${periodKey}: ${reason}. A Super Admin can run the quarter on the MLM page and confirm paying on current ranks.`,
           periodKey,
+          'SNAPSHOT_MISSING',
         );
         throw new GlobalRankSnapshotMissingException(periodKey);
       } else {
@@ -496,6 +497,7 @@ export class QuarterlyGlobalFundJob {
           'Quarterly GLOBAL fund: rank snapshot captured late',
           `Period ${periodKey}: ranks were captured late (current ranks) by ${opts.actor?.email ?? opts.actor?.id ?? 'unknown'}; GLOBAL pays on them.`,
           periodKey,
+          'CAPTURED_LATE',
         );
       }
       const fxLock = noVolume ? null : await this.ensureFxLock(periodKey);
@@ -550,7 +552,7 @@ export class QuarterlyGlobalFundJob {
         reason,
       });
       // an alert failure must never mask the original error
-      await this.notifyStaffSafely('Quarterly GLOBAL fund job failed', `Period ${periodKey}: ${reason}`, periodKey);
+      await this.notifyStaffSafely('Quarterly GLOBAL fund job failed', `Period ${periodKey}: ${reason}`, periodKey, 'FAILED');
       throw err;
     }
   }
@@ -599,9 +601,14 @@ export class QuarterlyGlobalFundJob {
     return !(Number(row?.gmv ?? 0) > 0);
   }
 
-  private async notifyStaffSafely(title: string, body: string, periodKey: string): Promise<void> {
+  private async notifyStaffSafely(
+    title: string,
+    body: string,
+    periodKey: string,
+    kind: 'SNAPSHOT_MISSING' | 'CAPTURED_LATE' | 'FAILED',
+  ): Promise<void> {
     try {
-      await this.notify.toPayoutStaff(title, body, NotificationType.COMMISSION_JOB_FAILED, { periodKey });
+      await this.notify.toPayoutStaff(title, body, NotificationType.COMMISSION_JOB_FAILED, { periodKey, kind });
     } catch (err) {
       this.logger.warn(
         `staff alert for ${periodKey} not sent: ${err instanceof Error ? err.message : String(err)}`,
