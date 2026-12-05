@@ -39,5 +39,8 @@ describe('AdminUsersService.listUsers wallet balance (MQ-04)', () => {
       { id: 'u1', walletAvailableBalance: '-70.00' },
       { id: 'u2', walletAvailableBalance: '0.00' },
     ]);
+    expect(users.listCustomers).toHaveBeenLastCalledWith(expect.objectContaining({ includeStaff: undefined }));
+    await svc.listUsers({ actorRoles: [UserRole.ACCOUNTANT], includeStaff: true, page: 1, pageSize: 10 });
+    expect(users.listCustomers).toHaveBeenLastCalledWith(expect.objectContaining({ includeStaff: true }));
   });
 });

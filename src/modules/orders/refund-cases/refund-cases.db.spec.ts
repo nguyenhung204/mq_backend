@@ -1224,6 +1224,15 @@ const URL = process.env.TEST_DB_URL;
     const codes = (d: { items: Array<{ orderCode: string }> }) =>
       d.items.map((i) => i.orderCode).sort();
 
+    it('shop picker: shops with cases, searched by name; a shop-bound staff account is offered its own only', async () => {
+      const shops = async (q: string) => (await svc.listCaseShops(q, [UserRole.CS], STAFF)).data.items;
+      expect(await shops('track sh')).toEqual([{ id: U(9003), name: 'Track Shop' }]);
+      expect(await shops('no such shop')).toEqual([]);
+      expect(await shops('%')).toEqual([]); // typed text is not a pattern
+      rma.staffShopLimit.mockResolvedValueOnce(SHOP);
+      expect((await shops('')).map((s) => s.id)).not.toContain(U(9003));
+    });
+
     it('lists newest first with pagination meta', async () => {
       const d = await list({}, 2);
       expect(d.meta).toEqual({ page: 1, pageSize: 2, total: 5, totalPages: 3 });

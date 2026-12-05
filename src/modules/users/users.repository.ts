@@ -30,6 +30,7 @@ export interface InsertUserData {
 export interface ListUsersFilter extends PaginationInput {
   status?: UserStatus.ACTIVE | UserStatus.LOCKED | UserStatus.PENDING_ACTIVATION;
   q?: string;
+  includeStaff?: boolean;
 }
 
 @Injectable()
@@ -328,9 +329,10 @@ export class UsersRepository {
   ): Promise<PaginatedResult<User>> {
     const qb = this.orm
       .createQueryBuilder('user')
-      .where('user.status != :deleted', { deleted: UserStatus.DELETED })
-      // Exclude platform staff (ADMIN, SUPER_ADMIN) — managed via staff pages
-      .andWhere("user.roles NOT LIKE '%ADMIN%'");
+      .where('user.status != :deleted', { deleted: UserStatus.DELETED });
+
+    // Exclude platform staff (ADMIN, SUPER_ADMIN) — managed via staff pages
+    if (!filter.includeStaff) qb.andWhere("user.roles NOT LIKE '%ADMIN%'");
 
     if (filter.status) {
       qb.andWhere('user.status = :status', { status: filter.status });
@@ -339,8 +341,9 @@ export class UsersRepository {
     if (filter.q) {
       const like = `%${filter.q.trim().toLowerCase()}%`;
       qb.andWhere(
-        '(LOWER(user.email) LIKE :q OR LOWER(user.full_name) LIKE :q)',
-        { q: like },
+        // the exact id too: a screen holding an id reads that account back
+        '(LOWER(user.email) LIKE :q OR LOWER(user.full_name) LIKE :q OR CAST(user.id AS text) = :exact)',
+        { q: like, exact: filter.q.trim().toLowerCase() },
       );
     }
 

@@ -40,6 +40,7 @@ export class AdminUsersController {
       actorRoles: actor.roles,
       status: query.status,
       q: query.q,
+      includeStaff: query.includeStaff,
       ...pagination,
     });
   }

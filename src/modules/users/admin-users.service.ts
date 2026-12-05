@@ -69,6 +69,7 @@ export class AdminUsersService {
     actorRoles: UserRole[];
     status?: UserStatus.ACTIVE | UserStatus.LOCKED | UserStatus.PENDING_ACTIVATION;
     q?: string;
+    includeStaff?: boolean;
     page: number;
     pageSize: number;
   }) {
@@ -77,6 +78,7 @@ export class AdminUsersService {
     const result = await this.usersService.listCustomers({
       status: input.status,
       q: input.q,
+      includeStaff: input.includeStaff,
       page: input.page,
       pageSize: input.pageSize,
     });

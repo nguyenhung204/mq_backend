@@ -412,6 +412,7 @@ describe('route authorization enumeration', () => {
     // C2-3 staff tracking: read = ADMIN, SUPER_ADMIN, ACCOUNTANT, CS; override = ADMIN, SUPER_ADMIN only
     ['GET /admin/refund-cases', T, T, T, F, T, F, F],
     ['GET /admin/refund-cases/summary', T, T, T, F, T, F, F],
+    ['GET /admin/refund-cases/shops', T, T, T, F, T, F, F],
     ['GET /admin/refund-cases/:id', T, T, T, F, T, F, F],
     ['POST /admin/refund-cases/:id/override', F, T, T, F, F, F, F],
     // C2-4 accounting exports: ACCOUNTANT, ADMIN, SUPER_ADMIN
@@ -469,15 +470,16 @@ describe('route authorization enumeration', () => {
       expect.arrayContaining([
         ['GET /admin/refund-cases', [Permission.VIEW_REFUND_CASES]],
         ['GET /admin/refund-cases/summary', [Permission.VIEW_REFUND_CASES]],
+        ['GET /admin/refund-cases/shops', [Permission.VIEW_REFUND_CASES]],
         ['GET /admin/refund-cases/:id', [Permission.VIEW_REFUND_CASES]],
         ['POST /admin/refund-cases/:id/override', [Permission.OVERRIDE_REFUND_CASE]],
       ]),
     );
-    expect(adm).toHaveLength(4);
+    expect(adm).toHaveLength(5);
     // no refund-case route is an approval action: nobody holds APPROVE scope on these permissions
     expect(adm.concat(own).some((r) => r.approval)).toBe(false);
     for (const [ctrl, statics, param] of [
-      ['AdminRefundCasesController', ['list', 'summary'], 'get'],
+      ['AdminRefundCasesController', ['list', 'summary', 'shops'], 'get'],
       ['RefundCasesController', ['asBuyer', 'asSeller'], 'get'],
     ] as const) {
       const cls = routes.find((r) => r.controller === ctrl)!.cls.prototype as Record<string, unknown>;

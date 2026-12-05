@@ -69,6 +69,15 @@ export class AdminRefundCasesController {
     return this.cases.summary(parseRefundCaseFilter(q), user.roles, user.id);
   }
 
+  @Get('shops')
+  @RequirePermissions(Permission.VIEW_REFUND_CASES)
+  @ApiOperation({
+    summary: 'Shop picker of the refund filters: shops that have refund cases, searched by name (max 20)',
+  })
+  shops(@CurrentUser() user: AuthUser, @Query('q') q?: string) {
+    return this.cases.listCaseShops(typeof q === 'string' ? q : '', user.roles, user.id);
+  }
+
   @Get(':id')
   @RequirePermissions(Permission.VIEW_REFUND_CASES)
   @ApiOperation({ summary: 'Refund case detail with the full event history' })

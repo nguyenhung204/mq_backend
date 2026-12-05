@@ -234,6 +234,22 @@ export class RefundCasesService {
     };
   }
 
+  /** Name search for the shop filter (CS has no access to the admin shop list). */
+  async listCaseShops(q: string, roles: readonly UserRole[], actorId: string) {
+    // N1: a staff account bound to a shop is offered that shop only
+    const bound = await this.rma.staffShopLimit(actorId, [...roles]);
+    const items: Array<{ id: string; name: string }> = await this.dataSource.query(
+      `SELECT s.id, s.name FROM shops s
+        WHERE EXISTS (SELECT 1 FROM refund_cases c WHERE c.shop_id = s.id)
+          AND ($1::uuid IS NULL OR s.id = $1::uuid)
+          AND strpos(lower(s.name), lower($2)) > 0
+        ORDER BY s.name, s.id
+        LIMIT 20`,
+      [bound, q.trim().slice(0, 200)],
+    );
+    return { message: 'Shops retrieved successfully', data: { items } };
+  }
+
   private async page(
     f: RefundCaseFilter,
     page: PaginationInput,
