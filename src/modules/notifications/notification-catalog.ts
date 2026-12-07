@@ -804,7 +804,7 @@ export const NOTIFICATION_CATALOG: Record<
     'commission',
     [PAYOUT_OPS],
     'Dividend settlement blocked',
-    'A quarterly dividend settlement cannot proceed (an account keeps failing, or the fx rate is unusable) and needs a review.',
+    'A quarterly dividend settlement cannot proceed (an account keeps failing) and needs a review.',
   ),
   [NotificationType.MLM_RANK_UPDATED]: sys(
     'mlm',

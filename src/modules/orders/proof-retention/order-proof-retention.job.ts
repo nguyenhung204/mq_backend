@@ -39,7 +39,7 @@ export class OrderProofRetentionJob {
    * Daily 03:00 GMT+8.
    * Payment proofs (R7, C1-5): purge from the day after the 2-year anniversary of the
    * order's completion (DELIVERED) or cancel/refund date; ONE notice 30 days before that day.
-   * RMA evidence / refund proofs: 30/45-day reminders, 60-day purge from upload.
+   * RMA evidence / refund proofs: reminders 30 and 15 days before, purge 2 years after upload.
    */
   @Cron('0 3 * * *', { timeZone: SETTLEMENT_IANA_TZ })
   async runDailyRetention(): Promise<void> {

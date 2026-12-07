@@ -37,8 +37,6 @@ const at = (iso: string) => new Date(iso);
       env.notify as never,
       env.audit as never,
       env.gateway as never,
-      { getLatestRates: async () => ({ rates: { USD: 1 / 32 } }) } as never,
-      { getPointUsdValue: async () => 0.99999 } as never,
       policy,
     );
   }, 60000);
@@ -89,10 +87,13 @@ const at = (iso: string) => new Date(iso);
     await expect(policy.assertAllowed(u, 100_000n, at('2026-10-10T04:00:00Z'))).rejects.toMatchObject({ code: 'WALLET_WITHDRAW_TOO_SOON' });
   });
 
-  it('the third request of a month is refused, rejected and failed ones counted; the next month opens', async () => {
+  it('the third request of a month is refused, rejected ones counted, failed transfers not; the next month opens', async () => {
     const u = await member();
     await past(u, '2026-10-01T04:00:00Z', PayoutRequestStatus.REJECTED);
-    await past(u, '2026-10-15T04:00:00Z', PayoutRequestStatus.PAY_FAILED);
+    await past(u, '2026-10-29T04:00:00Z', PayoutRequestStatus.PAY_FAILED);
+    // the failed one yesterday takes no slot and starts no 14-day gap
+    expect(await policy.rules(u, at('2026-10-30T04:00:00Z'))).toMatchObject({ usedThisMonth: 1, blockedBy: null, nextAllowedDate: null });
+    await past(u, '2026-10-15T04:00:00Z', PayoutRequestStatus.REJECTED);
     expect(await policy.rules(u, at('2026-10-30T04:00:00Z'))).toMatchObject({ usedThisMonth: 2, blockedBy: 'MONTH', nextAllowedDate: '2026-11-01' });
     await expect(policy.assertAllowed(u, 100_000n, at('2026-10-30T04:00:00Z'))).rejects.toMatchObject({ code: 'WALLET_WITHDRAW_MONTHLY_LIMIT' });
     expect(await policy.rules(u, at('2026-11-01T04:00:00Z'))).toMatchObject({ usedThisMonth: 0, blockedBy: null });

@@ -16,8 +16,6 @@ import {
   oc,
   openMoneyEnv,
   oraclePointsCents,
-  PEG,
-  USD_PER_TWD,
   withdraw,
 } from './wallet-money.fixture';
 
@@ -58,7 +56,7 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
   });
   afterEach(async () => {
     jest.restoreAllMocks();
-    const pointsFor = (twd: bigint) => oraclePointsCents(twd, PEG, USD_PER_TWD);
+    const pointsFor = (twd: bigint) => oraclePointsCents(twd);
     expect(await globalViolations(env.ds, { pointsFor })).toEqual([]);
   });
 
@@ -155,7 +153,7 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
     await env.commission.creditIdempotent(input);
     await env.commission.creditIdempotent(input);
     expect(await env.ds.getRepository(WalletTransaction).countBy({ userId: u })).toBe(1);
-    expect(oc((await balances(env, u)).avail)).toBe(oraclePointsCents(oc('3200.00'), PEG, USD_PER_TWD));
+    expect(oc((await balances(env, u)).avail)).toBe(oraclePointsCents(oc('3200.00')));
   });
 
   it('process: wallet settlement crashes AFTER the bank paid -> PAID_UNRECONCILED, gateway ref kept, frozen funds intact, nothing re-sendable; ops resolve closes it once', async () => {

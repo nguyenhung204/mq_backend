@@ -5,8 +5,6 @@ import { NotificationType } from '../../common/constants/notification-type';
 import { WalletTxReason } from '../../common/constants/wallet.constants';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { isQuarterPeriodKey } from '../commission/settlement-time';
-import { FinanceConfigService } from '../finance/config/finance-config.service';
-import { FxService } from '../fx/fx.service';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
@@ -19,7 +17,6 @@ import { fromQuarterCodeToKey, isValidFromQuarterCode } from './dividend-from-qu
 import {
   dividendAutoCreditDisabled,
   dividendAutoCreditFromRequired,
-  dividendFxRateUnusable,
   dividendQuarterBeforeStart,
   dividendInvalid,
   dividendQuarterNotLocked,
@@ -35,8 +32,6 @@ export const ITEM_REF_TYPE = 'dividend_settlement_item';
 const PAGE = 200;
 /** consecutive failed runs of one item after which the admins are alerted (the settlement stays RUNNING, a fix can resume it) */
 export const MAX_ITEM_ATTEMPTS = 5;
-/** the fx rate used for the points conversion may be at most this old at the snapshot instant */
-export const FX_MAX_AGE_DAYS = 7;
 type ActorLike = { id: string | null; email?: string | null } | undefined;
 /** audit actor: the signed-in user of the run route, or SYSTEM for the cron */
 const actorOf = (a: ActorLike) => ({ actorId: a?.id ?? null, actorEmail: a?.email ?? 'SYSTEM' });
@@ -51,8 +46,6 @@ export type SettlementOutcome =
   | 'FROM_REQUIRED'
   /** the quarter is earlier than dividendAutoCreditFromQuarter */
   | 'BEFORE_START'
-  /** the fx rate is missing, invalid or stale: no snapshot is made */
-  | 'FX_REFUSED'
   | 'NOT_LOCKED'
   | 'COMPLETED'
   | 'ALREADY_COMPLETED'
@@ -98,7 +91,7 @@ const emptyResult = (quarter: string, outcome: SettlementOutcome): SettlementRun
 
 /**
  * C5: automatic dividend credit. For a LOCKED quarter the report is frozen ONCE into dividend_settlements / items (BigInt
- * TWD cents; points derived with the fx rate and peg captured at that moment), then every account is credited in its OWN
+ * TWD cents; 1 point = 1 TWD), then every account is credited in its OWN
  * transaction: claim the PENDING item with a conditional UPDATE, credit the wallet through WalletLedgerService, set the wallet
  * transaction id. A crash anywhere rolls the whole account back, so a rerun neither pays twice nor skips an account.
  *
@@ -119,8 +112,6 @@ export class DividendSettlementService {
     private readonly report: DividendReportService,
     private readonly locks: DividendLockService,
     private readonly wallet: WalletLedgerService,
-    private readonly fx: FxService,
-    private readonly financeConfig: FinanceConfigService,
     private readonly notify: WalletNotifyService,
     private readonly audit: AuditLogger,
   ) {}
@@ -183,7 +174,7 @@ export class DividendSettlementService {
       if ((await this.gate(this.dataSource, quarter)) !== 'OK') break;
       try {
         const r = await this.runQuarter(quarter);
-        if (r.outcome === 'DISABLED' || r.outcome === 'FROM_REQUIRED' || r.outcome === 'FX_REFUSED') break;
+        if (r.outcome === 'DISABLED' || r.outcome === 'FROM_REQUIRED') break;
         if (r.outcome !== 'NOT_LOCKED' && r.outcome !== 'BEFORE_START') out.push(r);
       } catch (err) {
         this.audit.error({
@@ -300,30 +291,12 @@ export class DividendSettlementService {
     quarter: string,
     lockAt: Date,
     actor?: Pick<AuthUser, 'id' | 'email'>,
-  ): Promise<{ row: SettlementRow; created: boolean } | Exclude<Gate, 'OK'> | 'FX_REFUSED'> {
-    // the fx rate FIRST: an unusable rate refuses the snapshot before anything is computed or written
-    let fxRate = Number.NaN;
-    let fxAsOf = new Date(Number.NaN);
-    try {
-      const latest = await this.fx.getLatestRates();
-      fxRate = Number(latest.rates.USD);
-      fxAsOf = new Date(latest.asOf);
-    } catch {
-      /* missing rows: judged below */
-    }
-    const fxProblem = this.fxProblem(fxRate, fxAsOf);
-    if (fxProblem) {
-      await this.refuseFx(quarter, fxProblem, fxRate, fxAsOf, actor);
-      return 'FX_REFUSED';
-    }
+  ): Promise<{ row: SettlementRow; created: boolean } | Exclude<Gate, 'OK'>> {
     const rep = await this.report.report(quarter);
     if (rep.quarter !== quarter || rep.locked !== true) throw dividendQuarterNotLocked(quarter, lockAt);
-    const pointUsdValue = await this.financeConfig.getPointUsdValue();
-    if (!(pointUsdValue > 0)) throw new Error('Missing point value for the dividend snapshot');
-
     const poolCents = BigInt(rep.totals.poolCents);
     const remainderCents = BigInt(rep.remainder.cents);
-    const items = buildSnapshotItems(rep.byAccount, fxRate, pointUsdValue);
+    const items = buildSnapshotItems(rep.byAccount);
     const balanced = isBalanced(poolCents, remainderCents, items.map((i) => i.amountTwdCents));
     const hash = snapshotHash({
       quarter,
@@ -331,8 +304,6 @@ export class DividendSettlementService {
       remainderCents,
       taxBps: rep.tax.rateBps,
       rateIntervals: rep.byRateInterval,
-      fxRate,
-      pointUsdValue,
       items,
     });
 
@@ -346,8 +317,8 @@ export class DividendSettlementService {
       const status = balanced ? 'RUNNING' : 'FAILED';
       const inserted: Array<{ id: string }> = await em.query(
         `INSERT INTO dividend_settlements (quarter, status, pool_cents, remainder_cents, total_slots, item_count, tax_bps, rate_intervals,
-                                           fx_rate, point_usd_value, lock_at, snapshot_at, report_hash, finished_at, meta)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15::jsonb)
+                                           lock_at, snapshot_at, report_hash, finished_at, meta)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13::jsonb)
          ON CONFLICT (quarter) DO NOTHING RETURNING id`,
         [
           quarter,
@@ -358,8 +329,6 @@ export class DividendSettlementService {
           balanced ? items.length : 0,
           rep.tax.rateBps,
           JSON.stringify(rep.byRateInterval),
-          fxRate,
-          pointUsdValue,
           lockAt,
           this.now(),
           hash,
@@ -396,7 +365,7 @@ export class DividendSettlementService {
         ...actorOf(actor),
         resourceType: 'dividend_settlement',
         resourceId: made.row.id,
-        meta: { quarter, poolCents: poolCents.toString(), remainderCents: remainderCents.toString(), items: items.length, fxRate, pointUsdValue, lockAt: lockAt.toISOString(), reportHash: hash },
+        meta: { quarter, poolCents: poolCents.toString(), remainderCents: remainderCents.toString(), items: items.length, lockAt: lockAt.toISOString(), reportHash: hash },
       });
       if (!balanced) await this.alertFailed(made.row.id, quarter, 'snapshot does not balance: items + remainder <> pool', actor);
     }
@@ -430,10 +399,10 @@ export class DividendSettlementService {
     const outcome = await this.dataSource.transaction(async (em): Promise<{ r: ItemResult; credited?: CreditedInfo }> => {
       // the switch AND the first quarter are re-read for every account: raising the first quarter past this one stops it at once
       if ((await this.gate(em)) !== 'OK') return { r: 'DISABLED' };
-      const items: Array<{ id: string; quarter: string; user_id: string; amount: string; points: string; fx: number; peg: number; sstatus: string }> =
+      const items: Array<{ id: string; quarter: string; user_id: string; amount: string; points: string; sstatus: string }> =
         await em.query(
           `SELECT i.id, i.quarter, i.user_id, i.amount_twd_cents::text AS amount, i.points::text AS points,
-                  s.fx_rate AS fx, s.point_usd_value AS peg, s.status AS sstatus
+                  s.status AS sstatus
              FROM dividend_settlement_items i JOIN dividend_settlements s ON s.quarter = i.quarter
             WHERE i.id = $1 AND i.status = 'PENDING'`,
           [itemId],
@@ -488,8 +457,6 @@ export class DividendSettlementService {
             payoutAmountTwd: Number(BigInt(item.amount)) / 100,
             amountTwdCents: item.amount,
             points,
-            fxRateTwdUsd: item.fx,
-            pointUsdValue: item.peg,
           },
         },
         em,
@@ -616,43 +583,6 @@ export class DividendSettlementService {
     }
   }
 
-  /** Why the fx rate cannot be used, or null when it is fine: missing / invalid, or older than FX_MAX_AGE_DAYS at the snapshot instant. */
-  private fxProblem(rate: number, asOf: Date): 'MISSING_OR_INVALID' | 'STALE' | null {
-    if (!Number.isFinite(rate) || !(rate > 0)) return 'MISSING_OR_INVALID';
-    if (Number.isNaN(asOf.getTime()) || asOf.getTime() <= 0) return 'MISSING_OR_INVALID'; // epoch 0 = no rate row at all
-    if (this.now().getTime() - asOf.getTime() > FX_MAX_AGE_DAYS * 86_400_000) return 'STALE';
-    return null;
-  }
-
-  /** The snapshot is refused: nothing is written; audit + admin alert once per quarter per Asia/Taipei day (the audit row is the dedupe key). */
-  private async refuseFx(quarter: string, problem: string, rate: number, asOf: Date, actor?: ActorLike): Promise<void> {
-    try {
-      const dayStart = new Date(Math.floor((this.now().getTime() + 8 * 3_600_000) / 86_400_000) * 86_400_000 - 8 * 3_600_000);
-      const seen: unknown[] = await this.dataSource.query(
-        `SELECT 1 FROM audit_logs WHERE action = 'admin.dividend.settlement.fx_refused' AND resource_id = $1 AND ts >= $2 LIMIT 1`,
-        [quarter, dayStart],
-      );
-      if (seen.length > 0) return;
-      this.audit.error({
-        action: 'admin.dividend.settlement.fx_refused',
-        outcome: 'denied',
-        ...actorOf(actor),
-        resourceType: 'dividend_settlement',
-        resourceId: quarter,
-        reason: problem,
-        meta: { quarter, rate: Number.isFinite(rate) ? rate : null, rateAsOf: Number.isNaN(asOf.getTime()) ? null : asOf.toISOString(), maxAgeDays: FX_MAX_AGE_DAYS },
-      });
-      await this.notify.toPayoutStaff(
-        'Dividend settlement blocked',
-        `The ${quarter} dividend cannot be settled: the TWD to USD rate is ${problem === 'STALE' ? `older than ${FX_MAX_AGE_DAYS} days` : 'missing or invalid'}. Set a fresh rate; the next hourly run retries.`,
-        NotificationType.DIVIDEND_SETTLEMENT_BLOCKED,
-        { quarter, reason: `FX_${problem}` },
-      );
-    } catch {
-      /* the refusal itself (nothing written) is what matters; the alert is best effort */
-    }
-  }
-
   /** One more failed run for an item (persisted). At MAX_ITEM_ATTEMPTS the admins are alerted ONCE per settlement; the settlement stays RUNNING. */
   private async recordItemFailure(itemId: string, quarter: string, message: string, actor?: ActorLike): Promise<void> {
     try {
@@ -705,7 +635,7 @@ export class DividendSettlementService {
 
   /**
    * The run route: the same run, but every refusal is an HTTP error (409 switch off / first quarter missing / quarter before it / not
-   * locked / fx unusable / settlement FAILED). A refused manual run leaves NO audit row (logic sheet #43), apart from the once-a-day fx_refused alert row; a no-op rerun of a
+   * locked / settlement FAILED). A refused manual run leaves NO audit row (logic sheet #43); a no-op rerun of a
    * COMPLETED quarter does. While the switch is OFF there is only an ordinary log line (INV-D1).
    */
   async runQuarterStrict(quarter: string, actor: Pick<AuthUser, 'id' | 'email'>): Promise<SettlementRunResult> {
@@ -725,9 +655,6 @@ export class DividendSettlementService {
     const result = await this.runQuarter(quarter, actor);
     if (result.outcome === 'ALREADY_COMPLETED') {
       this.audit.info({ action: 'admin.dividend.settlement.run', outcome: 'success', ...actorOf(actor), resourceType: 'dividend_settlement', resourceId: result.settlementId ?? quarter, meta: { trigger: 'manual', ...result } });
-    }
-    if (result.outcome === 'FX_REFUSED') {
-      throw dividendFxRateUnusable();
     }
     if (result.outcome === 'DISABLED' || result.outcome === 'FROM_REQUIRED' || result.outcome === 'BEFORE_START') {
       this.refuseGate(result.outcome, quarter, await this.autoCreditState());

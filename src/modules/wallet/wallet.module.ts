@@ -3,11 +3,9 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { RbacModule } from '../../common/rbac/rbac.module';
 import { AuthModule } from '../auth/auth.module';
 import { MailModule } from '../../infra/mail/mail.module';
-import { FxModule } from '../fx/fx.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { UsersModule } from '../users/users.module';
 import { MlmModule } from '../mlm/mlm.module';
-import { FinanceModule } from '../finance/finance.module';
 import { AdminWalletController } from './admin-wallet.controller';
 import { AdminWalletPayoutsController } from './admin-wallet-payouts.controller';
 import { PayoutRequest } from './entities/payout-request.entity';
@@ -33,10 +31,8 @@ import { SettingsModule } from '../settings/settings.module';
     MailModule,
     NotificationsModule,
     RbacModule,
-    FxModule,
     RegionsModule,
     SettingsModule,
-    forwardRef(() => FinanceModule),
   ],
   controllers: [
     WalletController,

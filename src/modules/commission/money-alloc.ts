@@ -74,6 +74,36 @@ export function evenWholeShare(pool: number, n: number): number {
   return Math.floor(Math.round(pool * 100) / (n * 100));
 }
 
+/**
+ * MQ-12: whole units for the lines of ONE bonus that is cut once, on its sum. Each line is worth volume * (rate - deduct)
+ * (computed exactly); the lines get floor(sum) together: each its own whole part, then one more unit to the largest
+ * fractions (ties: earlier line) until the sum is reached.
+ */
+export function wholeSharesOfSum(lines: Array<{ volume: number; rate: number; deduct: number }>): number[] {
+  const parts = lines.map((l) => {
+    const a = toDecimalParts(l.volume);
+    const r = toDecimalParts(l.rate);
+    const d = toDecimalParts(l.deduct);
+    const rs = Math.max(r.scale, d.scale);
+    const net = r.digits * 10n ** BigInt(rs - r.scale) - d.digits * 10n ** BigInt(rs - d.scale);
+    return { num: net > 0n ? a.digits * net : 0n, scale: a.scale + rs };
+  });
+  const scale = parts.reduce((m, p) => Math.max(m, p.scale), 0);
+  const one = 10n ** BigInt(scale);
+  const exact = parts.map((p) => p.num * 10n ** BigInt(scale - p.scale));
+  const out = exact.map((e) => e / one);
+  let left = exact.reduce((s, e) => s + e, 0n) / one - out.reduce((s, w) => s + w, 0n);
+  const byFraction = exact
+    .map((e, i) => ({ i, frac: e % one }))
+    .sort((x, y) => (x.frac === y.frac ? x.i - y.i : x.frac > y.frac ? -1 : 1));
+  for (const { i } of byFraction) {
+    if (left <= 0n) break;
+    out[i] += 1n;
+    left -= 1n;
+  }
+  return out.map(Number);
+}
+
 export function previousYearMonthUtc(yearMonth: string): string {
   const [y, m] = yearMonth.split('-').map(Number);
   const d = new Date(Date.UTC(y, m - 2, 1));

@@ -47,7 +47,7 @@ const URL = process.env.TEST_DB_URL;
       asOf: asOf.toISOString(),
     }); },
   };
-  const financeStub = { getPointUsdValue: async () => 1, getGlobalFundPercent: async () => 0.02 };
+  const financeStub = { getGlobalFundPercent: async () => 0.02 };
   const rankConfigStub = { getRateTable: async () => new Map(), getGlobalFundTiers: async () => TIERS };
   const actor = { id: randomUUID(), email: 'acc@mq.test' };
 
@@ -73,7 +73,6 @@ const URL = process.env.TEST_DB_URL;
     walletLedger = new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction));
     const commissions = new CommissionLedgerService(
       ds.getRepository(CommissionLedger), walletLedger, notify as never, audit as never,
-      fxStub as never, financeStub as never,
     );
     job = new QuarterlyGlobalFundJob(
       ds.getRepository(Order), ds.getRepository(User), ds.getRepository(CommissionLedger),

@@ -203,7 +203,6 @@ const URL = process.env.TEST_DB_URL;
         paidTotal: { cents: '30000', amount: '300.00' },
         companyRetained: { cents: '0', amount: '0.00' },
         counts: { pending: 0, credited: 1, skippedZero: 0, skippedNoWallet: 0 },
-        fxRateTwdUsd: 0.0312,
         taxBps: 0,
       });
       expect(res.body.data[0].reportHash).toMatch(/^[0-9a-f]{64}$/);
@@ -249,7 +248,7 @@ const URL = process.env.TEST_DB_URL;
         quarter: Q3,
         slots: 5,
         amountTwd: { cents: '500000', amount: '5000.00' },
-        points: '156.00',
+        points: '5000.00',
         status: 'CREDITED',
         settlementStatus: 'COMPLETED',
       });

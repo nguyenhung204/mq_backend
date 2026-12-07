@@ -16,6 +16,7 @@ import { SubAccountsCoreService } from '../../modules/sub-accounts/sub-accounts-
 import { User } from '../../modules/users/entities/user.entity';
 import { UsersRepository } from '../../modules/users/users.repository';
 import { UsersService } from '../../modules/users/users.service';
+import { PayoutRequest } from '../../modules/wallet/entities/payout-request.entity';
 import { Wallet } from '../../modules/wallet/entities/wallet.entity';
 import { WalletTransaction } from '../../modules/wallet/entities/wallet-transaction.entity';
 import { WalletLedgerService } from '../../modules/wallet/wallet-ledger.service';
@@ -27,6 +28,7 @@ export const SUB_ACCOUNT_ENTITIES = [
   MlmClosure,
   Wallet,
   WalletTransaction,
+  PayoutRequest,
   SystemSetting,
   SystemSettingHistory,
   Region,

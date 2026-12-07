@@ -26,11 +26,6 @@ import {
   WalletTxDirection,
   WalletTxReason,
 } from '../common/constants/wallet.constants';
-import { FX_SEED_RATES } from '../common/constants/currency.constants';
-import {
-  convertCommissionTwdToPoints,
-  POINT_USD_VALUE,
-} from '../modules/commission/points-conversion';
 import {
   calcTwoNodeTeamPay,
   resolveReferralRate,
@@ -301,14 +296,11 @@ async function creditCommissionIdempotent(
   }
 
   const amountTwd = money(input.payout);
-  const fxUsd = FX_SEED_RATES.USD;
-  const points = convertCommissionTwdToPoints(input.payout, fxUsd);
+  const points = Math.floor(input.payout); // 1 point = 1 TWD
   const amountPts = money(points);
   const pointsMeta = {
     payoutAmountTwd: input.payout,
     points,
-    fxRateTwdUsd: fxUsd,
-    pointUsdValue: POINT_USD_VALUE,
     currency: 'PTS' as const,
   };
   const hold = isCommissionPayoutHeld();

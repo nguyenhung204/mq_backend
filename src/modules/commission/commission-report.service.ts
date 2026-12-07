@@ -168,10 +168,9 @@ export class CommissionReportService {
       ...pendingGlobal,
     ]);
 
-    // MQ-03: what truncation left with the company in this period (TWD of the bonuses, and parts of a point)
-    const [diff]: Array<{ twd: string; points: string }> = await this.ledger.query(
-      `SELECT COALESCE(SUM((cl.meta->'rounding'->>'diffTwdCents')::bigint), 0)::text AS twd,
-              COALESCE(SUM((cl.meta->'rounding'->>'diffPointsCents')::bigint), 0)::text AS points
+    // MQ-03: what truncation left with the company in this period
+    const [diff]: Array<{ twd: string }> = await this.ledger.query(
+      `SELECT COALESCE(SUM((cl.meta->'rounding'->>'diffTwdCents')::bigint), 0)::text AS twd
          FROM commission_ledger cl LEFT JOIN orders o ON o.id = cl.source_order_id
         WHERE ${roundingAppliesSql('cl', 'o')}
           AND ((cl.type = $1 AND o.sales_eligible_at >= $3 AND o.sales_eligible_at < $4)
@@ -334,10 +333,7 @@ export class CommissionReportService {
       globalFundPercent: globalFundPercent * 100,
       globalPoolPerTier: globalPoolPerTier.toFixed(2),
       grandTotalPayout: grandTotal.toFixed(2),
-      roundingDifference: {
-        twd: fromCents(BigInt(diff?.twd ?? 0)),
-        points: fromCents(BigInt(diff?.points ?? 0)),
-      },
+      roundingDifference: { twd: fromCents(BigInt(diff?.twd ?? 0)) },
       pendingAmount: pendingSummary.pendingAmount,
       pending: pendingSummary.pending,
       kpi,

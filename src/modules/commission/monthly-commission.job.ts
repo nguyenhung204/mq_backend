@@ -20,6 +20,7 @@ import { SettingsService } from '../settings/settings.service';
 import { User } from '../users/entities/user.entity';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { CommissionLedgerService } from './commission-ledger.service';
+import { wholeSharesOfSum } from './money-alloc';
 import { calcDifferential } from './differential.engine';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { recordBaseOrders } from './base-orders';
@@ -484,6 +485,8 @@ export class MonthlyCommissionJob {
    * TEAM + A3: for each member with personal PV, walk the full upline chain.
    * Volume = personal purchases of the leaf; the leaf does NOT earn Team on
    * their own orders (includeSelf=false). Uplines compress against the leaf's %.
+   * MQ-12: a beneficiary's bonus is the sum of the month over all leaves, cut to whole TWD ONCE. It is still written
+   * as one row per leaf (refunds are taken back per buyer); the rows share the whole amount of the sum.
    */
   async payTeamBonuses(yearMonth: string, baseRunId: string | null = null): Promise<void> {
     const snaps = await this.snapshots.find({ where: { yearMonth } });
@@ -492,7 +495,10 @@ export class MonthlyCommissionJob {
     const byId = new Map(users.map((u) => [u.id, u]));
     const rateTable = await this.rankConfig.getRateTable();
 
-    for (const leaf of users) {
+    type TeamLine = { leaf: User; personalPv: number; ranks: number[]; r: ReturnType<typeof calcDifferential>[number] };
+    const byBeneficiary = new Map<string, TeamLine[]>();
+    // a fixed order, so a retried run shares the units out the same way
+    for (const leaf of [...users].sort((a, b) => (a.id < b.id ? -1 : 1))) {
       const personalPv = Number(snapByUser.get(leaf.id)?.personalPv ?? 0);
       if (personalPv <= 0) continue;
 
@@ -513,16 +519,29 @@ export class MonthlyCommissionJob {
         rateTable,
       });
       for (const r of results) {
-        if (r.pay <= 0) continue;
-        const beneficiary = chain[r.index];
+        if (r.differential <= 0) continue;
+        const id = chain[r.index].id;
+        const lines = byBeneficiary.get(id) ?? [];
+        byBeneficiary.set(id, lines);
+        lines.push({ leaf, personalPv, ranks, r });
+      }
+    }
+
+    for (const [beneficiaryId, lines] of byBeneficiary) {
+      const shares = wholeSharesOfSum(
+        lines.map((l) => ({ volume: l.personalPv, rate: l.r.rate, deduct: l.r.deduct })),
+      );
+      for (const [i, { leaf, personalPv, ranks, r }] of lines.entries()) {
+        if (r.pay <= 0 && shares[i] <= 0) continue;
         await this.commissions.creditIdempotent({
           type: CommissionType.TEAM,
-          beneficiaryUserId: beneficiary.id,
+          beneficiaryUserId: beneficiaryId,
           beneficiaryRank: ranks[r.index],
           payoutAmount: r.pay,
+          payableTwd: shares[i],
           baseAmount: personalPv,
           ratePercent: r.differential * 100,
-          idempotencyKey: `TEAM:${yearMonth}:${beneficiary.id}:leaf:${leaf.id}`,
+          idempotencyKey: `TEAM:${yearMonth}:${beneficiaryId}:leaf:${leaf.id}`,
           branchRootUserId: leaf.id,
           periodYearMonth: yearMonth,
           meta: {

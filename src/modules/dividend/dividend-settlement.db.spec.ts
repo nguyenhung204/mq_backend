@@ -1,7 +1,8 @@
 import 'reflect-metadata';
-import { openDividendSettlementDb, DividendSettlementKit, Q3, KIT_FX, KIT_PEG } from '../../common/testing/dividend-settlement-kit';
+import { openDividendSettlementDb, DividendSettlementKit, Q3 } from '../../common/testing/dividend-settlement-kit';
 import { NotificationType } from '../../common/constants/notification-type';
 import { snapshotHash } from './dividend-settlement-calc';
+import { PointsAreTwd1724880000000 } from '../../database/migrations/1724880000000-PointsAreTwd';
 import { DividendSettlements1724830000000 } from '../../database/migrations/1724830000000-DividendSettlements';
 
 /**
@@ -13,7 +14,7 @@ const URL = process.env.TEST_DB_URL;
 (URL ? describe : describe.skip)('dividend auto credit on real Postgres (C5)', () => {
   jest.setTimeout(180000);
   let kit: DividendSettlementKit;
-  const pointsOracle = (twd: number) => Math.floor((twd * KIT_FX) / KIT_PEG).toFixed(2); // MQ-03: whole points, cut
+  const pointsOracle = (twd: number) => Math.floor(twd).toFixed(2); // 1 point = 1 TWD, cut to whole
 
   beforeAll(async () => {
     kit = await openDividendSettlementDb('t_c5');
@@ -56,6 +57,7 @@ const URL = process.env.TEST_DB_URL;
       expect(await kit.ds.query(`SELECT proname FROM pg_proc WHERE proname LIKE 'dividend_settlement%' AND pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())`)).toEqual([]);
       await m.up(qr);
       await m.up(qr);
+      await new PointsAreTwd1724880000000().up(qr);
       await qr.release();
       const trg = await kit.ds.query(
         `SELECT tgname FROM pg_trigger WHERE tgrelid IN ('dividend_settlements'::regclass, 'dividend_settlement_items'::regclass) AND NOT tgisinternal ORDER BY 1`,
@@ -73,7 +75,7 @@ const URL = process.env.TEST_DB_URL;
       await kit.service.runQuarter(Q3);
       const s = await settlement();
       expect(s.status).toBe('COMPLETED');
-      for (const set of ["pool_cents = pool_cents + 1", "remainder_cents = remainder_cents + 1", "item_count = 0", "fx_rate = 1", "point_usd_value = 1", "tax_bps = 5", "report_hash = repeat('a', 64)", "lock_at = now()", "snapshot_at = now()", "rate_intervals = '[]'::jsonb", "total_slots = 1"]) {
+      for (const set of ["pool_cents = pool_cents + 1", "remainder_cents = remainder_cents + 1", "item_count = 0", "tax_bps = 5", "report_hash = repeat('a', 64)", "lock_at = now()", "snapshot_at = now()", "rate_intervals = '[]'::jsonb", "total_slots = 1"]) {
         await expect(kit.ds.query(`UPDATE dividend_settlements SET ${set} WHERE quarter = $1`, [Q3])).rejects.toThrow(/immutable/);
       }
       await expect(kit.ds.query(`UPDATE dividend_settlements SET status = 'RUNNING' WHERE quarter = $1`, [Q3])).rejects.toThrow(/cannot change/);
@@ -245,7 +247,6 @@ const URL = process.env.TEST_DB_URL;
         expect(await kit.count('wallet_transactions')).toBe(before.tx);
         expect(await kit.count('audit_logs')).toBe(before.audit);
         expect(await kit.ds.query(`SELECT md5(string_agg(w::text, '|' ORDER BY id)) AS h FROM wallets w`)).toEqual(before.wallets);
-        expect(kit.ctx.fx.calls).toBe(0);
         expect(kit.ctx.notify.toUser).not.toHaveBeenCalled();
         expect(kit.ctx.notify.toPayoutStaff).not.toHaveBeenCalled();
       }
@@ -307,7 +308,7 @@ const URL = process.env.TEST_DB_URL;
       const r = await kit.service.runQuarter(Q3);
       expect(r).toMatchObject({ outcome: 'COMPLETED', snapshotCreated: true, credited: 2, skipped: 0, pending: 0, errors: 0 });
       const s = await settlement();
-      expect(s).toMatchObject({ status: 'COMPLETED', pool: '10000000', rem: '0', paid: '10000000', item_count: 2, total_slots: 100, tax_bps: 0, fx_rate: KIT_FX, point_usd_value: KIT_PEG });
+      expect(s).toMatchObject({ status: 'COMPLETED', pool: '10000000', rem: '0', paid: '10000000', item_count: 2, total_slots: 100, tax_bps: 0, fx_rate: null, point_usd_value: null });
       expect(s.report_hash).toMatch(/^[0-9a-f]{64}$/);
       const stored = await items();
       expect(
@@ -317,8 +318,6 @@ const URL = process.env.TEST_DB_URL;
           remainderCents: BigInt(s.rem),
           taxBps: s.tax_bps,
           rateIntervals: s.rate_intervals,
-          fxRate: s.fx_rate,
-          pointUsdValue: s.point_usd_value,
           items: stored.map((x) => ({ userId: x.user_id, slots: x.slots, amountTwdCents: BigInt(x.cents), points: x.points, status: 'PENDING' as const })),
         }),
       ).toBe(s.report_hash); // the hash really covers the stored figures
@@ -328,13 +327,14 @@ const URL = process.env.TEST_DB_URL;
         [5, '500000', pointsOracle(5000), 'CREDITED'],
         [95, '9500000', pointsOracle(95000), 'CREDITED'],
       ]);
-      expect(rows[0].points).toBe('156.00');
+      expect(rows[0].points).toBe('5000.00');
       const txs = await dividendTxs();
       expect(txs).toHaveLength(2);
       for (const [i, tx] of txs.entries()) {
         expect(tx).toMatchObject({ reason: 'DIVIDEND', ref_type: 'dividend_settlement_item', ref_id: rows[i].id, amount: rows[i].points });
         expect(rows[i].wallet_tx_id).toBe(tx.id);
-        expect(tx.meta).toMatchObject({ currency: 'PTS', quarter: Q3, amountTwdCents: rows[i].cents, fxRateTwdUsd: KIT_FX, pointUsdValue: KIT_PEG });
+        expect(tx.meta).toMatchObject({ currency: 'PTS', quarter: Q3, amountTwdCents: rows[i].cents });
+        expect(tx.meta).not.toHaveProperty('fxRateTwdUsd');
       }
       const bal = await kit.ds.query(`SELECT user_id, available_balance::text AS a FROM wallets ORDER BY user_id`);
       expect(bal.map((b: { a: string }) => b.a)).toEqual(rows.map((x) => x.points));
@@ -350,32 +350,32 @@ const URL = process.env.TEST_DB_URL;
       const rows = await items();
       // floor(10000 x slots / 700) whole TWD: 14, 28, 57 TWD -> 99 TWD = 9900 cents, remainder 100 cents
       expect(rows.map((x) => x.cents)).toEqual(['1400', '2800', '5700']);
-      // 14 and 28 TWD are under one point at this rate: SKIPPED_ZERO, kept by the company with the remainder
-      expect(rows.map((x) => x.status)).toEqual(['SKIPPED_ZERO', 'SKIPPED_ZERO', 'CREDITED']);
-      expect(s).toMatchObject({ pool: '10000', rem: '100', paid: '5700' });
+      expect(rows.map((x) => x.status)).toEqual(['CREDITED', 'CREDITED', 'CREDITED']);
+      expect(s).toMatchObject({ pool: '10000', rem: '100', paid: '9900' });
       expect(rows.reduce((a, x) => a + BigInt(x.cents), 0n) + BigInt(s.rem)).toBe(BigInt(s.pool));
       const view = await kit.queries.detail(Q3, { page: 1, pageSize: 10 });
       expect(view.settlement.remainder).toEqual({ cents: '100', amount: '1.00' });
-      expect(view.settlement.companyRetained).toEqual({ cents: '4300', amount: '43.00' });
+      expect(view.settlement.companyRetained).toEqual({ cents: '100', amount: '1.00' });
     });
 
-    it('INV-D5/D8: points follow the stored fx rate and peg (a later rate change does not matter), wallets never negative, items CREDITED = DIVIDEND wallet transactions in TWD and points', async () => {
+    it('acceptance 1.5 (2026-12-07): pool 1,428.57 TWD, 7 and 3 slots of 10 -> 999 and 428 points, remainder 1.57', async () => {
+      await kit.mkOrder('14285.70'); // 10% = 1,428.57
+      await kit.addSlots(await kit.mkUser(10), 7);
+      await kit.addSlots(await kit.mkUser(11), 3);
+      await kit.setSwitch(true);
+      expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'COMPLETED', credited: 2 });
+      expect((await items()).map((x) => x.points)).toEqual(['999.00', '428.00']);
+      expect(await settlement()).toMatchObject({ pool: '142857', rem: '157', paid: '142700' });
+    });
+
+    it('INV-D5/D8: points equal the TWD of each item (no exchange rate is involved), wallets never negative, items CREDITED = DIVIDEND wallet transactions in TWD and points', async () => {
       await world([1, 3, 6, 10, 20]);
-      let n = 0;
-      kit.service.beforeItem = async () => {
-        n += 1;
-        if (n === 3) {
-          kit.ctx.fx.rate = 0.05; // the market moves after the snapshot
-          kit.ctx.peg.value = 1.2;
-        }
-      };
       expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'COMPLETED', credited: 5 });
       const rows = await items();
       const twd = rows.map((x) => Number(BigInt(x.cents) / 100n));
       expect(rows.map((x) => x.points)).toEqual(twd.map(pointsOracle));
       const txs = await dividendTxs();
       expect(txs.map((t) => t.amount)).toEqual(rows.map((x) => x.points));
-      expect(kit.ctx.fx.calls).toBe(1); // fx read once for the whole quarter
       const [neg] = await kit.ds.query(`SELECT COUNT(*)::int AS n FROM wallets WHERE available_balance < 0 OR frozen_balance < 0`);
       expect(neg.n).toBe(0);
       const [rec] = await kit.ds.query(
@@ -485,7 +485,7 @@ const URL = process.env.TEST_DB_URL;
   });
 
   describe('INV-D4: the snapshot is frozen', () => {
-    it('orders, refunds, slots, tax and the fx market that change after the snapshot do not change what is paid', async () => {
+    it('orders, refunds, slots and tax that change after the snapshot do not change what is paid', async () => {
       await world([5, 20, 75]);
       let n = 0;
       kit.service.beforeItem = async () => {
@@ -496,14 +496,12 @@ const URL = process.env.TEST_DB_URL;
       kit.service.beforeItem = null;
       const frozen = await items();
       const s0 = await settlement();
-      // the world moves: a full refund, more sales, new slot holders, tax on, a new fx rate
+      // the world moves: a full refund, more sales, new slot holders, tax on
       await kit.ds.query(`UPDATE orders SET status = 'REFUNDED'`);
       await kit.mkOrder('9000000.00');
       await kit.addSlots(await kit.mkUser(40), 500);
       await kit.addSlots(kit.U(10), 50, Q3);
       await kit.ds.query(`INSERT INTO system_settings (key, value) VALUES ('taxEnabled', 'true'::jsonb), ('taxRatePercent', '5'::jsonb)`);
-      kit.ctx.fx.rate = 0.9;
-      kit.ctx.peg.value = 2;
       const live = await kit.report.report(Q3);
       expect(live.totals.poolCents).not.toBe(Number(s0.pool)); // the live report really moved
       await kit.setSwitch(true);
@@ -511,7 +509,7 @@ const URL = process.env.TEST_DB_URL;
       const after = await items();
       expect(after.map((x) => [x.user_id, x.slots, x.cents, x.points])).toEqual(frozen.map((x) => [x.user_id, x.slots, x.cents, x.points]));
       const s1 = await settlement();
-      expect([s1.pool, s1.rem, s1.report_hash, s1.tax_bps, s1.fx_rate, s1.point_usd_value]).toEqual([s0.pool, s0.rem, s0.report_hash, s0.tax_bps, s0.fx_rate, s0.point_usd_value]);
+      expect([s1.pool, s1.rem, s1.report_hash, s1.tax_bps]).toEqual([s0.pool, s0.rem, s0.report_hash, s0.tax_bps]);
       expect((await dividendTxs()).map((t) => t.amount)).toEqual(frozen.map((x) => x.points));
       expect(after.find((x) => x.user_id === kit.U(40))).toBeUndefined(); // the late slot holder is not in the frozen quarter
     });
@@ -672,13 +670,6 @@ const URL = process.env.TEST_DB_URL;
       expect(await dividendTxs()).toHaveLength(1);
     });
 
-    it('points that round to 0.00 are never credited (a 0.00 transaction would claim a payment that moved nothing)', async () => {
-      await world([1]);
-      kit.ctx.fx.rate = 0.000000001;
-      expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'COMPLETED', credited: 0 });
-      expect((await items())[0]).toMatchObject({ status: 'SKIPPED_ZERO', points: '0.00' });
-      expect(await kit.count('wallet_transactions')).toBe(0);
-    });
   });
 
   describe('FAILED is terminal and loud', () => {
@@ -815,7 +806,7 @@ const URL = process.env.TEST_DB_URL;
       expect(kit.ctx.notify.toUser).toHaveBeenCalledTimes(2);
       const call = kit.ctx.notify.toUser.mock.calls.find((c) => c[0] === kit.U(10))!;
       expect(call[3]).toBe(NotificationType.DIVIDEND_CREDITED);
-      expect(call[4]).toMatchObject({ quarter: Q3, amountTwd: '5000.00', points: '156.00' });
+      expect(call[4]).toMatchObject({ quarter: Q3, amountTwd: '5000.00', points: '5000.00' });
     });
 
     it('a notification that throws never undoes or blocks a payment', async () => {

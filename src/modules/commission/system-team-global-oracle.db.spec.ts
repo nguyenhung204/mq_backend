@@ -41,7 +41,8 @@ import { QuarterlyGlobalFundJob } from './quarterly-global-fund.job';
  *            (an upline whose rank is not above everything below earns 0 - compression)
  *  R-TEAM-3  [CR1111 line 11/35, SPEC 13.2 default] volume = orders.subtotal (price after discount, no shipping),
  *            only orders with sales_eligible_at in the month and status <> REFUNDED [SPEC 4].
- *  R-TEAM-4  the rule set gives no per-line rounding for TEAM: oracle rounds the line half-up to the cent.
+ *  R-TEAM-4  [2026-12-07] TEAM is summed over the month per upline, then cut ONCE to whole TWD. Rows stay one per leaf:
+ *            each row gets its own whole part, the missing units go to the largest fractions (ties: smaller leaf id).
  *  R-GLB-1   [SPEC 2, 7 step 1] six funds, each = qualifying GMV of the quarter x 2% (Finance config, default 2%).
  *  R-GLB-2   [SPEC 3, 5] a member takes the fund of his rank and every lower fund (cumulative), rank = rank AT THE
  *            QUARTER SNAPSHOT (not the live rank, [SPEC 5 "Yeu cau ky thuat", 12 scenarios 1-2]).
@@ -54,15 +55,10 @@ import { QuarterlyGlobalFundJob } from './quarterly-global-fund.job';
  *  R-GLB-8   [SPEC 6, 13.3] FX of the quarter is locked once, dated the first day after the quarter (weekend ->
  *            nearest earlier working day); a re-run never fetches another rate.
  *  R-IDEM    [SPEC 11, 12 scenario 6] re-running with unchanged input gives the same result, no duplicate payouts.
- *  R-WAL     ledger (TWD) -> wallet (PTS): one tx per credited row, points = round-half-up(TWD x 0.0312 / 0.99999).
+ *  R-WAL     ledger (TWD) -> wallet (PTS): one tx per credited row, 1 point = 1 TWD [2026-12-07].
  */
 
 // ─── independent oracle ────────────────────────────────────────────────────────────────────────
-
-const FX_NUM = 312n; // TWD->USD 0.0312 (stub rate)
-const FX_DEN = 10000n;
-const PEG_NUM = 99999n; // 1 point = 0.99999 USD
-const PEG_DEN = 100000n;
 
 const cents = (s: string): bigint => {
   const neg = s.startsWith('-');
@@ -73,11 +69,6 @@ const cents = (s: string): bigint => {
 const fmt = (c: bigint): string => `${c / 100n}.${String(c % 100n).padStart(2, '0')}`;
 /** MQ-03: whole TWD of a formula amount, in cents */
 const whole = (c: bigint): bigint => (c / 100n) * 100n;
-/** points (in 1/100, truncated to whole points) of a TWD amount (cents) */
-const pts = (twd: bigint): bigint => ((twd * FX_NUM * PEG_DEN) / (FX_DEN * PEG_NUM * 100n)) * 100n;
-/** what is really paid for a whole-TWD amount: nothing when it is worth less than one point */
-const paidTwd = (twd: bigint): bigint => (pts(twd) === 0n ? 0n : twd);
-
 /** team % per rank in basis points (test configuration: rank table is Admin-configurable) */
 const TEAM_BPS: Record<number, bigint> = {
   1: 0n, 2: 0n, 3: 200n, 4: 400n, 5: 600n, 6: 800n, 7: 1000n, 8: 1100n, 9: 1200n, 10: 1300n,
@@ -104,6 +95,8 @@ interface MOrder {
 const counted = (o: MOrder): boolean => o.at !== null && o.status !== 'REFUNDED';
 
 interface ExpRow {
+  /** TEAM only: the unrounded line in 1/1,000,000 TWD */
+  exact?: bigint;
   type: 'TEAM' | 'GLOBAL'; key: string; ben: string; twd: bigint; base: bigint; rank: number;
   period: string; leaf?: string; tier?: number;
 }
@@ -124,17 +117,30 @@ function oracleTeam(users: MUser[], orders: MOrder[], month: string): ExpRow[] {
       seen.add(cur.id);
       const r = teamBps(cur.rank);
       if (r > paidBelow) {
-        const formula = (vol * (r - paidBelow)) / 10000n; // cents, truncated
+        const exact = vol * (r - paidBelow); // 1/1,000,000 TWD
+        const formula = exact / 10000n; // cents
         if (formula > 0n) {
-          const twd = paidTwd(whole(formula));
           rows.push({
-            type: 'TEAM', key: `${month}|${cur.id}|${leaf.id}`, ben: cur.id, twd, base: vol, rank: cur.rank,
+            type: 'TEAM', key: `${month}|${cur.id}|${leaf.id}`, ben: cur.id, twd: 0n, exact, base: vol, rank: cur.rank,
             period: month, leaf: leaf.id,
           });
         }
         paidBelow = r;
       }
       cur = cur.ref ? byId.get(cur.ref) : undefined;
+    }
+  }
+  // sum the month per upline, cut once, hand the units out to the largest fractions
+  const UNIT = 1_000_000n;
+  for (const ben of new Set(rows.map((x) => x.ben))) {
+    const mine = rows.filter((x) => x.ben === ben).sort((x, y) => (x.leaf! < y.leaf! ? -1 : 1));
+    for (const x of mine) x.twd = (x.exact! / UNIT) * 100n;
+    let left = mine.reduce((a, x) => a + x.exact!, 0n) / UNIT - mine.reduce((a, x) => a + x.twd, 0n) / 100n;
+    const byFraction = [...mine].sort((x, y) => Number((y.exact! % UNIT) - (x.exact! % UNIT)));
+    for (const x of byFraction) {
+      if (left <= 0n) break;
+      x.twd += 100n;
+      left -= 1n;
     }
   }
   return rows;
@@ -158,7 +164,7 @@ function oracleGlobal(snap: MUser[], orders: MOrder[], quarter: string) {
     let paid = 0n;
     elig.forEach((u, i) => {
       if (base + (i < rem ? 1n : 0n) <= 0n) return;
-      const twd = paidTwd(whole(base)); // everybody the same whole amount
+      const twd = whole(base); // everybody the same whole amount
       paid += twd;
       rows.push({
         type: 'GLOBAL', key: `${quarter}|${tier}|${u.id}`, ben: u.id, twd, base: pool, rank: u.rank,
@@ -205,9 +211,8 @@ const URL = process.env.TEST_DB_URL;
   const audit = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
   const notify = { toUser: jest.fn(), toPayoutStaff: jest.fn() };
   const asOfCalls: Date[] = [];
-  let latestUsd = 0.0312; // the "live" rate; a test moves it away from the locked 0.0312 to prove GLOBAL does not use it
   const fxStub = {
-    getLatestRates: async () => ({ rates: { TWD: 1, USD: latestUsd }, asOf: '2026-11-22T00:00:00.000Z' }),
+    getLatestRates: async () => ({ rates: { TWD: 1, USD: 0.0312 }, asOf: '2026-11-22T00:00:00.000Z' }),
     resolveRatesAsOf: async (asOf: Date) => {
       asOfCalls.push(asOf);
       return {
@@ -217,7 +222,7 @@ const URL = process.env.TEST_DB_URL;
       };
     },
   };
-  const financeStub = { getPointUsdValue: async () => 0.99999, getGlobalFundPercent: async () => 0.02 };
+  const financeStub = { getGlobalFundPercent: async () => 0.02 };
   // mirrors MlmRankConfigService.getRateTable: team = teamPercent / 100
   const rateTable = new Map<number, { team: number; referral: number }>(
     Object.entries(TEAM_BPS).map(([r, bps]) => [Number(r), { team: Number(bps) / 10000, referral: 0 }]),
@@ -237,7 +242,6 @@ const URL = process.env.TEST_DB_URL;
     walletLedger = new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction));
     commissions = new CommissionLedgerService(
       ds.getRepository(CommissionLedger), walletLedger, notify as never, audit as never,
-      fxStub as never, financeStub as never,
     );
     monthly = new MonthlyCommissionJob(
       ds.getRepository(Order), ds.getRepository(User), ds.getRepository(MlmClosure),
@@ -330,7 +334,7 @@ const URL = process.env.TEST_DB_URL;
       if ((r.status as string) !== 'CREDITED') problems.push(`${e.key} status ${r.status}`);
       const tx = r.walletTxId ? txById.get(r.walletTxId) : undefined;
       if (!tx) { problems.push(`${e.key} has no wallet tx`); continue; }
-      const p = pts(e.twd);
+      const p = e.twd;
       if (cents(tx.amount) !== p) problems.push(`${e.key} wallet ${tx.amount} != oracle ${fmt(p)} PTS`);
       if (tx.userId !== e.ben || tx.refId !== r.id || (tx.reason as string) !== e.type) problems.push(`${e.key} wallet tx link wrong`);
       balances.set(e.ben, (balances.get(e.ben) ?? 0n) + p);
@@ -412,11 +416,10 @@ const URL = process.env.TEST_DB_URL;
     //        G 10000.00 (r6 8%): C (6% < 8%) 0 | B 2%=200.00 A 3%=300.00
     //        H  1000.00 (r2): D 20.00 C 40.00 B 40.00 A 30.00
     //        F 10000.00 (r9 12%): A 1%=100.00
-    //  MQ-03: each line is cut to whole TWD, and a line under one point (about 32.05 TWD) pays nothing: D 20 and A 30 (from H)
-    //   => A 1000.00 B 1040.00 C 840.00 D 400.00 (15 rows)
+    //  Summed per upline then cut: A 450+150+300+30+100 = 1030  B 600+200+200+40 = 1040  C 600+200+40 = 840  D 300+100+20 = 420 (15 rows)
     //  Aug   E 4444.00: D 88 C 177 B 177 A 133 ; Sep S 2556.00: D 51 C 102 B 102 A 76
     const hand: Record<string, Record<string, string>> = {
-      '2026-07': { [A]: '1000.00', [B]: '1040.00', [C]: '840.00', [D]: '400.00' },
+      '2026-07': { [A]: '1030.00', [B]: '1040.00', [C]: '840.00', [D]: '420.00' },
       '2026-08': { [A]: '133.00', [B]: '177.00', [C]: '177.00', [D]: '88.00' },
       '2026-09': { [A]: '76.00', [B]: '102.00', [C]: '102.00', [D]: '51.00' },
     };
@@ -459,20 +462,21 @@ const URL = process.env.TEST_DB_URL;
     await verifySettlements('2026Q3', g);
   });
 
-  it('GLOBAL points use the rate LOCKED for the quarter, not the live rate of the day the run (or hold flush) happens [spec 6: no rate of the approval day]', async () => {
-    const users = smallUsers();
-    const orders = smallOrders();
+  it('acceptance 1.5 (2026-12-07): TEAM month of 10 lines of 30.40 TWD each pays 304, not 300', async () => {
+    const Y = fixedId(0xc0);
+    const leaves = Array.from({ length: 10 }, (_, i) => fixedId(0xc1 + i));
+    const users: MUser[] = [
+      { id: Y, rank: 7, status: 'ACTIVE', ref: null, sub: false },
+      ...leaves.map((id) => ({ id, rank: 1, status: 'ACTIVE', ref: Y, sub: false })),
+    ];
+    // rank 7 = 10%: 304.00 x 10% = 30.40
+    const orders = leaves.map((id, i) => mkOrder(i + 1, id, '304.00', '0.00', '2026-07-10T02:00:00.000Z'));
     await insertWorld(users, orders);
-    const g = oracleGlobal(users, orders, '2026Q3'); // oracle converts with the locked 0.0312 (FX_NUM 312)
-    latestUsd = 0.04; // the live rate moved after the quarter was locked
-    try {
-      expect((await runQuarter('2026Q3')).status).toBe('COMPLETED');
-      await verifyAgainst(g.rows, 'GLOBAL with a moved live rate');
-      const metas = await ds.query(`SELECT DISTINCT (meta->>'fxRateTwdUsd')::numeric AS r FROM commission_ledger WHERE type = 'GLOBAL'`);
-      expect(metas.map((m: { r: string }) => Number(m.r))).toEqual([0.0312]);
-    } finally {
-      latestUsd = 0.0312;
-    }
+    const team = oracleTeam(users, orders, '2026-07');
+    expect(team.map((r) => fmt(r.twd))).toEqual([...Array(4).fill('31.00'), ...Array(6).fill('30.00')]);
+    await monthly.runForMonth('2026-07');
+    await verifyAgainst(team, 'sum then cut');
+    expect((await ds.query(`SELECT SUM(amount)::text AS s FROM wallet_transactions WHERE user_id = $1`, [Y]))[0].s).toBe('304.00');
   });
 
   it('GLOBAL leftover: 1000.00 pool over 3 and 7 members, everyone the same whole share, the rest is not paid; empty fund is COMPANY_KEPT', async () => {
@@ -621,7 +625,7 @@ const URL = process.env.TEST_DB_URL;
     await verifyAgainst(team, 'tie down');
   });
 
-  it('GLOBAL fund GMV 1235.75 x 2% = 24.715 -> 24.71, a share under one point pays nothing', async () => {
+  it('GLOBAL fund GMV 1235.75 x 2% = 24.715 -> 24.71, the share is cut to 24', async () => {
     const { users, orders } = await tieWorld(1, 10, '1234.50', '1.25');
     const g = oracleGlobal(users, orders, '2026Q3');
     expect(fmt(g.pool)).toBe('24.71');

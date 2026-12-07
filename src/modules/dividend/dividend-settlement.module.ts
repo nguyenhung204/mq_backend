@@ -2,8 +2,6 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { LoggingModule } from '../../infra/logging/logging.module';
 import { RbacModule } from '../../common/rbac/rbac.module';
-import { FinanceModule } from '../finance/finance.module';
-import { FxModule } from '../fx/fx.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { AdminDividendSettlementController } from './admin-dividend-settlement.controller';
 import { DividendArmingListener } from './dividend-arming.listener';
@@ -18,7 +16,7 @@ import { DividendSettlement } from './entities/dividend-settlement.entity';
 import { DividendSettlementItem } from './entities/dividend-settlement-item.entity';
 
 /**
- * C5: automatic dividend credit. A module of its own (not DividendModule) because it needs the wallet, finance and fx modules,
+ * C5: automatic dividend credit. A module of its own (not DividendModule) because it needs the wallet module,
  * and OrdersModule imports DividendModule: adding them there could close an import cycle.
  */
 @Module({
@@ -26,8 +24,6 @@ import { DividendSettlementItem } from './entities/dividend-settlement-item.enti
     TypeOrmModule.forFeature([DividendSettlement, DividendSettlementItem]),
     DividendModule,
     WalletModule,
-    FinanceModule,
-    FxModule,
     RbacModule,
     LoggingModule,
   ],

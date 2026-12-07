@@ -57,6 +57,23 @@ const Q4 = '2026Q4';
     for (const other of [u11, u12, 'example.com', 'pool', 'totalSlots', 'byAccount']) expect(text).not.toContain(other);
   });
 
+  it('MQ-10: slots valid now with their expiry, and those of my own sub-accounts (the whole sub-account tree), nobody else', async () => {
+    const [parent, child, grandchild, stranger] = [await kit.mkUser(10), await kit.mkUser(11), await kit.mkUser(12), await kit.mkUser(13)];
+    await kit.ds.query(`UPDATE users SET parent_account_id = $2 WHERE id = $1`, [child, parent]);
+    await kit.ds.query(`UPDATE users SET parent_account_id = $2 WHERE id = $1`, [grandchild, child]);
+    await kit.addSlots(parent, 7, Q4);
+    await kit.addSlots(child, 3, Q4);
+    await kit.addSlots(stranger, 5, Q4);
+
+    const a = await svc.mine(parent, Q4);
+    expect(a.active).toEqual({ slots: 7, expiresAt: null });
+    expect(a.subAccounts.slots).toBe(3);
+    expect(a.subAccounts.items.map((i) => [i.userId, i.slots]).sort()).toEqual([[child, 3], [grandchild, 0]].sort());
+    expect(JSON.stringify(a)).not.toContain(stranger);
+    // no slots, no sub-accounts: 0, not an error
+    expect(await svc.mine(grandchild, Q4)).toMatchObject({ active: { slots: 0, expiresAt: null }, subAccounts: { items: [], slots: 0 } });
+  });
+
   it('default quarter is the current one; slots that expire before the quarter end show 0 and say why', async () => {
     const u10 = await kit.mkUser(10);
     await kit.ds.query(

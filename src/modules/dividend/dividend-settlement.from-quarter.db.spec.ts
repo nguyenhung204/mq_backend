@@ -31,7 +31,7 @@ const URL = process.env.TEST_DB_URL;
   const itemQuarters = async () => (await kit.ds.query(`SELECT DISTINCT quarter FROM dividend_settlement_items ORDER BY 1`)).map((r: { quarter: string }) => r.quarter);
   const admin = { id: '00000000-0000-4000-8000-000000000900', email: 'root@example.com' };
 
-  it('switch ON and the first quarter NOT SET: nothing at all is written (no C5 row, wallet tx, audit row, fx read, notification) and the run route says 409 DIVIDEND_AUTO_CREDIT_FROM_REQUIRED', async () => {
+  it('switch ON and the first quarter NOT SET: nothing at all is written (no C5 row, wallet tx, audit row, notification) and the run route says 409 DIVIDEND_AUTO_CREDIT_FROM_REQUIRED', async () => {
     await world();
     await kit.setFrom(null);
     const before = { tx: await kit.count('wallet_transactions'), audit: await kit.count('audit_logs') };
@@ -45,7 +45,6 @@ const URL = process.env.TEST_DB_URL;
     expect(await kit.count('wallet_transactions')).toBe(before.tx);
     // a refused manual run is not written to the audit log either (logic sheet #43)
     expect(await kit.count('audit_logs')).toBe(before.audit);
-    expect(kit.ctx.fx.calls).toBe(0);
     expect(kit.ctx.notify.toUser).not.toHaveBeenCalled();
     expect(kit.ctx.notify.toPayoutStaff).not.toHaveBeenCalled();
     expect(await kit.service.autoCreditState()).toEqual({ enabled: true, fromQuarter: null, fromQuarterCode: null, armed: false });

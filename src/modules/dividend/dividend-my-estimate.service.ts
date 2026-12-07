@@ -3,12 +3,15 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { DividendReportService } from './dividend-report.service';
 import { currentQuarter } from './dividend-quarter';
-import { DividendSlotsService } from './dividend-slots.service';
+import { DividendSlotsService, loadEntryLites } from './dividend-slots.service';
+import { holdingsAt } from './dividend-slots';
 
 /**
  * The signed-in owner's view of the dividend: HIS slots at the end of a quarter and what they are worth. The account comes from the
- * token; nothing about another account, the pool or the total number of slots is returned.
+ * token; nothing about the pool, the total number of slots or another account is returned, except the slot counts of
+ * the owner's OWN sub-accounts (MQ-10, the sub-account tree, not the referral tree).
  *
+ *  - active / subAccounts  the slots valid right now (not expired), whatever quarter is being looked at
  *  - currentNtd          share with the orders that are ALREADY eligible (what the report of the quarter shows today).
  *    What the orders still inside the return window would add is NOT returned to the owner (client sheet "Logic đã chốt" STT 11)
  *  - settlement          the credited line, once the quarter was settled
@@ -39,7 +42,31 @@ export class DividendMyEstimateService {
       [userId, quarter],
     );
 
+    // MQ-10: the slots valid right now, the owner's and those of every account under him in the sub-account tree
+    const thisQuarter = currentQuarter(now);
+    const latest = holdingsAt(await loadEntryLites(this.dataSource, thisQuarter), thisQuarter);
+    const activeOf = (id: string) => {
+      const h = latest.get(id);
+      const expiry = h?.expiresAt ?? null;
+      // holdingsAt() judges expiry at the END of the quarter; here the question is "valid today"
+      const valid = h !== undefined && (expiry === null || expiry.getTime() > now.getTime());
+      const count = valid ? h.rawSlots : 0;
+      return { slots: count, expiresAt: count > 0 && expiry ? expiry.toISOString() : null };
+    };
+    const children: Array<{ id: string; full_name: string | null; email: string }> = await this.dataSource.query(
+      `WITH RECURSIVE tree AS (
+         SELECT id, full_name, email, status, created_at FROM users WHERE parent_account_id = $1
+         UNION
+         SELECT u.id, u.full_name, u.email, u.status, u.created_at FROM users u JOIN tree t ON u.parent_account_id = t.id
+       )
+       SELECT id, full_name, email FROM tree WHERE status <> 'DELETED' ORDER BY created_at, id`,
+      [userId],
+    );
+    const subItems = children.map((c) => ({ userId: c.id, fullName: c.full_name, email: c.email, ...activeOf(c.id) }));
+
     return {
+      active: activeOf(userId),
+      subAccounts: { items: subItems, slots: subItems.reduce((a, c) => a + c.slots, 0) },
       quarter,
       currentQuarter: rep.currentQuarter,
       closed: rep.closed,

@@ -160,8 +160,6 @@ describe('CommissionLedgerService hold + reversal', () => {
       walletLedger as never,
       notify as never,
       audit as never,
-      fxService as never,
-      { getPointUsdValue: jest.fn().mockResolvedValue(0.99999) } as never,
     );
   });
 

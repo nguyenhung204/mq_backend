@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { clearRates, diffSnapshot, mkAccount, readSettlement, seedEntries, seedOrders, seedRates, seedTaxOn, SeedOrder } from '../../common/testing/dividend-oracle-db';
 import { oQuarterRange, oracleDividend, oraclePointsCents, OEntry, ORate, textToCents } from '../../common/testing/dividend-oracle';
-import { DividendSettlementKit, KIT_FX, KIT_PEG, openDividendSettlementDb } from '../../common/testing/dividend-settlement-kit';
+import { DividendSettlementKit, openDividendSettlementDb } from '../../common/testing/dividend-settlement-kit';
 
 /**
  * Area C, large deterministic set: 50 root accounts (+ sub-accounts, some with an entry of their own), 3 settled quarters (2026Q1..Q3,
@@ -11,8 +11,6 @@ import { DividendSettlementKit, KIT_FX, KIT_PEG, openDividendSettlementDb } from
  * every quarter from the raw seeds; the real runAll must match it to the cent, wallet by wallet. Fixed seeds, no clock, no sleep.
  */
 const URL = process.env.TEST_DB_URL;
-const FX = String(KIT_FX);
-const PEG = String(KIT_PEG);
 const QUARTERS = ['2026Q1', '2026Q2', '2026Q3'];
 const ALL_Q = [...QUARTERS, '2026Q4'];
 
@@ -153,7 +151,7 @@ function makeOrders(r: () => number): SeedOrder[] {
       let paid = 0n;
       for (const [u, ntd] of want.shareNtd) {
         const it = got.items.get(u)!;
-        const pts = oraclePointsCents(ntd, FX, PEG);
+        const pts = oraclePointsCents(ntd);
         const usr = users.get(u)!;
         const expected =
           usr.status === 'DELETED' || !usr.has ? 'SKIPPED_NO_WALLET' : ntd === 0n || pts === 0n ? 'SKIPPED_ZERO' : 'CREDITED';

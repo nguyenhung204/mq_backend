@@ -76,6 +76,8 @@ export interface DifferentialNodeResult {
   rank: number;
   rate: number;
   differential: number;
+  /** the highest rate already paid below: the node earns volume * (rate - deduct) */
+  deduct: number;
   pay: number;
 }
 
@@ -107,13 +109,14 @@ export function calcDifferential(
         rank,
         rate,
         differential: 0,
+        deduct: 0,
         pay: 0,
       });
       continue;
     }
     const differential = Math.max(0, rate - maxPaidBelow);
     const pay = mulFloorMoney(volume, rate, maxPaidBelow);
-    results.push({ index: i, rank, rate, differential, pay });
+    results.push({ index: i, rank, rate, differential, deduct: maxPaidBelow, pay });
     if (rate > maxPaidBelow) {
       maxPaidBelow = rate;
     }

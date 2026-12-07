@@ -84,7 +84,6 @@ const RUN = Boolean(process.env.TEST_DB_URL && process.env.TEST_REDIS_URL);
       { info: jest.fn(), warn: jest.fn(), error: jest.fn() } as never,
       { isDescendantOf: jest.fn().mockResolvedValue(true), listDownline: jest.fn() } as never,
       env.ds.getRepository(WalletTransaction),
-      { getPointUsdValue: jest.fn().mockResolvedValue(0.99999) } as never,
       { begin: jest.fn().mockResolvedValue(1), finish: jest.fn() } as never,
     );
     const mod = await Test.createTestingModule({

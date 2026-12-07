@@ -86,8 +86,6 @@ const URL = process.env.TEST_DB_URL;
       new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction)),
       { toUser: jest.fn(), toPayoutStaff: jest.fn() } as never,
       audit as never,
-      { getLatestRates: async () => ({ rates: { TWD: 1, USD: 0.031 } }) } as never,
-      { getPointUsdValue: async () => 0.99999 } as never,
     );
     const beneficiary = randomUUID();
     for (let i = 0; i < 40; i += 1) {
@@ -192,7 +190,7 @@ const URL = process.env.TEST_DB_URL;
     const res = await get('/admin/accounting-export/commission-ledger');
     const lines = (res.body as Buffer).subarray(3).toString('utf8').trimEnd().split('\r\n');
     const h = lines[0].split(',');
-    expect(h.slice(h.indexOf('region'))).toEqual(['region', 'self_dealing', 'formula_twd', 'diff_twd', 'diff_points']);
+    expect(h.slice(h.indexOf('region'))).toEqual(['region', 'self_dealing', 'formula_twd', 'diff_twd']);
     const rows = lines.slice(1).filter((l) => !l.startsWith('TOTAL') && !l.startsWith('"TOTAL')).map((l) => l.split(','));
     const col = (r: string[], n: string) => r[h.indexOf(n)];
     const credits = rows.filter((r) => col(r, 'movement') === 'CREDIT');

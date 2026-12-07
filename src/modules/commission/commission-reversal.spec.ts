@@ -111,16 +111,11 @@ function makeHarness(opts: { available: number; hold?: boolean }) {
   };
   const notify = { toUser: jest.fn(), toPayoutStaff: jest.fn() };
   const audit = { info: jest.fn(), error: jest.fn() };
-  const fx = {
-    getLatestRates: jest.fn().mockResolvedValue({ rates: { TWD: 1, USD: 0.031 } }),
-  };
   const svc = new CommissionLedgerService(
     ledgerRepo as never,
     walletLedger as never,
     notify as never,
     audit as never,
-    fx as never,
-    { getPointUsdValue: jest.fn().mockResolvedValue(0.99999) } as never,
   );
   return { svc, ledgerRows, walletTxs, wallet, walletLedger, notify, audit, lockedIds, ledgerRepo };
 }
@@ -154,16 +149,16 @@ describe('commission reversal (M1, R1)', () => {
       CommissionType.TEAM,
       CommissionType.GLOBAL,
       CommissionType.LOYALTY,
-    ])('%s: 1000 TWD @0.031 credits 31 PTS and reversal debits 31, not 1000', async (type) => {
+    ])('%s: 1000 TWD credits 1000 points (1 point = 1 TWD) and reversal debits exactly them', async (type) => {
       process.env.COMMISSION_PAYOUT_HOLD = 'false';
       const h = makeHarness({ available: 0 });
       const row = await credit(h, type, `${type}:ord-1`);
-      expect(h.wallet.available).toBeCloseTo(31, 2);
+      expect(h.wallet.available).toBeCloseTo(1000, 2);
 
       const rev = await h.svc.reverseBySourceOrderIdempotent('ord-1', type);
 
       expect(h.walletLedger.debitAvailable).toHaveBeenCalledTimes(1);
-      expect(h.walletLedger.debitAvailable.mock.calls[0][0].amount).toBe('31.00');
+      expect(h.walletLedger.debitAvailable.mock.calls[0][0].amount).toBe('1000.00');
       expect(h.wallet.available).toBeCloseTo(0, 2);
       expect(rev?.status).toBe(CommissionLedgerStatus.VOID);
       expect(rev?.walletTxId).toBe('debit-1');
@@ -172,16 +167,14 @@ describe('commission reversal (M1, R1)', () => {
       );
     });
 
-    it('uses credited points even if the FX rate / point value changed since', async () => {
+    it('falls back to the ledger meta.points when the credit wallet tx cannot be read', async () => {
       process.env.COMMISSION_PAYOUT_HOLD = 'false';
       const h = makeHarness({ available: 0 });
       await credit(h);
       h.walletTxs.length = 0; // force the ledger meta.points fallback
       (h as any).ledgerRows[0].walletTxId = 'gone';
-      const fx = (h.svc as any).fxService.getLatestRates as jest.Mock;
-      fx.mockResolvedValue({ rates: { TWD: 1, USD: 0.5 } });
       await h.svc.reverseBySourceOrderIdempotent('ord-1');
-      expect(h.walletLedger.debitAvailable.mock.calls[0][0].amount).toBe('31.00');
+      expect(h.walletLedger.debitAvailable.mock.calls[0][0].amount).toBe('1000.00');
     });
 
     it('CL14: the credit wallet-tx amount wins over a diverging ledger meta.points', async () => {
@@ -190,7 +183,7 @@ describe('commission reversal (M1, R1)', () => {
       await credit(h);
       (h as any).ledgerRows[0].meta = { ...(h as any).ledgerRows[0].meta, points: 99, currency: 'PTS' };
       await h.svc.reverseBySourceOrderIdempotent('ord-1');
-      expect(h.walletLedger.debitAvailable.mock.calls[0][0].amount).toBe('31.00');
+      expect(h.walletLedger.debitAvailable.mock.calls[0][0].amount).toBe('1000.00');
     });
 
     it('CL15: a CREDITED row without a wallet tx id is never debited', async () => {
@@ -216,12 +209,12 @@ describe('commission reversal (M1, R1)', () => {
       process.env.COMMISSION_PAYOUT_HOLD = 'false';
       const h = makeHarness({ available: 0 });
       const row = await credit(h);
-      h.wallet.available = 10; // beneficiary already spent 21 of 31
+      h.wallet.available = 10; // beneficiary already spent 990 of 1000
       const rev = await h.svc.reverseBySourceOrderIdempotent('ord-1');
 
       expect(rev?.status).toBe(CommissionLedgerStatus.VOID);
-      expect(h.walletLedger.debitAvailable.mock.calls[0][0]).toMatchObject({ amount: '31.00', allowNegative: true });
-      expect(h.wallet.available).toBe(-21);
+      expect(h.walletLedger.debitAvailable.mock.calls[0][0]).toMatchObject({ amount: '1000.00', allowNegative: true });
+      expect(h.wallet.available).toBe(-990);
       const stored = h.ledgerRows.find((r) => r.id === row.id)!;
       expect(stored.status).toBe(CommissionLedgerStatus.VOID);
       expect(stored.meta.reversalPending).toBeUndefined();
@@ -429,7 +422,7 @@ describe('commission reversal (M1, R1)', () => {
       withSweepQb(h);
 
       await expect(h.svc.retryPendingReversals()).resolves.toEqual({ retried: 1, reversed: 1 });
-      expect(h.wallet.available).toBe(-21);
+      expect(h.wallet.available).toBe(-990);
       expect(h.ledgerRows.find((r) => r.id === row.id)!.status).toBe(
         CommissionLedgerStatus.VOID,
       );

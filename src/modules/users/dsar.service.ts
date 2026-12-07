@@ -29,6 +29,7 @@ import { ProductReviewReply } from '../reviews/entities/product-review-reply.ent
 import { ProductReview } from '../reviews/entities/product-review.entity';
 import { Shop } from '../shops/entities/shop.entity';
 import { TokenService } from '../auth/token.service';
+import { assertWalletSettled } from '../wallet/wallet-closure';
 import { Wallet } from '../wallet/entities/wallet.entity';
 import { PayoutRequest } from '../wallet/entities/payout-request.entity';
 import { User } from './entities/user.entity';
@@ -92,6 +93,8 @@ export class DsarService {
       );
     }
 
+    await assertWalletSettled(this.dataSource.manager, actorId);
+
     const request = await this.createRequest(
       actorId,
       actorId,
@@ -111,7 +114,7 @@ export class DsarService {
    *  1. No active shop orders (PENDING → SHIPPED)
    *  2. No open RMA requests (PENDING or APPROVED)
    *  3. No pending payout requests (PENDING or APPROVED)
-   *  4. Wallet balance is zero (available + frozen)
+   *  4. Wallet balance is zero (available and frozen; a negative balance blocks too)
    */
   async createSellerRequest(actorId: string, note?: string): Promise<DsarRequest> {
     const actor = await this.users.findOneBy({ id: actorId });
@@ -178,7 +181,7 @@ export class DsarService {
     const frozenBalance = Number(wallet?.frozenBalance ?? 0);
     const totalBalance = availableBalance + frozenBalance;
 
-    if (activeOrders > 0 || openRmas > 0 || pendingPayouts > 0 || totalBalance > 0) {
+    if (activeOrders > 0 || openRmas > 0 || pendingPayouts > 0 || availableBalance !== 0 || frozenBalance !== 0) {
       throw new SellerAccountClosureBlockedException({
         activeOrders,
         openRmas,
@@ -321,6 +324,9 @@ export class DsarService {
             subAccountCount: user.subAccountCount,
           });
         }
+
+        // MQ-13: points may have arrived since the request was made
+        await assertWalletSettled(manager, user.id);
 
         const before = {
           fullName: user.fullName,

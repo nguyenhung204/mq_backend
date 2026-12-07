@@ -72,8 +72,6 @@ const URL = process.env.TEST_DB_URL;
       walletLedger,
       notify as never,
       audit as never,
-      { getLatestRates: async () => ({ rates: { TWD: 1, USD: 1 } }) } as never,
-      { getPointUsdValue: async () => 1 } as never,
     );
     exporter = new AccountingExportService(ds, audit as never, { get: async () => null } as never, new InMemoryExportLimiter());
     exporter.pageSize = 7; // several pages, so keyset paging is part of every cross-check

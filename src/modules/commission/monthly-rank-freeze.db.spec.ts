@@ -43,7 +43,7 @@ const MONTH = '2026-10';
     [5, { team: 0.05, referral: 0 }],
   ]);
   const rankConfig = { getRateTable: async () => rateTable, getGlobalFundTiers: async () => [] };
-  const finance = { getPointUsdValue: async () => 1, getGlobalFundPercent: async () => 0.02 };
+  const finance = { getGlobalFundPercent: async () => 0.02 };
   const fx = { getLatestRates: async () => ({ rates: { TWD: 1, USD: 1 } }) };
 
   beforeAll(async () => {
@@ -60,8 +60,6 @@ const MONTH = '2026-10';
       new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction)),
       noop as never,
       noop as never,
-      fx as never,
-      finance as never,
     );
     monthly = new MonthlyCommissionJob(
       ds.getRepository(Order), ds.getRepository(User), ds.getRepository(MlmClosure),

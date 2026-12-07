@@ -311,6 +311,7 @@ describe('route authorization enumeration', () => {
     ['POST /admin/wallet/payouts/:payoutId/process', F, F, T, F, F, F, F],
     // payout-resolve: direct SUPER_ADMIN action (PROCESS_PAYOUT), no approval marker
     ['POST /admin/wallet/payouts/:payoutId/resolve', F, F, T, F, F, F, F],
+    ['POST /admin/wallet/payouts/:payoutId/transfer-failed', F, F, T, F, F, F, F],
     // wash-trading flags: audit-viewers only
     ['GET /admin/wash-trading-flags', F, T, T, F, F, F, F],
     // refund obligations: finance staff read only (ACCOUNTANT/ADMIN view, SUPER_ADMIN)

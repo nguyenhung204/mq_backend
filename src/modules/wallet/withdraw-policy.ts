@@ -16,7 +16,7 @@ export interface WithdrawRules {
   minPoints: number;
   maxPerMonth: number;
   minGapDays: number;
-  /** Requests of the current calendar month, every status. */
+  /** Requests of the current calendar month, failed transfers left out. */
   usedThisMonth: number;
   /** YYYY-MM-DD in the account's region; null when a request is allowed today. */
   nextAllowedDate: string | null;
@@ -29,8 +29,8 @@ const addDays = (date: string, days: number) =>
 
 /**
  * MQ-05: who may withdraw how much, and how often. Amounts are multiples of 1000 and at least the admin minimum.
- * At most N requests per calendar month, each at least X calendar days after the previous one. Every request counts,
- * whatever became of it (rejected and failed ones too). Months and days are those of the account's region.
+ * At most N requests per calendar month, each at least X calendar days after the previous one. Rejected requests count;
+ * a request whose bank transfer failed (PAY_FAILED) does not (MQ-14). Months and days are those of the account's region.
  */
 @Injectable()
 export class WithdrawPolicy {
@@ -51,7 +51,7 @@ export class WithdrawPolicy {
     const { start, end } = clock.monthRange(month);
     const [row]: Array<{ used: number; last: Date | null }> = await manager.query(
       `SELECT count(*) FILTER (WHERE created_at >= $2 AND created_at < $3)::int AS used, max(created_at) AS last
-         FROM payout_requests WHERE user_id = $1`,
+         FROM payout_requests WHERE user_id = $1 AND status <> 'PAY_FAILED'`,
       [userId, start, end],
     );
 

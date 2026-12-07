@@ -32,12 +32,7 @@ import {
   isCommissionPayoutHeld,
   REFERRAL_MIN_ORDER_SUBTOTAL_TWD,
 } from '../common/constants/commission.constants';
-import { FX_SEED_RATES } from '../common/constants/currency.constants';
 import { resolveReferralRate } from '../modules/commission/differential.engine';
-import {
-  convertCommissionTwdToPoints,
-  POINT_USD_VALUE,
-} from '../modules/commission/points-conversion';
 import { CommissionLedger } from '../modules/commission/entities/commission-ledger.entity';
 import { CommissionPeriodMark } from '../modules/commission/entities/commission-period-mark.entity';
 import { MonthlyVolumeSnapshot } from '../modules/commission/entities/monthly-volume-snapshot.entity';
@@ -422,9 +417,6 @@ async function seed(): Promise<void> {
       IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'payout_requests') THEN
         ALTER TABLE payout_requests ADD COLUMN IF NOT EXISTS fiat_amount NUMERIC(14,2) NULL;
         ALTER TABLE payout_requests ALTER COLUMN currency SET DEFAULT 'PTS';
-      END IF;
-      IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'finance_configs') THEN
-        ALTER TABLE finance_configs ADD COLUMN IF NOT EXISTS point_usd_value NUMERIC(18,8) NOT NULL DEFAULT 0.99999;
       END IF;
     END $$;
   `);
@@ -1363,14 +1355,13 @@ async function seed(): Promise<void> {
   // ── Step 13: Commission ledger — referral for delivered orders ────────────
   console.log('\n=== 13) Commission ledger (referral demo → PTS) ===');
   // buyer's referrerId = mlmRoot; ORD-SEED-REFERRAL subtotal = 2000 TWD (PKG-GOLD)
-  const fxUsd = FX_SEED_RATES.USD;
   const refOrder = await ordersRepo.findOne({ where: { code: 'ORD-SEED-REFERRAL' } });
   if (refOrder) {
     const base = Number(refOrder.subtotal);
     if (base >= REFERRAL_MIN_ORDER_SUBTOTAL_TWD) {
       const rate = resolveReferralRate(mlmRoot.mlmRank, mlmRoot.referralRateOverride);
       const payoutTwd = Number((base * rate).toFixed(2));
-      const points = convertCommissionTwdToPoints(payoutTwd, fxUsd);
+      const points = Math.floor(payoutTwd); // 1 point = 1 TWD
       const ikey = `REFERRAL:${refOrder.id}`;
       const existing = await commRepo.findOne({ where: { idempotencyKey: ikey } });
       if (!existing && payoutTwd > 0) {
@@ -1381,8 +1372,6 @@ async function seed(): Promise<void> {
           seed: true,
           payoutAmountTwd: payoutTwd,
           points,
-          fxRateTwdUsd: fxUsd,
-          pointUsdValue: POINT_USD_VALUE,
           currency: 'PTS' as const,
         };
         if (hold) {

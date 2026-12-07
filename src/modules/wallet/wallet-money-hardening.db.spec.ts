@@ -85,7 +85,6 @@ describeDb('Wallet money hardening E2E (real PG16 + Redis 7)', () => {
       { info: jest.fn(), warn: jest.fn(), error: jest.fn() } as never,
       { isDescendantOf: jest.fn().mockResolvedValue(true), listDownline: jest.fn() } as never,
       txRepo,
-      { getPointUsdValue: jest.fn().mockResolvedValue(0.99999) } as never,
       { begin: jest.fn().mockResolvedValue(1), finish: jest.fn() } as never,
     );
 

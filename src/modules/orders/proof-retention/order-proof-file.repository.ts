@@ -29,7 +29,7 @@ export const CLOSED_ORDER_STATUSES = [
   OrderStatus.REFUNDED,
   OrderStatus.REFUND_APPROVED,
 ] as const;
-/** Legacy upload-based (60-day) rule: RMA evidence and refund proofs only. */
+/** Upload-based rule (2 years): RMA evidence and refund proofs only. */
 const UPLOAD_BASED_WHERE = `f.kind IN (:...rmaKinds)`;
 const UPLOAD_BASED_PARAMS = { rmaKinds: RMA_KINDS };
 

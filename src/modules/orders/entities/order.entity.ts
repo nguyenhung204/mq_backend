@@ -103,7 +103,7 @@ export class Order {
   @Column({ name: 'payment_first_proof_at', type: 'timestamptz', nullable: true })
   paymentFirstProofAt: Date | null;
 
-  /** Set when the current bill was removed after the 60-day retention window. */
+  /** Set when the current bill was removed after the retention window. */
   @Column({ name: 'payment_proof_purged_at', type: 'timestamptz', nullable: true })
   paymentProofPurgedAt: Date | null;
 

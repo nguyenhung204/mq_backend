@@ -1,5 +1,4 @@
 import { REFERRAL_MIN_ORDER_SUBTOTAL_TWD } from '../../common/constants/commission.constants';
-import { convertCommissionTwdToPoints } from '../commission/points-conversion';
 import {
   calcDifferential,
   resolveReferralRate,
@@ -105,7 +104,6 @@ describe('Order money integrity (totals → settle → fee → commission PTS)',
   });
 
   describe('commission from order GMV → PTS (T07)', () => {
-    const FX = 0.031;
 
     it('referral below threshold earns 0 (REFERRAL_MIN_ORDER_SUBTOTAL_TWD)', () => {
       const subtotal = REFERRAL_MIN_ORDER_SUBTOTAL_TWD - 1;
@@ -124,7 +122,7 @@ describe('Order money integrity (totals → settle → fee → commission PTS)',
       expect(rate).toBe(0.09);
       const payoutTwd = subtotal * rate;
       expect(payoutTwd).toBe(180);
-      expect(convertCommissionTwdToPoints(payoutTwd, FX)).toBe(5);
+      expect(Math.floor(payoutTwd)).toBe(180); // 1 point = 1 TWD
     });
 
     it('per-user referral override is ignored (rate from rank only)', () => {
@@ -143,25 +141,16 @@ describe('Order money integrity (totals → settle → fee → commission PTS)',
       expect(leaf.pay).toBe(0); // includeSelf=false for buyer leaf path typically
       // upline gets max(0, 6%-2%) = 4% of volume when leaf rank3 has 2%
       expect(upline.pay).toBe(400);
-      expect(convertCommissionTwdToPoints(upline.pay, FX)).toBe(12);
     });
 
     it('global fund shares sum to pool (stats accuracy)', () => {
       const pool = 1000;
       const shares = allocateEvenlyMoney(pool, 6);
       expect(shares.reduce((a, b) => a + b, 0)).toBeCloseTo(pool, 2);
-      const ptsTotal = shares.reduce(
-        (a, s) => a + convertCommissionTwdToPoints(s, FX),
-        0,
-      );
-      // MQ-03: each share is cut to whole points, so the sum loses less than one point per share and never gains
-      const whole = convertCommissionTwdToPoints(pool, FX);
-      expect(ptsTotal).toBeLessThanOrEqual(whole);
-      expect(whole - ptsTotal).toBeLessThan(shares.length);
-    });
-
-    it('a 28000 TWD commission converts to PTS for wallet credit', () => {
-      expect(convertCommissionTwdToPoints(28000, FX)).toBe(868);
+      // MQ-03: each share is cut to whole TWD (= points), so the sum loses less than one per share and never gains
+      const ptsTotal = shares.reduce((a, x) => a + Math.floor(x), 0);
+      expect(ptsTotal).toBeLessThanOrEqual(pool);
+      expect(pool - ptsTotal).toBeLessThan(shares.length);
     });
   });
 
@@ -171,7 +160,6 @@ describe('Order money integrity (totals → settle → fee → commission PTS)',
       const qty = 1;
       const shipping = '100.00';
       const feePct = 5;
-      const fx = 0.031;
 
       const subtotal = moneyMul(unit, qty);
       const total = moneyAdd(subtotal, shipping);
@@ -186,7 +174,7 @@ describe('Order money integrity (totals → settle → fee → commission PTS)',
       const referralTwd =
         Number(settlementGmv) * resolveReferralRate(5, null); // 9%
       expect(referralTwd).toBe(180);
-      expect(convertCommissionTwdToPoints(referralTwd, fx)).toBe(5);
+      expect(Math.floor(referralTwd)).toBe(180); // 1 point = 1 TWD
 
       // Invariants for reporting
       expect(Number(total)).toBe(Number(subtotal) + Number(shipping));

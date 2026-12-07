@@ -140,7 +140,7 @@ export type CommissionReport = {
   globalPoolPerTier: string;
   grandTotalPayout: string;
   /** MQ-03 "khoản thu từ tính toán chênh lệch": cut off by truncating bonuses to whole units, kept by the company. */
-  roundingDifference: { twd: string; points: string };
+  roundingDifference: { twd: string };
   /**
    * PENDING (held by COMMISSION_PAYOUT_HOLD) commissions of the same period,
    * counted separately; `grandTotalPayout` and the per-type summaries keep

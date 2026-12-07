@@ -69,10 +69,6 @@ const URL = process.env.TEST_DB_URL;
         ),
         { toUser: jest.fn(), toPayoutStaff: jest.fn() } as never,
         audit as never,
-        {
-          getLatestRates: async () => ({ rates: { TWD: 1, USD: 0.031 } }),
-        } as never,
-        { getPointUsdValue: async () => 0.99999 } as never,
       );
       exp = new AccountingExportService(
         ds,

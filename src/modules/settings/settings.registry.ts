@@ -163,7 +163,7 @@ export const SETTING_DEFS = {
     nullable: false,
     default: 1000,
     description:
-      'MQ-05: the smallest withdrawal request, in points (a multiple of 1000). Default 1000. Requests already made are not affected.',
+      'MQ-05: the smallest withdrawal request, in points (1 point = 1 TWD; a multiple of 1000). Default 1000. Requests already made are not affected.',
   },
   withdrawMaxPerMonth: {
     kind: 'int',
@@ -172,7 +172,7 @@ export const SETTING_DEFS = {
     nullable: false,
     default: 2,
     description:
-      'MQ-05: how many withdrawal requests one account may make per calendar month of its region. Rejected requests count. Default 2.',
+      'MQ-05: how many withdrawal requests one account may make per calendar month of its region. Rejected requests count; failed bank transfers do not. Default 2.',
   },
   withdrawMinGapDays: {
     kind: 'int',

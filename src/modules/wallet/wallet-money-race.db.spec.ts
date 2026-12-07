@@ -19,8 +19,6 @@ import {
   MoneyEnv,
   oc,
   oraclePointsCents,
-  PEG,
-  USD_PER_TWD,
   withdraw,
 } from './wallet-money.fixture';
 
@@ -78,7 +76,7 @@ const ITER = 12;
     env.gateway.entered = deferred();
   });
   afterEach(async () => {
-    const pointsFor = (twd: bigint) => oraclePointsCents(twd, PEG, USD_PER_TWD);
+    const pointsFor = (twd: bigint) => oraclePointsCents(twd);
     expect(await globalViolations(base, { pointsFor })).toEqual([]);
   });
 
@@ -330,7 +328,7 @@ const ITER = 12;
         expect(res.includes('OK')).toBe(true);
         expect(await pool.query('SELECT count(*)::int AS n FROM commission_ledger WHERE idempotency_key = $1', [key])).toEqual([{ n: 1 }]);
         expect(await pool.getRepository(WalletTransaction).countBy({ userId: u, reason: WalletTxReason.REFERRAL })).toBe(1);
-        expect(oc((await balances(env, u)).avail)).toBe(oraclePointsCents(oc('3200.00'), PEG, USD_PER_TWD));
+        expect(oc((await balances(env, u)).avail)).toBe(oraclePointsCents(oc('3200.00')));
       }
       // losers (if any) must be a clean refusal (unique violation rolled back), never a partial credit
       for (const l of losers) expect(['RAW:23505', ErrorCode.COMMISSION_ALREADY_CREDITED]).toContain(l);
@@ -363,7 +361,7 @@ const ITER = 12;
       }
       for (const u of users) {
         expect(await pool.getRepository(WalletTransaction).countBy({ userId: u, reason: WalletTxReason.REFERRAL })).toBe(1);
-        expect(oc((await balances(env, u)).avail)).toBe(oraclePointsCents(oc('3200.00'), PEG, USD_PER_TWD));
+        expect(oc((await balances(env, u)).avail)).toBe(oraclePointsCents(oc('3200.00')));
       }
     });
   });

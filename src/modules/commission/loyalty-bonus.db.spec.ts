@@ -41,7 +41,7 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
   const prevHold = process.env.COMMISSION_PAYOUT_HOLD;
   const noop = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), toUser: jest.fn(), toPayoutStaff: jest.fn() };
   const rankConfig = { getRateTable: async () => new Map(), getGlobalFundTiers: async () => [] };
-  const finance = { getPointUsdValue: async () => 1, getGlobalFundPercent: async () => 0.02 };
+  const finance = { getGlobalFundPercent: async () => 0.02 };
   const fx = { getLatestRates: async () => ({ rates: { TWD: 1, USD: 1 } }) };
   const admin = { id: randomUUID(), email: 'sa@mq.test' } as never;
 
@@ -72,8 +72,6 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
       new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction)),
       noop as never,
       noop as never,
-      fx as never,
-      finance as never,
     );
     monthly = new MonthlyCommissionJob(
       ds.getRepository(Order), ds.getRepository(User), ds.getRepository(MlmClosure),

@@ -17,8 +17,6 @@ interface SettlementDbRow {
   item_count: number;
   tax_bps: number;
   rate_intervals: unknown;
-  fx_rate: number;
-  point_usd_value: number;
   lock_at: Date;
   snapshot_at: Date;
   report_hash: string;
@@ -33,8 +31,8 @@ interface SettlementDbRow {
 }
 
 const SETTLEMENT_COLUMNS = `s.id, s.quarter, s.status, s.pool_cents::text AS pool_cents, s.remainder_cents::text AS remainder_cents,
-  s.paid_total_twd_cents::text AS paid_total_twd_cents, s.total_slots, s.item_count, s.tax_bps, s.rate_intervals, s.fx_rate,
-  s.point_usd_value, s.lock_at, s.snapshot_at, s.report_hash, s.finished_at, s.meta, s.created_at`;
+  s.paid_total_twd_cents::text AS paid_total_twd_cents, s.total_slots, s.item_count, s.tax_bps, s.rate_intervals,
+  s.lock_at, s.snapshot_at, s.report_hash, s.finished_at, s.meta, s.created_at`;
 
 const COUNTS = `LEFT JOIN LATERAL (
     SELECT COUNT(*) FILTER (WHERE status = 'PENDING')::int AS n_pending,
@@ -68,8 +66,6 @@ export function toSettlementView(r: SettlementDbRow) {
         : { pending: r.n_pending, credited: r.n_credited, skippedZero: r.n_skipped_zero, skippedNoWallet: r.n_skipped_no_wallet, failing: r.n_failing },
     taxBps: r.tax_bps,
     rateIntervals: r.rate_intervals,
-    fxRateTwdUsd: r.fx_rate,
-    pointUsdValue: r.point_usd_value,
     lockAt: r.lock_at.toISOString(),
     snapshotAt: r.snapshot_at.toISOString(),
     reportHash: r.report_hash,

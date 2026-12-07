@@ -1321,6 +1321,17 @@ export class SellerAccountClosureBlockedException extends DomainException {
   }
 }
 
+export class AccountWalletNotSettledException extends DomainException {
+  constructor(details: { walletBalance: string; frozenBalance: string; pendingPayouts: number }) {
+    super(
+      ErrorCode.ACCOUNT_WALLET_NOT_SETTLED,
+      'The account cannot be closed while its wallet is not zero or a withdrawal is in progress',
+      HttpStatus.CONFLICT,
+      details,
+    );
+  }
+}
+
 export class RbacMatrixInvalidException extends DomainException {
   constructor(message = 'Invalid RBAC matrix override payload') {
     super(ErrorCode.RBAC_MATRIX_INVALID, message, HttpStatus.BAD_REQUEST);

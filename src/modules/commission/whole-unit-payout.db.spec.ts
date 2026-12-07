@@ -29,7 +29,6 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
   let svc: CommissionLedgerService;
   let report: CommissionReportService;
   let exporter: AccountingExportService;
-  let rate = 1;
   const prevHold = process.env.COMMISSION_PAYOUT_HOLD;
   const noop = { info: jest.fn(), error: jest.fn(), warn: jest.fn(), toUser: jest.fn(), toPayoutStaff: jest.fn() };
 
@@ -44,8 +43,6 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
       new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction)),
       noop as never,
       noop as never,
-      { getLatestRates: async () => ({ rates: { TWD: 1, USD: rate } }) } as never,
-      { getPointUsdValue: async () => 1 } as never,
     );
     report = new CommissionReportService(
       ds.getRepository(Order),
@@ -102,36 +99,33 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
     const user = randomUUID();
     const a = await referral(user, '1999.00', 99.95);
     expect(a.row.payoutAmount).toBe('99.00');
-    rate = 0.031; // 1 point = 32.26 TWD: 20 TWD is under one point, 99.95 TWD -> 99 TWD -> 3.069 points -> 3
-    const b = await referral(user, '400.00', 20);
+    const b = await referral(user, '400.00', 0.95);
     expect([b.row.status, b.row.payoutAmount]).toEqual(['VOID', '0.00']);
     const c = await referral(user, '1999.00', 99.95);
     expect(c.row.payoutAmount).toBe('99.00');
-    rate = 1;
 
     const txs = await ds.getRepository(WalletTransaction).find();
-    expect(txs.map((t) => t.amount).sort()).toEqual(['3.00', '99.00']);
+    expect(txs.map((t) => t.amount).sort()).toEqual(['99.00', '99.00']);
 
-    // paid 99 + 0 + 99 TWD, difference 0.95 + 20 + 0.95 = formula 99.95 + 20 + 99.95
+    // paid 99 + 0 + 99 TWD, difference 0.95 + 0.95 + 0.95 = formula 99.95 + 0.95 + 99.95
     const r = await report.getCommissionReport(month);
-    expect(r.roundingDifference).toEqual({ twd: '21.90', points: '0.06' });
-    expect(Number(r.grandTotalPayout) + Number(r.roundingDifference.twd)).toBeCloseTo(99.95 + 20 + 99.95, 2);
+    expect(r.roundingDifference).toEqual({ twd: '2.85' });
+    expect(Number(r.grandTotalPayout) + Number(r.roundingDifference.twd)).toBeCloseTo(99.95 + 0.95 + 99.95, 2);
     const { total, col } = await csv();
-    expect([col(total, 'diff_twd'), col(total, 'diff_points')]).toEqual(['21.90', '0.06']);
+    expect(col(total, 'diff_twd')).toBe('2.85');
 
     await ds.query(`UPDATE orders SET status = 'REFUNDED' WHERE id = $1`, [a.o]);
     await svc.reconcileRefundForOrder(a.o);
     const [w] = await ds.getRepository(Wallet).find();
-    expect(w.availableBalance).toBe('3.00'); // exactly the 99 of order a went back
+    expect(w.availableBalance).toBe('99.00'); // exactly the 99 of order a went back
     // a refunded bonus takes its difference with it
-    expect((await report.getCommissionReport(month)).roundingDifference.twd).toBe('20.95');
+    expect((await report.getCommissionReport(month)).roundingDifference.twd).toBe('1.90');
   });
 
-  it('refunding one order of a shared TEAM row cuts TWD even when it takes no whole point: kept for the export, not shown to the member', async () => {
-    rate = 0.031;
+  it('refunding one order of a shared TEAM row takes exactly its whole share (1 point = 1 TWD)', async () => {
     const user = randomUUID();
     const o = await order('400.00');
-    // 100 TWD = 3 points; this order is 400 of the 2,000 base: 20 TWD, 0.6 point -> no whole point yet
+    // 100 TWD = 100 points; this order is 400 of the 2,000 base: 20 TWD = 20 points
     const buyer = (await ds.getRepository(Order).findOneByOrFail({ id: o })).buyerId;
     const row = await svc.creditIdempotent({
       type: CommissionType.TEAM, beneficiaryUserId: user, beneficiaryRank: 3, payoutAmount: 100, baseAmount: 2000, ratePercent: 5,
@@ -140,9 +134,11 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
     await ds.query(`UPDATE orders SET status = 'REFUNDED', sales_eligible_before_refund_at = sales_eligible_at, sales_eligible_at = NULL WHERE id = $1`, [o]);
     await ds.getRepository(OrderStatusHistory).insert({ orderId: o, fromStatus: 'DELIVERED', toStatus: 'REFUNDED', createdAt: new Date(Date.now() + 3_600_000) } as never);
     await svc.reconcileRefundForOrder(o);
-    rate = 1;
     const all = await ds.getRepository(CommissionLedger).findBy({ beneficiaryUserId: user });
     expect(all.map((r) => r.payoutAmount).sort()).toEqual(['20.00', '80.00']);
-    expect((await svc.listForUser(user, { page: 1, pageSize: 20 })).items.map((r) => r.id)).toEqual([row.id]);
+    expect((await ds.getRepository(Wallet).findOneByOrFail({ userId: user })).availableBalance).toBe('80.00');
+    const seen = (await svc.listForUser(user, { page: 1, pageSize: 20 })).items.map((r) => r.id).sort();
+    expect(seen).toEqual(all.map((r) => r.id).sort());
+    expect(seen).toContain(row.id);
   });
 });

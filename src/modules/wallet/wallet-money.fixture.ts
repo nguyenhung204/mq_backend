@@ -51,27 +51,8 @@ export function of(c: bigint): string {
   return `${neg ? '-' : ''}${a / 100n}.${String(a % 100n).padStart(2, '0')}`;
 }
 
-/**
- * Withdraw points -> TWD (in 1/100), as exact rationals: points * pointUsdValue / usdPerTwd, cut to whole TWD (MQ-07).
- * pegNum/pegDen and fxNum/fxDen are integers (peg = 99999/100000, usdPerTwd = 1/32 = 0.03125 is exact in binary
- * floating point, so production's float path has no representation drift against this oracle).
- */
-export function oracleFiatTwdCents(
-  ptsCents: bigint,
-  peg: [bigint, bigint],
-  usdPerTwd: [bigint, bigint],
-): bigint {
-  return ((ptsCents * peg[0] * usdPerTwd[1]) / (peg[1] * usdPerTwd[0] * 100n)) * 100n;
-}
-
-/** Commission TWD -> points (in 1/100), truncated to whole points (MQ-03): twd * usdPerTwd / peg. */
-export function oraclePointsCents(
-  twdCents: bigint,
-  peg: [bigint, bigint],
-  usdPerTwd: [bigint, bigint],
-): bigint {
-  return ((twdCents * usdPerTwd[0] * peg[1]) / (usdPerTwd[1] * peg[0] * 100n)) * 100n;
-}
+/** Commission TWD -> points (in 1/100): 1 point = 1 TWD, cut to whole points (MQ-03). */
+export const oraclePointsCents = (twdCents: bigint): bigint => (twdCents / 100n) * 100n;
 
 // ---------------------------------------------------------------- actors / stubs
 
@@ -124,9 +105,6 @@ export function fakeGateway(): FakeGateway {
   return g;
 }
 
-export const USD_PER_TWD: [bigint, bigint] = [1n, 32n]; // 0.03125
-export const PEG: [bigint, bigint] = [99999n, 100000n]; // 0.99999
-
 export interface MoneyEnv {
   ds: DataSource;
   ledger: WalletLedgerService;
@@ -138,19 +116,12 @@ export interface MoneyEnv {
   notify: { toUser: jest.Mock; toPayoutStaff: jest.Mock };
 }
 
-export interface MoneyRates {
-  /** USD per 1 TWD (production reads it from the FX service) */
-  usdPerTwd: number;
-  /** USD value of 1 point (production reads it from the finance config) */
-  peg: number;
-}
-
-export async function openMoneyEnv(name: string, rates?: MoneyRates): Promise<MoneyEnv> {
+export async function openMoneyEnv(name: string): Promise<MoneyEnv> {
   const ds = await openScratchDb(name, { entities: MONEY_ENTITIES, synchronize: true });
-  return buildEnv(ds, rates);
+  return buildEnv(ds);
 }
 
-export function buildEnv(ds: DataSource, rates: MoneyRates = { usdPerTwd: 1 / 32, peg: 0.99999 }): MoneyEnv {
+export function buildEnv(ds: DataSource): MoneyEnv {
   const ledger = new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction));
   const gateway = fakeGateway();
   const audit = { info: jest.fn(), error: jest.fn() };
@@ -158,8 +129,6 @@ export function buildEnv(ds: DataSource, rates: MoneyRates = { usdPerTwd: 1 / 32
     toUser: jest.fn().mockResolvedValue(undefined),
     toPayoutStaff: jest.fn().mockResolvedValue(undefined),
   };
-  const fx = { getLatestRates: async () => ({ rates: { USD: rates.usdPerTwd } }) };
-  const cfg = { getPointUsdValue: async () => rates.peg };
   const payouts = new WalletPayoutService(
     ds.getRepository(PayoutRequest),
     ledger,
@@ -167,8 +136,6 @@ export function buildEnv(ds: DataSource, rates: MoneyRates = { usdPerTwd: 1 / 32
     notify as never,
     audit as never,
     gateway as never,
-    fx as never,
-    cfg as never,
     // MQ-05 limits are not under test here (withdraw-policy.db.spec covers them)
     { assertAllowed: async () => undefined, lockAndAssertFrequency: async () => undefined } as never,
   );
@@ -183,8 +150,6 @@ export function buildEnv(ds: DataSource, rates: MoneyRates = { usdPerTwd: 1 / 32
     ledger,
     notify as never,
     audit as never,
-    fx as never,
-    cfg as never,
   );
   return { ds, ledger, payouts, adjust, commission, gateway, audit, notify };
 }

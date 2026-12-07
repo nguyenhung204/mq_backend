@@ -349,7 +349,7 @@ export class AdminUsersService {
     const frozenBalance = Number(wallet?.frozenBalance ?? 0);
     const totalBalance = availableBalance + frozenBalance;
 
-    if (activeOrders > 0 || openRmas > 0 || pendingPayouts > 0 || totalBalance > 0) {
+    if (activeOrders > 0 || openRmas > 0 || pendingPayouts > 0 || availableBalance !== 0 || frozenBalance !== 0) {
       throw new SellerAccountClosureBlockedException({
         activeOrders,
         openRmas,

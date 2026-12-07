@@ -11,9 +11,7 @@ import { assertMakerChecker } from '../../../common/rbac/maker-checker';
 import { resolvePermissionScope } from '../../../common/rbac/role-permission.matrix';
 import { AuditLogger } from '../../../infra/logging/audit-logger';
 import { AuthUser } from '../../auth/strategies/jwt.strategy';
-import { DEFAULT_POINT_USD_VALUE } from '../../../common/constants/wallet.constants';
 import { parseStrictDecimalString } from '../../../common/money/money.util';
-import { resolvePointUsdValue } from '../../commission/points-conversion';
 import { CreateFinanceConfigDto } from '../dto/finance-config.dto';
 import { FinanceConfig } from '../entities/finance-config.entity';
 import { FinanceCryptoService } from '../shared/finance-crypto.service';
@@ -40,11 +38,9 @@ export class FinanceConfigService {
       'commissionPercent',
       dto.commissionPercent,
     );
-    const pointUsdValue = await this.resolvePointUsdValueInput(dto.pointUsdValue);
     const saved = await this.repo.insert({
       platformFeePercent,
       commissionPercent,
-      pointUsdValue,
       gatewayName: dto.gatewayName?.trim() || null,
       apiKeyEnc: dto.apiKey ? this.crypto.encrypt(dto.apiKey) : null,
       secretKeyEnc: dto.secretKey ? this.crypto.encrypt(dto.secretKey) : null,
@@ -169,18 +165,11 @@ export class FinanceConfigService {
     return pct / 100;
   }
 
-  /** Active 1 PTS = N USD; falls back to 0.99999 when no config. */
-  async getPointUsdValue(): Promise<number> {
-    const active = await this.repo.findActive();
-    return resolvePointUsdValue(active?.pointUsdValue);
-  }
-
   toView(cfg: FinanceConfig) {
     return {
       id: cfg.id,
       platformFeePercent: cfg.platformFeePercent,
       commissionPercent: cfg.commissionPercent,
-      pointUsdValue: this.formatPointUsdStored(cfg.pointUsdValue),
       gatewayName: cfg.gatewayName,
       hasApiKey: Boolean(cfg.apiKeyEnc),
       hasSecretKey: Boolean(cfg.secretKeyEnc),
@@ -201,12 +190,6 @@ export class FinanceConfigService {
     return cfg;
   }
 
-  private formatPointUsdStored(raw: string | null | undefined): string {
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n <= 0) return String(DEFAULT_POINT_USD_VALUE);
-    return String(Number(n.toFixed(8)));
-  }
-
   /** M13: a percent must be a finite number in [0, 100] with at most 2 decimals. */
   private assertPercent(field: string, raw: string): string {
     const res = parseStrictDecimalString(raw, {
@@ -221,25 +204,6 @@ export class FinanceConfigService {
       );
     }
     return res.canonical;
-  }
-
-  private async resolvePointUsdValueInput(raw: string | undefined): Promise<string> {
-    if (raw === undefined) {
-      const active = await this.repo.findActive();
-      return this.formatPointUsdStored(active?.pointUsdValue);
-    }
-    const res = parseStrictDecimalString(raw, {
-      allowZero: false,
-      allowNegative: false,
-      maxDecimals: 8,
-      maxValue: '100',
-    });
-    if (!res.ok) {
-      throw new BadRequestException(
-        `pointUsdValue must be a number greater than 0 and at most 100 (${res.message})`,
-      );
-    }
-    return String(Number(res.canonical));
   }
 
   private assertCanManage(actor: AuthUser): void {

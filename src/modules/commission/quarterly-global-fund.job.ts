@@ -778,8 +778,6 @@ export class QuarterlyGlobalFundJob {
             rankSnapshot: snap.mlmRank,
             periodKey,
             fxAsOf: lock.asOf.toISOString(),
-            // spec 6: points are converted with the rate LOCKED for the quarter, never the live rate of the day the run / hold flush happens
-            ...(Number(lock.rates?.USD) > 0 ? { fxRateTwdUsd: Number(lock.rates.USD) } : {}),
             baseAt: baseAt.toISOString(),
             ...(baseRunId ? { baseRunId } : {}),
           },

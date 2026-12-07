@@ -95,12 +95,8 @@ import { ReferralCommissionListener } from './referral-commission.listener';
 
 // ─── Independent BigInt Oracle (zero shared production calc imports) ─────────────────────────
 
-const FX_NUM = 312n; // 0.0312
-const FX_DEN = 10000n;
-const PEG_NUM = 99999n; // 0.99999
-const PEG_DEN = 100000n;
+// the exchange rate only feeds display amounts and the quarterly FX record: 1 point = 1 TWD
 const FX_FLOAT = 0.0312;
-const PEG_FLOAT = 0.99999;
 
 const toCents = (v: string | number): bigint => {
   const s = typeof v === 'number' ? v.toFixed(2) : v.trim();
@@ -120,7 +116,7 @@ const fmtCents = (c: bigint): string => {
 /** MQ-03: truncated to WHOLE points (returned in 1/100) */
 const oraclePointsCents = (twdCents: bigint): bigint => {
   if (twdCents <= 0n) return 0n;
-  return ((twdCents * FX_NUM * PEG_DEN) / (FX_DEN * PEG_NUM * 100n)) * 100n;
+  return (twdCents / 100n) * 100n;
 };
 
 /** Referral: floor(subtotalCents * rateBps / 10000), then whole TWD (MQ-03) */
@@ -401,7 +397,6 @@ const URL = process.env.TEST_DB_URL;
         }),
       };
       const financeStub = {
-        getPointUsdValue: async () => PEG_FLOAT,
         getGlobalFundPercent: async () => 0.02,
       };
       const rankConfigStub = {
@@ -415,8 +410,6 @@ const URL = process.env.TEST_DB_URL;
         walletLedger,
         notify as never,
         audit,
-        fxStub as never,
-        financeStub as never,
       );
       referralListener = new ReferralCommissionListener(
         ds.getRepository(Order),
@@ -533,8 +526,6 @@ const URL = process.env.TEST_DB_URL;
         dividendReport,
         dividendLocks,
         walletLedger,
-        fxStub as never,
-        financeStub as never,
         notify as never,
         audit,
       );

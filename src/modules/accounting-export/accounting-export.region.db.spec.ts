@@ -89,8 +89,6 @@ const URL = process.env.TEST_DB_URL;
       new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction)),
       { toUser: jest.fn(), toPayoutStaff: jest.fn() } as never,
       audit as never,
-      { getLatestRates: async () => ({ rates: { TWD: 1, USD: 0.031 } }) } as never,
-      { getPointUsdValue: async () => 0.99999 } as never,
     );
     exp = new AccountingExportService(ds, audit as never, { get: async () => null } as never, new InMemoryExportLimiter());
     exp.now = () => NOW;
@@ -199,7 +197,7 @@ const URL = process.env.TEST_DB_URL;
       const { orderRegion } = await seedWorld(seed);
       const full = await run(plans.commission());
       // appended after the earlier columns, which keep their position (C4 appends self_dealing after it, MQ-03 the differences)
-      expect(full.h.slice(full.h.indexOf('region'))).toEqual(['region', 'self_dealing', 'formula_twd', 'diff_twd', 'diff_points']);
+      expect(full.h.slice(full.h.indexOf('region'))).toEqual(['region', 'self_dealing', 'formula_twd', 'diff_twd']);
       const ids = (r: Awaited<ReturnType<typeof run>>) => r.data.map((x) => r.col(x, 'movement_id'));
       const seen = new Set<string>();
       let rowSum = 0;

@@ -29,9 +29,6 @@ import {
 import { assertMakerChecker } from '../../common/rbac/maker-checker';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { FxService } from '../fx/fx.service';
-import { FinanceConfigService } from '../finance/config/finance-config.service';
-import { convertPointsToTwd } from '../commission/points-conversion';
 import { User } from '../users/entities/user.entity';
 import {
   PayoutBankInfo,
@@ -77,8 +74,6 @@ export class WalletPayoutService {
     private readonly notify: WalletNotifyService,
     private readonly audit: AuditLogger,
     private readonly gateway: WalletPayoutGatewayStub,
-    private readonly fx: FxService,
-    private readonly financeConfig: FinanceConfigService,
     private readonly policy: WithdrawPolicy,
   ) {}
 
@@ -98,11 +93,8 @@ export class WalletPayoutService {
     await this.walletService.assertPin(actor.id, input.pin);
 
     const amountStr = centsBigIntToString(amountCents, 2);
-    const rates = await this.fx.getLatestRates();
-    const fxUsd = Number(rates.rates.USD);
-    const points = Number(amountStr);
-    const pointUsdValue = await this.financeConfig.getPointUsdValue();
-    const fiatTwd = convertPointsToTwd(points, fxUsd, pointUsdValue);
+    // 1 point = 1 TWD: the TWD to transfer is the number of points
+    const fiatTwd = Number(amountStr);
     // payout_requests.fiat_amount is numeric(14,2): reject before any write instead of a 500
     if (!Number.isFinite(fiatTwd) || fiatTwd >= MAX_FIAT_EXCLUSIVE) {
       throw new WalletAmountTooLargeException();
@@ -138,8 +130,6 @@ export class WalletPayoutService {
           meta: {
             currency: 'PTS',
             fiatAmountTwd: fiatTwd,
-            fxRateTwdUsd: fxUsd,
-            pointUsdValue,
           },
         },
         em,
@@ -157,7 +147,6 @@ export class WalletPayoutService {
         meta: {
           amountPts: saved.amount,
           fiatAmountTwd: saved.fiatAmount,
-          fxRateTwdUsd: fxUsd,
         },
       });
 
@@ -165,13 +154,13 @@ export class WalletPayoutService {
         this.notify.toUser(
           actor.id,
           'Withdrawal requested',
-          `Your withdrawal of ${wholeText(saved.amount)} points (≈ ${wholeText(saved.fiatAmount)} TWD) is pending review.`,
+          `Your withdrawal of ${wholeText(saved.amount)} points (= ${wholeText(saved.fiatAmount)} TWD) is pending review.`,
           NotificationType.WALLET_WITHDRAW_REQUESTED,
           { payoutId: saved.id, userId: actor.id },
         ),
         this.notify.toPayoutStaff(
           'New wallet withdrawal',
-          `User ${actor.email ?? actor.id} requested ${wholeText(saved.amount)} points ≈ ${wholeText(saved.fiatAmount)} TWD (id ${saved.id}).`,
+          `User ${actor.email ?? actor.id} requested ${wholeText(saved.amount)} points = ${wholeText(saved.fiatAmount)} TWD (id ${saved.id}).`,
           NotificationType.WALLET_WITHDRAW_NEW,
           { payoutId: saved.id, userId: actor.id },
         ),
@@ -197,7 +186,7 @@ export class WalletPayoutService {
 
   async listAdmin(
     filter: PaginationInput & { status?: PayoutRequestStatus; userId?: string; q?: string },
-  ): Promise<PaginatedResult<ReturnType<WalletPayoutService['toDto']>>> {
+  ): Promise<PaginatedResult<ReturnType<WalletPayoutService['toDto']> & { walletBalance: string | null }>> {
     const qb = this.payouts.createQueryBuilder('p');
     if (filter.status) {
       qb.andWhere('p.status = :status', { status: filter.status });
@@ -217,7 +206,7 @@ export class WalletPayoutService {
     qb.orderBy('p.createdAt', 'DESC').skip(skip).take(take);
     const [items, total] = await qb.getManyAndCount();
     return {
-      items: items.map((i) => this.toDto(i)),
+      items: await this.withBalances(items),
       total,
       page: filter.page,
       pageSize: filter.pageSize,
@@ -235,7 +224,18 @@ export class WalletPayoutService {
 
   async getAdmin(payoutId: string) {
     const payout = await this.findOrFail(payoutId);
-    return this.toDto(payout);
+    return (await this.withBalances([payout]))[0];
+  }
+
+  /** MQ-13: the approval screens warn when the member's available balance is below zero. */
+  private async withBalances(items: PayoutRequest[]) {
+    const rows: Array<{ user_id: string; available_balance: string }> = items.length
+      ? await this.payouts.manager.query(`SELECT user_id, available_balance::text AS available_balance FROM wallets WHERE user_id = ANY($1)`, [
+          items.map((i) => i.userId),
+        ])
+      : [];
+    const balance = new Map(rows.map((r) => [r.user_id, r.available_balance]));
+    return items.map((i) => ({ ...this.toDto(i), walletBalance: balance.get(i.userId) ?? null }));
   }
 
   async approve(actor: AuthUser, payoutId: string) {
@@ -273,7 +273,7 @@ export class WalletPayoutService {
     );
     await this.notify.toPayoutStaff(
       'Withdrawal approved',
-      `Payout ${saved.id} (${wholeText(saved.amount)} points ≈ ${wholeText(saved.fiatAmount ?? '—')} TWD) approved by ${actor.email}.`,
+      `Payout ${saved.id} (${wholeText(saved.amount)} points = ${wholeText(saved.fiatAmount ?? '—')} TWD) approved by ${actor.email}.`,
       NotificationType.WALLET_WITHDRAW_STAFF_APPROVED,
       { payoutId: saved.id, userId: saved.userId },
     );
@@ -335,6 +335,58 @@ export class WalletPayoutService {
       );
       return { message: 'Payout rejected', data: this.toDto(locked) };
     });
+  }
+
+  /**
+   * MQ-14: the person paying tried the transfer and the bank refused it. Only an APPROVED request, which the system
+   * never sent anywhere: the points go back and the request does not count in the withdrawal limits.
+   */
+  async transferFailed(actor: AuthUser, payoutId: string, reason: string) {
+    const payout = await this.findOrFail(payoutId);
+    const { selfApproved } = assertMakerChecker(actor, payout.userId);
+    const locked = await this.payouts.manager.transaction(async (em) => {
+      const row = await this.lockPayout(em, payoutId);
+      if (!row || row.status !== PayoutRequestStatus.APPROVED) {
+        throw new MlmUserPayoutInvalidStatusException('Only an APPROVED payout can be marked as a failed transfer');
+      }
+      row.status = PayoutRequestStatus.PAY_FAILED;
+      row.rejectionReason = reason;
+      row.processedByUserId = actor.id;
+      row.processedAt = new Date();
+      await em.getRepository(PayoutRequest).save(row);
+      await this.ledger.releaseFrozen(
+        {
+          userId: row.userId,
+          amount: row.amount,
+          reason: WalletTxReason.WITHDRAW_RELEASE,
+          refType: 'payout_request',
+          refId: row.id,
+          meta: { payFailed: true },
+        },
+        em,
+      );
+      return row;
+    });
+
+    this.audit.info({
+      action: 'admin.wallet.payout.transfer_failed',
+      outcome: 'success',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      resourceType: 'payout_request',
+      resourceId: locked.id,
+      reason,
+      meta: { userId: locked.userId, amount: locked.amount, selfApproved },
+    });
+    const notify = this.guardedNotify(actor, locked.id);
+    await notify.toUser(
+      locked.userId,
+      'Withdrawal payment failed',
+      `Bank transfer failed for ${wholeText(locked.amount)} points. Reason: ${reason}. Funds were returned to available balance.`,
+      NotificationType.WALLET_WITHDRAW_PAY_FAILED,
+      { payoutId: locked.id, userId: locked.userId },
+    );
+    return { message: 'Payout marked as failed', data: this.toDto(locked) };
   }
 
   /**
@@ -634,7 +686,7 @@ export class WalletPayoutService {
           this.notify.toUser(
             locked.userId,
             'Withdrawal completed',
-            `Your withdrawal of ${wholeText(locked.amount)} points (≈ ${wholeText(locked.fiatAmount ?? '—')} TWD) was paid out (ref ${locked.gatewayRef}).`,
+            `Your withdrawal of ${wholeText(locked.amount)} points (= ${wholeText(locked.fiatAmount ?? '—')} TWD) was paid out (ref ${locked.gatewayRef}).`,
             NotificationType.WALLET_WITHDRAW_COMPLETED,
             { payoutId: locked.id, userId: locked.userId },
           ),
@@ -847,7 +899,7 @@ export class WalletPayoutService {
       notify.toUser(
         result.locked.userId,
         'Withdrawal completed',
-        `Your withdrawal of ${wholeText(result.locked.amount)} points (≈ ${wholeText(result.locked.fiatAmount ?? '—')} TWD) was paid out (ref ${result.locked.gatewayRef}).`,
+        `Your withdrawal of ${wholeText(result.locked.amount)} points (= ${wholeText(result.locked.fiatAmount ?? '—')} TWD) was paid out (ref ${result.locked.gatewayRef}).`,
         NotificationType.WALLET_WITHDRAW_COMPLETED,
         { payoutId: result.locked.id, userId: result.locked.userId },
       ),

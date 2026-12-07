@@ -20,7 +20,7 @@
  *    - a LOCKED quarter subtracts only refunds completed up to its lock instant (end + XX days + 1 minute);
  *    - slots: latest entry with quarter <= Q (then highest seq); an entry whose expiry <= quarter end counts 0 and an older one is
  *      not resurrected.
- *  [CODE] dividend-settlement-calc.ts: points = amount TWD x fx / peg, 2 decimals, half-up (done here in exact rationals).
+ *  [DOC 2026-12-07] 1 point = 1 TWD: the points of a share are its whole NTD.
  */
 export interface OOrder {
   /** price after discount (the `total` column), cents */
@@ -145,18 +145,8 @@ export function oracleDividend(inp: OInput): OResult {
   return { poolCents: pool, rawPoolCents: rawPool, totalSlots, shareNtd, remainderCents: pool - distributed, salesBaseCents: salesBase, intervals };
 }
 
-/** exact decimal string "0.0312" -> [numerator, denominator] */
-function dec(s: string): [bigint, bigint] {
-  const [i, f = ''] = s.split('.');
-  return [BigInt(i + f), 10n ** BigInt(f.length)];
-}
-
-/** points (in 1/100) of a whole-NTD amount: MQ-03 truncates ntd x fx / peg to WHOLE points, exact rationals */
-export function oraclePointsCents(ntd: bigint, fx: string, peg: string): bigint {
-  const [fn, fd] = dec(fx);
-  const [pn, pd] = dec(peg);
-  return ((ntd * fn * pd) / (fd * pn)) * 100n;
-}
+/** points (in 1/100) of a whole-NTD amount: 1 point = 1 TWD */
+export const oraclePointsCents = (ntd: bigint): bigint => ntd * 100n;
 
 /** "12.34" (any scale, extra digits must be zero) -> 1234n */
 export function textToCents(t: string): bigint {

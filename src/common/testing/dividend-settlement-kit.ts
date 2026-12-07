@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { DataSource } from 'typeorm';
 import { AppendOnlyTruncateGuard1724760000000 } from '../../database/migrations/1724760000000-AppendOnlyTruncateGuard';
 import { DividendRates1724740000000 } from '../../database/migrations/1724740000000-DividendRates';
+import { PointsAreTwd1724880000000 } from '../../database/migrations/1724880000000-PointsAreTwd';
 import { DividendSettlements1724830000000 } from '../../database/migrations/1724830000000-DividendSettlements';
 import { DividendSlots1724750000000 } from '../../database/migrations/1724750000000-DividendSlots';
 import { SystemSettings1724700000000 } from '../../database/migrations/1724700000000-SystemSettings';
@@ -43,17 +44,11 @@ export const DIVIDEND_SETTLEMENT_ENTITIES = [
   DividendSettlementItem,
 ];
 
-/** 1 TWD = FX USD and the point value, the same for a whole spec unless it changes them on purpose */
-export const KIT_FX = 0.0312;
-export const KIT_PEG = 0.99999;
-
 export interface KitCtx {
-  fx: { rate: number; calls: number; /** age source of the rate; null = one day before KIT_NOW */ asOf: Date | null };
-  peg: { value: number };
   notify: { toUser: jest.Mock; toPayoutStaff: jest.Mock };
 }
 
-/** The settlement stack on one DataSource (one "instance"): real services, only fx / finance config / notification stubbed. */
+/** The settlement stack on one DataSource (one "instance"): real services, only the notification stubbed. */
 export function buildSettlementStack(ds: DataSource, ctx: KitCtx) {
   const audit = new AuditLogger(
     { info: jest.fn(), warn: jest.fn(), error: jest.fn() } as never,
@@ -67,14 +62,7 @@ export function buildSettlementStack(ds: DataSource, ctx: KitCtx) {
   const slots = new DividendSlotsService(ds, settings, locks, audit);
   const report = new DividendReportService(ds, locks, slots, rates, settings);
   const wallet = new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction));
-  const fx = {
-    getLatestRates: async () => {
-      ctx.fx.calls += 1;
-      return { rates: { TWD: 1, USD: ctx.fx.rate }, asOf: (ctx.fx.asOf ?? new Date(KIT_NOW.getTime() - 86_400_000)).toISOString() };
-    },
-  };
-  const finance = { getPointUsdValue: async () => ctx.peg.value };
-  const service = new DividendSettlementService(ds, report, locks, wallet, fx as never, finance as never, ctx.notify as never, audit);
+  const service = new DividendSettlementService(ds, report, locks, wallet, ctx.notify as never, audit);
   const queries = new DividendSettlementQueryService(ds);
   const arming = new DividendArmingListener(service, audit);
   events.on(SETTING_CHANGED_EVENT, ((e: SettingChangedEvent) => arming.onSettingChanged(e)) as never);
@@ -100,6 +88,7 @@ export async function openDividendSettlementDb(base: string) {
     new DividendSlots1724750000000(),
     new AppendOnlyTruncateGuard1724760000000(),
     new DividendSettlements1724830000000(),
+    new PointsAreTwd1724880000000(),
   ]) {
     await m.up(qr);
     await m.up(qr);
@@ -107,8 +96,6 @@ export async function openDividendSettlementDb(base: string) {
   await qr.release();
 
   const ctx: KitCtx = {
-    fx: { rate: KIT_FX, calls: 0, asOf: null },
-    peg: { value: KIT_PEG },
     notify: { toUser: jest.fn(async () => undefined), toPayoutStaff: jest.fn(async () => undefined) },
   };
   const stack = buildSettlementStack(ds, ctx);
@@ -212,10 +199,6 @@ export async function openDividendSettlementDb(base: string) {
     await ds.query(`ALTER TABLE system_settings_history ENABLE TRIGGER trg_system_settings_history_append_only`);
     await setXX(null);
     await setFrom(20261);
-    ctx.fx.rate = KIT_FX;
-    ctx.fx.calls = 0;
-    ctx.fx.asOf = null;
-    ctx.peg.value = KIT_PEG;
     ctx.notify.toUser.mockClear();
     ctx.notify.toPayoutStaff.mockClear();
     for (const s of [stack]) {

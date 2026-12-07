@@ -25,7 +25,7 @@ const URL = process.env.TEST_DB_URL;
   let ledger: WalletLedgerService;
   const bankInfo = { bankName: 'B', accountNumber: '1', accountName: 'N' };
   const actorOf = (id: string): AuthUser => ({ id, email: `${id}@x.io`, roles: [UserRole.BUYER], status: UserStatus.ACTIVE });
-  const serviceWith = (usdPerTwd: number, peg = 1) =>
+  const service = () =>
     new WalletPayoutService(
       ds.getRepository(PayoutRequest),
       ledger,
@@ -33,8 +33,6 @@ const URL = process.env.TEST_DB_URL;
       { toUser: async () => undefined, toPayoutStaff: async () => undefined } as never,
       { info: () => undefined } as never,
       {} as never,
-      { getLatestRates: async () => ({ rates: { USD: usdPerTwd } }) } as never,
-      { getPointUsdValue: async () => peg } as never,
       { assertAllowed: async () => undefined, lockAndAssertFrequency: async () => undefined } as never,
     );
   const fund = (userId: string, amount: string) =>
@@ -51,11 +49,11 @@ const URL = process.env.TEST_DB_URL;
     if (ds) await dropScratchDb(ds);
   });
 
-  it('999999999999.99 at 0.031 USD/TWD: 400 WALLET_AMOUNT_TOO_LARGE, wallet untouched, no payout row', async () => {
+  it('1000000000000.00 (does not fit the column): 400 WALLET_AMOUNT_TOO_LARGE, wallet untouched, no payout row', async () => {
     const user = randomUUID();
     await fund(user, '100.00');
-    const err = await serviceWith(0.031)
-      .create(actorOf(user), { amount: '999999999999.99', bankInfo, pin: '123456' })
+    const err = await service()
+      .create(actorOf(user), { amount: '1000000000000.00', bankInfo, pin: '123456' })
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DomainException);
     expect((err as DomainException).code).toBe(ErrorCode.WALLET_AMOUNT_TOO_LARGE);
@@ -66,40 +64,14 @@ const URL = process.env.TEST_DB_URL;
     expect(await ds.getRepository(PayoutRequest).countBy({ userId: user })).toBe(0);
   });
 
-  it('boundary: fiat exactly 999999999999.99 (rate 1) still fits the column and is frozen', async () => {
+  it('boundary: fiat 999999999999.99 still fits the column and is frozen', async () => {
     const user = randomUUID();
     await fund(user, '999999999999.99');
-    await serviceWith(1).create(actorOf(user), { amount: '999999999999.99', bankInfo, pin: '123456' });
+    await service().create(actorOf(user), { amount: '999999999999.99', bankInfo, pin: '123456' });
     const row = await ds.getRepository(PayoutRequest).findOneByOrFail({ userId: user });
-    expect(row.fiatAmount).toBe('999999999999.00'); // cut to whole TWD (MQ-07)
+    expect(row.fiatAmount).toBe('999999999999.99');
     const wallet = await ds.getRepository(Wallet).findOneByOrFail({ userId: user });
     expect(wallet.availableBalance).toBe('0.00');
     expect(wallet.frozenBalance).toBe('999999999999.99');
-  });
-  // fiat = amount * peg / usdPerTwd, cut to whole TWD; the column holds values below 1e12
-  it.each([
-    ['500000000000.00', 0.5, 1, 'REJECT'], // fiat is exactly 1e12
-    ['499999999999.99', 0.5, 1, 'ACCEPT'], // fiat 999999999999.98
-    ['999999999999.99', 0.1, 1, 'REJECT'], // fiat ~1e13
-    ['999999999999.99', 0.2, 1, 'REJECT'], // fiat between 1e12 and 1e13
-    ['999999999999.99', 0.99999999999999, 1, 'REJECT'], // fiat is just above 1e12
-  ] as const)('amount %s rate %s peg %s: %s', async (amount, rate, peg, verdict) => {
-    const user = randomUUID();
-    await fund(user, verdict === 'ACCEPT' ? amount : '100.00');
-    const call = serviceWith(rate, peg).create(actorOf(user), { amount, bankInfo, pin: '123456' });
-    const wallet = () => ds.getRepository(Wallet).findOneByOrFail({ userId: user });
-    if (verdict === 'REJECT') {
-      const err = await call.catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(DomainException);
-      expect((err as DomainException).code).toBe(ErrorCode.WALLET_AMOUNT_TOO_LARGE);
-      expect(await ds.getRepository(PayoutRequest).countBy({ userId: user })).toBe(0);
-      const w = await wallet();
-      expect(w.availableBalance).toBe('100.00');
-      expect(w.frozenBalance).toBe('0.00');
-    } else {
-      await call;
-      expect(await ds.getRepository(PayoutRequest).countBy({ userId: user })).toBe(1);
-      expect((await wallet()).frozenBalance).toBe(amount);
-    }
   });
 });

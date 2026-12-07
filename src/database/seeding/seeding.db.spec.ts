@@ -5,7 +5,7 @@ import { DividendRates1724740000000 } from '../migrations/1724740000000-Dividend
 import { DividendSettlements1724830000000 } from '../migrations/1724830000000-DividendSettlements';
 import { DividendSlots1724750000000 } from '../migrations/1724750000000-DividendSlots';
 import { SystemSettings1724700000000 } from '../migrations/1724700000000-SystemSettings';
-import { buildSettlementStack, DIVIDEND_SETTLEMENT_ENTITIES, KIT_FX, KIT_NOW, KIT_PEG, KitCtx } from '../../common/testing/dividend-settlement-kit';
+import { buildSettlementStack, DIVIDEND_SETTLEMENT_ENTITIES, KIT_NOW, KitCtx } from '../../common/testing/dividend-settlement-kit';
 import { dropScratchDb, openScratchDb } from '../../common/testing/scratch-db';
 import { seedDividendQ3Demo } from './dividend-q3-demo';
 import { seedTestAccounts, TEST_ACCOUNTS_ENTITIES } from './test-accounts';
@@ -100,8 +100,6 @@ const PASSWORD = 'Test@1234';
     expect(Number((await ds.query(`SELECT count(*)::int AS n FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE code LIKE 'DEMO-Q3-%')`))[0].n)).toBe(4);
 
     const ctx: KitCtx = {
-      fx: { rate: KIT_FX, calls: 0, asOf: null },
-      peg: { value: KIT_PEG },
       notify: { toUser: jest.fn(async () => undefined), toPayoutStaff: jest.fn(async () => undefined) },
     };
     const stack = buildSettlementStack(ds, ctx);
@@ -126,7 +124,7 @@ const PASSWORD = 'Test@1234';
     const q4 = await stack.report.report('2026Q4');
     expect(q4.totals.totalSlots).toBe(0);
 
-    // arm the payout the way an admin does, then settle Q3: every wallet gets its share (TWD -> points at the stub rate)
+    // arm the payout the way an admin does, then settle Q3: every wallet gets its share (1 point = 1 TWD)
     await ds.query(`INSERT INTO system_settings (key, value) VALUES ('dividendAutoCreditEnabled', 'true'::jsonb), ('dividendAutoCreditFromQuarter', '20263'::jsonb)`);
     const before = new Map<string, number>(
       (await ds.query(`SELECT u.email, w.available_balance FROM wallets w JOIN users u ON u.id = w.user_id WHERE u.email IN ('a@mq.com','b@mq.com','c@mq.com')`)).map(
@@ -141,14 +139,14 @@ const PASSWORD = 'Test@1234';
       { email: 'b@mq.com', cents: '86600', status: 'CREDITED' },
       { email: 'c@mq.com', cents: '57700', status: 'CREDITED' },
     ]);
-    // points = TWD x 0.0312 / 0.99999, cut to whole points: 1444 -> 45 | 866 -> 27 | 577 -> 18
+    // points = the whole TWD of each share
     const after = new Map<string, number>(
       (await ds.query(`SELECT u.email, w.available_balance FROM wallets w JOIN users u ON u.id = w.user_id WHERE u.email IN ('a@mq.com','b@mq.com','c@mq.com')`)).map(
         (x: { email: string; available_balance: string }) => [x.email, Number(x.available_balance)],
       ),
     );
     const gain = (e: string) => Math.round(((after.get(e) ?? 0) - (before.get(e) ?? 0)) * 100) / 100;
-    expect([gain('a@mq.com'), gain('b@mq.com'), gain('c@mq.com')]).toEqual([45, 27, 18]);
+    expect([gain('a@mq.com'), gain('b@mq.com'), gain('c@mq.com')]).toEqual([1444, 866, 577]);
     // running it again pays nobody twice
     expect((await stack.service.runQuarter('2026Q3')).outcome).toBe('ALREADY_COMPLETED');
   });

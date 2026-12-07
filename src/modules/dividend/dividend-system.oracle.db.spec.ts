@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { ErrorCode } from '../../common/errors/error-codes';
 import { clearRates, diffSnapshot, mkAccount, readSettlement, seedEntries, seedOrders, seedRates, seedTaxOn, SeedOrder } from '../../common/testing/dividend-oracle-db';
 import { oracleDividend, OInput, OEntry, ORate, oraclePointsCents, textToCents } from '../../common/testing/dividend-oracle';
-import { DividendSettlementKit, KIT_FX, KIT_PEG, openDividendSettlementDb, Q3 } from '../../common/testing/dividend-settlement-kit';
+import { DividendSettlementKit, openDividendSettlementDb, Q3 } from '../../common/testing/dividend-settlement-kit';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { RmaRequest } from '../orders/entities/rma-request.entity';
 import { DividendAutoCreditJob } from './dividend-auto-credit.job';
@@ -14,8 +14,6 @@ import { DividendAutoCreditJob } from './dividend-auto-credit.job';
  * Customer questions still open (Q1, Q11, Q14, E1, E5, D3, C3b): the tests only RECORD what the code does today.
  */
 const URL = process.env.TEST_DB_URL;
-const FX = String(KIT_FX);
-const PEG = String(KIT_PEG);
 const NO_REFUNDS: SeedOrder['refunds'] = [];
 
 const TWD = (n: number): bigint => BigInt(n) * 100n; // whole TWD -> cents
@@ -348,8 +346,8 @@ const order = (totalCents: bigint, eligibleAt: string | null, o: Partial<SeedOrd
       expect([before.items.get(kit.U(10))?.cents, before.items.get(kit.U(11))?.cents]).toEqual([500_000n, 9_500_000n]); // 5,000 and 95,000 NTD
       const w10 = await walletCents(kit.U(10));
       const w11 = await walletCents(kit.U(11));
-      expect(w10).toBe(oraclePointsCents(5000n, FX, PEG));
-      expect(w11).toBe(oraclePointsCents(95000n, FX, PEG));
+      expect(w10).toBe(oraclePointsCents(5000n));
+      expect(w11).toBe(oraclePointsCents(95000n));
       const txs = await dividendTxCount();
       expect(txs).toBe(2);
 
@@ -446,7 +444,6 @@ const order = (totalCents: bigint, eligibleAt: string | null, o: Partial<SeedOrd
         expect(await c5Tables()).toEqual({ settlements: 0, items: 0, walletTx: 0, audit: 0 });
       }
       expect(await kit.ds.query(`SELECT user_id, available_balance::text AS b FROM wallets ORDER BY user_id`)).toEqual(walletsBefore);
-      expect(kit.ctx.fx.calls).toBe(0);
     });
 
     it('ON: pays each account once; reruns (job, runAll, manual) pay nothing, move nothing and keep the snapshot byte-identical; balances = oracle points; sum(items)+remainder = pool', async () => {
@@ -470,9 +467,9 @@ const order = (totalCents: bigint, eligibleAt: string | null, o: Partial<SeedOrd
       expect(snap!.paid).toBe(credited.reduce((a, i) => a + i.cents, 0n));
       expect(snap!.paid).toBe(500_000n + 100_000n + 4_400_000n); // 5,000 + 1,000 + 44,000 NTD
       // wallets: pre-existing 10.50 + points of 5,000 NTD; points of 1,000 and 44,000; skipped accounts untouched; none negative
-      expect(await walletCents(kit.U(10))).toBe(1050n + oraclePointsCents(5000n, FX, PEG));
-      expect(await walletCents(kit.U(13))).toBe(oraclePointsCents(1000n, FX, PEG));
-      expect(await walletCents(kit.U(14))).toBe(oraclePointsCents(44000n, FX, PEG));
+      expect(await walletCents(kit.U(10))).toBe(1050n + oraclePointsCents(5000n));
+      expect(await walletCents(kit.U(13))).toBe(oraclePointsCents(1000n));
+      expect(await walletCents(kit.U(14))).toBe(oraclePointsCents(44000n));
       expect(await walletCents(kit.U(12))).toBe(0n);
       expect((await kit.ds.query(`SELECT COUNT(*)::int AS n FROM wallets WHERE user_id = $1`, [kit.U(11)]))[0].n).toBe(0); // no wallet was created for the skipped one
       expect((await kit.ds.query(`SELECT COUNT(*)::int AS n FROM wallets WHERE available_balance < 0`))[0].n).toBe(0);
@@ -522,9 +519,9 @@ const order = (totalCents: bigint, eligibleAt: string | null, o: Partial<SeedOrd
       const snap = (await readSettlement(kit, Q3))!;
       expect(diffSnapshot(want, snap)).toBe('');
       expect(snap.paid).toBe(500_000n + 100_000n + 4_400_000n);
-      expect(await walletCents(kit.U(10))).toBe(1050n + oraclePointsCents(5000n, FX, PEG));
-      expect(await walletCents(kit.U(13))).toBe(oraclePointsCents(1000n, FX, PEG));
-      expect(await walletCents(kit.U(14))).toBe(oraclePointsCents(44000n, FX, PEG));
+      expect(await walletCents(kit.U(10))).toBe(1050n + oraclePointsCents(5000n));
+      expect(await walletCents(kit.U(13))).toBe(oraclePointsCents(1000n));
+      expect(await walletCents(kit.U(14))).toBe(oraclePointsCents(44000n));
       expect(await dividendTxCount()).toBe(3);
       expect((await kit.ds.query(`SELECT COUNT(*)::int AS n FROM wallet_transactions WHERE reason = 'DIVIDEND' AND ref_id IS NOT NULL`))[0].n).toBe(3);
     });

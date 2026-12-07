@@ -6,9 +6,8 @@ import { AuthUser } from '../auth/strategies/jwt.strategy';
 import { WalletPayoutService } from './wallet-payout.service';
 
 /**
- * payout_requests.fiat_amount is numeric(14,2). A withdrawal inside the DTO limit
- * (999999999999.99 points) converts to ~3.2e13 TWD, which used to overflow the column
- * and surface as a 500. The conversion must be checked before any write.
+ * payout_requests.fiat_amount is numeric(14,2). An amount the column cannot hold must be a 4xx
+ * before any write, not a 500. 1 point = 1 TWD, so the TWD value is the amount itself.
  */
 describe('WalletPayoutService.create fiat overflow', () => {
   const actor: AuthUser = {
@@ -19,7 +18,7 @@ describe('WalletPayoutService.create fiat overflow', () => {
   };
   const bankInfo = { bankName: 'B', accountNumber: '1', accountName: 'N' };
 
-  function build(usdPerTwd: number) {
+  function build() {
     const saved: unknown[] = [];
     const em = {
       getRepository: () => ({
@@ -42,17 +41,15 @@ describe('WalletPayoutService.create fiat overflow', () => {
       { toUser: jest.fn().mockResolvedValue(undefined), toPayoutStaff: jest.fn().mockResolvedValue(undefined) } as never,
       { info: jest.fn() } as never,
       {} as never,
-      { getLatestRates: jest.fn().mockResolvedValue({ rates: { USD: usdPerTwd } }) } as never,
-      { getPointUsdValue: jest.fn().mockResolvedValue(1) } as never,
       { assertAllowed: jest.fn(), lockAndAssertFrequency: jest.fn() } as never,
     );
     return { service, transaction, ledger, saved };
   }
 
   it('rejects an amount whose fiat conversion exceeds numeric(14,2) with a 4xx code, before any write', async () => {
-    const { service, transaction, ledger, saved } = build(0.031);
+    const { service, transaction, ledger, saved } = build();
     const err = await service
-      .create(actor, { amount: '999999999999.99', bankInfo, pin: '123456' })
+      .create(actor, { amount: '1000000000000.00', bankInfo, pin: '123456' })
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DomainException);
     expect((err as DomainException).getStatus()).toBe(400);
@@ -63,11 +60,10 @@ describe('WalletPayoutService.create fiat overflow', () => {
   });
 
   it('still accepts the largest amount whose fiat value fits the column', async () => {
-    // rate 1 USD per TWD, peg 1: fiat == points
-    const { service, ledger, saved } = build(1);
+    const { service, ledger, saved } = build();
     await service.create(actor, { amount: '999999999999.99', bankInfo, pin: '123456' });
     expect(saved).toHaveLength(1);
-    expect((saved[0] as { fiatAmount: string }).fiatAmount).toBe('999999999999.00'); // cut to whole TWD (MQ-07)
+    expect((saved[0] as { fiatAmount: string }).fiatAmount).toBe('999999999999.99');
     expect(ledger.debitAvailable).toHaveBeenCalledTimes(1);
   });
 });

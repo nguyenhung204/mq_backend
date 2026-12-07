@@ -37,8 +37,6 @@ export const WALLET_CURRENCY_PTS = 'PTS';
 
 /** MQ-05 / MQ-06: members send and withdraw points in steps of this size. */
 export const WALLET_STEP_POINTS = 1000;
-/** Default USD value of 1 PTS; Super Admin may override via finance config. */
-export const DEFAULT_POINT_USD_VALUE = 0.99999;
 export const MLM_NETWORK_MAX_DEPTH = 20;
 export const MLM_NETWORK_MAX_NODES = 500;
 export const REFERRAL_CODE_LENGTH = 8;

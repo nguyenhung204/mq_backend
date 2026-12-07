@@ -21,7 +21,7 @@ describe('dividend settlement money (BigInt oracle, INV-D3)', () => {
       const intervals = Array.from({ length: int(r, 1, 4) }, () => ({ salesBaseCents: int(r, 0, 2_000_000_000_000), rateBps: int(r, 0, 10_000) }));
       const accounts = Array.from({ length: int(r, 0, 60) }, (_, i) => ({ userId: `u${String(i).padStart(3, '0')}`, slots: int(r, 0, 100) }));
       const calc = calculateDividend({ intervals, accounts });
-      const items = buildSnapshotItems(calc.shares, 0.0312, 0.99999);
+      const items = buildSnapshotItems(calc.shares);
 
       // independent oracle, written from the rule, not from the code
       const total = accounts.reduce((a, x) => a + BigInt(x.slots), 0n);
@@ -43,7 +43,8 @@ describe('dividend settlement money (BigInt oracle, INV-D3)', () => {
       }
       for (const i of items) {
         expect(i.amountTwdCents % 100n).toBe(0n); // whole TWD
-        expect(i.status).toBe(i.amountTwdCents === 0n || Number(i.points) === 0 ? 'SKIPPED_ZERO' : 'PENDING');
+        expect(i.points).toBe(`${i.amountTwdCents / 100n}.00`); // 1 point = 1 TWD
+        expect(i.status).toBe(i.amountTwdCents === 0n ? 'SKIPPED_ZERO' : 'PENDING');
       }
     }
   });
@@ -59,24 +60,23 @@ describe('dividend settlement money (BigInt oracle, INV-D3)', () => {
     expect(isBalanced(0n, 0n, [])).toBe(true);
   });
 
-  it('points are the commission rule: floor(twd x fx / peg) whole points; never negative; 2 decimals as text', () => {
-    expect(pointsForCents(500000n, 0.0312, 0.99999)).toBe('156.00');
-    expect(pointsForCents(9500000n, 0.0312, 0.99999)).toBe('2964.00');
-    expect(pointsForCents(0n, 0.0312, 0.99999)).toBe('0.00');
-    expect(pointsForCents(100n, 1, 1)).toBe('1.00');
-    expect(pointsForCents(100n, 0.0312, 0)).toBe(pointsForCents(100n, 0.0312, 0.99999)); // peg 0 falls back to the default (existing rule)
-    expect(() => pointsForCents(-1n, 1, 1)).toThrow(RangeError);
+  it('1 point = 1 TWD: points are the whole TWD of the share, 2 decimals as text, never negative', () => {
+    expect(pointsForCents(99900n)).toBe('999.00');
+    expect(pointsForCents(42800n)).toBe('428.00');
+    expect(pointsForCents(9500000n)).toBe('95000.00');
+    expect(pointsForCents(0n)).toBe('0.00');
+    expect(() => pointsForCents(-1n)).toThrow(RangeError);
   });
 
   it('refuses a share that is not a whole non-negative TWD amount', () => {
     for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
-      expect(() => buildSnapshotItems([{ userId: 'u', slots: 1, shareNtd: bad }], 0.03, 1)).toThrow(RangeError);
+      expect(() => buildSnapshotItems([{ userId: 'u', slots: 1, shareNtd: bad }])).toThrow(RangeError);
     }
   });
 
   it('the snapshot hash covers every frozen figure and ignores the order the accounts came in', () => {
-    const items = buildSnapshotItems([{ userId: 'b', slots: 2, shareNtd: 20 }, { userId: 'a', slots: 1, shareNtd: 10 }], 0.03, 1);
-    const base = { quarter: '2026Q3', poolCents: 3000n, remainderCents: 0n, taxBps: 0, rateIntervals: [{ rateBps: 1000 }], fxRate: 0.03, pointUsdValue: 1, items };
+    const items = buildSnapshotItems([{ userId: 'b', slots: 2, shareNtd: 20 }, { userId: 'a', slots: 1, shareNtd: 10 }]);
+    const base = { quarter: '2026Q3', poolCents: 3000n, remainderCents: 0n, taxBps: 0, rateIntervals: [{ rateBps: 1000 }], items };
     const h = snapshotHash(base);
     expect(h).toMatch(/^[0-9a-f]{64}$/);
     expect(snapshotHash({ ...base, rateIntervals: [{ rateBps: 1000 }].map((o) => Object.fromEntries(Object.entries(o).reverse())) })).toBe(h); // key order inside the intervals does not matter (jsonb reorders keys)
@@ -87,8 +87,6 @@ describe('dividend settlement money (BigInt oracle, INV-D3)', () => {
       { remainderCents: 1n },
       { taxBps: 1 },
       { rateIntervals: [{ rateBps: 1001 }] },
-      { fxRate: 0.031 },
-      { pointUsdValue: 1.1 },
       { items: [items[0]] },
       { items: items.map((i, n) => (n ? { ...i, slots: 3 } : i)) },
     ]) {

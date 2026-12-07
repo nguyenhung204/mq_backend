@@ -82,6 +82,20 @@ export class AdminWalletPayoutsController {
     return this.payouts.reject(actor, payoutId, dto.reason);
   }
 
+  @Post(':payoutId/transfer-failed')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(Permission.PROCESS_PAYOUT)
+  @ApiOperation({
+    summary: 'The bank transfer of an APPROVED payout did not go through: return the points (not counted in the withdrawal limits)',
+  })
+  transferFailed(
+    @CurrentUser() actor: AuthUser,
+    @Param('payoutId', ParseUUIDPipe) payoutId: string,
+    @Body() dto: RejectWalletPayoutDto,
+  ) {
+    return this.payouts.transferFailed(actor, payoutId, dto.reason);
+  }
+
   @Post(':payoutId/process')
   @HttpCode(HttpStatus.OK)
   @Idempotent()

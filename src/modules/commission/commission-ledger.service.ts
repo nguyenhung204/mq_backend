@@ -17,12 +17,10 @@ import {
   CommissionAlreadyCreditedException,
 } from '../../common/errors/domain.exceptions';
 import { AuditLogger } from '../../infra/logging/audit-logger';
-import { FxService } from '../fx/fx.service';
 import { Order } from '../orders/entities/order.entity';
 import { WalletTransaction } from '../wallet/entities/wallet-transaction.entity';
 import { WalletLedgerService } from '../wallet/wallet-ledger.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
-import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { monthRangeSettlement,
   isQuarterPeriodKey,
@@ -31,10 +29,6 @@ import { monthRangeSettlement,
   wallClockSettlement,
 } from './settlement-time';
 import { fromCents, toCents } from './refund-reversal-math';
-import {
-  convertCommissionTwdToPoints,
-  resolvePointUsdValue,
-} from './points-conversion';
 
 export interface CreateCommissionInput {
   type: CommissionType;
@@ -60,7 +54,6 @@ export interface CreateCommissionInput {
 export interface RoundingMeta {
   formulaTwdCents: number;
   diffTwdCents: number;
-  diffPointsCents: number;
 }
 
 /** meta.voidReason of a bonus that is worth less than one point: nothing is paid, all of it is a rounding difference. */
@@ -147,6 +140,23 @@ function readRefundMeta(raw: unknown, row: CommissionLedger): RefundMeta {
   return { grossTwdCents: Number(toCents(row.payoutAmount)), byOrder: {} };
 }
 
+interface PeriodGroup {
+  anchorId: string;
+  type: CommissionType;
+  beneficiaryUserId: string;
+  runId: string;
+}
+
+/** TEAM / GLOBAL rows with a stored base and formula value are settled per receiver (reconcileGroup), not per line. */
+const isPeriodBonus = (row: CommissionLedger): boolean =>
+  (row.type === CommissionType.TEAM || row.type === CommissionType.GLOBAL) &&
+  typeof row.meta?.baseRunId === 'string' &&
+  typeof (row.meta?.rounding as RoundingMeta | undefined)?.formulaTwdCents === 'number';
+
+/** fixed-point scale for the refunded parts of a base */
+const SCALE = 1_000_000_000n;
+const divRound = (a: bigint, b: bigint): bigint => (a * 2n + b) / (b * 2n);
+
 interface ReversalStep {
   ledgerId: string;
   orderId: string;
@@ -169,8 +179,6 @@ export class CommissionLedgerService {
     private readonly walletLedger: WalletLedgerService,
     private readonly notify: WalletNotifyService,
     private readonly audit: AuditLogger,
-    private readonly fxService: FxService,
-    private readonly financeConfig: FinanceConfigService,
   ) {}
 
   async creditIdempotent(input: CreateCommissionInput): Promise<CommissionLedger> {
@@ -213,22 +221,21 @@ export class CommissionLedgerService {
       return this.ledger.save(row);
     }
 
-    // MQ-03: truncate to whole TWD, then to whole points; both cut-off parts are recorded on the row.
+    // MQ-03: truncate to whole TWD (1 point = 1 TWD); the cut-off part is recorded on the row.
     const formulaCents = Number(toCents(formulaTwd));
     const wholeTwd = input.payableTwd ?? Math.floor(formulaCents / 100);
-    // a caller may pin the conversion rate in meta.fxRateTwdUsd (GLOBAL: the rate locked for the quarter); otherwise the latest rate
-    const pointsMeta = await this.buildPointsMeta(wholeTwd, input.meta ?? null);
-    const nothingToPay = pointsMeta.points === 0;
-    const amountTwd = nothingToPay ? 0 : wholeTwd;
+    const amountTwd = wholeTwd;
+    const points = wholeTwd;
+    const nothingToPay = points === 0;
     const rounding: RoundingMeta = {
       formulaTwdCents: formulaCents,
       diffTwdCents: formulaCents - amountTwd * 100,
-      diffPointsCents: nothingToPay ? 0 : this.pointsCutCents(pointsMeta),
     };
     const hold = isCommissionPayoutHeld();
     const meta = {
       ...(input.meta ?? {}),
-      ...pointsMeta,
+      points,
+      currency: 'PTS',
       payoutAmountTwd: amountTwd,
       rounding,
       payoutHold: hold,
@@ -286,7 +293,7 @@ export class CommissionLedgerService {
         meta: {
           beneficiaryUserId: pending.beneficiaryUserId,
           amount: pending.payoutAmount,
-          points: pointsMeta.points,
+          points,
           reason: 'COMMISSION_PAYOUT_HOLD',
           idempotencyKey: pending.idempotencyKey,
         },
@@ -321,7 +328,7 @@ export class CommissionLedgerService {
       const tx = await this.walletLedger.credit(
         {
           userId: input.beneficiaryUserId,
-          amount: pointsMeta.points.toFixed(2),
+          amount: points.toFixed(2),
           reason,
           refType: 'commission_ledger',
           refId: pending.id,
@@ -330,9 +337,7 @@ export class CommissionLedgerService {
             idempotencyKey: input.idempotencyKey,
             currency: 'PTS',
             payoutAmountTwd: amountTwd,
-            points: pointsMeta.points,
-            fxRateTwdUsd: pointsMeta.fxRateTwdUsd,
-            pointUsdValue: pointsMeta.pointUsdValue,
+            points,
           },
         },
         em,
@@ -353,7 +358,7 @@ export class CommissionLedgerService {
       meta: {
         beneficiaryUserId: saved.beneficiaryUserId,
         amount: saved.payoutAmount,
-        points: pointsMeta.points,
+        points,
         type: saved.type,
         idempotencyKey: saved.idempotencyKey,
         sourceOrderId: saved.sourceOrderId,
@@ -364,9 +369,9 @@ export class CommissionLedgerService {
     await this.notify.toUser(
       saved.beneficiaryUserId,
       this.titleFor(input.type),
-      this.bodyFor(saved, pointsMeta.points),
+      this.bodyFor(saved, points),
       this.notificationTypeFor(input.type),
-      { ledgerId: saved.id, amount: String(pointsMeta.points) },
+      { ledgerId: saved.id, amount: String(points) },
     );
 
     await this.recheckRefundsFor(saved);
@@ -512,24 +517,21 @@ export class CommissionLedgerService {
           // MQ-03: a row held before whole-unit payouts may still carry decimals
           const heldCents = Number(toCents(locked.payoutAmount));
           const amountTwd = Math.floor(heldCents / 100);
-          const pointsMeta = await this.buildPointsMeta(
-            amountTwd,
-            locked.meta,
-          );
+          const points = amountTwd;
           const before = (locked.meta?.rounding ?? null) as RoundingMeta | null;
           const rounding: RoundingMeta = {
             formulaTwdCents: before?.formulaTwdCents ?? heldCents,
             diffTwdCents: (before?.diffTwdCents ?? 0) + heldCents - amountTwd * 100,
-            diffPointsCents: this.pointsCutCents(pointsMeta),
           };
-          if (pointsMeta.points === 0) {
+          if (points === 0) {
             locked.status = CommissionLedgerStatus.VOID;
             locked.payoutAmount = '0.00';
             locked.meta = {
               ...(locked.meta ?? {}),
-              ...pointsMeta,
+              points: 0,
+              currency: 'PTS',
               payoutAmountTwd: 0,
-              rounding: { ...rounding, diffTwdCents: rounding.diffTwdCents + amountTwd * 100, diffPointsCents: 0 },
+              rounding,
               payoutHold: false,
               voidReason: BELOW_ONE_POINT,
             };
@@ -541,7 +543,7 @@ export class CommissionLedgerService {
           const tx = await this.walletLedger.credit(
             {
               userId: locked.beneficiaryUserId,
-              amount: pointsMeta.points.toFixed(2),
+              amount: points.toFixed(2),
               reason,
               refType: 'commission_ledger',
               refId: locked.id,
@@ -551,9 +553,7 @@ export class CommissionLedgerService {
                 flush: true,
                 currency: 'PTS',
                 payoutAmountTwd: amountTwd,
-                points: pointsMeta.points,
-                fxRateTwdUsd: pointsMeta.fxRateTwdUsd,
-                pointUsdValue: pointsMeta.pointUsdValue,
+                points,
               },
             },
             em,
@@ -563,7 +563,9 @@ export class CommissionLedgerService {
           locked.creditedAt = tx.createdAt ?? new Date();
           locked.meta = {
             ...(locked.meta ?? {}),
-            ...pointsMeta,
+            points,
+            currency: 'PTS',
+            payoutAmountTwd: amountTwd,
             rounding,
             payoutHold: false,
             flushedAt: new Date().toISOString(),
@@ -660,7 +662,25 @@ export class CommissionLedgerService {
     let parked = 0;
     let failed = 0;
     let firstError: Error | null = null;
+    for (const group of await this.periodGroups(ctx)) {
+      try {
+        const out = await this.ledger.manager.transaction((em) => this.reconcileGroup(em, group, ctx, rmaId));
+        parked += out.shortfalls.length;
+        for (const s of out.shortfalls) {
+          if (!opts?.retry) await this.reportReversalFailure(s, orderId);
+        }
+        for (const step of out.steps) {
+          reversed += 1;
+          this.auditReversalStep(step, opts?.retry);
+        }
+      } catch (err) {
+        failed += 1;
+        firstError ??= err instanceof Error ? err : new Error(String(err));
+        if (opts?.retry) await this.auditRetryError(group.anchorId, err);
+      }
+    }
     for (const row of rows) {
+      if (isPeriodBonus(row)) continue; // settled per receiver above
       const share = this.shareOf(row, ctx);
       if (!share) continue;
       // already applied up to this refund (cumulative state only grows): no transaction, no lock
@@ -703,6 +723,125 @@ export class CommissionLedgerService {
     }
     if (firstError && !opts?.retry) throw firstError;
     return { rows: rows.length, reversed, parked, failed };
+  }
+
+  /**
+   * The TEAM / GLOBAL bonuses that counted this order: one group per receiver and period run for TEAM (the month is cut
+   * once, on the sum of all the lines), one per line for GLOBAL (each fund share is cut on its own).
+   */
+  private async periodGroups(ctx: RefundContext): Promise<PeriodGroup[]> {
+    const runIds = [...ctx.baseRuns.keys()];
+    if (!runIds.length) return [];
+    const found = (await this.ledger.manager.query(
+      `SELECT c.id, c.type, c.beneficiary_user_id AS "beneficiaryUserId", c.meta->>'baseRunId' AS "runId"
+         FROM commission_ledger c
+        WHERE c.meta->>'baseRunId' = ANY($1::text[]) AND c.meta->'rounding' ? 'formulaTwdCents'
+          AND c.meta->>'reversal' IS DISTINCT FROM 'true'
+          AND (c.type = 'GLOBAL' OR (c.type = 'TEAM' AND c.branch_root_user_id = $2))
+          -- already settled for this much of the refund: no transaction, no lock (a line credited later is not marked)
+          AND EXISTS (SELECT 1 FROM commission_ledger l
+                       WHERE l.meta->>'baseRunId' = c.meta->>'baseRunId' AND l.meta->>'reversal' IS DISTINCT FROM 'true'
+                         AND (l.id = c.id OR (c.type = 'TEAM' AND l.type = 'TEAM' AND l.beneficiary_user_id = c.beneficiary_user_id))
+                         AND COALESCE((l.meta->'refundSeen'->>$3::text)::bigint, 0) < $4::bigint)
+        ORDER BY c.id`,
+      [runIds, ctx.buyerId, ctx.orderId, ctx.target.refundedCents.toString()],
+    )) as Array<{ id: string; type: CommissionType; beneficiaryUserId: string; runId: string }>;
+    return found.map((r) => ({
+      anchorId: r.id,
+      type: r.type,
+      beneficiaryUserId: r.beneficiaryUserId,
+      runId: r.runId,
+    }));
+  }
+
+  /**
+   * MQ-03 / MQ-12: after a refund a receiver keeps exactly floor(bonus recomputed on what is left of the base), so the
+   * cut-off fractions stay with the company here too. Worked out from the stored state (formula value of every line, the
+   * refunds of the orders the run counted), so replays and any refund order give the same result. What is above that
+   * amount is taken back, from the refunded buyer's line first.
+   */
+  private async reconcileGroup(
+    em: EntityManager,
+    group: PeriodGroup,
+    ctx: RefundContext,
+    rmaId?: string,
+  ): Promise<{ steps: ReversalStep[]; shortfalls: ReversalShortfall[] }> {
+    const repo = em.getRepository(CommissionLedger);
+    const team = group.type === CommissionType.TEAM;
+    // locked in id order: two refunds of one receiver queue up instead of deadlocking
+    const lines = (
+      await repo.find({
+        where: team
+          ? { type: group.type, beneficiaryUserId: group.beneficiaryUserId }
+          : { id: group.anchorId },
+        order: { id: 'ASC' },
+        lock: { mode: 'pessimistic_write' },
+      })
+    ).filter((r) => r.meta?.baseRunId === group.runId && r.meta?.reversal !== true);
+
+    const counted = (await em.query(
+      `SELECT o.buyer_id AS buyer, b.subtotal_cents::text AS cents, o.status,
+              COALESCE(ROUND(o.total * 100), 0)::text AS total,
+              COALESCE((SELECT SUM(ROUND(r.refund_amount * 100)) FROM rma_requests r
+                         WHERE r.order_id = o.id AND r.status = $2), 0)::text AS refunded
+         FROM commission_base_orders b JOIN orders o ON o.id = b.order_id
+        WHERE b.run_id = $1`,
+      [group.runId, RmaStatus.COMPLETED],
+    )) as Array<{ buyer: string; cents: string; status: OrderStatus; total: string; refunded: string }>;
+    /** refunded part (cents x SCALE) of the counted base, per buyer and for the whole run ('') */
+    const gone = new Map<string, bigint>();
+    for (const o of counted) {
+      const cents = BigInt(o.cents);
+      const total = BigInt(o.total);
+      let part = 0n;
+      if (o.status === OrderStatus.REFUNDED) part = cents * SCALE;
+      else if (total > 0n) {
+        const back = BigInt(o.refunded) < total ? BigInt(o.refunded) : total;
+        part = divRound(cents * back * SCALE, total);
+      }
+      gone.set(o.buyer, (gone.get(o.buyer) ?? 0n) + part);
+      gone.set('', (gone.get('') ?? 0n) + part);
+    }
+
+    let exact = 0n; // TWD cents x SCALE
+    for (const row of lines) {
+      const base = team ? toCents(row.baseAmount) : toCents(Number(row.meta?.gmv ?? 0).toFixed(2));
+      if (base <= 0n) continue;
+      let left = base * SCALE - (gone.get(team ? String(row.branchRootUserId) : '') ?? 0n);
+      if (left < 0n) left = 0n;
+      const formula = BigInt((row.meta?.rounding as RoundingMeta).formulaTwdCents);
+      exact += divRound(formula * left, base);
+    }
+    const target = (exact / (SCALE * 100n)) * 100n;
+
+    const active = lines.filter(
+      (r) => r.status === CommissionLedgerStatus.CREDITED || r.status === CommissionLedgerStatus.PENDING,
+    );
+    const mine = (r: CommissionLedger) => (r.branchRootUserId === ctx.buyerId ? 0 : 1);
+    active.sort((a, b) => mine(a) - mine(b));
+    const kept = new Map(active.map((r) => [r.id, toCents(r.payoutAmount)]));
+    let excess = [...kept.values()].reduce((a, v) => a + v, 0n) - target;
+    const steps: ReversalStep[] = [];
+    const shortfalls: ReversalShortfall[] = [];
+    for (const row of active) {
+      if (excess <= 0n) break;
+      const have = kept.get(row.id)!;
+      const cut = have < excess ? have : excess;
+      if (cut <= 0n) continue;
+      const out = await this.reconcileLocked(em, row.id, { ...ctx.target, rmaId }, cut);
+      if (out.shortfall) shortfalls.push(out.shortfall);
+      else if (out.step) steps.push(out.step);
+      excess -= cut;
+    }
+    if (!shortfalls.length) {
+      await em.query(
+        `UPDATE commission_ledger
+            SET meta = jsonb_set(meta, '{refundSeen}', COALESCE(meta->'refundSeen', '{}'::jsonb) || jsonb_build_object($2::text, $3::bigint))
+          WHERE id = ANY($1::uuid[])`,
+        [lines.map((r) => r.id), ctx.orderId, ctx.target.refundedCents.toString()],
+      );
+    }
+    return { steps, shortfalls };
   }
 
   /** Refund state of an order as stored right now; null = nothing refunded (or no order / total). */
@@ -1006,6 +1145,8 @@ export class CommissionLedgerService {
     em: EntityManager,
     originalId: string,
     target: RefundTarget,
+    /** TEAM / GLOBAL (reconcileGroup): TWD cents to take back from this row now, already worked out for the receiver. */
+    periodCut?: bigint,
   ): Promise<{
     row: CommissionLedger | null;
     step?: ReversalStep;
@@ -1019,7 +1160,7 @@ export class CommissionLedgerService {
     const total = target.totalCents;
     const refunded = target.refundedCents > total ? total : target.refundedCents;
     const fullShare = target.shareNum >= target.shareDen;
-    const full = refunded >= total && fullShare;
+    const full = periodCut === undefined && refunded >= total && fullShare;
     const baseKey = locked?.idempotencyKey ?? '';
     if (locked && full) {
       const legacy = await repo.findOne({ where: { idempotencyKey: `REVERSE:${baseKey}` } });
@@ -1035,7 +1176,7 @@ export class CommissionLedgerService {
     const m = (locked.meta ?? {}) as Record<string, unknown>;
     const rm = readRefundMeta(m.refund, locked);
     const st = rm.byOrder[target.orderId] ?? { applied: 0, reducedTwd: 0, rac: 0, debitedPts: 0 };
-    if (refunded <= BigInt(st.applied) && !m.reversalPending) return { row: null };
+    if (periodCut === undefined && refunded <= BigInt(st.applied) && !m.reversalPending) return { row: null };
     if (refunded <= 0n) return { row: null };
 
     const gross = BigInt(rm.grossTwdCents);
@@ -1044,7 +1185,12 @@ export class CommissionLedgerService {
     const numr = target.shareNum * refunded; // f = numr / den
     const den = target.shareDen * total;
     // MQ-03: a clawback moves whole units only (cumulative floor per order).
-    const tTarget = fullShare && refunded >= total ? gross : ((gross * numr) / (den * 100n)) * 100n;
+    const tTarget =
+      periodCut !== undefined
+        ? BigInt(st.reducedTwd) + periodCut
+        : fullShare && refunded >= total
+          ? gross
+          : ((gross * numr) / (den * 100n)) * 100n;
     const oldReduced = BigInt(st.reducedTwd);
     let newReduced = tTarget > oldReduced ? tTarget : oldReduced;
     // A TEAM / GLOBAL row serves many orders: once the fully refunded orders make up its whole base, the row is gone and
@@ -1055,7 +1201,9 @@ export class CommissionLedgerService {
       BigInt(orderShare ?? 0),
     );
     const voided =
-      full || sumReduced - oldReduced + newReduced >= gross || (!fullShare && refundedShare >= target.shareDen);
+      full ||
+      sumReduced - oldReduced + newReduced >= gross ||
+      (periodCut === undefined && !fullShare && refundedShare >= target.shareDen);
     if (voided) newReduced = gross - (sumReduced - oldReduced);
     const sumReducedAfter = sumReduced - oldReduced + newReduced;
 
@@ -1111,6 +1259,10 @@ export class CommissionLedgerService {
     if (basis > 0n) {
       const numer = gross * numr - rac * den;
       pTarget = numer <= 0n ? 0n : ((pCents * numer) / (basis * den * 100n)) * 100n;
+    }
+    // a period cut takes the same part of the points still in the row as of its TWD (1 point = 1 TWD: the same number)
+    if (periodCut !== undefined && gross > sumReduced) {
+      pTarget = BigInt(st.debitedPts) + (((pCents - sumDebited) * periodCut) / ((gross - sumReduced) * 100n)) * 100n;
     }
     // the row is gone: take back everything that was credited and is still in it
     if (voided) pTarget = pCents - sumDebited + BigInt(st.debitedPts);
@@ -1171,7 +1323,9 @@ export class CommissionLedgerService {
       const key =
         voided && firstCut
           ? `REVERSE:${baseKey}`
-          : `REVERSE:S:${createHash('sha1').update(`${baseKey}|${target.orderId}|${refunded}`).digest('hex')}`;
+          : `REVERSE:S:${createHash('sha1')
+              .update(`${baseKey}|${target.orderId}|${refunded}${periodCut === undefined ? '' : `|${sumReduced}`}`)
+              .digest('hex')}`;
       reverseRow = await repo.save(
         repo.create({
           id: reverseId,
@@ -1373,57 +1527,6 @@ export class CommissionLedgerService {
       default:
         return `You earned ${display}.`;
     }
-  }
-
-  /**
-   * Resolve TWD→USD rate (1 TWD = rates.USD) and convert commission to POINTS.
-   * Reuses meta.fxRateTwdUsd when flushing a held row that already has conversion.
-   */
-  private async buildPointsMeta(
-    amountTwd: number,
-    existingMeta?: Record<string, unknown> | null,
-  ): Promise<{
-    payoutAmountTwd: number;
-    points: number;
-    fxRateTwdUsd: number;
-    pointUsdValue: number;
-    currency: 'PTS';
-  }> {
-    let rate =
-      typeof existingMeta?.fxRateTwdUsd === 'number'
-        ? existingMeta.fxRateTwdUsd
-        : null;
-    if (!(rate != null && rate > 0)) {
-      const latest = await this.fxService.getLatestRates();
-      rate = Number(latest.rates.USD);
-    }
-    if (!(rate > 0)) {
-      throw new Error('Missing FX rate for USD (TWD base)');
-    }
-    const fromMeta = resolvePointUsdValue(existingMeta?.pointUsdValue);
-    const pointUsdValue =
-      existingMeta?.pointUsdValue != null && fromMeta > 0
-        ? fromMeta
-        : await this.financeConfig.getPointUsdValue();
-    const points = convertCommissionTwdToPoints(
-      amountTwd,
-      rate,
-      0,
-      pointUsdValue,
-    );
-    return {
-      payoutAmountTwd: amountTwd,
-      points,
-      fxRateTwdUsd: rate,
-      pointUsdValue,
-      currency: 'PTS',
-    };
-  }
-
-  /** The part of a point lost by truncating, in hundredths of a point. */
-  private pointsCutCents(m: { payoutAmountTwd: number; points: number; fxRateTwdUsd: number; pointUsdValue: number }): number {
-    const exact = convertCommissionTwdToPoints(m.payoutAmountTwd, m.fxRateTwdUsd, 2, m.pointUsdValue);
-    return Math.round(exact * 100) - m.points * 100;
   }
 
   private notificationTypeFor(type: CommissionType): NotificationType {

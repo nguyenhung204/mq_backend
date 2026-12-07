@@ -105,8 +105,6 @@ function harness(initial: Partial<Row> = {}) {
     audit as never,
     gateway as never,
     {} as never,
-    {} as never,
-    {} as never,
   );
   return { svc, db, payouts, ledger, gateway, notify, audit, lockedBeforeGateway, lockModes };
 }

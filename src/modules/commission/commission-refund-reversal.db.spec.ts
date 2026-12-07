@@ -45,8 +45,6 @@ const URL = process.env.TEST_DB_URL;
       walletLedger,
       notify as never,
       audit as never,
-      { getLatestRates: async () => ({ rates: { TWD: 1, USD: 0.031 } }) } as never,
-      { getPointUsdValue: async () => 0.99999 } as never,
     );
   });
   afterAll(async () => {
@@ -209,7 +207,7 @@ const URL = process.env.TEST_DB_URL;
     process.env.COMMISSION_PAYOUT_HOLD = 'false';
     await svc.flushPendingCredits();
     const flushedPts = await creditedPts(u);
-    expect(flushedPts).toBe(15); // 500 TWD at 0.031 = 15.5, cut
+    expect(flushedPts).toBe(500); // 1 point = 1 TWD
     await complete(o, '250.00'); // total refunded 750 of 1000
     await svc.reconcileRefundForOrder(o);
     // gross 1000, reduced at credit 500, target reduced 750 -> extra 250 of basis 500 = half of the credited points

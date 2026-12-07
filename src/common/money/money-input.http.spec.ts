@@ -229,20 +229,16 @@ describe('Money & quantity input hardening over HTTP (ValidationPipe)', () => {
     expect400WithCode(fraction, 'AMOUNT_TOO_MANY_DECIMALS');
   });
 
-  it('POST /admin/finance/configs rejects >2dp percent and >8dp pointUsdValue', async () => {
+  it('POST /admin/finance/configs rejects >2dp percent; pointUsdValue is gone (1 point = 1 TWD)', async () => {
     const badPct = await request(baseUrl)
       .post('/admin/finance/configs')
       .send({ platformFeePercent: '5.001', commissionPercent: '10.00' });
     expect400WithCode(badPct, 'AMOUNT_TOO_MANY_DECIMALS');
 
-    const badPeg = await request(baseUrl)
+    const peg = await request(baseUrl)
       .post('/admin/finance/configs')
-      .send({
-        platformFeePercent: '5.00',
-        commissionPercent: '10.00',
-        pointUsdValue: '0.123456789',
-      });
-    expect400WithCode(badPeg, 'AMOUNT_TOO_MANY_DECIMALS');
+      .send({ platformFeePercent: '5.00', commissionPercent: '10.00', pointUsdValue: '1' });
+    expect(peg.status).toBe(400);
     expect(financeConfigSvc.create).not.toHaveBeenCalled();
   });
 

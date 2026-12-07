@@ -116,72 +116,10 @@ describe('FinanceConfigService', () => {
     });
 
     expect(crypto.encrypt).toHaveBeenCalledWith('key');
-    expect(repo.insert).toHaveBeenCalledWith(
-      expect.objectContaining({ pointUsdValue: '0.99999' }),
-    );
     expect(result.data.status).toBe(FinanceConfigStatus.PENDING_APPROVAL);
     expect(result.data.hasApiKey).toBe(true);
-    expect(result.data.pointUsdValue).toBe('0.99999');
-  });
-
-  it('stores Super Admin pointUsdValue on create', async () => {
-    repo.insert.mockImplementation(async (data) => ({
-      id: 'cfg-2',
-      ...data,
-      status: FinanceConfigStatus.PENDING_APPROVAL,
-      rejectionReason: null,
-      reviewedByUserId: null,
-      reviewedAt: null,
-      activatedAt: null,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    }));
-
-    const result = await service.create(superAdmin, {
-      platformFeePercent: '5.00',
-      commissionPercent: '10.00',
-      pointUsdValue: '1',
-    });
-
-    expect(repo.insert).toHaveBeenCalledWith(
-      expect.objectContaining({ pointUsdValue: '1' }),
-    );
-    expect(result.data.pointUsdValue).toBe('1');
-  });
-
-  it('rejects invalid pointUsdValue', async () => {
-    await expect(
-      service.create(superAdmin, {
-        platformFeePercent: '5.00',
-        commissionPercent: '10.00',
-        pointUsdValue: '0',
-      }),
-    ).rejects.toThrow(/pointUsdValue/);
-  });
-
-  it('inherits active pointUsdValue when omitted', async () => {
-    repo.findActive.mockResolvedValue({ pointUsdValue: '1.25000000' });
-    repo.insert.mockImplementation(async (data) => ({
-      id: 'cfg-3',
-      ...data,
-      status: FinanceConfigStatus.PENDING_APPROVAL,
-      rejectionReason: null,
-      reviewedByUserId: null,
-      reviewedAt: null,
-      activatedAt: null,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    }));
-
-    const result = await service.create(superAdmin, {
-      platformFeePercent: '5.00',
-      commissionPercent: '10.00',
-    });
-
-    expect(repo.insert).toHaveBeenCalledWith(
-      expect.objectContaining({ pointUsdValue: '1.25' }),
-    );
-    expect(result.data.pointUsdValue).toBe('1.25');
+    // 1 point = 1 TWD: there is no point value to configure
+    expect(result.data).not.toHaveProperty('pointUsdValue');
   });
 
   it('forbids Accountant from submitting a new config', async () => {
@@ -189,7 +127,6 @@ describe('FinanceConfigService', () => {
       service.create(accountant, {
         platformFeePercent: '5.00',
         commissionPercent: '10.00',
-        pointUsdValue: '1',
       }),
     ).rejects.toBeInstanceOf(ForbiddenActionException);
     expect(repo.insert).not.toHaveBeenCalled();

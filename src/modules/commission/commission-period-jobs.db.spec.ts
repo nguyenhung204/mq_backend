@@ -44,8 +44,6 @@ const URL = process.env.TEST_DB_URL;
       walletLedger,
       notify as never,
       audit as never,
-      { getLatestRates: async () => ({ rates: { TWD: 1, USD: 0.031 } }) } as never,
-      { getPointUsdValue: async () => 0.99999 } as never,
     );
   });
   afterAll(async () => {

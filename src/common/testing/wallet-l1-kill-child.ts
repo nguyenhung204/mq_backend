@@ -39,8 +39,6 @@ import { MONEY_ENTITIES, adminActor } from '../../modules/wallet/wallet-money.fi
     { toUser: noop, toPayoutStaff: noop } as never,
     { info: () => undefined, error: () => undefined } as never,
     gateway as never,
-    { getLatestRates: async () => ({ rates: { USD: 1 / 32 } }) } as never,
-    { getPointUsdValue: async () => 0.99999 } as never,
     // MQ-05 limits are not under test here (withdraw-policy.db.spec covers them)
     { assertAllowed: async () => undefined, lockAndAssertFrequency: async () => undefined } as never,
   );

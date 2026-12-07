@@ -49,7 +49,7 @@ describe('DsarService.execute vs moderator-hidden reviews (P6)', () => {
       [ProductReviewReply, { delete: async () => undefined }],
       [Product, { update: async () => undefined }],
     ]);
-    const manager = { getRepository: (e: unknown) => repos.get(e), query: async () => [] };
+    const manager = { getRepository: (e: unknown) => repos.get(e), query: async () => [{ n: 0, available: '0', frozen: '0' }] };
     const dataSource = { transaction: async (fn: (m: unknown) => unknown) => fn(manager) };
     const svc = new DsarService(
       {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never,

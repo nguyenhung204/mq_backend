@@ -35,7 +35,6 @@ import { MailService } from '../../infra/mail/mail.service';
 import { MlmClosureService } from '../mlm/mlm-closure.service';
 import { UsersService } from '../users/users.service';
 import { AuthUser } from '../auth/strategies/jwt.strategy';
-import { FinanceConfigService } from '../finance/config/finance-config.service';
 import { WalletTransaction } from './entities/wallet-transaction.entity';
 import { AttemptLimiterService } from '../../infra/redis/attempt-limiter.service';
 import { WalletLedgerService } from './wallet-ledger.service';
@@ -56,15 +55,12 @@ export class WalletService {
     private readonly closure: MlmClosureService,
     @InjectRepository(WalletTransaction)
     private readonly txs: Repository<WalletTransaction>,
-    private readonly financeConfig: FinanceConfigService,
     private readonly attempts: AttemptLimiterService,
   ) {}
 
   async getMyWallet(userId: string) {
     const wallet = await this.ledger.ensureWallet(userId);
-    const dto = this.toWalletDto(wallet);
-    const pointUsdValue = await this.financeConfig.getPointUsdValue();
-    return { ...dto, pointUsdValue: String(pointUsdValue) };
+    return this.toWalletDto(wallet);
   }
 
   async listTransactions(

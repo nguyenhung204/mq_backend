@@ -19,6 +19,8 @@ export interface SlotEntryLite {
 export interface Holding {
   userId: string;
   slots: number;
+  /** as entered, before the expiry is applied */
+  rawSlots: number;
   expiresAt: Date | null;
   /** quarter of the version that produced the number */
   sinceQuarter: string;
@@ -43,6 +45,7 @@ export function holdingsAt(entries: SlotEntryLite[], quarter: string): Map<strin
     out.set(userId, {
       userId,
       slots: expired ? 0 : e.slots,
+      rawSlots: e.slots,
       expiresAt: e.expiresAt,
       sinceQuarter: e.quarter,
       entrySeq: e.seq,

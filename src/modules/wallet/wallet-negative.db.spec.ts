@@ -40,7 +40,6 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
         { info: jest.fn(), warn: jest.fn(), error: jest.fn() } as never,
         {} as never,
         {} as never,
-        {} as never,
         attempts as never,
       );
     });

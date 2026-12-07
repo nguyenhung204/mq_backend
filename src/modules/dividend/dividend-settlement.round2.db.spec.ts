@@ -3,7 +3,7 @@ import { NotificationType } from '../../common/constants/notification-type';
 import { DividendSettlementKit, openDividendSettlementDb, Q3, KIT_NOW } from '../../common/testing/dividend-settlement-kit';
 import { MAX_ITEM_ATTEMPTS } from './dividend-settlement.service';
 
-/** C5 fix round 2 (lead): stuck items, arming audit, fx refusal, audit actors, insert guards, wallet-side unique index. */
+/** C5 fix round 2 (lead): stuck items, arming audit, no exchange rate, audit actors, insert guards, wallet-side unique index. */
 const URL = process.env.TEST_DB_URL;
 (URL ? describe : describe.skip)('C5 fix round 2 on real Postgres', () => {
   jest.setTimeout(180000);
@@ -126,57 +126,12 @@ const URL = process.env.TEST_DB_URL;
     });
   });
 
-  describe('an unusable fx rate refuses the snapshot (item 3)', () => {
-    const DAY = 86_400_000;
-    it.each([
-      ['stale (8 days)', () => (kit.ctx.fx.asOf = new Date(KIT_NOW.getTime() - 8 * DAY)), 'STALE'],
-      ['stale by one millisecond over the limit', () => (kit.ctx.fx.asOf = new Date(KIT_NOW.getTime() - 7 * DAY - 1)), 'STALE'],
-      ['rate zero', () => (kit.ctx.fx.rate = 0), 'MISSING_OR_INVALID'],
-      ['rate NaN', () => (kit.ctx.fx.rate = Number.NaN), 'MISSING_OR_INVALID'],
-      ['rate negative', () => (kit.ctx.fx.rate = -0.03), 'MISSING_OR_INVALID'],
-      ['no rate row at all (epoch)', () => (kit.ctx.fx.asOf = new Date(0)), 'MISSING_OR_INVALID'],
-    ])('%s: no snapshot, no row, no wallet tx; audited and the admins alerted', async (_n, arrange, reason) => {
-      await world();
-      arrange();
-      expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'FX_REFUSED', settlementId: null, credited: 0 });
-      expect(await kit.count('dividend_settlements')).toBe(0);
-      expect(await kit.count('dividend_settlement_items')).toBe(0);
-      expect(await kit.count('wallet_transactions')).toBe(0);
-      expect(await kit.auditRows('admin.dividend.settlement.fx_refused')).toBe(1);
-      expect((await auditOf('admin.dividend.settlement.fx_refused'))[0]).toMatchObject({ outcome: 'denied', reason });
-      expect(kit.ctx.notify.toPayoutStaff).toHaveBeenCalledTimes(1);
-      expect(kit.ctx.notify.toPayoutStaff.mock.calls[0][2]).toBe(NotificationType.DIVIDEND_SETTLEMENT_BLOCKED);
-    });
-
-    it('exactly 7 days old is still fine; a missing rate source (the rate service throws) is refused too', async () => {
-      await world();
-      kit.ctx.fx.asOf = new Date(KIT_NOW.getTime() - 7 * DAY);
-      expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'COMPLETED' });
-      await kit.cleanSlate();
-      await world();
-      const spy = jest.spyOn((kit.service as unknown as { fx: { getLatestRates: () => Promise<unknown> } }).fx, 'getLatestRates').mockRejectedValue(new Error('Missing FX rate for USD'));
-      expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'FX_REFUSED' });
-      spy.mockRestore();
-      expect(await kit.count('dividend_settlements')).toBe(0);
-    });
-
-    it('the alert is raised once per quarter per day (hourly retries stay quiet), again the next day; the cron stops at the first refusal; the run route is a 409', async () => {
-      await world();
-      kit.ctx.fx.asOf = new Date(KIT_NOW.getTime() - 9 * DAY);
-      expect(await kit.service.runAll()).toEqual([]);
-      expect(await kit.auditRows('admin.dividend.settlement.fx_refused', 1)).toBe(1);
-      for (let i = 0; i < 3; i += 1) expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'FX_REFUSED' });
-      expect(kit.ctx.notify.toPayoutStaff).toHaveBeenCalledTimes(1);
-      expect(await auditOf('admin.dividend.settlement.fx_refused')).toHaveLength(1);
-      // "next day": the first row is now older than today's Asia/Taipei midnight
-      await kit.ds.query(`UPDATE audit_logs SET ts = $1 WHERE action = 'admin.dividend.settlement.fx_refused'`, [new Date(KIT_NOW.getTime() - 2 * DAY)]);
-      await kit.service.runQuarter(Q3);
-      expect(kit.ctx.notify.toPayoutStaff).toHaveBeenCalledTimes(2);
-      await expect(kit.service.runQuarterStrict(Q3, admin)).rejects.toMatchObject({ response: { error: { code: 'DIVIDEND_FX_RATE_UNUSABLE' } } });
-      expect(await kit.count('dividend_settlements')).toBe(0);
-      // a fresh rate and the next run settles it
-      kit.ctx.fx.asOf = null;
-      expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'COMPLETED' });
+  describe('1 point = 1 TWD: no exchange rate is needed to settle', () => {
+    it('a quarter settles with no rate at all; the quarter records none', async () => {
+      await world([5, 95]);
+      expect(await kit.service.runQuarter(Q3)).toMatchObject({ outcome: 'COMPLETED', credited: 2 });
+      const [row] = await kit.ds.query(`SELECT fx_rate, point_usd_value FROM dividend_settlements`);
+      expect(row).toEqual({ fx_rate: null, point_usd_value: null });
     });
   });
 

@@ -44,13 +44,13 @@ export class DividendSettlement {
   @Column({ name: 'rate_intervals', type: 'jsonb' })
   rateIntervals: unknown;
 
-  /** 1 TWD = fx_rate USD, captured once at the snapshot */
-  @Column({ name: 'fx_rate', type: 'double precision' })
-  fxRate: number;
+  /** unused since 1 point = 1 TWD; only old rows have a value */
+  @Column({ name: 'fx_rate', type: 'double precision', nullable: true })
+  fxRate: number | null;
 
-  /** USD value of one point, captured once at the snapshot */
-  @Column({ name: 'point_usd_value', type: 'double precision' })
-  pointUsdValue: number;
+  /** unused since 1 point = 1 TWD; only old rows have a value */
+  @Column({ name: 'point_usd_value', type: 'double precision', nullable: true })
+  pointUsdValue: number | null;
 
   @Column({ name: 'lock_at', type: 'timestamptz' })
   lockAt: Date;

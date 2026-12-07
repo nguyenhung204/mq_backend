@@ -57,17 +57,17 @@ export const ORDER_PAID_NO_SHIP_HOURS = 72;
  * row of that status), Asia/Taipei calendar date, and may be deleted only from the
  * day AFTER that anniversary. ONE notice goes out 30 days before the deletion day.
  * In-flight orders are never purged.
- * RMA evidence / refund proofs still use the legacy upload-based constants below.
+ * RMA evidence / refund proofs are also kept 2 years, counted from their upload (MQ-16, constants below).
  */
 export const PAYMENT_PROOF_RETENTION_YEARS = 2;
 export const PAYMENT_PROOF_NOTICE_DAYS_BEFORE = [30] as const;
 
-/** Legacy (RMA evidence and refund proofs only): days from upload until deletion. */
-export const PROOF_RETENTION_DAYS = 60;
-/** First in-app reminder: 30 days after upload (30 days remaining). */
-export const PROOF_NOTICE_DAY = 30;
-/** Second reminder: 45 days after upload (15 days remaining). */
-export const PROOF_REMIND_DAY = 45;
+/** MQ-16 (RMA evidence and refund proofs): days from upload until deletion: 2 years, a leap day included. */
+export const PROOF_RETENTION_DAYS = 731;
+/** First in-app reminder, in days after upload (30 days remaining). */
+export const PROOF_NOTICE_DAY = PROOF_RETENTION_DAYS - 30;
+/** Second reminder, in days after upload (15 days remaining). */
+export const PROOF_REMIND_DAY = PROOF_RETENTION_DAYS - 15;
 
 /** Off-platform payment proof upload (single image). */
 export const PAYMENT_PROOF_MAX_BYTES = 5 * 1024 * 1024;

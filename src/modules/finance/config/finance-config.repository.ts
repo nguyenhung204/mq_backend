@@ -12,7 +12,6 @@ import { FinanceConfig } from '../entities/finance-config.entity';
 export interface InsertFinanceConfigData {
   platformFeePercent: string;
   commissionPercent: string;
-  pointUsdValue: string;
   gatewayName: string | null;
   apiKeyEnc: string | null;
   secretKeyEnc: string | null;

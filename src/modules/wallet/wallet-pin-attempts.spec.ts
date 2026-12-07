@@ -20,7 +20,7 @@ describe('wallet PIN attempt counter is shared by transfers/withdraw and shop PI
     const attempts = limiter();
     const wallet = new WalletService(
       {} as never, users as never, password as never, {} as never, {} as never,
-      {} as never, {} as never, {} as never, {} as never, {} as never, attempts,
+      {} as never, {} as never, {} as never, {} as never, attempts,
     );
     const shops = new ShopsService(
       {} as never, {} as never, {} as never, users as never, {} as never,

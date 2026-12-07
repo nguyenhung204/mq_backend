@@ -120,8 +120,6 @@ const URL = process.env.TEST_DB_URL;
       walletLedger,
       notify as never,
       audit,
-      { getLatestRates: async () => ({ rates: { TWD: 1, USD: 1 } }) } as never,
-      { getPointUsdValue: async () => 1 } as never,
     );
     listener = new OrderRefundCommissionListener(commission, audit);
     events.on(ORDER_REFUNDED_EVENT, (p: OrderRefundedPayload) => refunded.push(p));

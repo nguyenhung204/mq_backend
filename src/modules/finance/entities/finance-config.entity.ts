@@ -31,15 +31,6 @@ export class FinanceConfig {
   })
   commissionPercent: string;
 
-  /** USD value of 1 wallet point. Default 0.99999; Super Admin may change. */
-  @Column({
-    name: 'point_usd_value',
-    type: 'numeric',
-    precision: 18,
-    scale: 8,
-    default: '0.99999',
-  })
-  pointUsdValue: string;
 
   @Column({ name: 'gateway_name', type: 'varchar', length: 80, nullable: true })
   gatewayName: string | null;

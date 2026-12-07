@@ -65,7 +65,7 @@ const CRON_JOBS_REGISTRY: CronJobRegistryEntry[] = [
     id: 'order-proof-retention',
     name: 'Delete expired order proof files',
     description:
-      'Daily 03:00 GMT+8: payment bills of completed (delivered) orders are deleted from the day after the 1-year anniversary of completion, with notices 30 and 15 days before; RMA evidence and refund proofs keep the 60-day rule.',
+      'Daily 03:00 GMT+8: payment bills of completed (delivered) orders are deleted from the day after the 2-year anniversary of completion, with a notice 30 days before; RMA evidence and refund proofs are kept 2 years from upload, with notices 30 and 15 days before.',
     category: 'orders',
     cronExpression: '0 3 * * *',
     schedule: `Every day at 03:00 ${SETTLEMENT_TIMEZONE}`,

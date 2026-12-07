@@ -4,6 +4,7 @@ import { CommissionType } from '../../common/constants/commission.constants';
 import { WalletTxReason } from '../../common/constants/wallet.constants';
 import { ErrorCode } from '../../common/errors/error-codes';
 import { PayoutRequest } from './entities/payout-request.entity';
+import { assertWalletSettled } from './wallet-closure';
 import { WalletTransaction } from './entities/wallet-transaction.entity';
 import {
   actorOf,
@@ -17,10 +18,7 @@ import {
   oc,
   of,
   openMoneyEnv,
-  oracleFiatTwdCents,
   oraclePointsCents,
-  PEG,
-  USD_PER_TWD,
   withdraw,
 } from './wallet-money.fixture';
 
@@ -33,8 +31,8 @@ import {
  *  B-INV-2  no duplicate tx per source/idempotency key    wallet-transaction.entity.ts (C5 index), commission_ledger.idempotency_key     'mixed sequence', 'dividend duplicate'
  *  B-INV-3  negative only by clawback; frozen never       wallet.entity.ts chk_wallets_frozen_non_negative                              'mixed sequence'
  *  B-INV-4  commission ledger rows have a source; net ledger = net wallet    commission-ledger.service.ts creditIdempotent, Dac_ta_logic 'Moi ket qua thuong phai truy nguoc' (line 276)   'mixed sequence'
- *  B-FX-1   withdraw TWD = points x pointUsdValue / usdPerTwd (2 dp half up)   Off_Platform_Points_Baseline line 173; wallet-payout.service.ts create    'withdraw conversion'
- *  B-FX-2   commission points = TWD x usdPerTwd / pointUsdValue     points-conversion.ts convertCommissionTwdToPoints    'mixed sequence'
+ *  B-PT-1   withdraw: TWD to transfer = points (1 point = 1 TWD)     Ghi_chu_cho_dev_20261207 1.5; wallet-payout.service.ts create    'withdraw'
+ *  B-PT-2   commission points = TWD cut to whole points              Ghi_chu_cho_dev_20261207 1.5    'mixed sequence'
  *  B-AMT-1  ledger rejects NaN/Infinity/negative/empty        wallet-ledger.service.ts ledgerAmountCents header comment    'ledger amount guard'
  *  B-AMT-2  zero rejected at service/DTO level, allowed at ledger (commission may round to 0.00)   same comment      'zero amounts'
  *  B-AMT-3  numeric(14,2) overflow never changes money         wallet.entity.ts                                    'overflow'
@@ -73,7 +71,7 @@ const commissionInput = (userId: string, type: CommissionType, twd: string, key:
   });
   // each test builds its own users (random uuids) and the whole-schema invariant must hold after every test
   afterEach(async () => {
-    const pointsFor = (twd: bigint) => oraclePointsCents(twd, PEG, USD_PER_TWD);
+    const pointsFor = (twd: bigint) => oraclePointsCents(twd);
     expect(await globalViolations(env.ds, { pointsFor })).toEqual([]);
   });
 
@@ -82,7 +80,7 @@ const commissionInput = (userId: string, type: CommissionType, twd: string, key:
     const admin = adminActor();
     const model = new Map<string, { a: bigint; f: bigint }>();
     const m = (u: string) => model.get(u) ?? model.set(u, { a: 0n, f: 0n }).get(u)!;
-    const pts = (twd: string) => oraclePointsCents(oc(twd), PEG, USD_PER_TWD);
+    const pts = (twd: string) => oraclePointsCents(oc(twd));
 
     // commission credits (TWD -> points by oracle); REFERRAL has a source order, TEAM/GLOBAL a period
     const k = randomUUID();
@@ -170,25 +168,48 @@ const commissionInput = (userId: string, type: CommissionType, twd: string, key:
     expect((await balances(env, u)).avail).toBe('7.00');
   });
 
-  it('withdraw conversion: fiat TWD = points x pointUsdValue / usdPerTwd (oracle), frozen exactly the points', async () => {
-    // usdPerTwd = 1/32 (0.03125, exact in binary float), peg 0.99999. Amounts chosen so no value is a half-cent tie.
-    const amounts = ['0.01', '1.00', '10.00', '33.33', '123.45', '999.99', '12345.67', '1000000.00'];
-    for (const amt of amounts) {
+  it('withdraw: TWD to transfer = the points (1 point = 1 TWD), frozen exactly the points', async () => {
+    for (const amt of ['1000.00', '15000.00', '1000000.00']) {
       const u = randomUUID();
       await fund(env, u, '2000000.00');
       const id = await withdraw(env, u, amt);
       const row = await env.ds.getRepository(PayoutRequest).findOneByOrFail({ id });
-      const want = oracleFiatTwdCents(oc(amt), PEG, USD_PER_TWD);
-      // tie guard: scaled remainder must not be exactly 1/2 or the float path is allowed to differ
-      const num = oc(amt) * PEG[0] * USD_PER_TWD[1];
-      const den = PEG[1] * USD_PER_TWD[0];
-      expect((num * 2n) % (2n * den)).not.toBe(den);
-      expect({ amt, fiat: row.fiatAmount, pts: row.amount }).toEqual({ amt, fiat: of(want), pts: of(oc(amt)) });
-      const b = await balances(env, u);
-      expect(b.frozen).toBe(of(oc(amt)));
+      expect({ fiat: row.fiatAmount, pts: row.amount }).toEqual({ fiat: amt, pts: amt });
+      expect((await balances(env, u)).frozen).toBe(amt);
       const freezeTx = await env.ds.getRepository(WalletTransaction).findOneByOrFail({ refId: id, reason: WalletTxReason.WITHDRAW_FREEZE });
-      expect((freezeTx.meta as { fiatAmountTwd: number }).fiatAmountTwd).toBeCloseTo(Number(of(want)), 2);
+      expect(freezeTx.meta).toMatchObject({ fiatAmountTwd: Number(amt) });
     }
+  });
+
+  it('MQ-14 failed bank transfer: only an APPROVED payout, the points come back, nothing is left frozen', async () => {
+    const u = randomUUID();
+    await fund(env, u, '1000.00');
+    const id = await withdraw(env, u, '1000.00');
+    expect(await code(env.payouts.transferFailed(adminActor(), id, 'wrong account'))).toBe(ErrorCode.MLM_USER_PAYOUT_INVALID_STATUS);
+    await env.payouts.approve(adminActor(), id);
+    await env.payouts.transferFailed(adminActor(), id, 'wrong account');
+    expect(await balances(env, u)).toEqual({ avail: '1000.00', frozen: '0.00' });
+    expect(await env.ds.getRepository(PayoutRequest).findOneByOrFail({ id })).toMatchObject({ status: 'PAY_FAILED', rejectionReason: 'wrong account' });
+    expect(await code(env.payouts.transferFailed(adminActor(), id, 'again'))).toBe(ErrorCode.MLM_USER_PAYOUT_INVALID_STATUS);
+    expect((await balances(env, u)).avail).toBe('1000.00');
+  });
+
+  it('MQ-13 an account closes only with a wallet at exactly 0 and no withdrawal in progress', async () => {
+    const check = (u: string) => code(env.ds.transaction((m) => assertWalletSettled(m, u)));
+    const [none, rich, owing, waiting] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    expect(await check(none)).toBe('OK');
+    await fund(env, rich, '1.00');
+    expect(await check(rich)).toBe(ErrorCode.ACCOUNT_WALLET_NOT_SETTLED);
+    await env.ledger.ensureWallet(owing);
+    // negative only ever comes from a clawback (meta.reversal), as in production
+    await env.ledger.debitAvailable({ userId: owing, amount: '5.00', reason: WalletTxReason.REFERRAL, allowNegative: true, meta: { reversal: true } });
+    expect(await check(owing)).toBe(ErrorCode.ACCOUNT_WALLET_NOT_SETTLED);
+    await fund(env, waiting, '1000.00');
+    const id = await withdraw(env, waiting, '1000.00');
+    expect(await check(waiting)).toBe(ErrorCode.ACCOUNT_WALLET_NOT_SETTLED);
+    await env.payouts.reject(adminActor(), id, 'no');
+    await env.ledger.debitAvailable({ userId: waiting, amount: '1000.00', reason: WalletTxReason.ADJUST });
+    expect(await check(waiting)).toBe('OK');
   });
 
   it('oracle self-test: the reconciliation really detects corruption', async () => {
@@ -367,7 +388,7 @@ const commissionInput = (userId: string, type: CommissionType, twd: string, key:
     const u = randomUUID();
     const input = commissionInput(u, CommissionType.REFERRAL, '3200.00', `CB-${randomUUID()}`);
     await env.commission.creditIdempotent(input);
-    const pts = oraclePointsCents(oc('3200.00'), PEG, USD_PER_TWD);
+    const pts = oraclePointsCents(oc('3200.00'));
     expect(oc((await balances(env, u)).avail)).toBe(pts);
     await env.commission.reverseBySourceOrderIdempotent(input.sourceOrderId as string);
     expect((await balances(env, u)).avail).toBe('0.00');
@@ -382,7 +403,7 @@ const commissionInput = (userId: string, type: CommissionType, twd: string, key:
     const u = randomUUID();
     const input = commissionInput(u, CommissionType.REFERRAL, '3200.00', `CS-${randomUUID()}`);
     await env.commission.creditIdempotent(input);
-    const pts = oraclePointsCents(oc('3200.00'), PEG, USD_PER_TWD); // 100.00
+    const pts = oraclePointsCents(oc('3200.00')); // 3200.00
     await env.ledger.debitAvailable({ userId: u, amount: of(pts - 500n), reason: WalletTxReason.ADJUST, refType: 'admin_adjust', refId: randomUUID() });
     await env.commission.reverseBySourceOrderIdempotent(input.sourceOrderId as string);
     expect((await balances(env, u)).avail).toBe(`-${of(pts - 500n)}`);
@@ -398,53 +419,5 @@ const commissionInput = (userId: string, type: CommissionType, twd: string, key:
     await env.commission.creditIdempotent(commissionInput(u, CommissionType.REFERRAL, '0.01', `Z-${randomUUID()}`));
     expect(await env.ds.getRepository(WalletTransaction).countBy({ userId: u })).toBe(0);
     expect(await env.ds.query(`SELECT status, payout_amount::text AS p FROM commission_ledger WHERE beneficiary_user_id = $1`, [u])).toEqual([{ status: 'VOID', p: '0.00' }]);
-  });
-});
-
-/**
- * Same conversions with NON-default pointUsdValue (5/4) and FX (1/16 USD per TWD, both exact in binary): proves the services read the
- * finance config / FX service instead of a hard-coded 0.99999 / one rate. Sources: points-conversion.ts, Off_Platform_Points_Baseline line 173.
- * withdraw fiat TWD = pts x 1.25 / (1/16) = 20 x pts ; commission points = TWD x (1/16) / 1.25 = TWD / 20
- */
-(RUN_DB ? describe : describe.skip)('wallet money conversions with non-default pointUsdValue and FX (real PG)', () => {
-  let env2: MoneyEnv;
-  const PEG2: [bigint, bigint] = [5n, 4n];
-  const FX2: [bigint, bigint] = [1n, 16n];
-  let prevHold: string | undefined;
-  beforeAll(async () => {
-    prevHold = process.env.COMMISSION_PAYOUT_HOLD;
-    process.env.COMMISSION_PAYOUT_HOLD = 'false';
-    env2 = await openMoneyEnv('t_money_peg', { usdPerTwd: 1 / 16, peg: 1.25 });
-  }, 60000);
-  afterAll(async () => {
-    if (prevHold === undefined) delete process.env.COMMISSION_PAYOUT_HOLD;
-    else process.env.COMMISSION_PAYOUT_HOLD = prevHold;
-    await closeMoneyEnv(env2);
-  });
-  afterEach(async () => {
-    expect(await globalViolations(env2.ds, { pointsFor: (twd) => oraclePointsCents(twd, PEG2, FX2) })).toEqual([]);
-  });
-
-  it('withdraw fiat TWD = 20 x points (oracle with peg 5/4, fx 1/16), not the default-peg value', async () => {
-    for (const amt of ['0.01', '1.00', '33.33', '123.45', '9999.99']) {
-      const u = randomUUID();
-      await fund(env2, u, '20000.00');
-      const id = await withdraw(env2, u, amt);
-      const row = await env2.ds.getRepository(PayoutRequest).findOneByOrFail({ id });
-      expect({ amt, fiat: row.fiatAmount }).toEqual({ amt, fiat: of(oracleFiatTwdCents(oc(amt), PEG2, FX2)) });
-      expect(row.fiatAmount).toBe(of(((oc(amt) * 20n) / 100n) * 100n)); // cut to whole TWD (MQ-07)
-      const tx = await env2.ds.getRepository(WalletTransaction).findOneByOrFail({ refId: id, reason: WalletTxReason.WITHDRAW_FREEZE });
-      expect(tx.meta).toMatchObject({ pointUsdValue: 1.25, fxRateTwdUsd: 0.0625 });
-    }
-  });
-
-  it('commission points = TWD / 20 (oracle), credited to the wallet with the config values recorded in the ledger meta', async () => {
-    const u = randomUUID();
-    const input = commissionInput(u, CommissionType.REFERRAL, '3200.00', `PEG-${randomUUID()}`);
-    await env2.commission.creditIdempotent(input);
-    expect((await balances(env2, u)).avail).toBe(of(oraclePointsCents(oc('3200.00'), PEG2, FX2)));
-    expect((await balances(env2, u)).avail).toBe('160.00');
-    const row = await env2.ds.query('SELECT meta FROM commission_ledger WHERE idempotency_key = $1', [input.idempotencyKey]);
-    expect(row[0].meta).toMatchObject({ pointUsdValue: 1.25, fxRateTwdUsd: 0.0625, points: 160 });
   });
 });

@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { dropScratchDb, openScratchDb } from '../../common/testing/scratch-db';
 import { User } from '../users/entities/user.entity';
 import { PayoutRequest } from './entities/payout-request.entity';
+import { Wallet } from './entities/wallet.entity';
 import { WalletPayoutService } from './wallet-payout.service';
 
 /** Admin payout queue (real PG): search joins users, and with paging that join used to answer 500. */
@@ -14,7 +15,7 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
 
   beforeAll(async () => {
     ds = await openScratchDb('t_payout_search', {
-      entities: [User, PayoutRequest],
+      entities: [User, PayoutRequest, Wallet],
       synchronize: true,
     });
     // listAdmin only touches the repository
@@ -54,6 +55,10 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
     expect((await list('lan@shop')).items.map((i) => i.userId)).toEqual([
       older,
     ]);
+    // the approval screen needs the wallet as it is now (it can be negative after a refund); null without a wallet row
+    expect((await list('lan@shop')).items[0].walletBalance).toBeNull();
+    await ds.getRepository(Wallet).insert({ userId: older, availableBalance: '-250.00' as never });
+    expect((await list('lan@shop')).items[0].walletBalance).toBe('-250.00');
     expect((await list('le minh')).items.map((i) => i.userId)).toEqual([newer]);
     expect((await list('nobody')).total).toBe(0);
     const both = await list('shop.test', 1);

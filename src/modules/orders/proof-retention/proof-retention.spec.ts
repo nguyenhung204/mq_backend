@@ -19,22 +19,22 @@ describe('proof-retention cutoffs', () => {
   const now = new Date('2026-08-24T10:00:00.000Z');
 
   it('uses elapsed days independent of machine TZ', () => {
-    expect(PROOF_NOTICE_DAY).toBe(30);
-    expect(PROOF_REMIND_DAY).toBe(45);
-    expect(PROOF_RETENTION_DAYS).toBe(60);
+    expect(PROOF_NOTICE_DAY).toBe(701);
+    expect(PROOF_REMIND_DAY).toBe(716);
+    expect(PROOF_RETENTION_DAYS).toBe(731);
     expect(proofNoticeCutoffAt(now).toISOString()).toBe(
-      '2026-07-25T10:00:00.000Z',
+      '2024-09-22T10:00:00.000Z',
     );
     expect(proofRemindCutoffAt(now).toISOString()).toBe(
-      '2026-07-10T10:00:00.000Z',
+      '2024-09-07T10:00:00.000Z',
     );
     expect(proofPurgeCutoffAt(now).toISOString()).toBe(
-      '2026-06-25T10:00:00.000Z',
+      '2024-08-23T10:00:00.000Z',
     );
   });
 
   it('marks live vs notice vs purged from upload/purge stamps', () => {
-    const uploadedAt = new Date('2026-07-25T10:00:00.000Z'); // exactly 30d
+    const uploadedAt = new Date('2024-09-22T10:00:00.000Z'); // exactly 701 days: 30 before deletion
     expect(
       toProofRetentionView({
         url: 'https://cdn.example/p.webp',

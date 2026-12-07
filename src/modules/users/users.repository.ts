@@ -32,6 +32,7 @@ export interface ListUsersFilter extends PaginationInput {
   q?: string;
   includeStaff?: boolean;
 }
+import { assertWalletSettled } from '../wallet/wallet-closure';
 
 @Injectable()
 export class UsersRepository {
@@ -268,6 +269,7 @@ export class UsersRepository {
           subAccountCount: row.sub_account_count,
         });
       }
+      await assertWalletSettled(m, userId);
       await m.query(
         `UPDATE users SET email = $2, status = $3 WHERE id = $1 AND status <> $3`,
         [userId, anonymizedEmail, UserStatus.DELETED],

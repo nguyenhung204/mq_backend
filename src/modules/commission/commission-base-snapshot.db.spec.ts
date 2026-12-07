@@ -13,6 +13,8 @@ import { CommissionLedgerService } from './commission-ledger.service';
 import { CommissionBaseOrder } from './entities/commission-base-order.entity';
 import { CommissionLedger } from './entities/commission-ledger.entity';
 import { recordBaseOrders } from './base-orders';
+import { allocateEvenlyMoney, evenWholeShare, mulFloorMoney, wholeSharesOfSum } from './money-alloc';
+import { seeded } from '../../common/testing/refund-oracle';
 import { periodKeyForInstant, wallClockSettlement } from './settlement-time';
 
 /**
@@ -45,8 +47,6 @@ const URL = process.env.TEST_DB_URL;
       walletLedger,
       notify as never,
       audit as never,
-      { getLatestRates: async () => ({ rates: { TWD: 1, USD: 0.031 } }) } as never,
-      { getPointUsdValue: async () => 0.99999 } as never,
     );
   });
   afterAll(async () => {
@@ -208,5 +208,142 @@ const URL = process.env.TEST_DB_URL;
     tx.mockClear();
     await svc.retryPendingReversals();
     expect(tx.mock.calls.length).toBe(0);
+  });
+
+  // MQ-03 / MQ-12: after any refund a receiver keeps floor(bonus recomputed on the orders that are left), never a unit more.
+  // The oracle is plain integer arithmetic: floor(sum(volume left x percent) / 100).
+  const balance = async (u: string) =>
+    Number((await ds.query('SELECT COALESCE(SUM(available_balance), 0)::text AS b FROM wallets WHERE user_id = $1', [u]))[0].b);
+  const ledgerKept = async (u: string) =>
+    Number((await ds.query(`SELECT COALESCE(SUM(payout_amount), 0)::text AS k FROM commission_ledger WHERE beneficiary_user_id = $1 AND status IN ('CREDITED','PENDING')`, [u]))[0].k);
+  /** one receiver, one TEAM line per leaf, shared out exactly as the monthly job does */
+  async function month(leaves: Array<{ percent: number; orders: number[] }>) {
+    const u = randomUUID();
+    const placed: Array<{ id: string; subtotal: number; leaf: number }> = [];
+    const buyers = leaves.map(() => randomUUID());
+    for (const [i, l] of leaves.entries()) {
+      for (const subtotal of l.orders) placed.push({ id: await mkOrder(buyers[i], `${subtotal}.00`), subtotal, leaf: i });
+    }
+    const runId = await run(placed.map((o) => ({ id: o.id, subtotal: `${o.subtotal}.00` })));
+    const volume = leaves.map((l) => l.orders.reduce((a, b) => a + b, 0));
+    const shares = wholeSharesOfSum(leaves.map((l, i) => ({ volume: volume[i], rate: l.percent / 100, deduct: 0 })));
+    for (const [i, l] of leaves.entries()) {
+      await svc.creditIdempotent({
+        type: CommissionType.TEAM, beneficiaryUserId: u, beneficiaryRank: 3, payoutAmount: (volume[i] * l.percent) / 100,
+        payableTwd: shares[i], baseAmount: volume[i], ratePercent: l.percent, idempotencyKey: `TEAM:${MONTH}:${u}:leaf:${buyers[i]}`,
+        branchRootUserId: buyers[i], periodYearMonth: MONTH, meta: { baseRunId: runId },
+      });
+    }
+    const expected = (gone: Set<string>) =>
+      Math.floor(placed.filter((o) => !gone.has(o.id)).reduce((a, o) => a + o.subtotal * leaves[o.leaf].percent, 0) / 100);
+    return { u, placed, expected };
+  }
+  const refundFull = async (o: { id: string; subtotal: number }) => {
+    await complete(o.id, `${o.subtotal}.00`);
+    await svc.reconcileRefundForOrder(o.id);
+  };
+
+  it('a refunded line worth less than one unit still takes back what the sum loses', async () => {
+    // 60 x 1% = 0.60 twice: 1.20 -> 1 paid, all of it on one line; without either order 0.60 -> 0
+    for (const first of [0, 1]) {
+      const m = await month([{ percent: 1, orders: [60] }, { percent: 1, orders: [60] }]);
+      expect(await balance(m.u)).toBe(1);
+      await refundFull(m.placed[first]);
+      expect(await balance(m.u)).toBe(0);
+      expect(await ledgerKept(m.u)).toBe(0);
+    }
+  });
+
+  it.each([false, true])('random months, random refund order: the receiver always holds the recomputed bonus (held=%s)', async (held) => {
+    const rnd = seeded(held ? 11 : 7);
+    const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+    for (let round = 0; round < 12; round++) {
+      process.env.COMMISSION_PAYOUT_HOLD = String(held);
+      const m = await month(
+        Array.from({ length: int(1, 4) }, () => ({ percent: int(1, 13), orders: Array.from({ length: int(1, 3) }, () => int(20, 5000)) })),
+      );
+      const gone = new Set<string>();
+      for (const o of [...m.placed].sort(() => rnd() - 0.5)) {
+        await refundFull(o);
+        gone.add(o.id);
+        await svc.reconcileRefundForOrder(o.id); // replay
+        expect({ round, kept: await ledgerKept(m.u) }).toEqual({ round, kept: m.expected(gone) });
+        if (!held) expect({ round, wallet: await balance(m.u) }).toEqual({ round, wallet: m.expected(gone) });
+      }
+    }
+  });
+
+  it('GLOBAL, random funds and refund order: every member keeps the same floor(2% of what is left / members)', async () => {
+    const rnd = seeded(23);
+    const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+    for (let round = 0; round < 25; round++) {
+      const n = int(2, 10);
+      const placed: Array<{ id: string; subtotal: number }> = [];
+      for (let i = int(2, 5); i > 0; i--) {
+        const subtotal = int(100, 90000);
+        placed.push({ id: await mkOrder(randomUUID(), `${subtotal}.00`), subtotal });
+      }
+      const runId = await run(placed.map((o) => ({ id: o.id, subtotal: `${o.subtotal}.00` })));
+      const gmv = placed.reduce((a, o) => a + o.subtotal, 0);
+      const pool = mulFloorMoney(gmv, 0.02);
+      const shares = allocateEvenlyMoney(pool, n);
+      const members = Array.from({ length: n }, () => randomUUID());
+      for (const [i, m] of members.entries()) {
+        await svc.creditIdempotent({
+          type: CommissionType.GLOBAL, beneficiaryUserId: m, beneficiaryRank: 6, payoutAmount: shares[i], payableTwd: evenWholeShare(pool, n),
+          baseAmount: pool, ratePercent: 2, idempotencyKey: `GLOBAL:${round}:${m}`, periodYearMonth: periodKeyForInstant(ELIGIBLE),
+          meta: { gmv, eligible: n, baseRunId: runId },
+        });
+      }
+      let left = gmv;
+      for (const o of [...placed].sort(() => rnd() - 0.5)) {
+        await refundFull(o);
+        left -= o.subtotal;
+        const each = Math.floor((left * 2) / (100 * n));
+        const held = await Promise.all(members.map(balance));
+        expect({ round, n, gmv, left, held }).toEqual({ round, n, gmv, left, held: Array(n).fill(each) });
+      }
+    }
+  });
+
+  it('held, partly refunded, released, then refunded again: the wallet ends on the recomputed bonus every time', async () => {
+    const rnd = seeded(31);
+    const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+    for (let round = 0; round < 8; round++) {
+      process.env.COMMISSION_PAYOUT_HOLD = 'true';
+      const m = await month(Array.from({ length: 3 }, () => ({ percent: int(1, 13), orders: [int(20, 5000), int(20, 5000)] })));
+      const order = [...m.placed].sort(() => rnd() - 0.5);
+      const gone = new Set<string>();
+      for (const o of order.slice(0, 2)) {
+        await refundFull(o);
+        gone.add(o.id);
+        expect({ round, kept: await ledgerKept(m.u), wallet: await balance(m.u) }).toEqual({ round, kept: m.expected(gone), wallet: 0 });
+      }
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      await svc.flushPendingCredits();
+      expect({ round, wallet: await balance(m.u) }).toEqual({ round, wallet: m.expected(gone) });
+      for (const o of order.slice(2)) {
+        await refundFull(o);
+        gone.add(o.id);
+        expect({ round, wallet: await balance(m.u) }).toEqual({ round, wallet: m.expected(gone) });
+      }
+      expect(await balance(m.u)).toBe(0);
+    }
+  });
+
+  it('two refunds of one receiver at the same moment', async () => {
+    const rnd = seeded(41);
+    const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+    for (let round = 0; round < 10; round++) {
+      const m = await month(Array.from({ length: 3 }, () => ({ percent: int(1, 13), orders: [int(20, 5000)] })));
+      const two = m.placed.slice(0, 2);
+      for (const o of two) await complete(o.id, `${o.subtotal}.00`);
+      await Promise.all(two.map((o) => svc.reconcileRefundForOrder(o.id)));
+      expect({ round, wallet: await balance(m.u), kept: await ledgerKept(m.u) }).toEqual({
+        round,
+        wallet: m.expected(new Set(two.map((o) => o.id))),
+        kept: m.expected(new Set(two.map((o) => o.id))),
+      });
+    }
   });
 });

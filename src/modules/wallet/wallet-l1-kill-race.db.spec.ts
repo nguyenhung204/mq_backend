@@ -8,7 +8,7 @@ import { ErrorCode } from '../../common/errors/error-codes';
 import { AuditLog } from '../../infra/logging/audit-log.entity';
 import { openScratchDb, scratchSchemaOf, dropScratchDb } from '../../common/testing/scratch-db';
 import {
-  MONEY_ENTITIES, MoneyEnv, adminActor, balances, buildEnv, code, deferred, fund, globalViolations, oraclePointsCents, PEG, USD_PER_TWD, withdraw,
+  MONEY_ENTITIES, MoneyEnv, adminActor, balances, buildEnv, code, deferred, fund, globalViolations, oraclePointsCents, withdraw,
 } from './wallet-money.fixture';
 
 /**
@@ -53,7 +53,7 @@ const ROOT = join(__dirname, '..', '..', '..');
 
   const row = async (id: string) => (await ds.query('SELECT status, gateway_ref FROM payout_requests WHERE id=$1', [id]))[0] as { status: string; gateway_ref: string | null };
   const txn = async (id: string, reason: string) => Number((await ds.query('SELECT count(*)::int c FROM wallet_transactions WHERE ref_id=$1 AND reason=$2', [id, reason]))[0].c);
-  const inv = async () => expect(await globalViolations(ds, { pointsFor: (t) => oraclePointsCents(t, PEG, USD_PER_TWD) })).toEqual([]);
+  const inv = async () => expect(await globalViolations(ds, { pointsFor: (t) => oraclePointsCents(t) })).toEqual([]);
   const approved = async (funded = '40.00', amt = '30.00') => {
     const u = randomUUID();
     await fund(env, u, funded);
