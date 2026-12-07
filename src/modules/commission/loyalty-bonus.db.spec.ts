@@ -42,7 +42,6 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
   const noop = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), toUser: jest.fn(), toPayoutStaff: jest.fn() };
   const rankConfig = { getRateTable: async () => new Map(), getGlobalFundTiers: async () => [] };
   const finance = { getGlobalFundPercent: async () => 0.02 };
-  const fx = { getLatestRates: async () => ({ rates: { TWD: 1, USD: 1 } }) };
   const admin = { id: randomUUID(), email: 'sa@mq.test' } as never;
 
   beforeAll(async () => {

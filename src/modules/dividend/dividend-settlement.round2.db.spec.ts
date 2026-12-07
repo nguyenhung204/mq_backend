@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { NotificationType } from '../../common/constants/notification-type';
-import { DividendSettlementKit, openDividendSettlementDb, Q3, KIT_NOW } from '../../common/testing/dividend-settlement-kit';
+import { DividendSettlementKit, openDividendSettlementDb, Q3 } from '../../common/testing/dividend-settlement-kit';
 import { MAX_ITEM_ATTEMPTS } from './dividend-settlement.service';
 
 /** C5 fix round 2 (lead): stuck items, arming audit, no exchange rate, audit actors, insert guards, wallet-side unique index. */

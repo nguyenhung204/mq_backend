@@ -44,7 +44,6 @@ const MONTH = '2026-10';
   ]);
   const rankConfig = { getRateTable: async () => rateTable, getGlobalFundTiers: async () => [] };
   const finance = { getGlobalFundPercent: async () => 0.02 };
-  const fx = { getLatestRates: async () => ({ rates: { TWD: 1, USD: 1 } }) };
 
   beforeAll(async () => {
     process.env.COMMISSION_PAYOUT_HOLD = 'false';

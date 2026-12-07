@@ -144,11 +144,6 @@ describe('CommissionLedgerService hold + reversal', () => {
   const walletLedger = { credit: jest.fn(), debitAvailable: jest.fn() };
   const notify = { toUser: jest.fn() };
   const audit = { info: jest.fn(), error: jest.fn() };
-  const fxService = {
-    getLatestRates: jest.fn().mockResolvedValue({
-      rates: { TWD: 1, USD: 0.031 },
-    }),
-  };
 
   let svc: CommissionLedgerService;
   const prevHold = process.env.COMMISSION_PAYOUT_HOLD;
