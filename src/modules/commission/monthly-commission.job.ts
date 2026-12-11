@@ -20,6 +20,7 @@ import { SettingsService } from '../settings/settings.service';
 import { User } from '../users/entities/user.entity';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { CommissionLedgerService } from './commission-ledger.service';
+import { LATE_ORDER_AUDIT_ACTION } from './commission-late-orders.service';
 import { wholeSharesOfSum } from './money-alloc';
 import { calcDifferential } from './differential.engine';
 import { CommissionLedger } from './entities/commission-ledger.entity';
@@ -367,7 +368,8 @@ export class MonthlyCommissionJob {
     }
 
     try {
-      const baseRunId = await this.computeSnapshots(yearMonth);
+      const started = await this.startedBase(yearMonth);
+      const baseRunId = started ? started.baseRunId : await this.computeSnapshots(yearMonth);
       await this.payTeamBonuses(yearMonth, baseRunId);
       await this.payLoyalty(yearMonth);
       batch.status = 'COMPLETED';
@@ -426,6 +428,41 @@ export class MonthlyCommissionJob {
       reason,
       meta: { kind },
     });
+  }
+
+  /**
+   * A failed attempt that already paid somebody must be FINISHED, not recalculated: the whole units of a bonus are shared
+   * out over its lines, so a new base would hand a unit that is already paid to another line and pay the month twice.
+   * The first attempt's volumes and ranks are still in the snapshots. Orders it did not count are reported as late.
+   */
+  private async startedBase(yearMonth: string): Promise<{ baseRunId: string | null } | null> {
+    const lines = (await this.ledger.find({ where: { type: CommissionType.TEAM, periodYearMonth: yearMonth } })).filter(
+      (r) => r.meta?.reversal !== true,
+    );
+    if (!lines.length) return null;
+    const runId = lines.find((r) => typeof r.meta?.baseRunId === 'string')?.meta?.baseRunId as string | undefined;
+    if (runId) await this.reportOrdersOutsideBase(yearMonth, runId);
+    return { baseRunId: runId ?? null };
+  }
+
+  private async reportOrdersOutsideBase(yearMonth: string, runId: string): Promise<void> {
+    const { start, end } = monthRangeSettlement(yearMonth);
+    const missed: Array<{ id: string; subtotal: string }> = await this.orders.manager.query(
+      `SELECT o.id, o.subtotal::text FROM orders o
+        WHERE o.sales_eligible_at >= $1 AND o.sales_eligible_at < $2 AND o.status <> $3
+          AND NOT EXISTS (SELECT 1 FROM commission_base_orders b WHERE b.run_id = $4 AND b.order_id = o.id)`,
+      [start, end, OrderStatus.REFUNDED, runId],
+    );
+    for (const o of missed) {
+      this.audit.warn({
+        action: LATE_ORDER_AUDIT_ACTION,
+        outcome: 'success',
+        resourceType: 'order',
+        resourceId: o.id,
+        reason: 'sales_eligible_after_first_settlement_attempt',
+        meta: { orderId: o.id, subtotal: o.subtotal, periodYearMonth: yearMonth, missedBy: ['TEAM'] },
+      });
+    }
   }
 
   /** Returns the id of the run whose order set was stored in commission_base_orders (null when it could not be stored). */

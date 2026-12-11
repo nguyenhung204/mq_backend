@@ -119,6 +119,7 @@ export class OrderCancelService {
 
     const existing = await this.orderRepo.findById(orderId);
     if (!existing) throw new OrderNotFoundException();
+    await this.access.hideFromStrangers(actorId, actorRoles, existing, new OrderNotFoundException());
 
     if (!opts.adminPath) {
       await this.access.assertResourceAccess({

@@ -215,7 +215,7 @@ class MonthlyOverviewQueryDto {
   monthsBack?: number;
 }
 
-class UpdateRankConfigDto {
+export class UpdateRankConfigDto {
   @ApiPropertyOptional({ description: 'Display name of the rank' })
   @IsOptional()
   @IsString()

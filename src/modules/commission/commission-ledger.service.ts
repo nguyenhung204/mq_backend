@@ -29,6 +29,7 @@ import { monthRangeSettlement,
   wallClockSettlement,
 } from './settlement-time';
 import { fromCents, toCents } from './refund-reversal-math';
+import { keptSubtotalSql } from './loyalty-bonus';
 
 export interface CreateCommissionInput {
   type: CommissionType;
@@ -243,7 +244,7 @@ export class CommissionLedgerService {
 
     if (nothingToPay) {
       // the wallet cannot hold part of a point: keep the line (idempotency and the difference report) but move no money
-      return this.ledger.save(
+      const empty = await this.ledger.save(
         this.ledger.create({
           type: input.type,
           beneficiaryUserId: input.beneficiaryUserId,
@@ -262,6 +263,9 @@ export class CommissionLedgerService {
           creditedAt: null,
         }),
       );
+      // it still carries part of the base: an order of it refunded before this line existed changes what the others keep
+      await this.recheckRefundsFor(empty);
+      return empty;
     }
 
     if (hold) {
@@ -938,12 +942,13 @@ export class CommissionLedgerService {
        SELECT c.id AS id FROM commission_ledger c
         WHERE c.status IN ('CREDITED', 'PENDING') AND c.source_order_id = $1::uuid
        UNION
-       -- MQ-08: a 12-month bonus falls when a fully refunded qualifying order leaves one of its months without any
+       -- MQ-08: a 12-month bonus falls when a refund leaves one of its months without any qualifying order
        SELECT c.id AS id FROM commission_ledger c
         WHERE c.status IN ('CREDITED', 'PENDING') AND c.type = 'LOYALTY' AND c.beneficiary_user_id = $2
           AND c.meta->'chainMonths' ? $3::text
-          AND EXISTS (SELECT 1 FROM orders r WHERE r.id = $1::uuid AND r.status = 'REFUNDED' AND r.subtotal >= $7)
-          AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.buyer_id = $2 AND o.status <> 'REFUNDED' AND o.subtotal >= $7
+          AND EXISTS (SELECT 1 FROM orders r WHERE r.id = $1::uuid AND r.subtotal >= $7
+                         AND (r.status = 'REFUNDED' OR ${keptSubtotalSql('r')} < $7))
+          AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.buyer_id = $2 AND o.status <> 'REFUNDED' AND ${keptSubtotalSql('o')} >= $7
                              AND o.sales_eligible_at >= $5::timestamptz AND o.sales_eligible_at < $6::timestamptz)`,
       [ctx.orderId, ctx.buyerId, month, quarter, monthStart, monthEnd, LOYALTY_MONTHLY_THRESHOLD_TWD],
     )) as Array<{ id?: string }>;
@@ -974,11 +979,14 @@ export class CommissionLedgerService {
   private shareOf(
     row: CommissionLedger,
     ctx: RefundContext,
-  ): { shareNum: bigint; shareDen: bigint } | null {
+  ): { shareNum: bigint; shareDen: bigint; refundedCents?: bigint } | null {
     if (row.sourceOrderId === ctx.orderId) return { shareNum: 1n, shareDen: 1n };
     // MQ-08: candidateIds returns a LOYALTY row only when this refund breaks it, and then all of it goes back
     if (row.type === CommissionType.LOYALTY) {
-      return Array.isArray(row.meta?.chainMonths) ? { shareNum: 1n, shareDen: 1n } : null;
+      // all of it, also when the order itself was only partly refunded
+      return Array.isArray(row.meta?.chainMonths)
+        ? { shareNum: 1n, shareDen: 1n, refundedCents: ctx.target.totalCents }
+        : null;
     }
     if (row.type !== CommissionType.TEAM && row.type !== CommissionType.GLOBAL) return null;
     const runId = typeof row.meta?.baseRunId === 'string' ? row.meta.baseRunId : null;

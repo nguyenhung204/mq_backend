@@ -198,7 +198,7 @@ describe('ReviewsService', () => {
     );
   });
 
-  it('forbids seller reply for another shop', async () => {
+  it('answers a reply from another shop like an unknown review', async () => {
     reviewsRepository.findById.mockResolvedValue({
       id: 'rev-1',
       productId: 'prod-1',
@@ -212,7 +212,7 @@ describe('ReviewsService', () => {
     });
     await expect(
       service.upsertReply(seller, 'prod-1', 'rev-1', 'Nope'),
-    ).rejects.toMatchObject({ code: 'REVIEW_REPLY_FORBIDDEN' });
+    ).rejects.toMatchObject({ code: 'REVIEW_NOT_FOUND' });
   });
 
   it('notifies buyer on seller reply', async () => {

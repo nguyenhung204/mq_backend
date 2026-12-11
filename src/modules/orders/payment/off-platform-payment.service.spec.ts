@@ -32,6 +32,7 @@ describe('OffPlatformPaymentService', () => {
     reclassifyPaymentToHistory: jest.fn().mockResolvedValue(undefined),
   };
   const access = {
+    hideFromStrangers: jest.fn(),
     assertResourceAccess: jest.fn().mockResolvedValue(undefined),
     requireAllScope: jest.fn(),
   };

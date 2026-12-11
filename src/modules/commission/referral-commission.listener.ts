@@ -1,6 +1,7 @@
 import { IsNull } from 'typeorm';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
+import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
@@ -50,6 +51,7 @@ export class ReferralCommissionListener {
   async handle(payload: OrderSalesEligiblePayload): Promise<void> {
     try {
       await this.processReferral(payload);
+      await this.markChecked(payload.orderId);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       this.audit.error({
@@ -68,8 +70,40 @@ export class ReferralCommissionListener {
     }
   }
 
+  /**
+   * BUG-002: the event fires only once. Eligible orders whose referral never finished (an error, or the server stopped)
+   * are tried again every hour; creditIdempotent makes a second try harmless.
+   */
+  @Cron('37 * * * *')
+  async retryMissed(limit = 200): Promise<void> {
+    const missed: Array<{ id: string }> = await this.orders.query(
+      `SELECT id FROM orders WHERE sales_eligible_at IS NOT NULL AND referral_checked_at IS NULL
+        ORDER BY sales_eligible_at LIMIT $1`,
+      [limit],
+    );
+    for (const { id } of missed) {
+      try {
+        await this.processReferral({ orderId: id });
+        await this.markChecked(id);
+      } catch (err) {
+        // staff were already told when the event failed: only record it
+        this.audit.error({
+          action: 'commission.referral.retry',
+          outcome: 'failure',
+          resourceType: 'order',
+          resourceId: id,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  private async markChecked(orderId: string): Promise<void> {
+    await this.orders.query(`UPDATE orders SET referral_checked_at = now() WHERE id = $1`, [orderId]);
+  }
+
   private async processReferral(
-    payload: OrderSalesEligiblePayload,
+    payload: Pick<OrderSalesEligiblePayload, 'orderId'>,
   ): Promise<void> {
     const order = await this.orders.findOne({ where: { id: payload.orderId } });
     if (!order) return;

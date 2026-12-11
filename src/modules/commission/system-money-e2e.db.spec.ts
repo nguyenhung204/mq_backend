@@ -216,6 +216,9 @@ const URL = process.env.TEST_DB_URL;
     let redis: Redis | null = null;
     let limiter: ExportLimiter;
     let events: EventEmitter2;
+    // listeners run off the event bus; wait for them to finish instead of sleeping a fixed time (flaky under coverage)
+    const handlers: Array<Promise<unknown>> = [];
+    const settled = () => Promise.all(handlers.splice(0));
     let audit: AuditLogger;
     let settings: SettingsService;
     let closureSvc: MlmClosureService;
@@ -424,10 +427,10 @@ const URL = process.env.TEST_DB_URL;
       refundListener = new OrderRefundCommissionListener(commissionLedger, audit);
 
       events.on(ORDER_SALES_ELIGIBLE_EVENT, (p: OrderSalesEligiblePayload) => {
-        void referralListener.handle(p);
+        handlers.push(referralListener.handle(p));
       });
       events.on(ORDER_REFUNDED_EVENT, (p: OrderRefundedPayload) => {
-        void refundListener.handle(p);
+        handlers.push(refundListener.handle(p));
       });
 
       const orderRepo = new OrderRepository(ds.getRepository(Order));
@@ -455,6 +458,7 @@ const URL = process.env.TEST_DB_URL;
           ds.getRepository(Shop).findOne({ where: { ownerId } }),
         resolveShopForInventoryActor: async (ownerId: string) =>
           ds.getRepository(Shop).findOneOrFail({ where: { ownerId } }),
+        resolveStaffBoundShopId: async () => null,
       };
       rmaSvc = new RmaService(
         ds,
@@ -684,7 +688,7 @@ const URL = process.env.TEST_DB_URL;
       // Test COMMISSION_PAYOUT_HOLD = true first on o1, then release
       process.env.COMMISSION_PAYOUT_HOLD = 'true';
       expect(await salesEligibility.markEligibleIfReady(o1)).toBe(true);
-      await new Promise((r) => setTimeout(r, 50));
+      await settled();
       const o1Pending = await ds.getRepository(CommissionLedger).findOneOrFail({
         where: { idempotencyKey: `REFERRAL:${o1}` },
       });
@@ -701,7 +705,7 @@ const URL = process.env.TEST_DB_URL;
       expect(await commissionLedger.pendingPayoutSummary()).toEqual({ held: false, count: 0, totalTwd: 0 });
 
       expect(await salesEligibility.markEligibleIfReady(o1b)).toBe(true);
-      await new Promise((r) => setTimeout(r, 50));
+      await settled();
 
       // Oracle S1:
       // o1 (10000.00 TWD) -> midUpline (R3, 5% = 500 bps) -> 500.00 TWD -> points
@@ -792,7 +796,7 @@ const URL = process.env.TEST_DB_URL;
         case1.id,
         { note: 'Got partial 1' },
       );
-      await new Promise((r) => setTimeout(r, 50));
+      await settled();
 
       const case1Done = await ds.getRepository(RefundCase).findOneOrFail({ where: { id: case1.id } });
       expect(case1Done.status).toBe(RefundCaseStatus.CLOSED);
@@ -840,7 +844,7 @@ const URL = process.env.TEST_DB_URL;
         case2.id,
         { note: 'Got partial 2' },
       );
-      await new Promise((r) => setTimeout(r, 50));
+      await settled();
 
       const expClaw2CumPts = oracleCumulativeClawbackCents(
         o2PtsCents,

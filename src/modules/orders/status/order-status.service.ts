@@ -71,6 +71,7 @@ export class OrderStatusService {
 
     const existing = await this.orderRepo.findById(orderId);
     if (!existing) throw new OrderNotFoundException();
+    await this.access.hideFromStrangers(actorId, actorRoles, existing, new OrderNotFoundException());
 
     await this.access.assertResourceAccess({
       actorId,

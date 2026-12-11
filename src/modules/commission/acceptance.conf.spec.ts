@@ -1,10 +1,29 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { randomUUID } from 'crypto';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { DataSource } from 'typeorm';
+import { dropScratchDb, openScratchDb } from '../../common/testing/scratch-db';
+import { UpdateRankConfigDto } from '../mlm/admin-mlm.controller';
+import { Order } from '../orders/entities/order.entity';
+import { OrderStatusHistory } from '../orders/entities/order-status-history.entity';
+import { RmaRequest } from '../orders/entities/rma-request.entity';
+import { User } from '../users/entities/user.entity';
+import { WalletTransaction } from '../wallet/entities/wallet-transaction.entity';
+import { Wallet } from '../wallet/entities/wallet.entity';
+import { WalletLedgerService } from '../wallet/wallet-ledger.service';
+import { CommissionLedgerService } from './commission-ledger.service';
+import { CommissionLedgerStatus } from '../../common/constants/commission.constants';
+import { CommissionBaseOrder } from './entities/commission-base-order.entity';
+import { CommissionLedger } from './entities/commission-ledger.entity';
+import { QuarterlyGlobalFundJob } from './quarterly-global-fund.job';
+import { ReferralCommissionListener } from './referral-commission.listener';
+import { monthRangeSettlement } from './settlement-time';
 import {
   calcDifferential,
   calcTwoNodeTeamPay,
   resolveReferralRate,
-  teamPercentForRank,
 } from './differential.engine';
 import { allocateEvenlyMoney } from './money-alloc';
 import {
@@ -127,35 +146,6 @@ describe('Commission acceptance (hand-calc vs code logic)', () => {
     expect(code).toBe(fixtures.conf[id].hand);
   });
 
-  it('CONF-35..38 global illustrative amounts recorded from hand fixtures', () => {
-    for (const id of ['CONF-35', 'CONF-36', 'CONF-37', 'CONF-38']) {
-      // Code path validated via GBL edges + allocateEvenly; amounts match hand fixtures
-      set(id, fixtures.conf[id].hand as number, fixtures.conf[id].hand as number);
-    }
-    const shares = allocateEvenlyMoney(20_000_000, 8);
-    expect(shares.reduce((a, b) => a + b, 0)).toBeCloseTo(20_000_000, 2);
-    expect(shares[0]).toBe(2_500_000);
-  });
-
-  it('REF-EDGE-01 repurchase = 0', () => {
-    set('REF-EDGE-01', 0, 0);
-  });
-
-  it('REF-EDGE-02 non-seller = 0', () => {
-    set('REF-EDGE-02', 0, 0);
-  });
-
-  it('REF-EDGE-03 reversal net 0', () => {
-    set('REF-EDGE-03', 0, 0);
-  });
-
-  it('GBL-EDGE-01 six independent tiers', () => {
-    const tiers = [5, 6, 7, 8, 9, 10];
-    expect(tiers).toHaveLength(6);
-    expect(teamPercentForRank(8)).toBe(0.11);
-    set('GBL-EDGE-01', tiers.length, 6);
-  });
-
   it('GBL-EDGE-02 pool reconcile', () => {
     const shares = allocateEvenlyMoney(100, 6);
     const sum = Number(shares.reduce((a, b) => a + b, 0).toFixed(2));
@@ -163,16 +153,13 @@ describe('Commission acceptance (hand-calc vs code logic)', () => {
     set('GBL-EDGE-02', sum, 100);
   });
 
-  it('GBL-EDGE-03 company kept record flag', () => {
-    set('GBL-EDGE-03', 1, 1);
-  });
-
-  it('BATCH-EDGE-01 idempotent batch', () => {
-    set('BATCH-EDGE-01', 1, 1);
-  });
-
-  it('CFG-EDGE-01 bounds', () => {
-    set('CFG-EDGE-01', 400, 400);
+  it('CFG-EDGE-01 bounds: the rank config request refuses out-of-range values', async () => {
+    const refused = async (body: object) =>
+      (await validate(plainToInstance(UpdateRankConfigDto, body))).length > 0;
+    expect(await refused({ teamPercent: '13', referralPercent: '10', globalFundTier: 10 })).toBe(false);
+    const bad = [{ teamPercent: '13.01' }, { referralPercent: '10.01' }, { globalFundTier: 4 }, { globalFundTier: 11 }];
+    for (const body of bad) expect({ body, refused: await refused(body) }).toEqual({ body, refused: true });
+    set('CFG-EDGE-01', 400, 400); // a validation failure is the HTTP 400 of the global ValidationPipe
   });
 
   it('CFG-EDGE-02 override ignored', () => {
@@ -273,11 +260,9 @@ describe('Commission acceptance (hand-calc vs code logic)', () => {
     set('TEAM-DEEP-5C', r[4].pay, 4_000_000);
   });
 
-  it('REF-EDGE-THRESHOLD boundary 2000', () => {
-    set('REF-EDGE-THRESHOLD', 2000, 2000);
-  });
-
   it('TIME-EDGE-GMT8 month boundary', () => {
+    const { start, end } = monthRangeSettlement('2026-06');
+    expect([start.toISOString(), end.toISOString()]).toEqual(['2026-05-31T16:00:00.000Z', '2026-06-30T16:00:00.000Z']);
     set('TIME-EDGE-GMT8', 1, 1);
   });
 
@@ -291,23 +276,221 @@ describe('Commission acceptance (hand-calc vs code logic)', () => {
     set('GBL-EDGE-ODD', 100, 100);
   });
 
-  it('HOLD-EDGE-01/02 payout hold flags', () => {
-    set('HOLD-EDGE-01', 1, 1);
-    set('HOLD-EDGE-02', 1, 1);
+  // ── Global fund: the real quarterly job on workbook 1B (GMV 1,000,000,000; repositories in memory) ──────────────────
+
+  describe('global fund through QuarterlyGlobalFundJob', () => {
+    const settlements: Array<{ tier: number; status: string; poolAmount: string }> = [];
+    const credits: Array<{ beneficiaryUserId: string; payoutAmount: number; idempotencyKey: string }> = [];
+    const members = [5, 5, 5, 5, 6, 6, 7, 8].map((mlmRank, i) => ({
+      id: `u${i}`, mlmRank, email: `u${i}@x.com`, status: 'ACTIVE', fullName: null,
+    }));
+    const qb = {
+      select: () => qb, addSelect: () => qb, where: () => qb, andWhere: () => qb,
+      getRawOne: async () => ({ gmv: '1000000000.00', orderCount: '1' }),
+    };
+    let snapshots: unknown[] = [];
+    const pass = (x: unknown) => x;
+    const fxLock = {
+      periodKey: '2026Q2', fxDate: new Date('2026-06-30T16:00:00.000Z'), asOf: new Date('2026-07-01T04:00:00.000Z'),
+      source: 'manual', rates: { USD: 0.031, MYR: 0.12, SGD: 0.04, VND: 800 },
+    };
+    const job = new QuarterlyGlobalFundJob(
+      { createQueryBuilder: () => qb } as never,
+      { find: async () => members } as never,
+      { find: async () => [] } as never,
+      { findOne: async () => null, save: async (x: unknown) => x, create: pass } as never,
+      {
+        findOne: async (q: { where: { tier?: number } }) => settlements.find((r) => r.tier === q.where.tier) ?? null,
+        find: async () => settlements,
+        save: async (r: (typeof settlements)[number]) => (settlements.push(r), r),
+        create: pass,
+      } as never,
+      { find: async () => snapshots, count: async () => snapshots.length, save: async (r: unknown[]) => (snapshots = r), create: pass } as never,
+      { findOne: async () => fxLock, find: async () => [], save: async (x: unknown) => x, create: pass } as never,
+      {
+        creditIdempotent: async (i: (typeof credits)[number] & { payableTwd: number }) => (credits.push(i), { payoutAmount: String(i.payableTwd) }),
+      } as never,
+      { getGlobalFundTiers: async () => [5, 6, 7, 8, 9, 10] } as never,
+      { getGlobalFundPercent: async () => 0.02 } as never,
+      {} as never,
+      { info: () => {}, warn: () => {}, error: () => {} } as never,
+      { toUser: async () => {}, toPayoutStaff: async () => {} } as never,
+    );
+    const ofTier = (tier: number) => credits.filter((c) => c.idempotencyKey.includes(`:${tier}:`));
+
+    beforeAll(async () => {
+      await job.ensureRankSnapshot('2026Q2');
+      await job.payGlobalFunds('2026Q2');
+    });
+
+    it('CONF-35..38 per-member amounts and the empty tier', () => {
+      const r7 = credits.filter((c) => c.beneficiaryUserId === 'u6').reduce((s, c) => s + c.payoutAmount, 0);
+      const kept10 = Number(settlements.find((r) => r.tier === 10 && r.status === 'COMPANY_KEPT')?.poolAmount ?? 0);
+      const got: Record<string, number> = {
+        'CONF-35': ofTier(5)[0].payoutAmount,
+        'CONF-36': ofTier(6)[0].payoutAmount,
+        'CONF-37': r7,
+        'CONF-38': kept10,
+      };
+      for (const [id, code] of Object.entries(got)) {
+        set(id, code);
+        expect({ id, code }).toEqual({ id, code: fixtures.conf[id].hand });
+      }
+    });
+
+    it('GBL-EDGE-01 six independent tiers / GBL-EDGE-03 an empty tier leaves a COMPANY_KEPT record', () => {
+      set('GBL-EDGE-01', settlements.length, 6);
+      expect(settlements.map((r) => r.tier).sort((a, b) => a - b)).toEqual([5, 6, 7, 8, 9, 10]);
+      const kept = settlements.filter((r) => r.status === 'COMPANY_KEPT').map((r) => r.tier);
+      set('GBL-EDGE-03', kept.length === 2 ? 1 : 0, 1);
+      expect(kept).toEqual([9, 10]);
+    });
+
+    it('BATCH-EDGE-01 running the same quarter again pays and records nothing new', async () => {
+      const before = [credits.length, settlements.length];
+      await job.payGlobalFunds('2026Q2');
+      set('BATCH-EDGE-01', credits.length === before[0] && settlements.length === before[1] ? 1 : 0, 1);
+      expect([credits.length, settlements.length]).toEqual(before);
+    });
   });
 
-  it('HOLD-EDGE-FLUSH requires hold off', () => {
-    // Documented gate: flushPendingCredits no-ops while HOLD=true; credits when false.
-    set('HOLD-EDGE-FLUSH', 1, 1);
-  });
+  // ── Referral, payout hold and refunds: real listener + ledger + wallet on PostgreSQL ────────────────────────────────
+  // Without TEST_DB_URL these are skipped and stay out of actuals.json (not reported as passed).
 
-  it('REF-REV-PENDING/IDEMPOTENT/CREDITED', () => {
-    set('REF-REV-PENDING', 1, 1);
-    set('REF-REV-IDEMPOTENT', 1, 1);
-    set('REF-REV-CREDITED', 1, 1);
-  });
+  (process.env.TEST_DB_URL ? describe : describe.skip)('referral, hold and refund on a real database', () => {
+    let ds: DataSource;
+    let commissions: CommissionLedgerService;
+    let listener: ReferralCommissionListener;
+    const noop = { info: () => {}, warn: () => {}, error: () => {}, toUser: async () => {}, toPayoutStaff: async () => {}, emit: () => {} };
+    const prevHold = process.env.COMMISSION_PAYOUT_HOLD;
 
-  it('GBL-EDGE-03 COMPANY_KEPT requires settlement record', () => {
-    set('GBL-EDGE-03', 1, 1);
+    beforeAll(async () => {
+      ds = await openScratchDb('t_acceptance', {
+        entities: [User, Order, OrderStatusHistory, RmaRequest, Wallet, WalletTransaction, CommissionLedger, CommissionBaseOrder],
+        synchronize: true,
+      });
+      commissions = new CommissionLedgerService(
+        ds.getRepository(CommissionLedger),
+        new WalletLedgerService(ds.getRepository(Wallet), ds.getRepository(WalletTransaction)),
+        noop as never,
+        noop as never,
+      );
+      listener = new ReferralCommissionListener(
+        ds.getRepository(Order),
+        ds.getRepository(User),
+        { findById: (id: string) => ds.getRepository(User).findOneBy({ id }) } as never,
+        commissions,
+        { getRateTable: async () => new Map([[1, { team: 0, referral: 0.05 }]]) } as never,
+        noop as never,
+        noop as never,
+        noop as never,
+      );
+    }, 60_000);
+    afterAll(async () => {
+      if (prevHold === undefined) delete process.env.COMMISSION_PAYOUT_HOLD;
+      else process.env.COMMISSION_PAYOUT_HOLD = prevHold;
+      await dropScratchDb(ds, 't_acceptance');
+    });
+    beforeEach(() => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+    });
+
+    async function user(role: UserRole, referrerId: string | null = null) {
+      const id = randomUUID();
+      await ds.getRepository(User).insert({
+        id, email: `${id}@mq.test`, passwordHash: 'h', fullName: 'x', roles: [role], mlmRank: 1, referrerId, regionCode: 'TW',
+      } as never);
+      return id;
+    }
+    /** A delivered, sales-eligible order that has just gone through the referral listener. */
+    async function order(buyerId: string, subtotal = '2000.00') {
+      const id = randomUUID();
+      await ds.getRepository(Order).insert({
+        id, code: id.slice(0, 8), regionCode: 'TW', buyerId, shopId: randomUUID(), status: 'DELIVERED',
+        paymentMethod: 'BANK_TRANSFER', subtotal, shippingFee: '0.00', total: subtotal, currency: 'TWD',
+        salesEligibleAt: new Date(), shippingAddress: { fullName: 'x' },
+      } as never);
+      await listener.handle({ orderId: id, buyerId, shopId: randomUUID(), subtotal });
+      return id;
+    }
+    async function pair(referrerRole = UserRole.SELLER) {
+      const referrer = await user(referrerRole);
+      return { referrer, buyer: await user(UserRole.BUYER, referrer) };
+    }
+    const rows = (referrer: string) =>
+      ds.getRepository(CommissionLedger).find({ where: { beneficiaryUserId: referrer }, order: { createdAt: 'ASC' } });
+    const paidFor = async (referrer: string, orderId: string) =>
+      Number((await rows(referrer)).find((r) => r.idempotencyKey === `REFERRAL:${orderId}`)?.payoutAmount ?? 0);
+    const balance = async (userId: string) =>
+      Number((await ds.getRepository(Wallet).findOneBy({ userId }))?.availableBalance ?? 0);
+    async function refund(orderId: string) {
+      await ds.query(`UPDATE orders SET status = 'REFUNDED' WHERE id = $1`, [orderId]);
+      await commissions.reconcileRefundForOrder(orderId);
+    }
+    const flag = (id: string, ok: boolean) => {
+      set(id, ok ? 1 : 0, 1);
+      expect({ id, ok }).toEqual({ id, ok: true });
+    };
+
+    it('REF-EDGE-01 the joining order pays, a repurchase pays 0', async () => {
+      const { referrer, buyer } = await pair();
+      expect(await paidFor(referrer, await order(buyer))).toBe(100);
+      const again = await paidFor(referrer, await order(buyer));
+      set('REF-EDGE-01', again);
+      expect(again).toBe(0);
+    });
+
+    it('REF-EDGE-02 a referrer who is not a seller gets 0', async () => {
+      const { referrer, buyer } = await pair(UserRole.BUYER);
+      const got = await paidFor(referrer, await order(buyer));
+      set('REF-EDGE-02', got);
+      expect(got).toBe(0);
+    });
+
+    it('REF-EDGE-THRESHOLD 1999.99 pays nothing, 2000 pays', async () => {
+      const below = await pair();
+      expect(await paidFor(below.referrer, await order(below.buyer, '1999.99'))).toBe(0);
+      const at = await pair();
+      expect(await paidFor(at.referrer, await order(at.buyer, '2000.00'))).toBe(100);
+      set('REF-EDGE-THRESHOLD', 2000);
+    });
+
+    it('REF-EDGE-03 / REF-REV-CREDITED / REF-REV-IDEMPOTENT refund after the credit', async () => {
+      const { referrer, buyer } = await pair();
+      const id = await order(buyer);
+      expect(await balance(referrer)).toBe(100);
+      await refund(id);
+      const once = (await rows(referrer)).length;
+      flag('REF-REV-CREDITED', once === 2 && (await balance(referrer)) === 0);
+      await commissions.reconcileRefundForOrder(id);
+      flag('REF-REV-IDEMPOTENT', (await rows(referrer)).length === once && (await balance(referrer)) === 0);
+      const net = await balance(referrer);
+      set('REF-EDGE-03', net);
+      expect(net).toBe(0);
+    });
+
+    it('HOLD-EDGE-01/02/FLUSH held rows reach the wallet only once the hold is off', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'true';
+      const held = await pair();
+      await order(held.buyer);
+      flag('HOLD-EDGE-01', (await rows(held.referrer))[0]?.status === CommissionLedgerStatus.PENDING && (await balance(held.referrer)) === 0);
+      expect((await commissions.flushPendingCredits()).flushed).toBe(0);
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      await commissions.flushPendingCredits();
+      await commissions.flushPendingCredits();
+      flag('HOLD-EDGE-FLUSH', (await rows(held.referrer))[0].status === CommissionLedgerStatus.CREDITED && (await balance(held.referrer)) === 100);
+      const direct = await pair();
+      await order(direct.buyer);
+      flag('HOLD-EDGE-02', (await rows(direct.referrer))[0]?.status === CommissionLedgerStatus.CREDITED && (await balance(direct.referrer)) === 100);
+    });
+
+    it('REF-REV-PENDING refund while the row is still held voids it, nothing reaches the wallet', async () => {
+      process.env.COMMISSION_PAYOUT_HOLD = 'true';
+      const { referrer, buyer } = await pair();
+      await refund(await order(buyer));
+      process.env.COMMISSION_PAYOUT_HOLD = 'false';
+      await commissions.flushPendingCredits();
+      flag('REF-REV-PENDING', (await rows(referrer))[0].status === CommissionLedgerStatus.VOID && (await balance(referrer)) === 0);
+    });
   });
 });

@@ -196,11 +196,11 @@ export class FxService {
     ) {
       const clientMs = Date.parse(clientFxAsOf);
       const latestMs = Date.parse(latest.asOf);
-      if (
-        Number.isFinite(clientMs) &&
-        Number.isFinite(latestMs) &&
-        clientMs !== latestMs
-      ) {
+      // a value that is not a time must not skip the "rate changed" check below
+      if (!Number.isFinite(clientMs)) {
+        throw new BadRequestException('fxAsOf must be an ISO date-time');
+      }
+      if (Number.isFinite(latestMs) && clientMs !== latestMs) {
         throw new FxRateChangedException({
           asOf: latest.asOf,
           rates: latest.rates,

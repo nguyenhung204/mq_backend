@@ -97,6 +97,10 @@ describe('FxService', () => {
     ).rejects.toBeInstanceOf(FxRateChangedException);
   });
 
+  it.each(['abc', '2026-13-45T99:99:99Z', 'null'])('BUG-008: resolveSnapshot refuses an fxAsOf that is not a time (%s)', async (bad) => {
+    await expect(service.resolveSnapshot('MYR', '100', bad)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('resolveSnapshot for MYR requires fxAsOf', async () => {
     await expect(service.resolveSnapshot('MYR', '100')).rejects.toBeInstanceOf(
       BadRequestException,

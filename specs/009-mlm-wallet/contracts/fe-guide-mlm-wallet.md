@@ -15,7 +15,7 @@
 | P2P lookup | **email** hoặc `userId` — **không** có phone |
 | Tree | Closure table; API chỉ downline của actor (BR_02) |
 | PIN | 6 số; OTP email trước khi set/đổi; hash Argon2 |
-| Currency | USD 1:1 với order |
+| Currency | Ví tính bằng **điểm** (`PTS`), 1 điểm = 1 TWD |
 | Bank withdraw | **Stub** giống seller payout — approve/process không chuyển tiền thật |
 | Đổi referrer | Không hỗ trợ sau register |
 | HTTP Idempotency-Key | **Bắt buộc** trên P2P / withdraw / admin process (xem bảng dưới). Giống checkout. |
@@ -203,7 +203,7 @@ P2P / withdraw **bắt buộc** đã set PIN → không thì `WALLET_PIN_REQUIRE
   "userId": "…",
   "availableBalance": "500.00",
   "frozenBalance": "0.00",
-  "currency": "USD",
+  "currency": "PTS",
   "updatedAt": "…"
 }
 ```
@@ -328,7 +328,7 @@ type Wallet = {
   userId: string;
   availableBalance: string;
   frozenBalance: string;
-  currency: "USD";
+  currency: "PTS";
   updatedAt: string;
 };
 

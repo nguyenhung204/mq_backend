@@ -236,6 +236,40 @@ const RUN_DB = Boolean(process.env.TEST_DB_URL);
     expect(await balance()).toBe(0);
   });
 
+  /** A partial refund (only possible on requests approved before MQ-02): the order stays DELIVERED. */
+  const partialRefund = async (orderId: string, amount: number) => {
+    await ds.getRepository(RmaRequest).insert({
+      orderId, buyerId: buyer, shopId: randomUUID(), status: 'COMPLETED', reason: 'x', refundAmount: amount.toFixed(2),
+      bankInfo: { bankName: 'b', accountNumber: '1', accountName: 'x' },
+    } as never);
+    await commissions.reconcileRefundForOrder(orderId);
+  };
+
+  it('BUG-009: a partial refund that leaves the order below 2,000 breaks the chain', async () => {
+    await turn(true, '2027-01');
+    const ids = await buyAndSettle(months('2027-01', 11));
+    await partialRefund(ids[2], 1);
+    await buyAndSettle(['2027-12']);
+    expect(await rows()).toEqual([]);
+  });
+
+  it('BUG-009: after payment, such a partial refund takes all of the bonus back', async () => {
+    await turn(true, '2027-01');
+    const ids = await buyAndSettle(months('2027-01', 12));
+    await partialRefund(ids[3], 500);
+    expect((await rows())[0].status).toBe('VOID');
+    expect(await balance()).toBe(0);
+  });
+
+  it('a partial refund that still leaves 2,000 keeps the bonus', async () => {
+    await turn(true, '2027-01');
+    const big = await order('2027-04', 3000);
+    await buyAndSettle(months('2027-01', 12));
+    await partialRefund(big, 1000);
+    expect((await rows())[0].status).toBe('CREDITED');
+    expect(await balance()).toBe(28000);
+  });
+
   it('a held bonus is cancelled by the refund', async () => {
     process.env.COMMISSION_PAYOUT_HOLD = 'true';
     try {

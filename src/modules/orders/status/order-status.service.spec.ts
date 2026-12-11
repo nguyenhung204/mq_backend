@@ -40,6 +40,7 @@ describe('OrderStatusService', () => {
   };
   const access = {
     requirePermission: jest.fn(),
+    hideFromStrangers: jest.fn(),
     assertResourceAccess: jest.fn().mockResolvedValue(undefined),
   };
   const orderNotify = {
@@ -356,9 +357,11 @@ describe('OrderStatusService', () => {
             .updateStatus('u1', roles, 'order-1', next)
             .then(() => null, (e: unknown) => e);
           const reachedTx = dataSource.transaction.mock.calls.length > 0;
-          expect({ next, forbidden: err instanceof ForbiddenActionException, reachedTx }).toEqual({
+          // a plain seller of another shop is told the order does not exist
+          const refused = err instanceof ForbiddenActionException || err instanceof OrderNotFoundException;
+          expect({ next, refused, reachedTx }).toEqual({
             next,
-            forbidden: !ok,
+            refused: !ok,
             reachedTx: ok,
           });
         }

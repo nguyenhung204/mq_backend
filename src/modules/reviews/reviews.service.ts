@@ -564,8 +564,9 @@ export class ReviewsService {
       throw new ReviewReplyForbiddenException();
     }
     const shop = await this.shopsRepository.findByOwnerId(actor.id);
+    // another shop's review answers like an unknown id
     if (!shop || shop.id !== shopId) {
-      throw new ReviewReplyForbiddenException();
+      throw new ReviewNotFoundException();
     }
   }
 

@@ -40,6 +40,7 @@ function cancelSetup(over: Record<string, unknown> = {}) {
   const access = {
     requirePermission: jest.fn(),
     requireReviewScope: jest.fn(),
+    hideFromStrangers: jest.fn(),
     assertResourceAccess: jest.fn(async () => undefined),
     assertStaffShopConfinement: jest.fn().mockResolvedValue(undefined),
     resolveStaffListShopId: jest.fn().mockResolvedValue(null),
@@ -189,6 +190,7 @@ describe('M10/M11: no stale overwrite of a newer status', () => {
       proofFiles as never,
       {
         // hook runs between the unlocked snapshot read and the locked write
+        hideFromStrangers: jest.fn(),
         assertResourceAccess: jest.fn(async () => accessHook.run?.()),
         requireAllScope: jest.fn(),
       } as never,

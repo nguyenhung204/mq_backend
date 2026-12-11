@@ -139,7 +139,7 @@ const URL = process.env.TEST_DB_URL;
       { find: async () => users } as never,
       { find: async () => [] } as never,
       { find: async () => snaps, save: async (x: any) => { snaps.push(x); return x; }, create: (x: any) => x } as never,
-      {} as never,
+      ds.getRepository(CommissionLedger) as never,
       { findOne: async () => null, create: (x: any) => x, save: async (x: any) => Object.assign(batch, x) } as never,
       svc,
       { getRateTable: async () => new Map([[1, { team: 0, referral: 0 }], [3, { team: 0.05, referral: 0 }]]) } as never,

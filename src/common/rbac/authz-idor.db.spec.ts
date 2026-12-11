@@ -16,48 +16,10 @@ import { UserRole } from '../constants/user-role';
  *   - the OWNER sends the same request and is served (positive control: without it a broken fixture, which answers 404 to
  *     everybody, would make the test pass for nothing);
  *   - no EXISTENCE ORACLE: the answer a stranger gets for a real id equals the answer for an id that does not exist (status, error
- *     code, message). Pinned `it.failing` where it does not (KNOWN_ORACLE_LEAKS), with the repro in the title.
+ *     code, message). See OrderAccessService.hideFromStrangers.
  * Every fixture is built per test (new users, shop, rows): safe under --randomize and repeated runs.
  * Shop-bound STAFF (WAREHOUSE / CS / ACCOUNTANT with users.shop_id) are confined to their own shop (decision N1), see the shop-bound describe.
  */
-
-// Routes of the case table where a stranger still learns that the id exists (403 / 409 for a real id, 404 for a ghost).
-// Repro (any of them): sellerB (or buyerB) calls the route with an id of shop A's resource -> 403 FORBIDDEN; with a random uuid -> 404 *_NOT_FOUND.
-// Cause: the service answers FORBIDDEN after the lookup (OrderAccessService deniedAs 'forbidden', RmaService.assertShopOrReviewAccess, promotions / review-reply
-// owner checks) instead of NOT_FOUND. Severity low (ids are random uuids) but it breaks "no existence difference". Refund cases, notifications, wallet,
-// dividend credits, products, inventory, reviews (buyer side) and GET /orders/:id already answer identically.
-const KNOWN_ORACLE_LEAKS = new Set<string>([
-  'DELETE /products/:productId/reviews/:reviewId/reply',
-  'DELETE /rma/:rmaId/evidence',
-  'GET /promotions/:promotionId',
-  'GET /rma/:rmaId',
-  'PATCH /orders/:orderId/status',
-  'PATCH /promotions/:promotionId',
-  'POST /admin/rma/:rmaId/approve',
-  'POST /admin/rma/:rmaId/reject',
-  'POST /orders/:orderId/cancel',
-  'POST /orders/:orderId/payment-dispute',
-  'POST /orders/:orderId/payment-proof',
-  'POST /orders/:orderId/payment/confirm',
-  'POST /orders/:orderId/payment/reject',
-  'POST /orders/:orderId/rma',
-  'POST /products/:productId/reviews/:reviewId/reply',
-  'POST /rma/:rmaId/accept-return',
-  'POST /rma/:rmaId/approve',
-  'POST /rma/:rmaId/confirm-completed',
-  'POST /rma/:rmaId/confirm-goods-received',
-  'POST /rma/:rmaId/dispute',
-  'POST /rma/:rmaId/evidence',
-  'POST /rma/:rmaId/goods-return-issue',
-  'POST /rma/:rmaId/goods-return-shipped',
-  'POST /rma/:rmaId/goods-return-tracking',
-  'POST /rma/:rmaId/refund-proof',
-  'POST /rma/:rmaId/refund-sent',
-  'POST /rma/:rmaId/reject',
-  'POST /rma/:rmaId/reject-return',
-  'POST /rma/:rmaId/return-received',
-  'POST /rma/:rmaId/return-shipped',
-]);
 
 // Routes with an id in the path that are NOT in the case table, each with the reason. Anything else fails the completeness test.
 const NOT_COVERED: Array<[match: (key: string) => boolean, reason: string]> = [
@@ -140,8 +102,7 @@ describe('IDOR over HTTP (AREA E-1/E-2)', () => {
       }
     });
 
-    const oracle = KNOWN_ORACLE_LEAKS.has(key) ? it.failing : it;
-    oracle(`no existence oracle: a stranger gets the same answer for a real id and for an id that does not exist${KNOWN_ORACLE_LEAKS.has(key) ? ' (KNOWN: see report)' : ''}`, async () => {
+    it('no existence oracle: a stranger gets the same answer for a real id and for an id that does not exist', async () => {
       const A = await buildSide(t, 'A', c.side);
       await c.prep?.(t, A);
       const ghost = ghostParams(c, A);

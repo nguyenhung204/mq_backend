@@ -1,6 +1,7 @@
 import { EntityManager } from 'typeorm';
 import { LOYALTY_MONTHLY_THRESHOLD_TWD } from '../../common/constants/commission.constants';
 import { OrderStatus } from '../../common/constants/order-status';
+import { RmaStatus } from '../../common/constants/rma-status';
 import { SettingsService } from '../settings/settings.service';
 import { previousYearMonthUtc } from './money-alloc';
 import { monthRangeSettlement, SETTLEMENT_IANA_TZ, wallClockSettlement } from './settlement-time';
@@ -19,6 +20,11 @@ export async function loyaltyStartMonth(settings: SettingsService): Promise<stri
   return `${y}-${String(m).padStart(2, '0')}`;
 }
 
+/** SQL: what is left of an order's subtotal after the refunds already completed (a fully refunded order has status REFUNDED). */
+export const keptSubtotalSql = (alias: string): string =>
+  `(${alias}.subtotal - COALESCE((SELECT SUM(rr.refund_amount) FROM rma_requests rr
+      WHERE rr.order_id = ${alias}.id AND rr.status = '${RmaStatus.COMPLETED}'), 0))`;
+
 export interface QualifyingOrder {
   buyerId: string;
   yearMonth: string;
@@ -26,7 +32,7 @@ export interface QualifyingOrder {
   subtotal: number;
 }
 
-/** Single orders that qualify a month (not refunded, subtotal >= threshold), months `from`..`to` inclusive. */
+/** Single orders that qualify a month (not refunded, what is left >= threshold), months `from`..`to` inclusive. */
 export async function loyaltyQualifyingOrders(
   manager: EntityManager,
   from: string,
@@ -36,7 +42,7 @@ export async function loyaltyQualifyingOrders(
   const rows: Array<{ buyer_id: string; ym: string; id: string; subtotal: string }> = await manager.query(
     `SELECT o.buyer_id, to_char(timezone('${SETTLEMENT_IANA_TZ}', o.sales_eligible_at), 'YYYY-MM') AS ym, o.id, o.subtotal::text
        FROM orders o
-      WHERE o.sales_eligible_at >= $1 AND o.sales_eligible_at < $2 AND o.status <> $3 AND o.subtotal >= $4
+      WHERE o.sales_eligible_at >= $1 AND o.sales_eligible_at < $2 AND o.status <> $3 AND ${keptSubtotalSql('o')} >= $4
         AND ($5::uuid IS NULL OR o.buyer_id = $5::uuid)`,
     [
       monthRangeSettlement(from).start,

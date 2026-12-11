@@ -30,6 +30,7 @@ describe('OrderCancelService', () => {
   const access = {
     requirePermission: jest.fn(),
     requireReviewScope: jest.fn(),
+    hideFromStrangers: jest.fn(),
     assertResourceAccess: jest.fn(),
     assertStaffShopConfinement: jest.fn().mockResolvedValue(undefined),
     resolveStaffListShopId: jest.fn().mockResolvedValue(null),

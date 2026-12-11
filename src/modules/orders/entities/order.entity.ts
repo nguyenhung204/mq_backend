@@ -159,6 +159,10 @@ export class Order {
   @Column({ name: 'sales_eligible_at', type: 'timestamptz', nullable: true })
   salesEligibleAt: Date | null;
 
+  /** BUG-002: when the referral of this order was handled; null once eligible = still to be (re)tried. */
+  @Column({ name: 'referral_checked_at', type: 'timestamptz', nullable: true, select: false })
+  referralCheckedAt?: Date | null;
+
   /** C1-1: sales_eligible_at as it was when a full refund cleared it (finds the commission period afterwards). */
   @Column({ name: 'sales_eligible_before_refund_at', type: 'timestamptz', nullable: true })
   salesEligibleBeforeRefundAt: Date | null;

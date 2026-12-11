@@ -93,6 +93,7 @@ export class RmaService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!order) throw new OrderNotFoundException();
+      await this.access.hideFromStrangers(actorId, actorRoles, order, new OrderNotFoundException());
       if (order.buyerId !== actorId) {
         throw new ForbiddenActionException();
       }
@@ -237,7 +238,7 @@ export class RmaService {
     rmaId: string,
     file: Express.Multer.File | undefined,
   ) {
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
     if (existing.status !== RmaStatus.REFUND_PENDING) {
       throw new RmaNotPendingException(
@@ -355,8 +356,7 @@ export class RmaService {
     actorRoles: UserRole[],
     rmaId: string,
   ) {
-    const rma = await this.rmaRepo.findById(rmaId);
-    if (!rma) throw new RmaNotFoundException();
+    const rma = await this.requireOwnRma(actorId, actorRoles, rmaId);
     await this.access.assertResourceAccess({
       actorId,
       actorRoles,
@@ -375,8 +375,7 @@ export class RmaService {
     note?: string,
     refundAmount?: string,
   ) {
-    const existing = await this.rmaRepo.findById(rmaId);
-    if (!existing) throw new RmaNotFoundException();
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     if (!isRmaOpenRequest(existing.status)) {
       throw new RmaNotPendingException();
     }
@@ -473,8 +472,7 @@ export class RmaService {
     rmaId: string,
     note: string,
   ) {
-    const existing = await this.rmaRepo.findById(rmaId);
-    if (!existing) throw new RmaNotFoundException();
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     if (!isRmaOpenRequest(existing.status)) {
       throw new RmaNotPendingException();
     }
@@ -528,8 +526,7 @@ export class RmaService {
       throw new RmaNotPendingException('Return tracking code is required');
     }
 
-    const existing = await this.rmaRepo.findById(rmaId);
-    if (!existing) throw new RmaNotFoundException();
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     if (existing.buyerId !== actorId) {
       throw new ForbiddenActionException();
     }
@@ -590,7 +587,7 @@ export class RmaService {
     note?: string,
     opts?: { force?: boolean },
   ) {
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
     if (opts?.force) this.assertEscalatedOrReview(existing, actorRoles);
 
@@ -645,7 +642,7 @@ export class RmaService {
     note?: string,
     opts?: { force?: boolean },
   ) {
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
     if (opts?.force) this.assertEscalatedOrReview(existing, actorRoles);
     if (existing.status !== RmaStatus.RETURN_RECEIVED) {
@@ -703,7 +700,7 @@ export class RmaService {
     rmaId: string,
     note: string,
   ) {
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
     if (existing.status !== RmaStatus.RETURN_RECEIVED) {
       throw new RmaNotPendingException(
@@ -759,7 +756,7 @@ export class RmaService {
     reason: string,
   ) {
     this.access.requirePermission(actorRoles, Permission.PROCESS_RMA);
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     if (existing.buyerId !== actorId) {
       throw new ForbiddenActionException();
     }
@@ -981,7 +978,7 @@ export class RmaService {
       throw new RmaNotPendingException('Goods-return tracking code is required');
     }
 
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
     if (existing.status !== RmaStatus.GOODS_RETURN_PENDING) {
       throw new RmaNotPendingException(
@@ -1050,7 +1047,7 @@ export class RmaService {
       throw new RmaNotPendingException('Issue reason is required');
     }
 
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     if (existing.buyerId !== actorId) {
       throw new ForbiddenActionException();
     }
@@ -1136,7 +1133,7 @@ export class RmaService {
       throw new RmaNotPendingException('Goods-return tracking code is required');
     }
 
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
     if (
       existing.status !== RmaStatus.GOODS_RETURN_PENDING &&
@@ -1227,7 +1224,7 @@ export class RmaService {
     note?: string,
   ) {
     this.access.requirePermission(actorRoles, Permission.PROCESS_RMA);
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     if (existing.buyerId !== actorId) {
       throw new ForbiddenActionException();
     }
@@ -1310,7 +1307,7 @@ export class RmaService {
     note?: string,
     opts?: { force?: boolean; caseNote?: string },
   ) {
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     await this.assertShopOrReviewAccess(actorId, actorRoles, existing.shopId);
     if (opts?.force) this.assertEscalatedOrReview(existing, actorRoles);
     if (existing.status !== RmaStatus.REFUND_PENDING) {
@@ -1410,7 +1407,7 @@ export class RmaService {
     note?: string,
   ) {
     this.access.requirePermission(actorRoles, Permission.PROCESS_RMA);
-    const existing = await this.requireRma(rmaId);
+    const existing = await this.requireOwnRma(actorId, actorRoles, rmaId);
     if (existing.buyerId !== actorId) {
       throw new ForbiddenActionException();
     }
@@ -1960,6 +1957,17 @@ export class RmaService {
     return rma;
   }
 
+  /** requireRma for buyer / seller routes: a stranger gets the same 404 as for an unknown id. */
+  private async requireOwnRma(
+    actorId: string,
+    actorRoles: UserRole[],
+    rmaId: string,
+  ): Promise<RmaRequest> {
+    const rma = await this.requireRma(rmaId);
+    await this.access.hideFromStrangers(actorId, actorRoles, rma, new RmaNotFoundException());
+    return rma;
+  }
+
   /** N1 helpers for the refund-case desk, which already depends on this service: the shop a bound staff account is limited to (null = none). */
   staffShopLimit(actorId: string, actorRoles: UserRole[]): Promise<string | null> {
     return this.access.resolveStaffListShopId(actorId, actorRoles);
@@ -2027,8 +2035,7 @@ export class RmaService {
     rmaId: string,
   ): Promise<RmaRequest> {
     this.access.requirePermission(actorRoles, Permission.PROCESS_RMA);
-    const rma = await this.rmaRepo.findById(rmaId);
-    if (!rma) throw new RmaNotFoundException();
+    const rma = await this.requireOwnRma(actorId, actorRoles, rmaId);
     if (rma.buyerId !== actorId) {
       throw new ForbiddenActionException();
     }

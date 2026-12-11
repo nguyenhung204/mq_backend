@@ -146,6 +146,69 @@ const MONTH = '2026-10';
     expect(await storedRank(b)).toBe(5);
   });
 
+  /** B (rank 5, 5%) with two buyers under it, 10 TWD each: 0.5 + 0.5, so B is owed exactly 1. */
+  async function twoLeaves() {
+    const [b, c, d] = [randomUUID(), randomUUID(), randomUUID()].sort();
+    const closure = new MlmClosureService(ds.getRepository(MlmClosure));
+    for (const [id, rank, ref] of [[b, 5, null], [c, 1, b], [d, 1, b]] as const) {
+      await ds.getRepository(User).insert({
+        id, email: `${id}@mq.test`, passwordHash: 'h', fullName: 'x', roles: [UserRole.BUYER],
+        status: UserStatus.ACTIVE, mlmRank: rank, referrerId: ref, regionCode: 'TW',
+      } as never);
+      await closure.syncOnRegister(id, ref);
+    }
+    return { b, c, d, orderC: await buy(c, '10.00'), orderD: await buy(d, '10.00') };
+  }
+  async function buy(buyerId: string, amount: string) {
+    const id = randomUUID();
+    await ds.getRepository(Order).insert({
+      id, code: id.slice(0, 8), regionCode: 'TW', buyerId, shopId: randomUUID(), status: 'DELIVERED',
+      paymentMethod: 'BANK_TRANSFER', subtotal: amount, shippingFee: '0.00', total: amount, currency: 'TWD',
+      salesEligibleAt: new Date('2026-10-10T04:00:00Z'), shippingAddress: { fullName: 'x', phone: '1', line1: 'a', city: 'c' },
+    } as never);
+    return id;
+  }
+  const teamPaid = async (userId: string) =>
+    Number((await ds.query(
+      `SELECT COALESCE(SUM(payout_amount), 0) AS s FROM commission_ledger WHERE type = 'TEAM' AND status = 'CREDITED' AND beneficiary_user_id = $1`,
+      [userId],
+    ))[0].s);
+  /** the first run pays the first line, then fails */
+  function failOnSecondLine() {
+    const real = commissions.creditIdempotent.bind(commissions);
+    let calls = 0;
+    jest.spyOn(commissions, 'creditIdempotent').mockImplementation(async (input) => {
+      calls += 1;
+      if (calls === 2) throw new Error('boom');
+      return real(input);
+    });
+  }
+
+  it('BUG-001: an order that appears between a failed run and its retry never makes the month pay more than it owes', async () => {
+    const { b, d } = await twoLeaves();
+    failOnSecondLine();
+    await expect(monthly.runForMonth(MONTH)).rejects.toThrow('boom');
+    expect(await teamPaid(b)).toBe(1);
+    await buy(d, '2.00'); // d is now worth 0.6, more than c: a recalculation would give d the unit c already got
+    jest.restoreAllMocks();
+    expect((await monthly.runForMonth(MONTH)).status).toBe('COMPLETED');
+    expect(await teamPaid(b)).toBe(1);
+    // one calculation, one base: the refund rules treat the month's lines of B as one bonus
+    expect(await ds.query(`SELECT COUNT(DISTINCT meta->>'baseRunId')::int AS n FROM commission_ledger WHERE type = 'TEAM'`)).toEqual([{ n: 1 }]);
+  });
+
+  it('BUG-001: a refund between the failed run and the retry is still taken back', async () => {
+    const { b, orderD } = await twoLeaves();
+    failOnSecondLine();
+    await expect(monthly.runForMonth(MONTH)).rejects.toThrow('boom');
+    jest.restoreAllMocks();
+    await ds.query(`UPDATE orders SET status = 'REFUNDED', sales_eligible_at = NULL, sales_eligible_before_refund_at = '2026-10-10T04:00:00Z' WHERE id = $1`, [orderD]);
+    await commissions.reconcileRefundForOrder(orderD);
+    await monthly.runForMonth(MONTH);
+    await commissions.retryPendingReversals();
+    expect(await teamPaid(b)).toBe(0); // only c's 10 TWD is left: 0.5 -> 0
+  });
+
   it('the monthly report lists the rank used for every member of the settlement, also after a demotion', async () => {
     const { b, c } = await world();
     await monthly.runForMonth(MONTH);

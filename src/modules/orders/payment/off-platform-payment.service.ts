@@ -1,3 +1,4 @@
+import { UserRole } from '../../../common/constants/user-role';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { OrderStatus } from '../../../common/constants/order-status';
@@ -51,7 +52,7 @@ export class OffPlatformPaymentService {
     orderId: string,
     file: Express.Multer.File | undefined,
   ) {
-    return this.storePaymentProof(buyerId, orderId, file, (order) => order.buyerId === buyerId, 'Buyer');
+    return this.storePaymentProof(buyerId, orderId, file, (order) => order.buyerId === buyerId, 'Buyer', { id: buyerId, roles: [] });
   }
 
   /** MQ-01: staff may attach a bill to an order they typed in (a bill is optional there). */
@@ -70,8 +71,9 @@ export class OffPlatformPaymentService {
     file: Express.Multer.File | undefined,
     allowed: (order: Order) => boolean,
     uploader: 'Buyer' | 'Admin',
+    caller?: { id: string; roles: UserRole[] },
   ) {
-    const order = await this.requirePendingOffPlatform(orderId);
+    const order = await this.requirePendingOffPlatform(orderId, caller);
     if (!allowed(order)) {
       throw new ForbiddenActionException();
     }
@@ -152,7 +154,7 @@ export class OffPlatformPaymentService {
   }
 
   async sellerConfirmPaid(actor: AuthUser, orderId: string) {
-    const order = await this.requirePendingOffPlatform(orderId);
+    const order = await this.requirePendingOffPlatform(orderId, actor);
     await this.access.assertResourceAccess({
       actorId: actor.id,
       actorRoles: actor.roles,
@@ -192,7 +194,7 @@ export class OffPlatformPaymentService {
   }
 
   async sellerRejectPaid(actor: AuthUser, orderId: string, reason: string) {
-    const order = await this.requirePendingOffPlatform(orderId);
+    const order = await this.requirePendingOffPlatform(orderId, actor);
     await this.access.assertResourceAccess({
       actorId: actor.id,
       actorRoles: actor.roles,
@@ -218,7 +220,7 @@ export class OffPlatformPaymentService {
   }
 
   async buyerDisputePayment(buyerId: string, orderId: string, reason: string) {
-    const order = await this.requirePendingOffPlatform(orderId);
+    const order = await this.requirePendingOffPlatform(orderId, { id: buyerId, roles: [] });
     if (order.buyerId !== buyerId) {
       throw new ForbiddenActionException();
     }
@@ -540,9 +542,16 @@ export class OffPlatformPaymentService {
     });
   }
 
-  private async requirePendingOffPlatform(orderId: string): Promise<Order> {
+  /** `caller`: set on buyer / seller routes so a stranger cannot tell a real order id from an unknown one. */
+  private async requirePendingOffPlatform(
+    orderId: string,
+    caller?: { id: string; roles: UserRole[] },
+  ): Promise<Order> {
     const order = await this.orderRepo.findById(orderId);
     if (!order) throw new OrderNotFoundException();
+    if (caller) {
+      await this.access.hideFromStrangers(caller.id, caller.roles, order, new OrderNotFoundException());
+    }
     if (!OFF_PLATFORM_METHODS.has(order.paymentMethod)) {
       throw new OrderPaymentMethodInvalidException();
     }

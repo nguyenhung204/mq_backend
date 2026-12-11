@@ -158,8 +158,9 @@ export class PromotionsService {
   ) {
     const shop = await this.requireApprovedShop(actor.id);
     const promo = await this.findOrFail(promotionId);
+    // another shop's promotion answers like an unknown id
     if (promo.shopId !== shop.id) {
-      throw new ForbiddenActionException();
+      throw new PromoNotFoundException();
     }
     if (promo.status !== PromotionStatus.PENDING) {
       throw new PromoNotPendingException();
@@ -244,8 +245,9 @@ export class PromotionsService {
   async getSeller(actor: AuthUser, promotionId: string) {
     const shop = await this.requireApprovedShop(actor.id);
     const promo = await this.findOrFail(promotionId);
+    // another shop's promotion answers like an unknown id
     if (promo.shopId !== shop.id) {
-      throw new ForbiddenActionException();
+      throw new PromoNotFoundException();
     }
     return {
       message: 'Promotion retrieved successfully',

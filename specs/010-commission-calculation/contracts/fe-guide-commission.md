@@ -11,11 +11,11 @@
 
 | Topic | Decision |
 |-------|----------|
-| Referral trigger | Đơn `DELIVERED` và **`subtotal >= 2000` USD** → F1 upline (PNG). **Không** bắt buộc `isEnrollmentPackage` |
+| Referral trigger | **Đơn gia nhập** (đơn đầu được tính doanh số) có **`subtotal >= 2000` TWD**, trả khi đơn đủ điều kiện doanh số (trả tiền + giao hàng + hết 7 ngày đổi trả) → F1 upline. Đơn mua lại = 0. **Không** bắt buộc `isEnrollmentPackage` |
 | Referral receiver | Chỉ **F1** (`buyer.referrerId`) — F2 = 0. Referrer **phải có role `SELLER`** (mở shop); Buyer thuần refer → **0** |
-| Referral % | Theo rank **referrer** (rank **0** Seller = 5% như NPP); cap **10%** từ cấp 6–10 |
+| Referral % | Theo cấp **người giới thiệu** (mặc định: cấp 0 = 0%, cấp 1–2 = 5%, rồi 7/8/9%, cấp 6–10 = 10%; admin sửa được); trần **10%** |
 | Team bonus | Differential “ăn chênh lệch”; **không** gồm tự mua; cron cuối tháng |
-| Loyalty | Tổng mua cá nhân tháng (mọi SKU DELIVERED) ≥ **2000 USD** × 12 tháng → **28000 USD** |
+| Loyalty (全勤獎) | **Tắt mặc định**; khi bật: 12 tháng liên tiếp, mỗi tháng ≥ 1 đơn `subtotal >= 2000` TWD → **28000 TWD** |
 | Global | Quỹ **2% GMV** theo tier rank ≥5 / ≥6 / ≥7 / ≥10; stack; empty → công ty giữ |
 | Rank upgrade | **Auto Rank Engine** + admin `PATCH` (`CONFIG_MLM`). Seller→NPP: 2 F1 có đơn mốc (`MLM_RANK_QUALIFY_ORDER_STATUS`, mặc định `DELIVERED`). Bậc sau: N F1 đang giữ `mlmRank >= required` (chỉ F1) |
 | DELIVERED | Commission lỗi **không** rollback status đơn |
@@ -42,10 +42,10 @@ Credit ví qua `commission_ledger.idempotency_key` **unique** — chống double
 
 | Key pattern | Khi nào |
 |-------------|---------|
-| `REFERRAL:{orderId}` | Order `DELIVERED` với `subtotal >= 2000` |
+| `REFERRAL:{orderId}` | Đơn gia nhập đủ điều kiện doanh số, `subtotal >= 2000` TWD |
 | `TEAM:{yyyy-mm}:{userId}:{f1BranchId}` | Cron team |
 | `LOYALTY:{yyyy-mm}:{userId}` | Cron loyalty |
-| `GLOBAL:{yyyy-mm}:{tier}:{userId}` | Cron global fund |
+| `GLOBAL:{yyyyQn}:{tier}:{userId}` | Cron quỹ toàn cầu (theo quý) |
 
 → FE chỉ cần biết: refresh wallet/commissions sau DELIVERED là đủ; không tự “retry credit”.
 
@@ -89,7 +89,7 @@ Credit ví qua `commission_ledger.idempotency_key` **unique** — chống double
 
 | Rank | Nhãn | Team % | Referral % | Global tier |
 |------|------|--------|------------|-------------|
-| 0 | Seller (chưa NPP) | — | 5 | — |
+| 0 | Seller (chưa NPP) | — | 0 | — |
 | 1 | Nhà phân phối | 0 | 5 | — |
 | 2 | Nhà phân phối khu vực | 0 | 5 | — |
 | 3 | Đại lý | 2 | 7 | — |
@@ -190,13 +190,13 @@ Sai rank → `MLM_RANK_INVALID`.
 
 | Trụ | Trigger | Wallet `reason` | FE cần poll? |
 |-----|---------|-----------------|--------------|
-| Referral | Order → `DELIVERED` + `subtotal >= 2000` + referrer có `SELLER` | `REFERRAL` | Optional refresh wallet/commissions sau khi buyer nhận hàng |
+| Referral | Đơn gia nhập đủ điều kiện doanh số (sau 7 ngày đổi trả) + `subtotal >= 2000` TWD + referrer có `SELLER` | `REFERRAL` | Không cần: đến sau ngày giao ít nhất 7 ngày |
 | Auto rank | F1 đạt mốc đơn / F1 đổi rank / admin set rank | — (notify rank) | Refresh `GET /mlm/rank-progress` + profile `mlmRank` |
-| Team | Cron `0 2 1 * *` UTC (tháng trước) | `TEAM` | Không realtime |
-| Loyalty | Cùng cron; đủ 12 tháng ≥ 2000 USD | `LOYALTY` | Không realtime |
-| Global | Cùng cron; chia quỹ 2% GMV | `GLOBAL` | Không realtime |
+| Team | Cron `0 2 1 * *` giờ GMT+8 (tháng trước) | `TEAM` | Không realtime |
+| Loyalty | Cron ngày 1 hằng tháng, chỉ khi bật 全勤獎; đủ 12 tháng | `LOYALTY` | Không realtime |
+| Global | Cron ngày 1 của quý mới (GMT+8); mỗi quỹ 2% GMV | `GLOBAL` | Không realtime |
 
-Smoke: bất kỳ đơn DELIVERED `subtotal >= 2000` của buyer có `referrerId` **và** referrer đã là `SELLER`. Field `isEnrollmentPackage` **không** dùng cho referral.
+Smoke: đơn **gia nhập** `subtotal >= 2000` TWD của buyer có `referrerId`, referrer đã là `SELLER`, sau khi hết 7 ngày đổi trả. Field `isEnrollmentPackage` **không** dùng cho referral.
 
 ---
 
@@ -252,7 +252,7 @@ Referral fail phía BE chỉ audit — **không** trả lỗi cho API đổi sta
 1. Login `mlm-root@example.com` / `Seed123456!`
 2. `GET /mlm/commissions` (có thể trống trước khi có đơn DELIVERED ≥ 2000)
 3. SA: `GET /admin/mlm/ranks` · `PATCH /admin/mlm/users/:id/rank`
-4. Buyer có `referrerId` (referrer = Seller) checkout đơn `subtotal >= 2000` → ship → `DELIVERED` → referrer có dòng `REFERRAL` + `availableBalance` tăng
+4. Buyer có `referrerId` (referrer = Seller) đặt đơn đầu tiên `subtotal >= 2000` → ship → `DELIVERED` → hết 7 ngày đổi trả → referrer có dòng `REFERRAL` + `availableBalance` tăng
 5. Seller rank 0: 2 F1 mỗi người ≥1 đơn mốc → Seller lên NPP; `GET /mlm/rank-progress`
 
 Loyalty / team / global: chạy job tháng (BE cron) — FE chỉ đọc lịch sử + wallet.

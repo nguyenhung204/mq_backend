@@ -104,6 +104,27 @@ export class OrderAccessService {
     throw new ForbiddenActionException();
   }
 
+  /**
+   * Run right after a lookup by id: a caller with no tie to the record (not its buyer, not its shop, not staff who may reach it)
+   * gets the same 404 as for an unknown id, so ids cannot be probed. The parties go on to the action's own checks (403 / 409).
+   */
+  async hideFromStrangers(
+    actorId: string,
+    actorRoles: UserRole[],
+    record: { buyerId: string; shopId: string },
+    notFound: Error,
+  ): Promise<void> {
+    if (record.buyerId === actorId) return;
+    const bound = await this.shopsService.resolveStaffBoundShopId(actorId, actorRoles);
+    if (bound) {
+      if (bound === record.shopId) return;
+      throw notFound;
+    }
+    if (actorRoles.some((r) => r !== UserRole.BUYER && r !== UserRole.SELLER)) return;
+    const shop = await this.shopsService.resolveShopForInventoryActor(actorId).catch(() => null);
+    if (shop?.id !== record.shopId) throw notFound;
+  }
+
   async assertResourceAccess(
     input: AssertOrderResourceAccessInput,
   ): Promise<void> {

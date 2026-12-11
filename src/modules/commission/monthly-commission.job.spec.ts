@@ -7,7 +7,7 @@ describe('MonthlyCommissionJob', () => {
   const users = { find: jest.fn(), update: jest.fn() };
   const closure = { find: jest.fn() };
   const snapshots = { find: jest.fn(), save: jest.fn(), create: jest.fn() };
-  const ledger = { createQueryBuilder: jest.fn(), find: jest.fn() };
+  const ledger = { createQueryBuilder: jest.fn(), find: jest.fn().mockResolvedValue([]) };
   const batches = { findOne: jest.fn(), save: jest.fn(), create: jest.fn() };
   const commissions = { creditIdempotent: jest.fn() };
   const rankConfig = { getRateTable: jest.fn() };
@@ -76,6 +76,7 @@ describe('MonthlyCommissionJob', () => {
         { id: 'u1', mlmRank: 3, referrerId: null, consecutiveQualifyingMonths: 11 },
       ]);
       closure.find.mockResolvedValue([]);
+      ledger.find.mockResolvedValue([]);
       snapshots.find.mockResolvedValue([
         { userId: 'u1', yearMonth: '2026-06', personalPv: '2500.00' },
       ]);

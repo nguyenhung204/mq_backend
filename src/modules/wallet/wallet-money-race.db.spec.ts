@@ -47,6 +47,8 @@ const ITER = 12;
   let pool: DataSource;
   let env: MoneyEnv;
   let prevHold: string | undefined;
+  // the x12 race loops need more than Jest's 5 s default when coverage instrumentation is on
+  jest.setTimeout(60_000);
 
   beforeAll(async () => {
     prevHold = process.env.COMMISSION_PAYOUT_HOLD;
