@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { Warehouse } from './entities/warehouse.entity';
 
 export interface InsertWarehouseData {
@@ -20,8 +20,10 @@ export class WarehouseRepository {
   async findByShopAndCode(
     shopId: string,
     code: string,
+    manager?: EntityManager,
   ): Promise<Warehouse | null> {
-    return this.orm.findOne({ where: { shopId, code } });
+    const repo = manager ? manager.getRepository(Warehouse) : this.orm;
+    return repo.findOne({ where: { shopId, code } });
   }
 
   async findById(id: string): Promise<Warehouse | null> {

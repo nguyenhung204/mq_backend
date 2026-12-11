@@ -32,8 +32,10 @@ export class OrderItemRepository {
     return repo.save(entities);
   }
 
-  async findByOrderId(orderId: string): Promise<OrderItem[]> {
-    return this.orm.find({
+  /** Pass the manager inside a transaction: a second connection there can exhaust the pool. */
+  async findByOrderId(orderId: string, manager?: EntityManager): Promise<OrderItem[]> {
+    const repo = manager ? manager.getRepository(OrderItem) : this.orm;
+    return repo.find({
       where: { orderId },
       order: { createdAt: 'ASC' },
     });

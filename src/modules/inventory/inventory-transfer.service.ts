@@ -198,13 +198,14 @@ export class InventoryTransferService {
       // Lock warehouse rows in a stable (SKU) order so two transfers sharing
       // SKUs cannot deadlock.
       const items = sortBySku(
-        await this.transferRepo.findItemsByTransferId(transfer.id),
+        await this.transferRepo.findItemsByTransferId(transfer.id, manager),
       );
 
       for (const item of items) {
         const variant = await this.variantRepo.findByShopAndSku(
           fromWh.shopId,
           item.sku,
+          manager,
         );
         if (!variant) throw new VariantNotFoundException();
 
@@ -302,7 +303,7 @@ export class InventoryTransferService {
         throw new ForbiddenActionException('Transfer is not in transit');
       }
       const items = sortBySku(
-        await this.transferRepo.findItemsByTransferId(transfer.id),
+        await this.transferRepo.findItemsByTransferId(transfer.id, manager),
       );
 
       // P3: validate EVERY SKU before applying anything. The source was
@@ -327,6 +328,7 @@ export class InventoryTransferService {
         const variant = await this.variantRepo.findByShopAndSku(
           toWh.shopId,
           sku,
+          manager,
         );
         if (!variant) {
           mismatches.push({

@@ -259,6 +259,7 @@ export class InventorySlipService {
         const warehouse = await this.warehouseRepo.findByShopAndCode(
           slip.shopId,
           slip.warehouseCode,
+          manager,
         );
         if (!warehouse) throw new WarehouseNotFoundException();
 
@@ -266,6 +267,7 @@ export class InventorySlipService {
           const variant = await this.variantRepo.findByShopAndSku(
             slip.shopId,
             item.sku,
+            manager,
           );
           if (!variant) throw new VariantNotFoundException();
 

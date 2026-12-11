@@ -43,8 +43,10 @@ export class VariantRepository {
   async findByShopAndSku(
     shopId: string,
     sku: string,
+    manager?: EntityManager,
   ): Promise<Variant | null> {
-    return this.orm.findOne({ where: { shopId, sku } });
+    const repo = manager ? manager.getRepository(Variant) : this.orm;
+    return repo.findOne({ where: { shopId, sku } });
   }
 
   async findByShopAndSkus(

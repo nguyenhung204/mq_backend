@@ -30,8 +30,10 @@ export class ProductGalleryService {
     files: Express.Multer.File[] | undefined,
   ) {
     const shop = await this.access.assertEligibleShop(ownerId, ownerRoles);
-    const product = await this.access.findOwnedProductOrFail(shop.id, productId);
+    await this.access.findOwnedProductOrFail(shop.id, productId);
     const urls = await this.productImageService.uploadMany(shop.id, files);
+    // read again: saving the row from before a slow upload would undo changes made meanwhile (e.g. by an admin)
+    const product = await this.access.findOwnedProductOrFail(shop.id, productId);
 
     const previous = [...product.images];
     product.images = [...product.images, ...urls];

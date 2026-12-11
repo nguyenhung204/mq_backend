@@ -1696,17 +1696,18 @@ export class RmaService {
         );
       }
 
-      await this.dispatchRmaNotify(
-        NotificationType.RMA_CLOSED,
-        order,
-        savedRma,
-        'Return closed',
-        `Return for order ${order.code} is closed.`,
-        actorId,
-      );
-
       return { rma: savedRma, order };
     });
+
+    // after commit: a notification needs its own DB connection
+    await this.dispatchRmaNotify(
+      NotificationType.RMA_CLOSED,
+      result.order,
+      result.rma,
+      'Return closed',
+      `Return for order ${result.order.code} is closed.`,
+      actorId,
+    );
 
     // RMA no longer active — may become sales-eligible if window already passed.
     await this.salesEligibility.markEligibleIfReady(result.order.id);
@@ -1851,28 +1852,30 @@ export class RmaService {
         )),
       );
 
-      // Buyer confirming their own refund already gets a success toast — skip echo.
-      if (order.buyerId !== actorId) {
-        await this.orderNotify.toUser(
-          order.buyerId,
-          'Refund completed',
-          partial
-            ? `Order ${order.code} partial refund of ${formatRefundAmount(order, rma.refundAmount)} is complete.`
-            : `Order ${order.code} refund of ${formatRefundAmount(order, rma.refundAmount)} is complete.`,
-          NotificationType.RMA_REFUND_COMPLETED,
-          {
-            orderId: order.id,
-            shopId: order.shopId,
-            rmaId: savedRma.id,
-            refundAmount: formatRefundAmount(order, rma.refundAmount),
-          },
-        );
-      }
-
       return { rma: savedRma, order, partial };
     });
 
     await this.refundCases.publish(caseChanges);
+
+    // after commit: a notification needs its own DB connection.
+    // Buyer confirming their own refund already gets a success toast — skip echo.
+    if (result.order.buyerId !== actorId) {
+      const amount = formatRefundAmount(result.order, result.rma.refundAmount);
+      await this.orderNotify.toUser(
+        result.order.buyerId,
+        'Refund completed',
+        result.partial
+          ? `Order ${result.order.code} partial refund of ${amount} is complete.`
+          : `Order ${result.order.code} refund of ${amount} is complete.`,
+        NotificationType.RMA_REFUND_COMPLETED,
+        {
+          orderId: result.order.id,
+          shopId: result.order.shopId,
+          rmaId: result.rma.id,
+          refundAmount: amount,
+        },
+      );
+    }
 
     // C1-1: after commit (the reversal reads the committed refund sum), for a
     // full AND a partial refund. A lost event is caught by the hourly sweep

@@ -239,6 +239,20 @@ describe('ShopsService', () => {
     );
   });
 
+  it('a suspension made while the logo uploads is not overwritten', async () => {
+    shopsRepository.findByOwnerId.mockResolvedValue({ ...eligibleShop });
+    shopBrandingImageService.upload.mockImplementation(async () => {
+      // an admin suspends the shop while the file is still on its way
+      shopsRepository.findByOwnerId.mockResolvedValue({ ...eligibleShop, isSuspended: true });
+      return 'http://minio/new-logo.webp';
+    });
+
+    await expect(
+      service.updateLogo('u1', [UserRole.SELLER], { buffer: Buffer.from('x'), size: 10, mimetype: 'image/png' } as Express.Multer.File),
+    ).rejects.toBeInstanceOf(ShopNotEligibleException);
+    expect(shopsRepository.save).not.toHaveBeenCalled();
+  });
+
   it('updates payment QR for eligible approved shop', async () => {
     shopsRepository.findByOwnerId.mockResolvedValue({
       ...eligibleShop,

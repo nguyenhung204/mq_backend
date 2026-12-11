@@ -225,11 +225,13 @@ export class ShopsService {
     file: Express.Multer.File | undefined,
     pin: string,
   ) {
-    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
+    const found = await this.assertEligibleShop(ownerId, ownerRoles);
     // N6/M-1: replacing the payment QR redirects buyers' transfers, same as bank info.
     await this.assertWalletPin(ownerId, pin);
+    const url = await this.shopBrandingImageService.upload(found.id, 'qr', file);
+    // read again: saving the row from before a slow upload would undo changes made meanwhile (e.g. a suspension)
+    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
     const previousUrl = shop.bankInfo?.qrUrl ?? null;
-    const url = await this.shopBrandingImageService.upload(shop.id, 'qr', file);
 
     shop.bankInfo = {
       bankName: shop.bankInfo?.bankName ?? '',
@@ -288,13 +290,15 @@ export class ShopsService {
     kind: Exclude<ShopBrandingKind, 'qr'>,
     file: Express.Multer.File | undefined,
   ) {
-    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
-    const previousUrl = kind === 'logo' ? shop.logoUrl : shop.bannerUrl;
+    const found = await this.assertEligibleShop(ownerId, ownerRoles);
     const url = await this.shopBrandingImageService.upload(
-      shop.id,
+      found.id,
       kind,
       file,
     );
+    // read again: saving the row from before a slow upload would undo changes made meanwhile (e.g. a suspension)
+    const shop = await this.assertEligibleShop(ownerId, ownerRoles);
+    const previousUrl = kind === 'logo' ? shop.logoUrl : shop.bannerUrl;
 
     if (kind === 'logo') {
       shop.logoUrl = url;

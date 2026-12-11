@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { InventoryTransferStatus } from '../../common/constants/inventory-transfer-status';
 import { getSkipTake, PaginatedResult, PaginationInput } from '../../common/pagination';
 import { InventoryTransfer } from './entities/inventory-transfer.entity';
@@ -68,8 +68,9 @@ export class InventoryTransferRepository {
     return this.items.save(entities);
   }
 
-  async findItemsByTransferId(transferId: string): Promise<InventoryTransferItem[]> {
-    return this.items.find({ where: { transferId }, order: { sku: 'ASC' } });
+  async findItemsByTransferId(transferId: string, manager?: EntityManager): Promise<InventoryTransferItem[]> {
+    const repo = manager ? manager.getRepository(InventoryTransferItem) : this.items;
+    return repo.find({ where: { transferId }, order: { sku: 'ASC' } });
   }
 
   async saveItems(items: InventoryTransferItem[]): Promise<InventoryTransferItem[]> {

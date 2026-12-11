@@ -300,7 +300,7 @@ export class OrderCancelService {
     caseChanges?: RefundCaseChange[],
   ): Promise<Order> {
     const fromStatus = order.status;
-    const items = await this.itemRepo.findByOrderId(order.id);
+    const items = await this.itemRepo.findByOrderId(order.id, manager);
     await this.stock.release(
       items.map((i) => ({
         variantId: i.variantId,
