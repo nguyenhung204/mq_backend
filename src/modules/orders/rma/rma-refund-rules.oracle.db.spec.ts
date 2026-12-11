@@ -137,6 +137,7 @@ const URL = process.env.TEST_DB_URL;
       findByOwnerId: async (ownerId: string) => ds.getRepository(Shop).findOne({ where: { ownerId } }),
       resolveShopForInventoryActor: async (ownerId: string) => ds.getRepository(Shop).findOneOrFail({ where: { ownerId } }),
       resolveStaffBoundShopId: (id: string, roles: UserRole[]) => usersSvc.resolveStaffBoundShopId(id, roles),
+      isShopOwner: async () => false,
     };
     rmaSvc = new RmaService(
       ds, rmaRepo, orderRepo, historyRepo,

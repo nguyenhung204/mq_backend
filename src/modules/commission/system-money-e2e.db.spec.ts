@@ -459,6 +459,7 @@ const URL = process.env.TEST_DB_URL;
         resolveShopForInventoryActor: async (ownerId: string) =>
           ds.getRepository(Shop).findOneOrFail({ where: { ownerId } }),
         resolveStaffBoundShopId: async () => null,
+        isShopOwner: async () => false,
       };
       rmaSvc = new RmaService(
         ds,

@@ -68,7 +68,7 @@ const URL = process.env.TEST_DB_URL;
       } as never);
     }
     await ds.getRepository(Order).insert({
-      id: orderId, code: 'REF', regionCode: 'TW', buyerId: buyer, shopId: randomUUID(), status: 'DELIVERED',
+      id: orderId, code: orderId.slice(0, 8), regionCode: 'TW', buyerId: buyer, shopId: randomUUID(), status: 'DELIVERED',
       paymentMethod: 'BANK_TRANSFER', subtotal: '2000.00', shippingFee: '0.00', total: '2000.00', currency: 'TWD',
       salesEligibleAt: new Date(), shippingAddress: { fullName: 'x' },
     } as never);
@@ -100,6 +100,20 @@ const URL = process.env.TEST_DB_URL;
     await ds.getRepository(User).update(referrer, { roles: [UserRole.SELLER] });
     await listener.retryMissed();
     expect(await paid()).toEqual([]);
+  });
+
+  it('an order that always fails goes to the back of the queue: it never blocks the ones behind it', async () => {
+    const stuck = await world();
+    const fine = await world();
+    await ds.query(`UPDATE orders SET sales_eligible_at = now() - interval '1 day' WHERE id = $1`, [stuck.orderId]);
+    const real = commissions.creditIdempotent.bind(commissions);
+    jest.spyOn(commissions, 'creditIdempotent').mockImplementation(async (input) => {
+      if (input.sourceOrderId === stuck.orderId) throw new Error('always broken');
+      return real(input);
+    });
+    await listener.retryMissed(1); // the older, broken one
+    await listener.retryMissed(1); // now the other one gets its turn
+    expect(await paid()).toEqual([{ user: fine.referrer, pay: '100.00' }]);
   });
 
   it('an order refunded in the meantime is not picked up', async () => {

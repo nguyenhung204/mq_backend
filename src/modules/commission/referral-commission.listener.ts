@@ -78,7 +78,7 @@ export class ReferralCommissionListener {
   async retryMissed(limit = 200): Promise<void> {
     const missed: Array<{ id: string }> = await this.orders.query(
       `SELECT id FROM orders WHERE sales_eligible_at IS NOT NULL AND referral_checked_at IS NULL
-        ORDER BY sales_eligible_at LIMIT $1`,
+        ORDER BY referral_retry_at NULLS FIRST, sales_eligible_at LIMIT $1`,
       [limit],
     );
     for (const { id } of missed) {
@@ -86,6 +86,8 @@ export class ReferralCommissionListener {
         await this.processReferral({ orderId: id });
         await this.markChecked(id);
       } catch (err) {
+        // to the back of the queue, so orders that always fail never keep the others waiting
+        await this.orders.query(`UPDATE orders SET referral_retry_at = now() WHERE id = $1`, [id]);
         // staff were already told when the event failed: only record it
         this.audit.error({
           action: 'commission.referral.retry',

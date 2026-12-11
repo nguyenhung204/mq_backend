@@ -262,6 +262,7 @@ describe('OrderStatusService', () => {
       const shopsService = {
         resolveShopForInventoryActor: jest.fn().mockResolvedValue({ id: 'shop-own' }),
         resolveStaffBoundShopId: jest.fn().mockResolvedValue(null),
+        isShopOwner: jest.fn().mockResolvedValue(false),
       };
       const multi = new OrderStatusService(
         dataSource as never,
@@ -302,6 +303,7 @@ describe('OrderStatusService', () => {
       const shopsService = {
         resolveShopForInventoryActor: jest.fn().mockResolvedValue({ id: 'shop-own' }),
         resolveStaffBoundShopId: jest.fn().mockResolvedValue(null),
+        isShopOwner: jest.fn().mockResolvedValue(false),
       };
       const real2 = new OrderStatusService(
         dataSource as never,

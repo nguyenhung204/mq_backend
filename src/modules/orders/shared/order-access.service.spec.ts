@@ -13,12 +13,31 @@ describe('OrderAccessService', () => {
   const shopsService = {
     resolveShopForInventoryActor: jest.fn(),
     resolveStaffBoundShopId: jest.fn().mockResolvedValue(null),
+    isShopOwner: jest.fn(),
   };
   const access = new OrderAccessService(rbac, shopsService as never);
 
   beforeEach(() => {
     jest.clearAllMocks();
     shopsService.resolveStaffBoundShopId.mockResolvedValue(null); // platform staff unless a test binds one (--randomize safe)
+  });
+
+  describe('hideFromStrangers', () => {
+    const record = { buyerId: 'buyer-1', shopId: 'shop-1' };
+    const check = () =>
+      access.hideFromStrangers('seller-1', [UserRole.SELLER], record, new OrderNotFoundException());
+    beforeEach(() => shopsService.resolveShopForInventoryActor.mockRejectedValue(new Error('shop not eligible')));
+
+    it('the owner of a suspended shop is not a stranger to its orders', async () => {
+      shopsService.isShopOwner.mockResolvedValue(true);
+      await expect(check()).resolves.toBeUndefined();
+      expect(shopsService.isShopOwner).toHaveBeenCalledWith('seller-1', 'shop-1');
+    });
+
+    it('anyone else gets the same answer as for an unknown id', async () => {
+      shopsService.isShopOwner.mockResolvedValue(false);
+      await expect(check()).rejects.toBeInstanceOf(OrderNotFoundException);
+    });
   });
 
   describe('assertResourceAccess', () => {

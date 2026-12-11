@@ -148,13 +148,13 @@ const URL = process.env.TEST_DB_URL;
       { get: async () => false } as never,
     );
   }
-  function quarterly(g: string) {
+  function quarterly(g: string, ...others: string[]) {
     // the rank snapshot the 00:00 cron froze before the 02:00 run (payGlobalFunds never captures)
-    const snaps: any[] = [{ periodKey: periodKeyForInstant(ELIGIBLE), userId: g, mlmRank: 6, accountStatus: 'ACTIVE' }];
+    const snaps: any[] = [g, ...others].map((userId) => ({ periodKey: periodKeyForInstant(ELIGIBLE), userId, mlmRank: 6, accountStatus: 'ACTIVE' }));
     const job = new QuarterlyGlobalFundJob(
       ordersRepo() as never,
       { find: async () => [{ id: g, mlmRank: 6, status: 'ACTIVE' }] } as never,
-      {} as never,
+      ds.getRepository(CommissionLedger) as never,
       { findOne: async () => null, create: (x: any) => x, save: async (x: any) => x } as never,
       { findOne: async () => null, find: async () => [], save: async (x: any) => x, create: (x: any) => x } as never,
       { find: async () => snaps, save: async (r: any) => { snaps.push(...r); return r; }, create: (x: any) => x } as never,
@@ -279,24 +279,58 @@ const URL = process.env.TEST_DB_URL;
     expect(await ds.getRepository(WalletTransaction).count({ where: { userId: up } })).toBe(1);
   });
 
-  it('the snapshot failing is never silent: warning + audit row with the period, the rows fall back to clocks (monthly and quarterly)', async () => {
+  it('the snapshot failing stops the payout (nothing paid, audited, batch not completed); the rerun pays once with a stored base', async () => {
     const buyer = randomUUID(); const up = randomUUID(); const g = randomUUID();
     await mkOrder(buyer, '1000.00');
     const m = monthly(buyer, up);
+    const batches = (m as any).batches;
+    const saved: string[] = [];
+    const save = batches.save;
+    batches.save = async (x: any) => { saved.push(x.status); return save(x); };
     (m as any).orders.manager = { query: async () => { throw new Error('snapshot table missing'); } };
-    await m.runForMonth(MONTH);
-    expect((await rowOf(up, CommissionType.TEAM)).meta).not.toHaveProperty('baseRunId');
+    await expect(m.runForMonth(MONTH)).rejects.toThrow('snapshot table missing');
+    expect(await ds.getRepository(CommissionLedger).count()).toBe(0);
+    expect(saved[saved.length - 1]).toBe('FAILED');
     expect(audit.error).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'commission.base_snapshot.failed', resourceId: MONTH, reason: 'snapshot table missing' }),
     );
+    await monthly(buyer, up).runForMonth(MONTH);
+    expect((await rowOf(up, CommissionType.TEAM)).meta).toHaveProperty('baseRunId');
+
     audit.error.mockClear();
     const q = quarterly(g);
     (q.job as any).orders.manager = { transaction: async () => { throw new Error('serialization failure'); } };
-    await q.job.payGlobalFunds(periodKeyForInstant(ELIGIBLE), q.lock);
-    expect((await rowOf(g, CommissionType.GLOBAL)).meta).not.toHaveProperty('baseRunId');
+    await expect(q.job.payGlobalFunds(periodKeyForInstant(ELIGIBLE), q.lock)).rejects.toThrow('serialization failure');
+    expect(await ds.getRepository(CommissionLedger).count({ where: { type: CommissionType.GLOBAL } })).toBe(0);
     expect(audit.error).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'commission.base_snapshot.failed', resourceId: periodKeyForInstant(ELIGIBLE), meta: { kind: 'QUARTER' } }),
     );
+    const again = quarterly(g);
+    await again.job.payGlobalFunds(periodKeyForInstant(ELIGIBLE), again.lock);
+    expect((await rowOf(g, CommissionType.GLOBAL)).meta).toHaveProperty('baseRunId');
+  });
+
+  // customer rule 41: what is left of an interrupted GLOBAL payout is still computed on the sales of the first run
+  it('GLOBAL stopped half way, new sales arrive, rerun: everybody gets the same share and the total is the first pool', async () => {
+    const [a, b] = [randomUUID(), randomUUID()].sort();
+    await mkOrder(randomUUID(), '1000.00'); // pool 2% = 20 -> 10 each
+    const key = periodKeyForInstant(ELIGIBLE);
+    const real = svc.creditIdempotent.bind(svc);
+    let calls = 0;
+    jest.spyOn(svc, 'creditIdempotent').mockImplementation(async (i) => {
+      calls += 1;
+      if (calls === 2) throw new Error('boom');
+      return real(i);
+    });
+    const first = quarterly(a, b);
+    await expect(first.job.payGlobalFunds(key, first.lock)).rejects.toThrow('boom');
+    jest.restoreAllMocks();
+    await mkOrder(randomUUID(), '1000.00'); // would make it 20 each
+    const again = quarterly(a, b);
+    await again.job.payGlobalFunds(key, again.lock);
+    const rows = await ds.query(`SELECT beneficiary_user_id AS u, payout_amount::text AS pay, meta->>'baseRunId' AS run FROM commission_ledger WHERE type = 'GLOBAL' ORDER BY 1`);
+    expect(rows.map((r: any) => [r.u, r.pay])).toEqual([[a, '10.00'], [b, '10.00']]);
+    expect(new Set(rows.map((r: any) => r.run)).size).toBe(1);
   });
 
   it('a re-run of a SETTLED quarter takes no snapshot (no unreferenced run)', async () => {

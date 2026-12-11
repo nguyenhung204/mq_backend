@@ -5,9 +5,8 @@ import { toCents } from './refund-reversal-math';
 /**
  * C1-1: persist the exact set of orders a period job counted in ONE base read, under a fresh run id
  * that the job stores in meta.baseRunId of every row it creates. All-or-nothing (one transaction): a run is
- * either complete or absent, never a partial orphan. Best effort: returns null when it cannot be stored
- * (the ledger then falls back to comparing clocks for those rows) and reports the error to `onError` so the
- * degradation of that period is logged and audited, never silent.
+ * either complete or absent, never a partial orphan. A failure is reported to `onError` (the period jobs throw
+ * there, so nothing is paid without a stored base); if `onError` returns, the result is null.
  */
 export async function recordBaseOrders(
   manager: EntityManager | undefined,

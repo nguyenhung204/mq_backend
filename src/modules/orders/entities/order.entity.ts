@@ -163,6 +163,10 @@ export class Order {
   @Column({ name: 'referral_checked_at', type: 'timestamptz', nullable: true, select: false })
   referralCheckedAt?: Date | null;
 
+  /** Last failed retry of that referral: those go to the back of the queue. */
+  @Column({ name: 'referral_retry_at', type: 'timestamptz', nullable: true, select: false })
+  referralRetryAt?: Date | null;
+
   /** C1-1: sales_eligible_at as it was when a full refund cleared it (finds the commission period afterwards). */
   @Column({ name: 'sales_eligible_before_refund_at', type: 'timestamptz', nullable: true })
   salesEligibleBeforeRefundAt: Date | null;

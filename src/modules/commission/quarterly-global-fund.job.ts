@@ -676,11 +676,15 @@ export class QuarterlyGlobalFundJob {
         .getRawOne<{ gmv: string }>();
     // GMV = the sum of the stored inclusion snapshot, taken in the same transaction: the stored set IS the base (one
     // predicate, one place). The snapshot is only taken when some tier will still create rows, so a re-run of a settled
-    // quarter leaves no unreferenced run. Any failure is logged + audited and the quarter falls back to the plain query.
+    // quarter leaves no unreferenced run. Any failure is logged + audited and stops the payout.
     let baseRunId: string | null = null;
     let row: { gmv: string } | undefined;
     const manager = this.orders.manager;
-    if (manager?.transaction && (await this.anyTierPending(periodKey))) {
+    const started = await this.startedBase(periodKey);
+    if (started) {
+      row = { gmv: String(started.gmv) };
+      baseRunId = started.baseRunId;
+    } else if (manager?.transaction && (await this.anyTierPending(periodKey))) {
       try {
         const out = await manager.transaction('REPEATABLE READ', async (em) => {
           const runId = randomUUID();
@@ -700,7 +704,6 @@ export class QuarterlyGlobalFundJob {
         baseRunId = out.runId;
       } catch (err) {
         this.baseSnapshotFailed(periodKey, err);
-        row = undefined;
       }
     }
     if (!row) row = await gmvQuery(this.orders);
@@ -708,7 +711,7 @@ export class QuarterlyGlobalFundJob {
     if (gmv <= 0) return false;
 
     const globalFundPercent = await this.financeConfig.getGlobalFundPercent();
-    const fundAmount = mulFloorMoney(gmv, globalFundPercent);
+    const fundAmount = started?.fundAmount ?? mulFloorMoney(gmv, globalFundPercent);
     const lock = fxLock ?? (await this.ensureFxLock(periodKey));
 
     const globalFundTiers =
@@ -798,6 +801,25 @@ export class QuarterlyGlobalFundJob {
     return true;
   }
 
+  /**
+   * An earlier attempt that already paid somebody is FINISHED on its own numbers (client rule 41: what is left is still
+   * computed on the sales of the first run), so nobody gets a different share and the total stays the pool.
+   */
+  private async startedBase(
+    periodKey: string,
+  ): Promise<{ gmv: number; fundAmount: number; baseRunId: string | null } | null> {
+    const line = (await this.ledger.find({ where: { type: CommissionType.GLOBAL, periodYearMonth: periodKey } })).find(
+      (r) => r.meta?.reversal !== true && Number(r.meta?.gmv) > 0 && Number(r.meta?.fundAmount) > 0,
+    );
+    if (!line) return null;
+    const runId = line.meta?.baseRunId;
+    return {
+      gmv: Number(line.meta?.gmv),
+      fundAmount: Number(line.meta?.fundAmount),
+      baseRunId: typeof runId === 'string' ? runId : null,
+    };
+  }
+
   /** True when at least one tier of the quarter has no settlement yet (a row may still be created). */
   private async anyTierPending(periodKey: string): Promise<boolean> {
     const tiers = (await this.rankConfig.getGlobalFundTiers()) ?? FALLBACK_GLOBAL_FUND_TIERS;
@@ -809,11 +831,11 @@ export class QuarterlyGlobalFundJob {
     return false;
   }
 
-  /** The base snapshot could not be stored: this quarter's rows fall back to the clock comparison. Never silent. */
-  private baseSnapshotFailed(periodKey: string, err: unknown): void {
+  /** The base snapshot could not be stored: stop before anything is paid (see MonthlyCommissionJob.baseSnapshotFailed). */
+  private baseSnapshotFailed(periodKey: string, err: unknown): never {
     const reason = err instanceof Error ? err.message : String(err);
     new Logger(QuarterlyGlobalFundJob.name).warn(
-      `base snapshot of ${periodKey} not stored, refund attribution falls back to clocks: ${reason}`,
+      `base snapshot of ${periodKey} not stored, nothing paid: ${reason}`,
     );
     this.audit.error({
       action: 'commission.base_snapshot.failed',
@@ -823,6 +845,7 @@ export class QuarterlyGlobalFundJob {
       reason,
       meta: { kind: 'QUARTER' },
     });
+    throw err;
   }
 
   async hasMonthlyGlobalPaid(periodKey: string): Promise<boolean> {

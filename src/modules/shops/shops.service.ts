@@ -486,6 +486,11 @@ export class ShopsService {
    * - Staff (user.shopId) → that shop
    * - Seller owner → shops.owner_id
    */
+  /** True for the owner whatever the shop's status (suspended and not yet approved included). */
+  async isShopOwner(userId: string, shopId: string): Promise<boolean> {
+    return (await this.shopsRepository.findByOwnerId(userId))?.id === shopId;
+  }
+
   /** N1: the shop a bound staff account is confined to (null = platform-wide); see UsersService.resolveStaffBoundShopId. */
   resolveStaffBoundShopId(actorId: string, actorRoles: UserRole[]): Promise<string | null> {
     return this.usersService.resolveStaffBoundShopId(actorId, actorRoles);

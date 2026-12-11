@@ -414,11 +414,14 @@ export class MonthlyCommissionJob {
     }
   }
 
-  /** The base snapshot could not be stored: the rows of this month fall back to the clock comparison. Never silent. */
-  private baseSnapshotFailed(kind: string, periodKey: string, err: unknown): void {
+  /**
+   * The base snapshot could not be stored: stop before anything is paid. Without it a later refund can only be matched by
+   * clocks, which does not take back everything. The batch is marked FAILED, staff are told, and a rerun starts over.
+   */
+  private baseSnapshotFailed(kind: string, periodKey: string, err: unknown): never {
     const reason = err instanceof Error ? err.message : String(err);
     new Logger(MonthlyCommissionJob.name).warn(
-      `base snapshot of ${periodKey} not stored, refund attribution falls back to clocks: ${reason}`,
+      `base snapshot of ${periodKey} not stored, nothing paid: ${reason}`,
     );
     this.audit.error({
       action: 'commission.base_snapshot.failed',
@@ -428,6 +431,7 @@ export class MonthlyCommissionJob {
       reason,
       meta: { kind },
     });
+    throw err;
   }
 
   /**

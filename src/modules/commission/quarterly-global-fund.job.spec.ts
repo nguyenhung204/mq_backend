@@ -119,6 +119,7 @@ describe('QuarterlyGlobalFundJob', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    ledger.find.mockResolvedValue([]); // no earlier attempt of the quarter
     // the job sums what each ledger row actually pays (MQ-03: a whole share)
     commissions.creditIdempotent.mockImplementation(async (i: { payableTwd: number }) => ({ payoutAmount: String(i.payableTwd) }));
     storedSnaps = [];

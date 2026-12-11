@@ -87,13 +87,18 @@ export class RmaService {
   ) {
     this.access.requirePermission(actorRoles, Permission.PROCESS_RMA);
 
+    // before the transaction: this check needs its own DB connection, and taking one while the order row is locked
+    // let parallel callers (each holding a connection, waiting for the lock) exhaust the pool
+    const found = await this.orderRepo.findById(orderId);
+    if (!found) throw new OrderNotFoundException();
+    await this.access.hideFromStrangers(actorId, actorRoles, found, new OrderNotFoundException());
+
     const rma = await this.dataSource.transaction(async (manager) => {
       const order = await manager.findOne(Order, {
         where: { id: orderId },
         lock: { mode: 'pessimistic_write' },
       });
       if (!order) throw new OrderNotFoundException();
-      await this.access.hideFromStrangers(actorId, actorRoles, order, new OrderNotFoundException());
       if (order.buyerId !== actorId) {
         throw new ForbiddenActionException();
       }

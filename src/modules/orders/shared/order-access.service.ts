@@ -122,7 +122,9 @@ export class OrderAccessService {
     }
     if (actorRoles.some((r) => r !== UserRole.BUYER && r !== UserRole.SELLER)) return;
     const shop = await this.shopsService.resolveShopForInventoryActor(actorId).catch(() => null);
-    if (shop?.id !== record.shopId) throw notFound;
+    if (shop?.id === record.shopId) return;
+    // a suspended shop's owner may not act (403 from the action's own check), but is not a stranger to its orders
+    if (!(await this.shopsService.isShopOwner(actorId, record.shopId))) throw notFound;
   }
 
   async assertResourceAccess(

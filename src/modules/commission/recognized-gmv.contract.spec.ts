@@ -196,7 +196,7 @@ describe('Recognized GMV contract — dashboard = commission = settlement', () =
     const job = new QuarterlyGlobalFundJob(
       { createQueryBuilder: () => qb } as never,
       { find: jest.fn().mockResolvedValue([]) } as never,
-      unused(),
+      { find: jest.fn().mockResolvedValue([]) } as never,
       unused(),
       {
         findOne: jest.fn().mockResolvedValue({ id: 'already' }),
