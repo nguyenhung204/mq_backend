@@ -12,10 +12,10 @@
     { "id": 33, "directOnly": true, "f2": 0 }
   ],
   "loyalty": {
-    "monthlyThresholdUsd": 2000,
+    "monthlyThresholdTwd": 2000,
     "monthsRequired": 12,
-    "bonusUsd": 28000,
-    "sumOrdersInMonth": true,
+    "bonusTwd": 28000,
+    "sumOrdersInMonth": false,
     "enrollmentOnly": false
   },
   "globalFunds": {
@@ -23,6 +23,8 @@
       { "minRank": 5, "percentOfGmv": 0.02 },
       { "minRank": 6, "percentOfGmv": 0.02 },
       { "minRank": 7, "percentOfGmv": 0.02 },
+      { "minRank": 8, "percentOfGmv": 0.02 },
+      { "minRank": 9, "percentOfGmv": 0.02 },
       { "minRank": 10, "percentOfGmv": 0.02 }
     ],
     "stackLowerFunds": true,

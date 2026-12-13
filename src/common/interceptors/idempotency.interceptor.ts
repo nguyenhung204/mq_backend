@@ -14,7 +14,7 @@ import {
   IDEMPOTENCY_TTL_SECONDS,
 } from '../constants/idempotency.constants';
 import { RedisKeys } from '../constants/redis-keys';
-import { IDEMPOTENT_KEY, IDEMPOTENT_REDACT_KEY } from '../decorators/idempotent.decorator';
+import { IDEMPOTENT_KEY, IDEMPOTENT_OPTIONAL, IDEMPOTENT_REDACT_KEY } from '../decorators/idempotent.decorator';
 import {
   IdempotencyKeyRequiredException,
   IdempotencyKeyReuseMismatchException,
@@ -58,7 +58,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    const enabled = this.reflector.getAllAndOverride<boolean>(IDEMPOTENT_KEY, [
+    const enabled = this.reflector.getAllAndOverride<boolean | typeof IDEMPOTENT_OPTIONAL>(IDEMPOTENT_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
@@ -72,6 +72,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
     >();
     const response = http.getResponse<Response>();
 
+    if (enabled === IDEMPOTENT_OPTIONAL && request.headers[IDEMPOTENCY_HEADER] === undefined) {
+      return next.handle();
+    }
     const clientKey = this.readClientKey(request);
     const userId = request.user?.id;
     if (!userId) {

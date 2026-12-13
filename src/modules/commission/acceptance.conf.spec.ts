@@ -135,7 +135,7 @@ describe('Commission acceptance (hand-calc vs code logic)', () => {
     ['CONF-30', 3, true],
     ['CONF-31', 6, true],
     ['CONF-32', 10, true],
-    ['CONF-33', 5, false],
+    // CONF-33 (F2 is not paid) runs through the real listener below, on a real F1 -> F2 tree
     ['CONF-34', 5, true],
   ];
 
@@ -438,6 +438,18 @@ describe('Commission acceptance (hand-calc vs code logic)', () => {
       const again = await paidFor(referrer, await order(buyer));
       set('REF-EDGE-01', again);
       expect(again).toBe(0);
+    });
+
+    it('CONF-33 an F2 joining order pays its own F1 only, never the F1 above it', async () => {
+      const grand = await user(UserRole.SELLER);
+      const f1 = await user(UserRole.SELLER, grand);
+      const f2 = await user(UserRole.BUYER, f1);
+      const id = await order(f2, VOLUME.toFixed(2));
+      expect(await paidFor(f1, id)).toBe(VOLUME * 0.05); // control: the direct referrer is paid
+      const got = await paidFor(grand, id);
+      set('CONF-33', got);
+      expect(got).toBe(fixtures.conf['CONF-33'].hand);
+      expect(await rows(grand)).toEqual([]);
     });
 
     it('REF-EDGE-02 a referrer who is not a seller gets 0', async () => {

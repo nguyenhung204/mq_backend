@@ -11,7 +11,7 @@ Flows: `flow-01` network · `flow-02` P2P · `flow-03` withdraw · `flow-04` PIN
 | P2P lookup | email or userId (no phone) |
 | Withdraw | `payout_requests` ≠ finance `seller_payouts` |
 | PIN | Argon2 hash; OTP before set |
-| Currency | USD 1:1 with order amounts |
+| Currency | Points (`PTS`), 1 point = 1 TWD; commissions are cut to whole TWD (MQ-03) |
 
 ## User extensions
 

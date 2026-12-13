@@ -2,7 +2,7 @@ import { CallHandler, ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { of, throwError } from 'rxjs';
 import { lastValueFrom } from 'rxjs';
-import { IDEMPOTENT_KEY } from '../decorators/idempotent.decorator';
+import { IDEMPOTENT_KEY, IDEMPOTENT_OPTIONAL } from '../decorators/idempotent.decorator';
 import {
   IdempotencyKeyRequiredException,
   IdempotencyKeyReuseMismatchException,
@@ -91,6 +91,40 @@ describe('IdempotencyInterceptor', () => {
     expect(() => interceptor.intercept(context, next)).toThrow(
       IdempotencyKeyRequiredException,
     );
+  });
+
+  describe('optional key (BUG-015)', () => {
+    const withHeaders = (headers: Record<string, string>) =>
+      ({
+        ...context,
+        switchToHttp: () => ({
+          getRequest: () => ({ method: 'POST', originalUrl: '/api/v1/rma/r1/refund-proof', headers, user: { id: 'user-1' } }),
+          getResponse: () => ({ status: responseStatus, statusCode: 200 }),
+        }),
+      }) as never;
+    beforeEach(() => {
+      reflector.getAllAndOverride.mockImplementation((key: string) => (key === IDEMPOTENT_KEY ? IDEMPOTENT_OPTIONAL : undefined));
+    });
+
+    it('runs as before without the header (no Redis)', async () => {
+      await lastValueFrom(interceptor.intercept(withHeaders({}), next));
+      expect(next.handle).toHaveBeenCalledTimes(1);
+      expect(redis.getJson).not.toHaveBeenCalled();
+    });
+
+    it('with the header: runs once, a second request with the same key replays', async () => {
+      redis.getJson.mockResolvedValueOnce(null);
+      redis.setNxJson.mockResolvedValue(true);
+      redis.setJson.mockResolvedValue(undefined);
+      await lastValueFrom(interceptor.intercept(withHeaders({ 'idempotency-key': 'proof-1' }), next));
+      redis.getJson.mockResolvedValueOnce({ status: 'completed', bodyHash: hashRequestBody(undefined), statusCode: 200, body: { ok: 1 } });
+      expect(await lastValueFrom(interceptor.intercept(withHeaders({ 'idempotency-key': 'proof-1' }), next))).toEqual({ ok: 1 });
+      expect(next.handle).toHaveBeenCalledTimes(1);
+    });
+
+    it('a malformed key is still refused', () => {
+      expect(() => interceptor.intercept(withHeaders({ 'idempotency-key': ' ' }), next)).toThrow(IdempotencyKeyRequiredException);
+    });
   });
 
   it('executes once and caches completed response', async () => {

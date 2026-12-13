@@ -1,5 +1,5 @@
 import { IsNull } from 'typeorm';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -26,6 +26,7 @@ import { UsersService } from '../users/users.service';
 import { WalletNotifyService } from '../wallet/wallet-notify.service';
 import { CommissionLedgerService } from './commission-ledger.service';
 import { resolveReferralRate } from './differential.engine';
+import { mulFloorMoney } from './money-alloc';
 
 /**
  * PNG flow-01: sales-eligible + joining order + subtotal >= 2000 → credit direct upline (F1).
@@ -34,6 +35,8 @@ import { resolveReferralRate } from './differential.engine';
  */
 @Injectable()
 export class ReferralCommissionListener {
+  private readonly logger = new Logger(ReferralCommissionListener.name);
+
   constructor(
     @InjectRepository(Order)
     private readonly orders: Repository<Order>,
@@ -81,11 +84,13 @@ export class ReferralCommissionListener {
         ORDER BY referral_retry_at NULLS FIRST, sales_eligible_at LIMIT $1`,
       [limit],
     );
+    let failed = 0;
     for (const { id } of missed) {
       try {
         await this.processReferral({ orderId: id });
         await this.markChecked(id);
       } catch (err) {
+        failed += 1;
         // to the back of the queue, so orders that always fail never keep the others waiting
         await this.orders.query(`UPDATE orders SET referral_retry_at = now() WHERE id = $1`, [id]);
         // staff were already told when the event failed: only record it
@@ -98,6 +103,9 @@ export class ReferralCommissionListener {
         });
       }
     }
+    // BUG-002: one line per run in the container log (not the audit table), so the server shows the retry really runs
+    // every hour and what it found
+    this.logger.log(`referral retry run: found=${missed.length} done=${missed.length - failed} failed=${failed}`);
   }
 
   private async markChecked(orderId: string): Promise<void> {
@@ -167,7 +175,8 @@ export class ReferralCommissionListener {
       REFERRAL_RATE_CAP,
       rateTable,
     );
-    const payout = Number((base * rate).toFixed(2));
+    // BUG-019: exact product floored to the cent (MQ-03 then cuts to whole TWD); rounding to the cent first could add 1 TWD
+    const payout = mulFloorMoney(base, rate);
     if (!(payout > 0)) return;
 
     const selfDealing = Boolean(buyer.parentAccountId && buyer.parentAccountId === referrer.id);

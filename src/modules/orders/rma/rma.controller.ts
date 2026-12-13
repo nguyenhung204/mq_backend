@@ -1,3 +1,4 @@
+import { Idempotent } from '../../../common/decorators/idempotent.decorator';
 import {
   Body,
   Controller,
@@ -276,10 +277,13 @@ export class RmaController {
   @Post(':rmaId/refund-proof')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(Permission.PROCESS_RMA)
+  // BUG-015: with an Idempotency-Key the upload is stored once per key (a retry replays the first answer); without
+  // one the last upload replaces the proof, as before. The key names the upload: another file needs another key.
+  @Idempotent({ optional: true })
   @RmaRefundProofUpload()
   @ApiOperation({
     summary:
-      'Seller upload refund transfer proof (multipart field proof) while REFUND_PENDING',
+      'Seller upload refund transfer proof (multipart field proof) while REFUND_PENDING. Optional Idempotency-Key: one upload per key',
   })
   uploadRefundProof(
     @CurrentUser() user: AuthUser,

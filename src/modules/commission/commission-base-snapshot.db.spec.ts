@@ -306,6 +306,70 @@ const URL = process.env.TEST_DB_URL;
     }
   });
 
+  it('BUG-020: two C10 of six funds, 2% of 10,000.50, refund 0.50: both keep 600, whatever their ids', async () => {
+    for (const swap of [false, true]) {
+      const order = await mkOrder(randomUUID(), '10000.50');
+      const runId = await run([{ id: order, subtotal: '10000.50' }]);
+      const gmv = 10000.5;
+      const pool = mulFloorMoney(gmv, 0.02); // 200.01
+      const ids = [randomUUID(), randomUUID()].sort();
+      const members = swap ? [...ids].reverse() : ids;
+      for (const tier of [5, 6, 7, 8, 9, 10]) {
+        // as the quarter job: sorted by id, the extra cent of the formula goes to the first one
+        const shares = allocateEvenlyMoney(pool, 2);
+        for (const [i, m] of [...members].sort().entries()) {
+          await svc.creditIdempotent({
+            type: CommissionType.GLOBAL, beneficiaryUserId: m, beneficiaryRank: 10, payoutAmount: shares[i],
+            payableTwd: evenWholeShare(pool, 2), baseAmount: pool, ratePercent: 2,
+            idempotencyKey: `GLOBAL:${swap}:${tier}:${m}`, periodYearMonth: periodKeyForInstant(ELIGIBLE),
+            meta: { tier, gmv, fundAmount: pool, eligible: 2, baseRunId: runId },
+          });
+        }
+      }
+      expect(await Promise.all(members.map(balance))).toEqual([600, 600]);
+      await complete(order, '0.50');
+      await svc.reconcileRefundForOrder(order);
+      expect({ swap, held: await Promise.all(members.map(balance)) }).toEqual({ swap, held: [600, 600] });
+      // a second, bigger refund: 9,000.50 left -> 180.01 a fund -> 90 each, still equal
+      await complete(order, '1000.00');
+      await svc.reconcileRefundForOrder(order);
+      expect({ swap, held: await Promise.all(members.map(balance)) }).toEqual({ swap, held: [540, 540] });
+    }
+  });
+
+  it('BUG-020: GLOBAL partly refunded at random: everybody of a fund keeps the same floor(2% of net GMV / members)', async () => {
+    const rnd = seeded(2020);
+    const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+    for (let round = 0; round < 25; round++) {
+      const n = int(2, 7);
+      const cents = Array.from({ length: int(1, 4) }, () => int(10000, 9000000));
+      const placed: Array<{ id: string; cents: number }> = [];
+      for (const c of cents) placed.push({ id: await mkOrder(randomUUID(), (c / 100).toFixed(2)), cents: c });
+      const runId = await run(placed.map((o) => ({ id: o.id, subtotal: (o.cents / 100).toFixed(2) })));
+      const gmvCents = cents.reduce((a, c) => a + c, 0);
+      const gmv = gmvCents / 100;
+      const pool = mulFloorMoney(gmv, 0.02);
+      const members = Array.from({ length: n }, () => randomUUID()).sort();
+      const shares = allocateEvenlyMoney(pool, n);
+      for (const [i, m] of members.entries()) {
+        await svc.creditIdempotent({
+          type: CommissionType.GLOBAL, beneficiaryUserId: m, beneficiaryRank: 10, payoutAmount: shares[i], payableTwd: evenWholeShare(pool, n),
+          baseAmount: pool, ratePercent: 2, idempotencyKey: `GLOBAL:r${round}:${m}`, periodYearMonth: periodKeyForInstant(ELIGIBLE),
+          meta: { gmv, fundAmount: pool, eligible: n, baseRunId: runId },
+        });
+      }
+      let refunded = 0;
+      for (const o of placed) {
+        const back = int(1, o.cents - 1);
+        refunded += back;
+        await complete(o.id, (back / 100).toFixed(2));
+        await svc.reconcileRefundForOrder(o.id);
+        const each = Math.floor(Math.floor(((gmvCents - refunded) * 2) / 100) / (n * 100));
+        expect({ round, held: await Promise.all(members.map(balance)) }).toEqual({ round, held: Array(n).fill(each) });
+      }
+    }
+  });
+
   it('held, partly refunded, released, then refunded again: the wallet ends on the recomputed bonus every time', async () => {
     const rnd = seeded(31);
     const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));

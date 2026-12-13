@@ -16,6 +16,7 @@ import { WalletTxReason } from '../../common/constants/wallet.constants';
 import {
   CommissionAlreadyCreditedException,
 } from '../../common/errors/domain.exceptions';
+import { isUniqueViolationOn } from '../../common/db/unique-violation';
 import { AuditLogger } from '../../infra/logging/audit-logger';
 import { Order } from '../orders/entities/order.entity';
 import { WalletTransaction } from '../wallet/entities/wallet-transaction.entity';
@@ -29,6 +30,7 @@ import { monthRangeSettlement,
   wallClockSettlement,
 } from './settlement-time';
 import { fromCents, toCents } from './refund-reversal-math';
+import { toDecimalParts } from './money-alloc';
 import { keptSubtotalSql } from './loyalty-bonus';
 
 export interface CreateCommissionInput {
@@ -186,20 +188,34 @@ export class CommissionLedgerService {
     const existing = await this.ledger.findOne({
       where: { idempotencyKey: input.idempotencyKey },
     });
-    if (existing) {
-      if (
-        existing.status === CommissionLedgerStatus.CREDITED ||
-        existing.status === CommissionLedgerStatus.PENDING ||
-        existing.meta?.voidReason === BELOW_ONE_POINT
-      ) {
-        // a crash (or a failed best-effort UPDATE) between the first commit and its re-queue is repaired
-        // when the job runs again: the re-queue is idempotent
-        await this.recheckRefundsFor(existing);
-        return existing;
-      }
-      throw new CommissionAlreadyCreditedException();
+    if (existing) return this.alreadyWritten(existing);
+    try {
+      return await this.creditNew(input);
+    } catch (err) {
+      // BUG-018: two writers (event and the retry cron) read "no row" at the same time; the one that loses the insert
+      // gets the other one's row, as if it had come second (the failed transaction has been rolled back by now)
+      if (!isUniqueViolationOn(err, 'commission_ledger', 'idempotency_key')) throw err;
+      const winner = await this.ledger.findOne({ where: { idempotencyKey: input.idempotencyKey } });
+      if (!winner) throw err;
+      return this.alreadyWritten(winner);
     }
+  }
 
+  private async alreadyWritten(existing: CommissionLedger): Promise<CommissionLedger> {
+    if (
+      existing.status === CommissionLedgerStatus.CREDITED ||
+      existing.status === CommissionLedgerStatus.PENDING ||
+      existing.meta?.voidReason === BELOW_ONE_POINT
+    ) {
+      // a crash (or a failed best-effort UPDATE) between the first commit and its re-queue is repaired
+      // when the job runs again: the re-queue is idempotent
+      await this.recheckRefundsFor(existing);
+      return existing;
+    }
+    throw new CommissionAlreadyCreditedException();
+  }
+
+  private async creditNew(input: CreateCommissionInput): Promise<CommissionLedger> {
     const formulaTwd = Number(input.payoutAmount);
     if (!(formulaTwd > 0)) {
       const row = this.ledger.create({
@@ -808,15 +824,33 @@ export class CommissionLedgerService {
     }
 
     let exact = 0n; // TWD cents x SCALE
+    let evenTarget: bigint | null = null; // GLOBAL: whole TWD cents, the same for everybody of the fund
     for (const row of lines) {
       const base = team ? toCents(row.baseAmount) : toCents(Number(row.meta?.gmv ?? 0).toFixed(2));
       if (base <= 0n) continue;
       let left = base * SCALE - (gone.get(team ? String(row.branchRootUserId) : '') ?? 0n);
       if (left < 0n) left = 0n;
+      const eligible = Number(row.meta?.eligible);
+      if (!team && Number.isInteger(eligible) && eligible > 0) {
+        // BUG-020: the fund is worked out again on the net GMV and split evenly, as the quarter job does (fund floored to
+        // the cent, everybody floor(fund / n)), so people of one tier always keep the same amount
+        const pct = toDecimalParts(Number(row.ratePercent));
+        const pctDen = 10n ** BigInt(pct.scale) * 100n;
+        const stored = Number(row.meta?.fundAmount);
+        const paidFund = Number.isFinite(stored) && stored > 0 ? toCents(stored.toFixed(2)) : null;
+        // the stored rate gives back the fund that was paid (the normal case): use it on the net GMV; otherwise (rate
+        // changed between two attempts of the quarter) take the same part of the paid fund
+        const fundCents =
+          paidFund === null || (base * pct.digits) / pctDen === paidFund
+            ? (left * pct.digits) / (SCALE * pctDen)
+            : (paidFund * left) / (base * SCALE);
+        evenTarget = (evenTarget ?? 0n) + (fundCents / (BigInt(eligible) * 100n)) * 100n;
+        continue;
+      }
       const formula = BigInt((row.meta?.rounding as RoundingMeta).formulaTwdCents);
       exact += divRound(formula * left, base);
     }
-    const target = (exact / (SCALE * 100n)) * 100n;
+    const target = evenTarget ?? (exact / (SCALE * 100n)) * 100n;
 
     const active = lines.filter(
       (r) => r.status === CommissionLedgerStatus.CREDITED || r.status === CommissionLedgerStatus.PENDING,
