@@ -104,8 +104,8 @@ export class ReferralCommissionListener {
       }
     }
     // BUG-002: one line per run in the container log (not the audit table), so the server shows the retry really runs
-    // every hour and what it found
-    this.logger.log(`referral retry run: found=${missed.length} done=${missed.length - failed} failed=${failed}`);
+    // every hour and what it found. Warn level: the server runs LOG_LEVEL=warn, which drops log/info lines
+    this.logger.warn(`referral retry run: found=${missed.length} done=${missed.length - failed} failed=${failed}`);
   }
 
   private async markChecked(orderId: string): Promise<void> {

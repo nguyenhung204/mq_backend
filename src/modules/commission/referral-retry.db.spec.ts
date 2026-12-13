@@ -182,8 +182,8 @@ const URL = process.env.TEST_DB_URL;
     expect(await paid()).toEqual([{ user: referrer, pay: '2981.00' }]);
   });
 
-  it('BUG-002: every retry run writes one log line with what it found', async () => {
-    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+  it('BUG-002: every retry run writes one warn line with what it found (the server keeps LOG_LEVEL=warn)', async () => {
+    const log = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     await world();
     await listener.retryMissed();
     await listener.retryMissed();
