@@ -98,6 +98,18 @@ describe('AdminDashboardService', () => {
     });
   });
 
+  it('UI-15: the orders tile is for roles that can act on an order, with the real RBAC matrix', async () => {
+    const real = new AdminDashboardService(repo as unknown as AdminDashboardRepository, new RbacService(), users as never);
+    for (const fn of Object.values(repo)) fn.mockResolvedValue({ count: 0, amount: '0.00' });
+    repo.countOrdersInbox.mockResolvedValue(3);
+    for (const [role, shown] of [
+      [UserRole.ACCOUNTANT, false], [UserRole.CS, true], [UserRole.WAREHOUSE, true], [UserRole.ADMIN, true], [UserRole.SUPER_ADMIN, true],
+    ] as const) {
+      const { data } = await real.build(as(role), new Set(['queues']));
+      expect({ role, shown: Boolean(data.queues?.ordersPending) }).toEqual({ role, shown });
+    }
+  });
+
   it('omits snapshot when sections=queues only', async () => {
     rbac.getScope.mockReturnValue(PermissionScope.ALL);
     repo.countShopsPending.mockResolvedValue(0);
@@ -196,7 +208,7 @@ describe('AdminDashboardService', () => {
   describe('N1: staff bound to a shop', () => {
     const allScope = () =>
       rbac.getScope.mockImplementation((_roles: UserRole[], permission: string) =>
-        permission === 'VIEW_ORDER' || permission === 'VIEW_TRANSACT' || permission === 'PROCESS_RMA'
+        ['VIEW_ORDER', 'UPDATE_ORDER', 'VIEW_TRANSACT', 'PROCESS_RMA'].includes(permission)
           ? PermissionScope.ALL
           : permission === 'PAYOUT_SELLER'
             ? PermissionScope.APPROVE

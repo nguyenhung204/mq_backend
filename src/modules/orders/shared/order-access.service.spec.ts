@@ -135,6 +135,17 @@ describe('OrderAccessService', () => {
         await expect(access.resolveListFilter('cs-1', [UserRole.CS], Permission.VIEW_ORDER)).resolves.toEqual({});
       });
 
+      it('UI-14: view=buyer ("my orders") is the own purchases of a staff member, bound to a shop or not', async () => {
+        for (const bound of [null, 'shop-1']) {
+          shopsService.resolveStaffBoundShopId.mockResolvedValue(bound);
+          for (const role of [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ACCOUNTANT, UserRole.CS, UserRole.WAREHOUSE]) {
+            await expect(
+              access.resolveListFilter('staff-1', [role], Permission.VIEW_ORDER, OrderListView.BUYER),
+            ).resolves.toEqual({ buyerId: 'staff-1' });
+          }
+        }
+      });
+
       it('assertStaffShopConfinement: refuses another shop for a bound actor, nothing for platform / admin', async () => {
         shopsService.resolveStaffBoundShopId.mockResolvedValue('shop-1');
         await expect(access.assertStaffShopConfinement('wh-1', [UserRole.WAREHOUSE], 'shop-2')).rejects.toBeInstanceOf(ForbiddenActionException);

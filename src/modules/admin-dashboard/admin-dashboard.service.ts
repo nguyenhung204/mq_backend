@@ -129,7 +129,11 @@ export class AdminDashboardService {
       });
     }
 
-    if (this.hasAllScope(roles, Permission.VIEW_ORDER)) {
+    // UI-15: a work queue, so only for roles that can act on an order (ACCOUNTANT reads orders but has no page for them)
+    if (
+      this.hasAllScope(roles, Permission.VIEW_ORDER) &&
+      this.hasAnyScope(roles, Permission.UPDATE_ORDER)
+    ) {
       tasks.push({
         key: 'ordersPending',
         run: async () => ({

@@ -16,7 +16,7 @@
 | Referral % | Theo cấp **người giới thiệu** (mặc định: cấp 0 = 0%, cấp 1–2 = 5%, rồi 7/8/9%, cấp 6–10 = 10%; admin sửa được); trần **10%** |
 | Team bonus | Differential “ăn chênh lệch”; **không** gồm tự mua; cron cuối tháng |
 | Loyalty (全勤獎) | **Tắt mặc định**; khi bật: 12 tháng liên tiếp, mỗi tháng ≥ 1 đơn `subtotal >= 2000` TWD → **28000 TWD** |
-| Global | Quỹ **2% GMV** theo tier rank ≥5 / ≥6 / ≥7 / ≥10; stack; empty → công ty giữ |
+| Global | Quỹ **2% GMV** theo tier rank ≥5 / ≥6 / ≥7 / ≥8 / ≥9 / ≥10; stack; empty → công ty giữ |
 | Rank upgrade | **Auto Rank Engine** + admin `PATCH` (`CONFIG_MLM`). Seller→NPP: 2 F1 có đơn mốc (`MLM_RANK_QUALIFY_ORDER_STATUS`, mặc định `DELIVERED`). Bậc sau: N F1 đang giữ `mlmRank >= required` (chỉ F1) |
 | DELIVERED | Commission lỗi **không** rollback status đơn |
 | HTTP Idempotency-Key | **Không** trên API FE (`GET /mlm/commissions`, admin rank). Idempotency là **phía BE ledger** (xem dưới). |
@@ -97,8 +97,8 @@ Credit ví qua `commission_ledger.idempotency_key` **unique** — chống double
 | 5 | Giám đốc | 6 | 9 | ≥5 |
 | 6 | Tổng tài | 8 | **10** | ≥6 |
 | 7 | Hoàng quan | 10 | **10** | ≥7 |
-| 8 | Hoàng quan 1 sao | 11 | **10** | ≥7 |
-| 9 | Hoàng quan 2 sao | 12 | **10** | ≥7 |
+| 8 | Hoàng quan 1 sao | 11 | **10** | ≥8 |
+| 9 | Hoàng quan 2 sao | 12 | **10** | ≥9 |
 | 10 | Hoàng quan 3 sao | **13** | **10** | ≥10 |
 
 **Auto promote (chỉ F1 trực tiếp):** 2 F1 có đơn mốc → rank 1; rồi 2×≥1 → 2; 2×≥2 → 3; …; 3×≥7 → 8; 3×≥8 → 9; 2×≥9 → 10.
@@ -274,7 +274,7 @@ Body (optional): { "yearMonth": "2026-06" }   // mặc định = tháng UTC trư
 | `gmv` | Tổng `subtotal` đơn giao trong tháng |
 | `deliveredOrderCount` | Số đơn |
 | `globalFund.poolPerTier` | Quỹ 2% GMV (mỗi tier dùng chung mức này, stack) |
-| `globalFund.tiers[]` | Từng tier ≥5/≥6/≥7/≥10: `PAID` + `beneficiaries[]`, hoặc `COMPANY_KEPT` / `PENDING` |
+| `globalFund.tiers[]` | Từng tier ≥5/≥6/≥7/≥8/≥9/≥10: `PAID` + `beneficiaries[]`, hoặc `COMPANY_KEPT` / `PENDING` |
 | `globalFund.totalPaidToUsers` | Tổng đã trả user (mọi tier + unscoped) |
 | `globalFund.totalCompanyKept` | Tổng công ty giữ (tier không có ai đủ rank) |
 | `globalFund.unscopedPaid` | Credit GLOBAL không gắn tier (seed demo) |

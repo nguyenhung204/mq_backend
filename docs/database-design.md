@@ -322,7 +322,7 @@ stateDiagram-v2
 | `currency` | VARCHAR(5) | DEFAULT 'TWD' | Đơn vị tiền tệ |
 | `created_at` | TIMESTAMPTZ | auto | |
 
-> Bất biến số dư: `balance = available + frozen` (rút tiền ghi OUT hai lần: freeze rồi complete, nên KHÔNG dùng ΣIN − ΣOUT). Migration `1724500000000-WalletBalanceNonNegativeCheck` thêm `chk_wallets_balances_non_negative CHECK (available_balance >= 0 AND frozen_balance >= 0) NOT VALID` (không quét/đổi dữ liệu cũ; có thể `VALIDATE CONSTRAINT` sau khi kiểm tra không còn dòng âm).
+> Bất biến số dư: `balance = available + frozen` (rút tiền ghi OUT hai lần: freeze rồi complete, nên KHÔNG dùng ΣIN − ΣOUT). Migration `1724500000000-WalletBalanceNonNegativeCheck` thêm `chk_wallets_balances_non_negative CHECK (available_balance >= 0 AND frozen_balance >= 0) NOT VALID` (không quét/đổi dữ liệu cũ; có thể `VALIDATE CONSTRAINT` sau khi kiểm tra không còn dòng âm). **Đã thay (MQ-04):** migration `1724840000000` bỏ CHECK này, chỉ giữ `chk_wallets_frozen_non_negative`; `available` âm được khi thu hồi hoa hồng.
 
 #### WalletTransaction
 

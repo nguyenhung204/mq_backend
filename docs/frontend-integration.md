@@ -696,7 +696,7 @@ List trả `ProductView` (đã kèm `variants`). Approve/reject chỉ `PENDING` 
 
 | UI | Method | Path | Auth |
 |----|--------|------|------|
-| Browse / search | `GET` | `/products/listing?q&categoryId&page&pageSize` | Public |
+| Browse / search | `GET` | `/products/listing?q&categoryId&page&pageSize&sort` (`sort` = `price-low` \| `price-high`, over the whole result; omitted = newest first) | Public |
 | **Product detail (PDP)** | `GET` | `/products/listing/:productId` | Public |
 
 Chỉ `ACTIVE` + shop `APPROVED` + `!isSuspended`. Không public → `404 PRODUCT_NOT_FOUND`.

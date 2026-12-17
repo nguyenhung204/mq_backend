@@ -8,7 +8,8 @@ import { SystemSettings1724700000000 } from '../migrations/1724700000000-SystemS
 import { buildSettlementStack, DIVIDEND_SETTLEMENT_ENTITIES, KIT_NOW, KitCtx } from '../../common/testing/dividend-settlement-kit';
 import { dropScratchDb, openScratchDb } from '../../common/testing/scratch-db';
 import { seedDividendQ3Demo } from './dividend-q3-demo';
-import { seedTestAccounts, TEST_ACCOUNTS_ENTITIES } from './test-accounts';
+import { seedTestAccounts, TEST_ACCOUNT_EMAILS, TEST_ACCOUNTS_ENTITIES } from './test-accounts';
+import { checkTestAccounts, fixTestData, lockTestAccounts, setTestPassword } from './test-accounts-admin';
 
 const URL = process.env.TEST_DB_URL;
 const PASSWORD = 'Test@1234';
@@ -149,6 +150,78 @@ const PASSWORD = 'Test@1234';
     expect([gain('a@mq.com'), gain('b@mq.com'), gain('c@mq.com')]).toEqual([1444, 866, 577]);
     // running it again pays nobody twice
     expect((await stack.service.runQuarter('2026Q3')).outcome).toBe('ALREADY_COMPLETED');
+  });
+
+  describe('test accounts on a server in use (SEC-01, UI-17, UI-18)', () => {
+    let db: DataSource;
+    beforeAll(async () => {
+      db = await openScratchDb('t_seeding_admin', { entities, synchronize: true });
+      await seedTestAccounts(db, { password: PASSWORD });
+    });
+    afterAll(async () => {
+      await dropScratchDb(db, 't_seeding_admin');
+    });
+
+    /** wallets whose balance is not the sum of their ledger rows (freeze / release only move points inside the wallet) */
+    const unexplained = () =>
+      db.query(
+        `SELECT u.email FROM wallets w JOIN users u ON u.id = w.user_id
+           LEFT JOIN wallet_transactions t ON t.wallet_id = w.id AND t.reason NOT IN ('WITHDRAW_FREEZE','WITHDRAW_RELEASE')
+          GROUP BY u.email, w.id HAVING w.available_balance + w.frozen_balance <> COALESCE(SUM(CASE WHEN t.direction = 'IN' THEN t.amount ELSE -t.amount END), 0)
+          ORDER BY u.email`,
+      );
+    const ranks = async () =>
+      Object.fromEntries((await db.query(`SELECT email, mlm_rank FROM users ORDER BY email`)).map((r: { email: string; mlm_rank: number }) => [r.email.split('@')[0], r.mlm_rank]));
+
+    it('a fresh seed: every balance has its ledger row, and only the shop owner and the MLM tree hold a rank', async () => {
+      expect(await unexplained()).toEqual([]);
+      expect(await ranks()).toEqual({ a: 5, b: 3, c: 1, d: 1, ban: 1, sa: 0, ad: 0, ke: 0, cs: 0, kho: 0, cs1: 0, kho1: 0, ke1: 0, moi: 0, khoa: 0, mua: 0 });
+      expect((await db.query(`SELECT email FROM users`)).map((u: { email: string }) => u.email).sort()).toEqual([...TEST_ACCOUNT_EMAILS].sort());
+    });
+
+    it('fix-data: adds the missing opening rows of an old seed without moving a balance, resets the ranks, and a second run does nothing', async () => {
+      // the state an old seed left: no opening rows, rank 1 everywhere; mua@ has spent 100 since, b@ has points that nobody can explain
+      await db.query(`DELETE FROM wallet_transactions`);
+      await db.query(`UPDATE users SET mlm_rank = 1 WHERE mlm_rank = 0`);
+      await db.query(
+        `INSERT INTO wallet_transactions (wallet_id, user_id, direction, reason, amount, available_after, frozen_after)
+         SELECT w.id, w.user_id, 'OUT', 'P2P', 100, 400, 0 FROM wallets w JOIN users u ON u.id = w.user_id WHERE u.email = 'mua@mq.com'`,
+      );
+      await db.query(`UPDATE wallets SET available_balance = 400 WHERE user_id = (SELECT id FROM users WHERE email = 'mua@mq.com')`);
+      await db.query(`UPDATE wallets SET available_balance = 777 WHERE user_id = (SELECT id FROM users WHERE email = 'b@mq.com')`);
+      const balances = () => db.query(`SELECT user_id, available_balance, frozen_balance FROM wallets ORDER BY user_id`);
+      const before = await balances();
+
+      expect((await checkTestAccounts(db)).walletsWithoutOpeningRow).toEqual(['a@mq.com', 'c@mq.com', 'mua@mq.com']);
+      const r = await fixTestData(db);
+      expect(r.openingRows).toEqual(['a@mq.com', 'c@mq.com', 'mua@mq.com']);
+      expect(r.ranks).toHaveLength(11);
+      expect(await balances()).toEqual(before);
+      expect(await unexplained()).toEqual([{ email: 'b@mq.com' }]); // not the seeded amount: left for a person to look at
+      expect(await ranks()).toMatchObject({ a: 5, b: 3, ban: 1, mua: 0, sa: 0 });
+      expect(await fixTestData(db)).toEqual({ openingRows: [], ranks: [] });
+    });
+
+    it('set-password: check finds the old default, the new password replaces it on the test accounts only', async () => {
+      await db.query(
+        `INSERT INTO users (email, password_hash, full_name, status, roles, referral_code) VALUES ('owner@shop.test', 'KEEP', 'Owner', 'ACTIVE', 'BUYER', 'OWNER001')`,
+      );
+      expect((await checkTestAccounts(db)).defaultPassword).toHaveLength(15); // khoa@ is locked
+      await expect(setTestPassword(db, PASSWORD)).rejects.toThrow('12 characters');
+      await expect(setTestPassword(db, '')).rejects.toThrow('12 characters');
+      expect(await setTestPassword(db, 'a-new-long-password')).toHaveLength(16);
+      expect((await checkTestAccounts(db)).defaultPassword).toEqual([]);
+      expect(await db.query(`SELECT password_hash FROM users WHERE email = 'owner@shop.test'`)).toEqual([{ password_hash: 'KEEP' }]);
+    });
+
+    it('lock: refused while no other SUPER_ADMIN is active, then locks the test accounts only', async () => {
+      await expect(lockTestAccounts(db)).rejects.toThrow('No other ACTIVE SUPER_ADMIN');
+      expect((await checkTestAccounts(db)).active).toHaveLength(15);
+      await db.query(`UPDATE users SET roles = 'BUYER,SUPER_ADMIN' WHERE email = 'owner@shop.test'`);
+      expect(await lockTestAccounts(db)).toHaveLength(15);
+      expect((await checkTestAccounts(db)).active).toEqual([]);
+      expect(await db.query(`SELECT status FROM users WHERE email = 'owner@shop.test'`)).toEqual([{ status: 'ACTIVE' }]);
+    });
   });
 
   it('Q3 dividend demo without the test accounts does nothing and says so', async () => {

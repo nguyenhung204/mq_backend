@@ -7,7 +7,7 @@
  * a shop's bank info, a price or a stock level. Set SEED_UPDATE_EXISTING=1 (or pass resetExisting) for the old overwrite
  * behaviour on a throw-away database.
  *
- *   password of every account : TEST_ACCOUNTS_PASSWORD (default Test@1234)
+ *   password of every account : TEST_ACCOUNTS_PASSWORD (required, no default)
  *   wallet PIN of every account : 123456
  */
 import * as argon2 from 'argon2';
@@ -16,7 +16,7 @@ import { ProductStatus } from '../../common/constants/product-status';
 import { ShopStatus } from '../../common/constants/shop-status';
 import { UserRole } from '../../common/constants/user-role';
 import { UserStatus } from '../../common/constants/user-status';
-import { WALLET_CURRENCY_PTS } from '../../common/constants/wallet.constants';
+import { WALLET_CURRENCY_PTS, WalletTxDirection, WalletTxReason } from '../../common/constants/wallet.constants';
 import { AuditLog } from '../../infra/logging/audit-log.entity';
 import { Backup } from '../../modules/backups/entities/backup.entity';
 import { CommissionLedger } from '../../modules/commission/entities/commission-ledger.entity';
@@ -59,6 +59,15 @@ import { WalletTransaction } from '../../modules/wallet/entities/wallet-transact
 import { Wallet } from '../../modules/wallet/entities/wallet.entity';
 
 const DOMAIN = '@mq.com';
+/** Every account this seed creates (seeding/test-accounts-admin.ts checks, re-passwords and locks exactly these). */
+export const TEST_ACCOUNT_EMAILS = [
+  'sa', 'ad', 'ke', 'cs', 'kho', 'ban', 'cs1', 'kho1', 'ke1', 'moi', 'khoa', 'a', 'b', 'c', 'd', 'mua',
+].map((local) => `${local}${DOMAIN}`);
+/** UI-17: points the seed puts in a wallet, each with its ledger row */
+export const SEED_OPENING_POINTS: Record<string, string> = {
+  [`a${DOMAIN}`]: '1000.00', [`b${DOMAIN}`]: '500.00', [`c${DOMAIN}`]: '200.00', [`mua${DOMAIN}`]: '500.00',
+};
+export const SEED_OPENING_REF = 'seed_opening';
 const PIN = '123456';
 const img = (n: number) => `/images/products/${String(n).padStart(2, '0')}.jpg`;
 
@@ -112,7 +121,7 @@ async function ensureUser(
       avatarUrl: null,
       referrerId: null,
       referralCode: referralCode(email),
-      mlmRank: 1,
+      mlmRank: 0, // UI-18: rank 1 is earned by opening a shop; only the accounts below that need a rank get one
       consecutiveQualifyingMonths: 0,
       referralRateOverride: null,
       ...fields,
@@ -126,9 +135,25 @@ async function ensureWallet(repo: Repository<Wallet>, userId: string, balance: s
   let w = await repo.findOne({ where: { userId } });
   if (w && !reset) return; // never overwrite a balance that already exists
   if (!w) w = repo.create({ userId, availableBalance: '0.00', frozenBalance: '0.00', currency: WALLET_CURRENCY_PTS });
+  const delta = Number(balance) - Number(w.availableBalance);
   w.availableBalance = balance;
   w.currency = WALLET_CURRENCY_PTS;
-  await repo.save(w);
+  // UI-17: a balance always has the ledger row that explains it
+  await repo.manager.transaction(async (em) => {
+    const saved = await em.getRepository(Wallet).save(w);
+    if (delta === 0) return;
+    await em.getRepository(WalletTransaction).save({
+      walletId: saved.id,
+      userId,
+      direction: delta > 0 ? WalletTxDirection.IN : WalletTxDirection.OUT,
+      reason: WalletTxReason.ADJUST,
+      amount: Math.abs(delta).toFixed(2),
+      availableAfter: balance,
+      frozenAfter: saved.frozenBalance,
+      refType: SEED_OPENING_REF,
+      meta: { note: 'Test data: opening points' },
+    });
+  });
 }
 
 async function buildClosure(repo: Repository<MlmClosure>, userId: string, referrerId: string | null): Promise<void> {
@@ -194,7 +219,7 @@ export async function seedTestAccounts(ds: DataSource, opts: SeedTestAccountsOpt
   const kho = await mk('kho', 'Test Kho (nen tang)', [UserRole.WAREHOUSE]);
 
   // ---- seller with an approved shop, a warehouse and stocked products ------------------------------------------
-  const ban = await mk('ban', 'Test Nguoi ban', [UserRole.BUYER, UserRole.SELLER]);
+  const ban = await mk('ban', 'Test Nguoi ban', [UserRole.BUYER, UserRole.SELLER], { rank: 1 });
   let shop = await shops.findOne({ where: { ownerId: ban.id } });
   const shopFields = {
     name: 'Cua hang Test',
@@ -222,17 +247,16 @@ export async function seedTestAccounts(ds: DataSource, opts: SeedTestAccountsOpt
   await mk('khoa', 'Test Tai khoan bi khoa', [UserRole.BUYER], { status: UserStatus.LOCKED });
 
   // ---- referral tree with ranks and wallets (a -> b -> c, d ; a -> mua) ----------------------------------------
+  // a..d hold a rank without a shop on purpose (as if a Super Admin had set it by hand): they exist to test TEAM / GLOBAL
   const a = await mk('a', 'Test MLM goc (rank 5)', [UserRole.BUYER], { rank: 5, referrerId: null });
   const b = await mk('b', 'Test MLM F1 (rank 3)', [UserRole.BUYER], { rank: 3, referrerId: a.id });
   const c = await mk('c', 'Test MLM F2 c (rank 1)', [UserRole.BUYER], { rank: 1, referrerId: b.id });
   const d = await mk('d', 'Test MLM F2 d (rank 1)', [UserRole.BUYER], { rank: 1, referrerId: b.id });
-  const mua = await mk('mua', 'Test Nguoi mua', [UserRole.BUYER], { rank: 1, referrerId: a.id });
-  const tree: Array<[User, User | null, string]> = [
-    [a, null, '1000.00'], [b, a, '500.00'], [c, b, '200.00'], [d, b, '0.00'], [mua, a, '500.00'],
-  ];
-  for (const [u, ref, balance] of tree) {
+  const mua = await mk('mua', 'Test Nguoi mua', [UserRole.BUYER], { rank: 0, referrerId: a.id });
+  const tree: Array<[User, User | null]> = [[a, null], [b, a], [c, b], [d, b], [mua, a]];
+  for (const [u, ref] of tree) {
     if (created.has(u.id) || reset) await buildClosure(closure, u.id, ref?.id ?? null);
-    await ensureWallet(wallets, u.id, balance, reset);
+    await ensureWallet(wallets, u.id, SEED_OPENING_POINTS[u.email] ?? '0.00', reset);
   }
   for (const u of [sa, ad, ke, cs, kho, ban, moi]) await ensureWallet(wallets, u.id, '0.00', reset);
 

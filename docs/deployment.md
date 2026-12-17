@@ -516,7 +516,7 @@ Thư mục `deploy/initdb/` hiện dừng ở mốc trước các migration `172
 
 ### 21.3 Trigger, Function & Ràng buộc (`CHECK` / `FK`) mới
 - **Ràng buộc bảng:**
-  - `chk_wallets_balances_non_negative` trên `wallets` (`1724500000000`).
+  - `chk_wallets_balances_non_negative` trên `wallets` (`1724500000000`); MQ-04 (`1724840000000`) thay bằng `chk_wallets_frozen_non_negative`.
   - `chk_regions_code` + `pk_regions` trên `regions` và FK `region_code -> regions(code)` trên `users`, `orders`, `quarterly_rank_snapshots` (`1724810000000`).
   - `CHECK` trạng thái/số tiền/parent<>self trên `refund_cases` (`1724800000000`), `users` (`1724820000000`), `dividend_settlements` & `dividend_settlement_items` (`1724830000000`).
 - **Triggers bảo vệ bất biến & append-only (cùng `append_only_truncate_guard`):**

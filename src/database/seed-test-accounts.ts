@@ -13,7 +13,9 @@ import { TEST_ACCOUNTS_ENTITIES, seedTestAccounts } from './seeding/test-account
 async function main(): Promise<void> {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) throw new Error('DATABASE_URL is required');
-  const password = (process.env.TEST_ACCOUNTS_PASSWORD ?? 'Test@1234').replace(/^"|"$/g, '');
+  // SEC-01: one of these accounts is a SUPER_ADMIN, so there is no default password
+  const password = (process.env.TEST_ACCOUNTS_PASSWORD ?? '').replace(/^"|"$/g, '');
+  if (!password) throw new Error('TEST_ACCOUNTS_PASSWORD is required (no default): set it in .env, or SEED_TEST_ACCOUNTS=0 to skip these accounts');
   const ds = new DataSource({ type: 'postgres', url: databaseUrl, entities: TEST_ACCOUNTS_ENTITIES, synchronize: false });
   await ds.initialize();
   try {

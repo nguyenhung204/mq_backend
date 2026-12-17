@@ -185,15 +185,14 @@ export class OrderAccessService {
     const scopes = this.collectGrantedScopes(actorRoles, permission);
 
     if (scopes.has(PermissionScope.ALL)) {
+      // UI-14: "my orders" is the actor's own purchases, for staff too (bound to a shop or not)
+      if (view === OrderListView.BUYER) return { buyerId: actorId };
       // N1: a staff account bound to a shop lists that shop only; platform staff see every shop
       const bound = await this.shopsService.resolveStaffBoundShopId(
         actorId,
         actorRoles,
       );
       if (!bound) return {};
-      if (view === OrderListView.BUYER && scopes.has(PermissionScope.SELF)) {
-        return { buyerId: actorId };
-      }
       return { shopId: bound };
     }
 

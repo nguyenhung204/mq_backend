@@ -30,6 +30,10 @@ export interface ListProductsFilter extends PaginationInput {
   status?: ProductStatus;
 }
 
+/** UI-19: price orders use the lowest variant price, the price a listing card shows. */
+export const LISTING_SORTS = ['price-low', 'price-high'] as const;
+export type ListingSort = (typeof LISTING_SORTS)[number];
+
 export interface ListPublicProductsFilter extends PaginationInput {
   q?: string;
   categoryId?: string;
@@ -38,6 +42,7 @@ export interface ListPublicProductsFilter extends PaginationInput {
   countryCode?: string;
   minPrice?: number;
   maxPrice?: number;
+  sort?: ListingSort;
 }
 
 @Injectable()
@@ -161,7 +166,14 @@ export class ProductsRepository {
     }
 
     const { skip, take } = getSkipTake(filter);
-    qb.orderBy('product.createdAt', 'DESC').skip(skip).take(take);
+    if (filter.sort) {
+      qb.addSelect(
+        `COALESCE((SELECT MIN(v.selling_price) FROM inventory_variants v WHERE v.product_id = product.id), 0)`,
+        'listing_price',
+      ).orderBy('listing_price', filter.sort === 'price-low' ? 'ASC' : 'DESC');
+    }
+    // the id makes the order total: equal prices / dates never repeat or skip a product between two pages
+    qb.addOrderBy('product.createdAt', 'DESC').addOrderBy('product.id', 'ASC').skip(skip).take(take);
 
     const [items, total] = await qb.getManyAndCount();
     return {

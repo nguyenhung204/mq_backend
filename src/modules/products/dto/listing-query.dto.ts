@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsIn,
   IsNumber,
   IsOptional,
   IsString,
@@ -10,6 +11,7 @@ import {
   Min,
 } from 'class-validator';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
+import { LISTING_SORTS, ListingSort } from '../catalog/products.repository';
 
 export class ListingQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional({ description: 'Search by product title' })
@@ -64,4 +66,12 @@ export class ListingQueryDto extends PaginationQueryDto {
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   maxPrice?: number;
+
+  @ApiPropertyOptional({
+    enum: LISTING_SORTS,
+    description: 'Order of the whole result by the lowest variant price; omitted = newest first',
+  })
+  @IsOptional()
+  @IsIn(LISTING_SORTS)
+  sort?: ListingSort;
 }
